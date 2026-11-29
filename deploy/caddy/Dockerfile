@@ -58,7 +58,7 @@ RUN xcaddy build \
       --with github.com/caddy-dns/netcup@v1.0.0 \
       --with github.com/caddy-dns/powerdns@v1.0.2
 
-FROM caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf
+FROM caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 # Pull patched base packages; the pinned upstream digest lags security fixes.
 RUN apk upgrade --no-cache
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
