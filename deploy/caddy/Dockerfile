@@ -2,7 +2,7 @@
 # =========================================================================
 # Caddy node image. Custom build via xcaddy embeds the Souin cache module
 # so the panel's per-route `cache_enabled` flag turns into a real origin
-# cache (stock caddy:2.11.8 only ships Cache-Control header emission). Same
+# cache (stock caddy:2.11.9 only ships Cache-Control header emission). Same
 # image is used by both the central panel node and remote join nodes.
 #
 # Pinned versions: bump on Caddy minor releases (sync `FROM caddy:X.Y`
