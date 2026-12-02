@@ -215,6 +215,8 @@ jobs:
           # buildx carries the attestation manifests into the merged index.
           sbom: true
           provenance: mode=max
+          build-args: |
+            APK_REFRESH=${{ github.run_id }}
           cache-from: type=gha,scope=caddy-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=caddy-${{ matrix.platform }}
       # Scans the EXACT digest this job just pushed (HPG-031) - see app-build.
@@ -381,6 +383,8 @@ jobs:
           # buildx carries the attestation manifests into the merged index.
           sbom: true
           provenance: mode=max
+          build-args: |
+            APK_REFRESH=${{ github.run_id }}
           cache-from: type=gha,scope=wireguard-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=wireguard-${{ matrix.platform }}
       # Scans the EXACT digest this job just pushed (HPG-031) - see app-build.
@@ -508,6 +512,8 @@ jobs:
           # buildx carries the attestation manifests into the merged index.
           sbom: true
           provenance: mode=max
+          build-args: |
+            APK_REFRESH=${{ github.run_id }}
           cache-from: type=gha,scope=node-agent-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=node-agent-${{ matrix.platform }}
       # Scans the EXACT digest this job just pushed (HPG-031) - see app-build.

@@ -22,6 +22,10 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/hpg-node-agent ./cmd/node-agent
 
 FROM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a
+# Release passes a fresh APK_REFRESH (run id) so this layer is never served
+# from the build cache: a cached `apk upgrade` would ship packages from the
+# first build after the base digest changed and miss later Alpine fixes.
+ARG APK_REFRESH=
 RUN apk upgrade --no-cache && apk add --no-cache wireguard-tools nftables iproute2 curl ca-certificates tar
 # wstunnel for the WSS-over-TLS tunnel transport (HPG_TUNNEL_TRANSPORT=wss|auto).
 # Version + per-arch sha256 PINNED (release checksums.txt). Bump together.

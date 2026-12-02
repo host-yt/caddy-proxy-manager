@@ -72,6 +72,11 @@ is deliberately left as published.
 
 ### Security
 
+- Release always re-runs `apk upgrade` in the Caddy, WireGuard and node-agent
+  images instead of reusing it from the build cache, so published images carry
+  current Alpine security fixes (OpenSSL 3.5.10). Release on `main` had been
+  failing its image scan since the Caddy 2.11.9 bump for this reason.
+
 - The Caddy pin sync workflow no longer checks out the Dependabot PR next to a
   write token (OpenSSF Scorecard Dangerous-Workflow). It reads only the pinned
   files from the PR head as data through the REST API, runs main's script on a
