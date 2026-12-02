@@ -23,6 +23,23 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Security
+
+- The panel pushes config to a node only once the node is approved. The
+  check sits in the client every push uses: full and per-route pushes,
+  resync and cache purge. Clearing a node (decommission) still works on an
+  unapproved node, since it only sends an empty config.
+
+### Upgrade notes
+
+- A node with no approval record gets no config, enabled or not. The 1.14.0
+  upgrade marked every node that was enabled at the time as approved, so
+  this affects a node that was disabled then (for example enabled with the
+  old toggle without approval, then disabled again) or enabled later outside
+  the panel. Creating or editing a route on such a node now marks the route
+  `failed` with "node ... is not approved". Approve the node on the Nodes
+  page, then retry the route.
+
 ## [1.14.0] - 2026-12-02
 
 Observed certificate status in the route API, a per-host traffic report on
