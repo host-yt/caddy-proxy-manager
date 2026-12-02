@@ -1027,6 +1027,18 @@ func (h *APIHandlers) NodeResync(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	approved, err := nodeApproved(ctx, h.DB(), id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		apiErr(w, http.StatusNotFound, "not found")
+		return
+	case err != nil:
+		apiErr(w, http.StatusInternalServerError, "resync failed")
+		return
+	case !approved:
+		apiErr(w, http.StatusConflict, "node is not approved - approve it before resyncing")
+		return
+	}
 	if err := h.Routes.Resync(ctx, id); err != nil {
 		h.Logger.Warn("node resync failed", "id", id, "err", err)
 		apiErr(w, http.StatusInternalServerError, "resync failed")
