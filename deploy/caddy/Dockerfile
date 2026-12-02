@@ -11,7 +11,7 @@
 # Also pinned by digest so CI's scan and the shipped image are the same
 # bytes; Dependabot (.github/dependabot.yml) rolls the digest forward.
 # =========================================================================
-FROM caddy:2.11.8-builder@sha256:d4eb070c36154bd2d4c94b40359a03c6168346d5af5404963c74691ab77fb63f AS builder
+FROM caddy:2.11.9-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS builder
 # Souin cache-handler (per-route real cache) + caddy-l4 (TCP/UDP stream
 # proxy used by the Streams admin page) + caddy-ratelimit (per-route
 # rate_limit handler, gated by RATE_LIMIT_AVAILABLE) + coraza WAF (per-route
