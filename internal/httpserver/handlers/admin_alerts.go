@@ -55,7 +55,7 @@ type alertsData struct {
 var ruleDescriptions = map[string]string{
 	"node_offline":       "Node unhealthy and unseen past threshold",
 	"route_failed":       "Route stuck in 'failed' state (SSL or DNS)",
-	"cert_failing":       "Certificate stuck in pending_ssl past threshold",
+	"cert_failing":       "Certificate probe failed, or stuck in pending_ssl past threshold",
 	"wg_tunnel_stale":    "WG peer handshake older than threshold",
 	"db_pool_saturated":  "DB connection pool near saturation ratio",
 	"drill_stale":        "No successful restore drill within configured days",

@@ -750,6 +750,10 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// Durable push markers (node_push_pending) left by a crash or a failed push - leader-only.
 	go runTicker(rootCtx, 30*time.Second, leaderElec, guard(logger, "push-drain", routesSvc.DrainPendingPushes))
 
+	// Certificate probe: TLS handshake per SSL route against its node, records
+	// the served cert in route_certs (API certificate block, cert_failing alert).
+	go runTicker(rootCtx, time.Minute, leaderElec, guard(logger, "cert-probe", routesSvc.ProbeCerts))
+
 	// Background drift probe — leader-only, 5 min cadence.
 	go runTicker(rootCtx, 5*time.Minute, leaderElec, guard(logger, "drift", routesSvc.ReconcileDrift))
 

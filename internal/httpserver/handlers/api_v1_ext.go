@@ -6,8 +6,10 @@ package handlers
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"strconv"
@@ -455,7 +457,87 @@ func (h *APIHandlers) RouteGet(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	apiJSON(w, http.StatusOK, rt)
+	out := struct {
+		apiRoute
+		Certificate *apiRouteCert `json:"certificate"`
+	}{apiRoute: rt}
+	if rt.SSL {
+		if out.Certificate, err = routeCertificate(ctx, h.DB(), rt, time.Now()); err != nil {
+			apiErr(w, http.StatusInternalServerError, "query failed")
+			return
+		}
+	}
+	apiJSON(w, http.StatusOK, out)
+}
+
+// apiRouteCert is the certificate a route actually serves, as observed by the
+// panel's TLS probe (route_certs) or taken from an attached manual cert.
+// ID is the hex SHA-256 fingerprint of the leaf certificate DER.
+type apiRouteCert struct {
+	ID        *string    `json:"id"`
+	Status    string     `json:"status"` // pending | issued | failed
+	ExpiresAt *time.Time `json:"expires_at"`
+	LastError *string    `json:"last_error"`
+}
+
+// routeCertificate returns the certificate block for an SSL route. A manual
+// cert attached to the route wins; otherwise the latest probe result; with no
+// probe yet the route is pending with no id/expiry. A probe row recorded for
+// another domain or node (domain edit, node move) does not count: it describes
+// a certificate this route no longer serves. last_error is the generic reason
+// only; the detail carries node addresses and stays on /admin/certs.
+func routeCertificate(ctx context.Context, db *sql.DB, rt apiRoute, now time.Time) (*apiRouteCert, error) {
+	routeID := rt.ID
+	var certPEM string
+	var notAfter time.Time
+	err := db.QueryRowContext(ctx,
+		"SELECT cert_pem, not_after FROM manual_certs WHERE route_id = ? ORDER BY not_after DESC LIMIT 1",
+		routeID).Scan(&certPEM, &notAfter)
+	switch {
+	case err == nil:
+		c := &apiRouteCert{Status: routes.CertIssued}
+		na := notAfter.UTC()
+		c.ExpiresAt = &na
+		if blk, _ := pem.Decode([]byte(certPEM)); blk != nil {
+			if leaf, perr := x509.ParseCertificate(blk.Bytes); perr == nil {
+				fp := routes.CertFingerprint(leaf)
+				c.ID = &fp
+			}
+		}
+		if now.After(notAfter) {
+			c.Status = routes.CertFailed
+			msg := routes.ReasonManualExpired
+			c.LastError = &msg
+		}
+		return c, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+
+	var status string
+	var fp, lastErr sql.NullString
+	var na sql.NullTime
+	err = db.QueryRowContext(ctx,
+		"SELECT status, fingerprint, not_after, reason FROM route_certs WHERE route_id = ? AND domain = ? AND node_id = ?",
+		routeID, rt.Domain, rt.CaddyNodeID).Scan(&status, &fp, &na, &lastErr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &apiRouteCert{Status: routes.CertPending}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := &apiRouteCert{Status: status}
+	if fp.Valid {
+		c.ID = &fp.String
+	}
+	if na.Valid {
+		t := na.Time.UTC()
+		c.ExpiresAt = &t
+	}
+	if lastErr.Valid {
+		c.LastError = &lastErr.String
+	}
+	return c, nil
 }
 
 func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
