@@ -21,8 +21,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.multinode.yml"
 # Explicit per-run project name: the default (directory basename
-# "integration") would collide with deploy/integration/docker-compose.yml's
-# project, and a fixed name with a concurrent run on a shared runner. Host
+# "integration") is shared by every compose file in this directory, and a
+# fixed name would collide with a concurrent run on a shared runner. Host
 # ports are random loopback ports (127.0.0.1::<port>) discovered after `up`.
 COMPOSE=(docker compose -p "${E2E_PROJECT:-hpg-e2e-multinode-$$}" -f "$COMPOSE_FILE")
 
