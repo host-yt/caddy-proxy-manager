@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
@@ -190,6 +191,10 @@ type Service struct {
 	extAllowMu      sync.Mutex
 	extAllowCache   map[string]struct{}
 	extAllowFetched time.Time
+
+	// certProbeSweeps counts ProbeCerts sweeps; its parity picks which pass
+	// goes first, so neither pass can starve the other.
+	certProbeSweeps atomic.Uint64
 }
 
 // extAllowTTL bounds how stale the cached DB allowlist may be. Short so

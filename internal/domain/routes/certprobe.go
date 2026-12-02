@@ -20,14 +20,11 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 const (
-	certProbeWorkers = 4
 	// Conservative: every probe of a route without a cert starts an ACME order
 	// (on-demand TLS), so the first sweeps after an upgrade must not fire
 	// hundreds of orders at once.
@@ -52,12 +49,14 @@ const (
 // per 3 hours (refill ~100/h); one per one-minute sweep stays at <=60/h and
 // leaves the rest for real visitors. Charged by outcome (mayHaveOrdered): a
 // probe that finds a long-issued valid cert or never reaches the node is
-// free, so routes that already have certs are not slowed down. Rechecks of
-// issued routes are not counted at all. A var only so tests can raise it.
+// free, so routes that already have certs are not slowed down. A recheck of
+// an issued route is charged only if the node served a different cert or
+// none (recheckMayHaveOrdered). A var only so tests can raise it.
 var certProbeOrdersPerSweep = 1
 
-// certProbeUnissuedPass bounds the one-at-a-time pass over routes without a
-// valid cert, so slow or unreachable nodes delay the next sweep by at most this.
+// certProbeUnissuedPass bounds a sweep (both passes run one probe at a time),
+// so slow or unreachable nodes delay the next sweep by at most this; routes not
+// reached stay due and are picked up by the next sweep.
 const certProbeUnissuedPass = 45 * time.Second
 
 // Cert statuses stored in route_certs.status and exposed by the API.
@@ -247,36 +246,59 @@ func (s *Service) ProbeCerts(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
-	// Routes last seen with a valid cert: a recheck starts no ACME order, so
-	// they run in parallel and are not charged against the order budget.
-	// ponytail: uncapped - if a node loses its cert storage, each recheck of
-	// its issued routes can start an order (up to certProbeBatch a minute).
-	// Upgrade path: stop this pass after a few results that mayHaveOrdered.
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(certProbeWorkers)
-	for _, t := range s.certProbeTargets(ctx, true) {
-		g.Go(func() error {
-			defer recoverBg(s.Logger, "certProbe")
-			s.probeAndStore(gctx, t)
-			return nil
-		})
-	}
-	_ = g.Wait()
-
-	// Everything else (never probed, no or wrong cert, stale row) may make
-	// Caddy order a certificate. One at a time, fewest misses then newest
-	// first, and the pass ends once certProbeOrdersPerSweep probes may have
-	// started an order or certProbeUnissuedPass has elapsed.
+	// One budget and one deadline for the whole sweep, so neither pass can
+	// overshoot the cap. Probes run one at a time for the same reason.
 	budget := certProbeOrdersPerSweep
 	deadline := time.Now().Add(certProbeUnissuedPass)
-	for _, t := range s.certProbeTargets(ctx, false) {
-		if budget <= 0 || ctx.Err() != nil || time.Now().After(deadline) {
-			return
-		}
-		if mayHaveOrdered(s.probeAndStore(ctx, t), time.Now().UTC()) {
-			budget--
+	spent := func() bool { return budget <= 0 || ctx.Err() != nil || time.Now().After(deadline) }
+
+	// Rechecks of routes last seen with a valid cert. One that finds the same
+	// cert started nothing; one that finds a different cert or none may have
+	// made Caddy order one (e.g. a node that lost its cert storage), so it is
+	// charged like any other.
+	rechecks := func() {
+		for _, t := range s.certProbeTargets(ctx, true) {
+			if spent() {
+				return
+			}
+			if recheckMayHaveOrdered(s.probeAndStore(ctx, t), t.fingerprint) {
+				budget--
+			}
 		}
 	}
+	// Everything else (never probed, no or wrong cert, stale row) may make
+	// Caddy order a certificate. Fewest misses then newest first.
+	unissued := func() {
+		for _, t := range s.certProbeTargets(ctx, false) {
+			if spent() {
+				return
+			}
+			if mayHaveOrdered(s.probeAndStore(ctx, t), time.Now().UTC()) {
+				budget--
+			}
+		}
+	}
+	// The pass that goes first alternates per sweep, so neither can starve
+	// the other: a node whose rechecks keep spending the budget (or keep
+	// timing out) does not hold new routes on any node at pending for hours.
+	if s.certProbeSweeps.Add(1)%2 == 0 {
+		rechecks()
+		unissued()
+	} else {
+		unissued()
+		rechecks()
+	}
+}
+
+// recheckMayHaveOrdered charges a recheck of an issued route unless the node
+// was not reached or served exactly the certificate stored for the route.
+// (mayHaveOrdered's "issued over a day ago" rule would wrongly charge a cert
+// renewed within the day at each of its rechecks.)
+func recheckMayHaveOrdered(obs certObservation, stored sql.NullString) bool {
+	if obs.unreachable {
+		return false
+	}
+	return obs.err != nil || obs.leaf == nil || !stored.Valid || CertFingerprint(obs.leaf) != stored.String
 }
 
 // mayHaveOrdered reports whether a probe could have made Caddy start an ACME
