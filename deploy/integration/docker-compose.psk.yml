@@ -8,8 +8,9 @@
 #   * node-a is a plain Debian box with wireguard-tools; node-join.sh runs
 #     on it for real.
 #
-# Everything here is throwaway: fixed dev-only secrets, high host ports so
-# nothing collides with the other harnesses in this directory.
+# Everything here is throwaway: fixed dev-only secrets. The panel is
+# published on a random loopback port (127.0.0.1::8080) that e2e_psk.sh
+# reads back with `docker compose port`.
 
 services:
   mariadb:
@@ -70,7 +71,7 @@ services:
     volumes:
       - wg_config:/app/wg
     ports:
-      - "127.0.0.1:19080:8080"
+      - "127.0.0.1::8080"
     networks: [psk]
 
   # The panel's WireGuard sidecar, in the panel's own netns so wg0 is
