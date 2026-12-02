@@ -1171,7 +1171,7 @@
         "tags": ["Nodes"],
         "summary": "Resync node Caddy config",
         "operationId": "nodeResync",
-        "description": "Admin-only. Rebuilds and pushes the full Caddy route config from the DB to the node. Use after manual DB edits or to recover from drift.",
+        "description": "Admin-only. Rebuilds and pushes the full Caddy route config from the DB to the node. Use after manual DB edits or to recover from drift. The node must be approved; a pending node answers 409.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1183,6 +1183,8 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Node not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Node is not approved - approve it before resyncing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Resync failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }

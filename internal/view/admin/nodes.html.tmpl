@@ -241,6 +241,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 <a href="/admin/nodes/{{.ID}}/edit" class="hpg-act-item" role="menuitem">Edit IPs</a>
                 <a href="/admin/nodes/{{.ID}}/preflight.json" target="_blank" rel="noopener" class="hpg-act-item" role="menuitem" title="Capability mismatch check">Preflight ↗</a>
                 <button type="button" data-tunnel-open="{{.ID}}" data-tunnel-name="{{.Name}}" data-tunnel-host="{{.PublicHostname}}" data-tunnel-transport="{{.Transport}}" data-tunnel-wstport="{{.WstunnelPort}}" class="hpg-act-item" role="menuitem">Tunnel</button>
+                {{if .Approved}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/resync">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item" role="menuitem">Resync</button>
@@ -249,6 +250,12 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item" role="menuitem">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
                 </form>
+                {{else if .Enabled}}
+                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/toggle">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                  <button type="submit" class="hpg-act-item" role="menuitem">Disable</button>
+                </form>
+                {{end}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/rekey" data-confirm="Rotate WG key for {{.Name}}? New private key will be stashed in settings encrypted; copy it to the node.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item" role="menuitem">Rekey</button>

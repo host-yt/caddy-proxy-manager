@@ -94,6 +94,12 @@ is deliberately left as published.
   that is not unspecified, loopback, link-local or multicast, and
   `public_hostname` must be a DNS hostname. An invalid value gets a `400` with
   the reason and does not use up the join token.
+- Resync requires an approved node. A manual resync of a node that has not
+  been approved is refused ("approve the node first"), bulk resync skips such
+  nodes and reports how many it skipped, and
+  `POST /api/v1/nodes/{id}/resync` answers `409`. Resync of an approved but
+  disabled node works as before. The Nodes page shows Approve instead of the
+  Enable and Resync actions for a pending node.
 
 ### Upgrade notes
 

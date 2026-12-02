@@ -315,10 +315,12 @@
   {{end}}
 
   <div class="flex items-center gap-3 flex-wrap">
+    {{if .Node.Approved}}
     <form method="POST" action="/admin/nodes/{{.Node.ID}}/resync">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button class="r-btn-primary cursor-pointer">Resync from DB</button>
     </form>
+    {{end}}
     <button type="button" id="btn-failover-preview" data-node-id="{{.Node.ID}}"
       class="r-btn-secondary inline-flex items-center gap-1.5 text-xs cursor-pointer" style="border-color:rgb(var(--warning)/0.4);color:rgb(var(--warning))">
       <svg viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5">

@@ -1603,6 +1603,18 @@ func approveNode(ctx context.Context, db *sql.DB, id int64, approvedBy sql.NullI
 	return res.RowsAffected()
 }
 
+// nodeApproved reports whether node id has been approved. A pending node must
+// not receive a config push; sql.ErrNoRows means the node does not exist.
+func nodeApproved(ctx context.Context, db *sql.DB, id int64) (bool, error) {
+	if db == nil {
+		return false, errors.New("no db")
+	}
+	var approved bool
+	err := db.QueryRowContext(ctx,
+		"SELECT approved_at IS NOT NULL FROM caddy_nodes WHERE id = ?", id).Scan(&approved)
+	return approved, err
+}
+
 // NodesResync rebuilds the node's full Caddy config from DB and POSTs /load.
 // Wired in main.go via SetResync (we keep handler decoupled from routes pkg).
 func (h *AdminHandlers) NodesResync(w http.ResponseWriter, r *http.Request) {
@@ -1613,6 +1625,16 @@ func (h *AdminHandlers) NodesResync(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 15_000_000_000)
 	defer cancel()
+	if approved, err := nodeApproved(ctx, h.DB(), id); err != nil || !approved {
+		msg := "approve the node first - resync requires an approved node"
+		if errors.Is(err, sql.ErrNoRows) {
+			msg = "node not found"
+		} else if err != nil {
+			msg = "resync failed"
+		}
+		redirectWithFlash(w, r, "/admin/nodes", "", msg)
+		return
+	}
 	if err := h.ResyncNode(ctx, id); err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", "resync failed: "+sanitizeErr(err))
 		return
@@ -1641,7 +1663,7 @@ func (h *AdminHandlers) NodesBulk(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	sess := middleware.SessionFromContext(r.Context())
-	ok, fail := 0, 0
+	ok, fail, pending := 0, 0, 0
 	for _, s := range ids {
 		id, err := strconv.ParseInt(s, 10, 64)
 		if err != nil || id == 0 {
@@ -1667,6 +1689,13 @@ func (h *AdminHandlers) NodesBulk(w http.ResponseWriter, r *http.Request) {
 				fail++
 				continue
 			}
+			if approved, aerr := nodeApproved(ctx, db, id); aerr != nil {
+				fail++
+				continue
+			} else if !approved {
+				pending++
+				continue
+			}
 			if derr := h.ResyncNode(ctx, id); derr != nil {
 				fail++
 				continue
@@ -1689,11 +1718,14 @@ func (h *AdminHandlers) NodesBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "admin.node.bulk", Entity: "node",
-		Meta: map[string]any{"action": action, "ok": ok, "fail": fail},
+		Meta: map[string]any{"action": action, "ok": ok, "fail": fail, "skipped_unapproved": pending},
 	})
 	msg := strconv.Itoa(ok) + " node(s) " + action + "d"
 	if fail > 0 {
 		msg += "; " + strconv.Itoa(fail) + " failed"
+	}
+	if pending > 0 {
+		msg += "; " + strconv.Itoa(pending) + " skipped (not approved - approve first)"
 	}
 	redirectWithFlash(w, r, "/admin/nodes", msg, "")
 }
