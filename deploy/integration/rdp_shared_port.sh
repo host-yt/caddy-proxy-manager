@@ -5,13 +5,16 @@
 #
 #   deploy/integration/rdp_shared_port.sh [image]
 #
-# The image defaults to the latest released node image (not the compose pin:
-# a release PR bumps that before the image exists). Host ports are random, so
-# it is safe on a shared runner.
+# The image defaults to the node image of the last release tag before HEAD.
+# Not the compose pin, and not a tag on HEAD itself: a release PR and the tag
+# run both name a version whose image does not exist yet. Host ports are
+# random, so it is safe on a shared runner.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-image="${1:-ghcr.io/host-yt/caddy-proxy-manager-edge:latest}"
+tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^)
+image="${1:-ghcr.io/host-yt/caddy-proxy-manager-edge:${tag#v}}"
+echo "node image: $image"
 
 tmp=$(mktemp -d)
 cid=""
