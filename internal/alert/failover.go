@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // tryAutoFailover moves active routes from a dead node to a healthy failover
@@ -35,7 +36,7 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 		  JOIN node_groups ng ON ng.id = n1.node_group_id
 		 WHERE n1.id = ?
 		   AND n2.health_status = 'healthy'
-		   AND n2.is_enabled = 1
+		   AND `+store.NodeLive("n2")+`
 		   AND ng.mode = 'failover'
 		 LIMIT 1`, nodeID).Scan(&siblingID)
 	if err == sql.ErrNoRows {

@@ -147,8 +147,8 @@ func seedNodeAndRoute(t *testing.T, db *sql.DB, apiURL, domain string) int64 {
 	exec(`INSERT INTO plans (id, name, node_group_id) VALUES (1, 'basic', 1)`)
 	exec(`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
 	      VALUES (1, 1, 'svc', '10.9.9.9', 1, 65535, 1, 1)`)
-	res := exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, is_enabled, health_status)
-	             VALUES ('edge1', ?, 'edge1.example', 1, 1, 'healthy')`, apiURL)
+	res := exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, is_enabled, health_status, approved_at)
+	             VALUES ('edge1', ?, 'edge1.example', 1, 1, 'healthy', CURRENT_TIMESTAMP)`, apiURL)
 	nodeID, _ := res.LastInsertId()
 	addRoute(t, db, nodeID, domain)
 	return nodeID

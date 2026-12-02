@@ -2,6 +2,7 @@ package proxygateway_test
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -219,6 +220,66 @@ func TestMigrationAPIKeyExplicitScopes(t *testing.T) {
 		}
 		if got != scopes {
 			t.Errorf("key %d scopes = %q, want %q", id, got, scopes)
+		}
+	}
+}
+
+// 00173 marks nodes that are enabled today as approved, since only approved
+// nodes now receive pushes. Disabled unapproved nodes (pending a join
+// approval) and already-approved nodes must not move.
+func TestMigrationsNodeApprovedBackfillSQLite(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+	checkNodeApprovedBackfill(ctx, t, db)
+}
+
+// checkNodeApprovedBackfill runs the 00173 upgrade on db (either driver) and
+// asserts which rows it touched.
+func checkNodeApprovedBackfill(ctx context.Context, t *testing.T, db *sql.DB) {
+	t.Helper()
+	const backfill = 173
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", backfill-1); err != nil {
+		t.Fatalf("migrate to %d: %v", backfill-1, err)
+	}
+	for _, q := range []string{
+		`INSERT INTO node_groups (id, name, mode) VALUES (1, 'default', 'single')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, is_enabled, approved_at, created_at) VALUES
+		   (1, 'legacy', 'http://10.0.0.2:2019', 1, 1, NULL, '2019-05-06 07:08:09'),
+		   (2, 'pending', 'http://10.0.0.3:2019', 1, 0, NULL, '2019-05-06 07:08:09'),
+		   (3, 'approved', 'http://10.0.0.4:2019', 1, 1, '2020-01-02 03:04:05', '2019-05-06 07:08:09')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatalf("upgrade failed: %v", err)
+	}
+	for _, c := range []struct {
+		id   int64
+		cond string
+	}{
+		{1, "approved_at = created_at"},
+		{2, "approved_at IS NULL"},
+		{3, "approved_at = '2020-01-02 03:04:05'"},
+	} {
+		var ok bool
+		if err := db.QueryRowContext(ctx,
+			"SELECT "+c.cond+" FROM caddy_nodes WHERE id = ?", c.id).Scan(&ok); err != nil {
+			t.Fatalf("read node %d: %v", c.id, err)
+		}
+		if !ok {
+			t.Errorf("node %d: want %s after backfill", c.id, c.cond)
 		}
 	}
 }

@@ -1016,6 +1016,12 @@ This endpoint is called by the node bootstrap script (`/install/node.sh`). Do no
 }
 ```
 
+Both address fields are optional. `public_ip` must be an IPv4 or IPv6
+address that is not unspecified, loopback, link-local or multicast.
+`public_hostname` must be a DNS hostname (letters, digits, hyphens and dots,
+at most 253 characters); when empty, the node name is used. A rejected value
+does not use up the token.
+
 **Response `200`**
 
 ```json
@@ -1031,7 +1037,7 @@ This endpoint is called by the node bootstrap script (`/install/node.sh`). Do no
 
 | Code | Meaning |
 |------|---------|
-| 400 | Empty body or invalid JSON |
+| 400 | Empty body, invalid JSON, or an invalid `public_ip` / `public_hostname` |
 | 401 | Token invalid, already used, or malformed |
 | 429 | Rate limit exceeded |
 

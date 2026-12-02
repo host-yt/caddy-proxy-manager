@@ -583,7 +583,7 @@
               }
             }
           },
-          "400": { "description": "Invalid JSON or missing token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "400": { "description": "Invalid JSON, missing token, or invalid public_ip / public_hostname (the token is not used up)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Token invalid or already used", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1210,7 +1210,7 @@
         "tags": ["Nodes"],
         "summary": "Update a node",
         "operationId": "nodeUpdate",
-        "description": "Admin-only. Updates node name and/or enabled state.",
+        "description": "Admin-only. Updates node name and/or enabled state. Enabling a node requires it to be approved first; disabling is always allowed.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1235,6 +1235,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "is_enabled=true on a node that is not approved yet; nothing is updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }

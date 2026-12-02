@@ -107,7 +107,7 @@ func (s *Service) DrainPendingPushes(ctx context.Context) {
 	}
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT p.node_id FROM node_push_pending p JOIN caddy_nodes n ON n.id = p.node_id
-		  WHERE n.is_enabled = 1 AND p.seq > p.pushed_seq AND p.next_attempt_at <= ?`, outboxNow())
+		  WHERE `+store.NodeLive("n")+` AND p.seq > p.pushed_seq AND p.next_attempt_at <= ?`, outboxNow())
 	if err != nil {
 		s.Logger.Warn("push drain: list markers", "err", err)
 		return

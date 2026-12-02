@@ -105,10 +105,18 @@ log "Asking $MANAGER to register this node"
 payload=$(HPG_JOIN_TOKEN="$TOKEN" jq -n \
   --arg h "$PUBLIC_HOSTNAME" --arg i "$PUBLIC_IP" \
   '{token:env.HPG_JOIN_TOKEN, public_hostname:$h, public_ip:$i, supports_psk:true}')
-resp=$(curl -fsS --max-time 30 \
+# No -f: the error body says why a join was refused. The status code rides on
+# the last line (--fail-with-body needs curl 7.76+).
+resp=$(curl -sS --max-time 30 -w '\n%{http_code}' \
   -H 'Content-Type: application/json' \
   -X POST "$MANAGER/api/v1/nodes/join" \
-  --data-binary @- <<<"$payload") || die "manager rejected the join request - check token + URL"
+  --data-binary @- <<<"$payload") || die "could not reach the manager at $MANAGER"
+http_code=${resp##*$'\n'}
+resp=${resp%$'\n'*}
+if [[ "$http_code" != 200 ]]; then
+  reason=$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)
+  die "manager rejected the join request (HTTP $http_code): ${reason:-check token + URL}"
+fi
 # Strip CR defensively: a \r smuggled inside any JSON value (e.g. an endpoint
 # pasted into the panel on Windows) corrupts wg0.conf, docker-compose.yml and
 # the Caddyfile below ("Invalid handshake initiation" and friends).

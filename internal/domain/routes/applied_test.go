@@ -25,8 +25,8 @@ func TestNodeApplyStates_PerNodeTruth(t *testing.T) {
 	defer bad.Close()
 
 	nodeA := seedNodeAndRoute(t, db, ok.URL, "multi.example")
-	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, is_enabled, health_status)
-	                     VALUES ('edge2', ?, 'edge2.example', 1, 1, 'healthy')`, bad.URL)
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, is_enabled, health_status, approved_at)
+	                     VALUES ('edge2', ?, 'edge2.example', 1, 1, 'healthy', CURRENT_TIMESTAMP)`, bad.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

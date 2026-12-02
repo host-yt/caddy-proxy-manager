@@ -291,7 +291,7 @@ func (s *Service) PushAll(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id FROM caddy_nodes WHERE is_enabled = 1")
+		"SELECT id FROM caddy_nodes WHERE "+store.NodeLive(""))
 	if err != nil {
 		s.Logger.Warn("boot push: list nodes", "err", err)
 		return
@@ -319,7 +319,7 @@ func (s *Service) ReconcileDrift(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id, api_url FROM caddy_nodes WHERE is_enabled = 1")
+		"SELECT id, api_url FROM caddy_nodes WHERE "+store.NodeLive(""))
 	if err != nil {
 		return
 	}

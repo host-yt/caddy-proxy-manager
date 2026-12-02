@@ -548,8 +548,8 @@ func scanCountHits(ctx context.Context, db *sql.DB, q string, since time.Time, l
 
 // node_health: count of nodes per health_status plus enabled/disabled totals.
 func (r *Registry) nodeHealth(ctx context.Context, _ json.RawMessage) (string, error) {
-	const q = `SELECT health_status, COUNT(*),
-	                  SUM(CASE WHEN is_enabled = 1 THEN 1 ELSE 0 END)
+	q := `SELECT health_status, COUNT(*),
+	                  SUM(CASE WHEN ` + store.NodeLive("") + ` THEN 1 ELSE 0 END)
 	           FROM caddy_nodes GROUP BY health_status`
 	rows, err := r.db.QueryContext(ctx, q)
 	if err != nil {

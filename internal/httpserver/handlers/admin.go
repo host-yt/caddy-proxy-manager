@@ -1338,8 +1338,15 @@ func (h *AdminHandlers) NodesToggle(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, "UPDATE caddy_nodes SET is_enabled = NOT is_enabled WHERE id = ?", id); err != nil {
+	// Enabling requires approval; disabling is always allowed.
+	res, err := db.ExecContext(ctx,
+		"UPDATE caddy_nodes SET is_enabled = NOT is_enabled WHERE id = ? AND (is_enabled = 1 OR approved_at IS NOT NULL)", id)
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", "toggle failed")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		redirectWithFlash(w, r, "/admin/nodes", "", "approve the node first - enabling requires approval")
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

@@ -262,7 +262,7 @@ func doctorNodes(ctx context.Context, db *sql.DB, rawCfg *config.Config) []check
 		SELECT id, name, api_url, has_waf, has_l4, has_dns_module, has_rate_limit, has_geoip,
 		       caddy_version, modules_probed_at, tunnel_enabled, tunnel_transport, tunnel_wstunnel_healthy,
 		       admin_proxy_key_enc, COALESCE(allow_unauthenticated_admin, 0)
-		FROM caddy_nodes WHERE is_enabled = 1 ORDER BY id`)
+		FROM caddy_nodes WHERE `+store.NodeLive("")+` ORDER BY id`)
 	if err != nil {
 		return []check{{"caddy nodes", statusWarn,
 			"listing failed (" + err.Error() + ") - schema may be behind; run pending migrations"}}

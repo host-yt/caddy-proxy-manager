@@ -84,8 +84,32 @@ is deliberately left as published.
   commits through the Git Data API with the exact CI-tested commit as parent and
   a fast-forward-only ref update.
 
+- Enabling a node now requires approval. The Nodes page toggle refuses to
+  enable a node that has not been approved ("approve the node first"), and
+  `PATCH /api/v1/nodes/{id}` with `"is_enabled": true` answers `409` for such
+  a node. Disabling is always allowed. Fleet-wide config pushes, the push
+  outbox, health probes, failover and `doctor` now consider only nodes that
+  are both enabled and approved.
+- Node join validates addresses. `public_ip` must be an IPv4 or IPv6 address
+  that is not unspecified, loopback, link-local or multicast, and
+  `public_hostname` must be a DNS hostname. An invalid value gets a `400` with
+  the reason and does not use up the join token.
+
 ### Upgrade notes
 
+- Nodes that are enabled but have no approval record (added before node
+  approval existed, or enabled with the toggle without being approved) are
+  marked approved by the upgrade migration, with their creation time as the
+  approval time, so they keep receiving config. As approved nodes they also
+  join the WireGuard mesh and can be picked for new routes. Nothing changes
+  in who can do what: the roles that could enable a node could already
+  approve it.
+- A disabled node that was never approved now needs **Approve** on the Nodes
+  page; the enable toggle refuses it. There is no API endpoint for approval,
+  so an automation that enabled joined nodes with
+  `PATCH /api/v1/nodes/{id}` (`"is_enabled": true`) now gets `409` and needs
+  an admin to approve the node once.
+- Nodes waiting for approval stay disabled.
 - After the upgrade the panel starts checking every SSL route, including
   routes nobody has visited yet. Caddy obtains certificates on demand, so
   that first check starts issuance for those routes. No action is needed;

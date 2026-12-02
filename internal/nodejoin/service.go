@@ -241,6 +241,11 @@ func (s *Service) Redeem(ctx context.Context, req JoinRequest, askEndpointURL, a
 	if db == nil {
 		return JoinResponse{}, "", errors.New("db not ready")
 	}
+	// Validate before the token is claimed, so a typo does not burn it.
+	reqPublicIP, err := validateJoinRequest(req)
+	if err != nil {
+		return JoinResponse{}, "", err
+	}
 	// NODE_WG-05: claim (burn) the token atomically BEFORE any allocation so
 	// concurrent redeems of the same token can't all pass and all insert a
 	// node row. unclaimToken restores NODE_WG-04's retry contract on any
@@ -267,8 +272,8 @@ func (s *Service) Redeem(ctx context.Context, req JoinRequest, askEndpointURL, a
 
 	publicHostname := req.PublicHostname
 	var publicIP sql.NullString
-	if req.PublicIP != "" {
-		publicIP = sql.NullString{String: req.PublicIP, Valid: true}
+	if reqPublicIP != "" {
+		publicIP = sql.NullString{String: reqPublicIP, Valid: true}
 	}
 
 	// Auto-joined nodes land DISABLED + with a fingerprint, awaiting admin
