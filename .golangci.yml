@@ -1,40 +1,60 @@
+version: "2"
 run:
-  timeout: 5m
   tests: true
-
 linters:
-  disable-all: true
+  default: none
   enable:
+    - bodyclose
     - errcheck
+    - gosec
     - govet
     - ineffassign
-    - staticcheck
-    - unused
-    - gosimple
-    - gofmt
-    - goimports
     - misspell
+    - prealloc
     - revive
-    - bodyclose
     - rowserrcheck
     - sqlclosecheck
-    - gosec
-    - prealloc
+    - staticcheck
     - unconvert
     - unparam
-
-issues:
-  exclude-rules:
-    - path: _test\.go
-      linters: [gosec, unparam, errcheck]
-    - path: .*_templ\.go
-      linters: [unused, revive, gosec]  # templ generated
-
-linters-settings:
-  revive:
+    - unused
+  settings:
+    revive:
+      rules:
+        - name: exported
+        - name: var-naming
+        - name: error-return
+        - name: error-naming
+        - name: unexported-return
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
     rules:
-      - name: exported
-      - name: var-naming
-      - name: error-return
-      - name: error-naming
-      - name: unexported-return
+      - linters:
+          - errcheck
+          - gosec
+          - unparam
+        path: _test\.go
+      - linters:
+          - gosec
+          - revive
+          - unused
+        path: .*_templ\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
