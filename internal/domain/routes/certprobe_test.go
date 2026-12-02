@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -390,11 +391,16 @@ func capSeed(t *testing.T, addr string) (*sql.DB, int64, func(...string) []int64
 	return db, nodeID, add
 }
 
+// capServices keeps one Service per test DB so consecutive sweeps share the
+// sweep counter (which pass goes first alternates per sweep).
+var capServices sync.Map
+
 func capSweep(t *testing.T, db *sql.DB) {
 	t.Helper()
+	v, _ := capServices.LoadOrStore(db, &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	(&Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).ProbeCerts(ctx)
+	v.(*Service).ProbeCerts(ctx)
 }
 
 func capProbed(db *sql.DB, id int64) bool {
@@ -421,20 +427,27 @@ func TestProbeCerts_ExistingCertsAreFree(t *testing.T) {
 // A route without a valid cert may start an order: it uses the budget and
 // ends the pass. The newest route goes first; issued rechecks are not held back.
 func TestProbeCerts_CapsOrderingProbes(t *testing.T) {
-	addr, _ := startTLSNodeIssued(t, time.Now().Add(-30*24*time.Hour), "issued.example.test")
+	addr, leaf := startTLSNodeIssued(t, time.Now().Add(-30*24*time.Hour), "issued.example.test")
 	db, nodeID, add := capSeed(t, addr)
 	ids := add("issued.example.test", "new1.example.test", "new2.example.test", "new3.example.test")
-	if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, next_check_at) VALUES (?, 'issued.example.test', ?, 'issued', ?)`,
-		ids[0], nodeID, time.Now().UTC().Add(-time.Minute)); err != nil {
+	if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, next_check_at) VALUES (?, 'issued.example.test', ?, 'issued', ?, ?)`,
+		ids[0], nodeID, CertFingerprint(leaf), time.Now().UTC().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
+	}
+	// Sweep 1 starts with new routes (newest first) and spends the budget on
+	// new3; sweep 2 starts with rechecks (free: same cert), then new2.
+	capSweep(t, db)
+	if !capProbed(db, ids[3]) || capProbed(db, ids[1]) || capProbed(db, ids[2]) {
+		t.Fatalf("sweep 1: want only the newest unissued route checked; got new1=%v new2=%v new3=%v",
+			capProbed(db, ids[1]), capProbed(db, ids[2]), capProbed(db, ids[3]))
 	}
 	capSweep(t, db)
 	if !capProbed(db, ids[0]) {
 		t.Fatal("due recheck of an issued route was held back")
 	}
-	if !capProbed(db, ids[3]) || capProbed(db, ids[1]) || capProbed(db, ids[2]) {
-		t.Fatalf("want only the newest unissued route checked; got new1=%v new2=%v new3=%v",
-			capProbed(db, ids[1]), capProbed(db, ids[2]), capProbed(db, ids[3]))
+	if !capProbed(db, ids[2]) || capProbed(db, ids[1]) {
+		t.Fatalf("sweep 2: want new2 next and new1 still waiting; got new1=%v new2=%v",
+			capProbed(db, ids[1]), capProbed(db, ids[2]))
 	}
 }
 
@@ -472,5 +485,91 @@ func TestProbeCerts_FailingRoutesGoLast(t *testing.T) {
 	capSweep(t, db)
 	if !capProbed(db, ids[0]) {
 		t.Fatal("never-checked route starved behind a failing one")
+	}
+}
+
+// Rechecks of issued routes whose node still serves the stored cert start no
+// order: all of them complete in one sweep.
+func TestProbeCerts_UnchangedRechecksAreFree(t *testing.T) {
+	names := []string{"r1.example.test", "r2.example.test", "r3.example.test"}
+	addr, leaf := startTLSNodeIssued(t, time.Now().Add(-time.Hour), names...)
+	db, nodeID, add := capSeed(t, addr)
+	ids := add(names...)
+	for i, id := range ids {
+		if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, next_check_at) VALUES (?, ?, ?, 'issued', ?, ?)`,
+			id, names[i], nodeID, CertFingerprint(leaf), time.Now().UTC().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capSweep(t, db)
+	for i, id := range ids {
+		var checked sql.NullTime
+		_ = db.QueryRow("SELECT checked_at FROM route_certs WHERE route_id = ?", id).Scan(&checked)
+		if !checked.Valid {
+			t.Fatalf("%s: unchanged recheck held back", names[i])
+		}
+	}
+}
+
+// Issued routes whose node now serves a different cert (or none) may have
+// made Caddy order one: they are charged, so the sweep stops at the cap.
+func TestProbeCerts_ChangedRechecksAreCapped(t *testing.T) {
+	names := []string{"c1.example.test", "c2.example.test", "c3.example.test"}
+	addr, _ := startTLSNodeIssued(t, time.Now().Add(-time.Hour), names...)
+	db, nodeID, add := capSeed(t, addr)
+	ids := add(names...)
+	for i, id := range ids {
+		if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, next_check_at) VALUES (?, ?, ?, 'issued', ?, ?)`,
+			id, names[i], nodeID, strings.Repeat("0", 64), time.Now().UTC().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capSweep(t, db)
+	var checked int
+	_ = db.QueryRow("SELECT COUNT(*) FROM route_certs WHERE checked_at IS NOT NULL").Scan(&checked)
+	if checked != 1 {
+		t.Fatalf("checked %d changed rechecks in one sweep, want 1 (the cap)", checked)
+	}
+}
+
+func TestRecheckMayHaveOrdered(t *testing.T) {
+	leaf := &x509.Certificate{Raw: []byte("leaf")}
+	same := sql.NullString{String: CertFingerprint(leaf), Valid: true}
+	other := sql.NullString{String: strings.Repeat("0", 64), Valid: true}
+	for _, c := range []struct {
+		name   string
+		obs    certObservation
+		stored sql.NullString
+		want   bool
+	}{
+		{"unreachable", certObservation{unreachable: true, err: errors.New("x")}, same, false},
+		{"same cert", certObservation{leaf: leaf}, same, false},
+		{"different cert", certObservation{leaf: leaf}, other, true},
+		{"no stored fingerprint", certObservation{leaf: leaf}, sql.NullString{}, true},
+		{"handshake error", certObservation{err: errors.New("x"), reason: ReasonTimeout}, same, true},
+	} {
+		if got := recheckMayHaveOrdered(c.obs, c.stored); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A node whose issued routes keep spending the budget (it lost its certs)
+// must not hold a new route at pending: within two sweeps it is checked.
+func TestProbeCerts_RechecksDoNotStarveNewRoutes(t *testing.T) {
+	names := []string{"lost1.example.test", "lost2.example.test", "lost3.example.test", "fresh.example.test"}
+	addr, _ := startTLSNodeIssued(t, time.Now().Add(-time.Hour), names...)
+	db, nodeID, add := capSeed(t, addr)
+	ids := add(names...)
+	for i := 0; i < 3; i++ {
+		if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, next_check_at) VALUES (?, ?, ?, 'issued', ?, ?)`,
+			ids[i], names[i], nodeID, strings.Repeat("0", 64), time.Now().UTC().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capSweep(t, db)
+	capSweep(t, db)
+	if !capProbed(db, ids[3]) {
+		t.Fatal("new route starved behind charged rechecks")
 	}
 }

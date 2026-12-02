@@ -23,6 +23,16 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Fixed
+
+- Certificate rechecks of routes that already have a certificate now count
+  toward the ACME order limit when the node serves a different certificate
+  or none (for example after losing its certificate storage), since that
+  recheck can make Caddy order one. A recheck that finds the same
+  certificate stays free. Both passes of a sweep now share one limit, run
+  one probe at a time and take turns going first, so the 60-orders-per-hour
+  bound holds for the whole sweep and neither pass can hold the other back.
+
 ### Security
 
 - The panel pushes config to a node only once the node is approved. The
@@ -39,6 +49,7 @@ is deliberately left as published.
   the panel. Creating or editing a route on such a node now marks the route
   `failed` with "node ... is not approved". Approve the node on the Nodes
   page, then retry the route.
+
 
 ## [1.14.0] - 2026-12-02
 
