@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -152,5 +153,44 @@ func TestRDPOnOwnPort(t *testing.T) {
 	b, _ := json.Marshal(app)
 	if !bytes.Contains(b, []byte(`"listen":["tcp/:13389"]`)) || !bytes.Contains(b, []byte(`"match":[{"rdp":{}}]`)) {
 		t.Fatalf("unexpected: %s", b)
+	}
+}
+
+// Login-prefix routing: prefixed streams first (longest prefix first), the
+// default stream last, one owner per prefix.
+func TestSharedPortLoginPrefixes(t *testing.T) {
+	def := rdpStream(443)
+	def.ID, def.UpstreamIP = 10, "10.0.0.10"
+	ww := rdpStream(443)
+	ww.ID, ww.UpstreamIP, ww.MatchValues = 11, "10.0.0.11", []string{"ww"}
+	wwx := rdpStream(443)
+	wwx.ID, wwx.UpstreamIP, wwx.MatchValues = 12, "10.0.0.12", []string{"wwx", "a.b"}
+	dupWW := rdpStream(443)
+	dupWW.ID, dupWW.UpstreamIP, dupWW.MatchValues = 13, "10.0.0.13", []string{"ww"}
+
+	w := buildSharedPortWrapper([]StreamRoute{def, ww, dupWW, wwx})
+	routes := w["routes"].([]any)
+	if len(routes) != 3 {
+		t.Fatalf("want 3 routes, got %d", len(routes))
+	}
+	order := make([]string, 0, len(routes))
+	for _, r := range routes {
+		b, _ := json.Marshal(r)
+		order = append(order, string(b))
+	}
+	for i, want := range []struct{ upstream, rdp string }{
+		{"10.0.0.12", `"rdp":{"cookie_hash_regexp":"(?i)^(?:wwx|a\\.b)"}`},
+		{"10.0.0.11", `"rdp":{"cookie_hash_regexp":"(?i)^(?:ww)"}`},
+		{"10.0.0.10", `"rdp":{}`},
+	} {
+		if !bytes.Contains([]byte(order[i]), []byte(want.upstream)) || !bytes.Contains([]byte(order[i]), []byte(want.rdp)) {
+			t.Errorf("route %d = %s, want %s with %s", i, order[i], want.upstream, want.rdp)
+		}
+	}
+	if keys := StreamListenerKeys(wwx); fmt.Sprint(keys) != "[rdp_443_wwx rdp_443_a.b]" {
+		t.Errorf("keys = %v", keys)
+	}
+	if keys := StreamListenerKeys(def); fmt.Sprint(keys) != "[rdp_443_*]" {
+		t.Errorf("keys = %v", keys)
 	}
 }

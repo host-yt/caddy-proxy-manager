@@ -86,8 +86,28 @@ normal sites unchanged.
   (Nodes -> PROXY protocol), not from the stream; outbound PROXY protocol, CIDR
   allow/deny and upstreams (including tunnel peers) work as on any stream.
   The allow/deny list applies to RDP connections only.
-- One RDP stream per node and port. RDP on any other port gets its own
-  listener as usual (map the port as above).
+- Several RDP streams can share 80/443, told apart by **login prefix**: put
+  prefixes such as `ww` in Match values, and connections whose login starts
+  with one go to that stream (case-insensitive). The login comes from the
+  `mstshash` cookie in the client's first packet: Windows' client cuts it to
+  9 characters, and with a domain it starts with the domain (`corp/jan`).
+  One stream per node and port may have no prefix; it takes every other login
+  and clients that send none. Without such a default, unknown logins are not
+  proxied. A prefix must not equal or overlap (`w` vs `ww`) a prefix of any
+  other RDP stream on the proxy; the panel refuses it and suggests a free one.
+- The login is typed by the client, so prefixes route connections; they are
+  not access control. Use the CIDR allow/deny lists to restrict who connects.
+- To check what a client sends, capture on the node:
+  `tcpdump -A -i any -c 5 'tcp port 443 and tcp[((tcp[12]&0xf0)>>2)]=3'` and
+  look for `Cookie: mstshash=`. A client that sends no cookie can only reach
+  the default stream.
+- RDP on any other port is one stream per port with its own listener (map the
+  port as above); login prefixes are only used on 80/443.
+- Routing by public IP instead: Caddy runs on a Docker bridge network and sees
+  the container address, not which host IP was dialled. Publish the second IP
+  to a separate container port and give it an ordinary RDP stream, e.g.
+  `"203.0.113.20:443:13389"` in the `caddy` service `ports:` plus an RDP stream
+  on listen port 13389. Clients dial the second name on port 443.
 - The wrapper is emitted only while an enabled RDP stream exists on a node that
   has the layer4 module; otherwise the node config is unchanged.
 - The wrapper covers both 80 and 443 as soon as one RDP stream uses either

@@ -1,5 +1,11 @@
 package caddyapi
 
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
 // Stream proxy support (L4 - TCP/UDP forward) via the mholt/caddy-l4
 // module. Each StreamRoute becomes one server entry in apps.layer4.servers
 // listening on the requested port + protocol(s) and forwarding to
@@ -105,22 +111,42 @@ const sharedPortMatchingTimeout = "10s"
 // local port. A connection that matches no route falls through to the next
 // wrapper (tls on :443, plain HTTP on :80) untouched.
 //
+// Several RDP streams can share a port, told apart by login prefix (the
+// mstshash cookie the client sends). Prefixed routes come first, longest
+// prefix first; the stream without a prefix is the default and goes last.
+//
 // The CIDR ACL sits in a subroute behind the RDP match: as a sibling route it
 // would close non-RDP (HTTPS) connections too, for every site on the port.
 func buildSharedPortWrapper(routes []StreamRoute) map[string]any {
 	var out []any
-	seen := map[int]bool{}
 	for _, port := range []int{80, 443} {
+		var group []StreamRoute
 		for _, r := range routes {
-			if !SharesHTTPPort(r) || r.ListenPort != port || seen[port] {
+			if SharesHTTPPort(r) && r.ListenPort == port {
+				group = append(group, r)
+			}
+		}
+		slices.SortStableFunc(group, func(a, b StreamRoute) int {
+			return longestPrefix(b) - longestPrefix(a)
+		})
+		seen := map[string]bool{}
+		for _, r := range group {
+			// First stream keeps a prefix (or the default); callers reject the clash upstream.
+			keys := StreamListenerKeys(r)
+			if slices.ContainsFunc(keys, func(k string) bool { return seen[k] }) {
 				continue
 			}
-			// First route keeps the port; callers reject a second one upstream.
-			seen[port] = true
+			for _, k := range keys {
+				seen[k] = true
+			}
+			rdp := map[string]any{}
+			if len(r.MatchValues) > 0 {
+				rdp["cookie_hash_regexp"] = rdpLoginPattern(r.MatchValues)
+			}
 			inner := append(buildL4ACLRoutes(r), map[string]any{"handle": []any{buildProxyHandler(r)}})
 			out = append(out, map[string]any{
 				"match": []any{map[string]any{
-					"rdp": map[string]any{},
+					"rdp": rdp,
 					"vars_regexp": map[string]any{
 						"{l4.conn.local_addr}": map[string]any{"pattern": ":" + itoa(port) + "$"},
 					},
@@ -137,6 +163,25 @@ func buildSharedPortWrapper(routes []StreamRoute) map[string]any {
 		"matching_timeout": sharedPortMatchingTimeout,
 		"routes":           out,
 	}
+}
+
+// rdpLoginPattern matches an mstshash cookie that starts with any of the
+// prefixes, case-insensitively. Prefixes are validated on save to a charset
+// with no regexp or placeholder syntax; QuoteMeta still escapes the dots.
+func rdpLoginPattern(prefixes []string) string {
+	q := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		q[i] = regexp.QuoteMeta(p)
+	}
+	return "(?i)^(?:" + strings.Join(q, "|") + ")"
+}
+
+func longestPrefix(r StreamRoute) int {
+	n := 0
+	for _, p := range r.MatchValues {
+		n = max(n, len(p))
+	}
+	return n
 }
 
 // buildL4Server builds the caddy-l4 server object for one proto+route combo.
@@ -286,8 +331,19 @@ func normLBPolicy(p string) string {
 }
 
 // StreamListenerKeys returns the "<proto>_<port>" listeners a route binds.
+// An RDP stream on 80/443 binds no listener; it owns its login prefixes on
+// that port instead ("rdp_<port>_<prefix>", "*" for the default stream).
 func StreamListenerKeys(r StreamRoute) []string {
 	var keys []string
+	if SharesHTTPPort(r) {
+		if len(r.MatchValues) == 0 {
+			return []string{"rdp_" + itoa(r.ListenPort) + "_*"}
+		}
+		for _, p := range r.MatchValues {
+			keys = append(keys, "rdp_"+itoa(r.ListenPort)+"_"+strings.ToLower(p))
+		}
+		return keys
+	}
 	for _, p := range protoList(r.Protocol) {
 		keys = append(keys, p+"_"+itoa(r.ListenPort))
 	}

@@ -140,6 +140,8 @@ func observe(t *testing.T, httpAddr, httpsAddr string) probe {
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
 			},
+			// A custom dialer/TLS config turns HTTP/2 off unless asked for.
+			ForceAttemptHTTP2: true,
 		}
 		defer tr.CloseIdleConnections()
 		c := &http.Client{Timeout: 10 * time.Second, Transport: tr,
@@ -150,7 +152,7 @@ func observe(t *testing.T, httpAddr, httpsAddr string) probe {
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return fmt.Sprintf("%d %s %s", resp.StatusCode, resp.Header.Get("Location"), b)
+		return fmt.Sprintf("%d %s %s %s", resp.StatusCode, resp.Proto, resp.Header.Get("Location"), b)
 	}
 	return probe{HTTPS: get("https", httpsAddr), HTTP: get("http", httpAddr)}
 }
@@ -192,7 +194,8 @@ func TestSharedPortLive(t *testing.T) {
 	webLn, webPort := listenAll(t)
 	go func() {
 		_ = http.Serve(webLn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.WriteString(w, "site-ok "+r.URL.Path)
+			// The client IP the site sees must not change behind the wrapper.
+			_, _ = io.WriteString(w, "site-ok "+r.URL.Path+" xff="+r.Header.Get("X-Forwarded-For"))
 		}))
 	}()
 	// RDP upstream: echoes everything, so the client sees exactly what arrived.
@@ -224,8 +227,8 @@ func TestSharedPortLive(t *testing.T) {
 	mustLoad(t, admin, base)
 	want := observe(t, httpAddr, httpsAddr)
 	t.Logf("baseline: %+v", want)
-	if !strings.HasPrefix(want.HTTPS, "200 ") {
-		t.Fatalf("baseline HTTPS not serving: %s", want.HTTPS)
+	if !strings.HasPrefix(want.HTTPS, "200 HTTP/2.0 ") {
+		t.Fatalf("baseline HTTPS not serving HTTP/2: %s", want.HTTPS)
 	}
 
 	shared := BuildNodeConfig(routes, settings(rdp(443, "v1"), rdp(80, "")))
@@ -347,6 +350,72 @@ func TestSharedPortLive(t *testing.T) {
 		}
 		if got := send("198.51.100.7", 80); bytes.Contains(got, x224CR("")) {
 			t.Fatal("route for 443 matched a connection the balancer sent for 80")
+		}
+	})
+
+	// Several RDP streams on one port, told apart by the login (mstshash).
+	t.Run("login_prefix_routing", func(t *testing.T) {
+		tagged := func(tag string) int {
+			ln, port := listenAll(t)
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func() { defer c.Close(); _, _ = io.WriteString(c, tag); _, _ = io.Copy(io.Discard, c) }()
+				}
+			}()
+			return port
+		}
+		stream := func(id int64, port int, prefixes ...string) StreamRoute {
+			return StreamRoute{ID: id, Protocol: "tcp", ListenPort: 443, MatchMode: "rdp",
+				UpstreamIP: upHost, UpstreamPort: port, MatchValues: prefixes}
+		}
+		a, b, def := tagged("A"), tagged("B"), tagged("D")
+		which := func(chunks ...[]byte) string {
+			c, err := net.DialTimeout("tcp", httpsAddr, 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			for i, ch := range chunks {
+				if i > 0 {
+					time.Sleep(200 * time.Millisecond)
+				}
+				_, _ = c.Write(ch)
+			}
+			_ = c.SetReadDeadline(time.Now().Add(4 * time.Second))
+			buf := make([]byte, 1)
+			if n, _ := c.Read(buf); n == 1 {
+				return string(buf)
+			}
+			return "closed"
+		}
+		cookie := func(login string) []byte { return x224CR("Cookie: mstshash=" + login + "\r\n") }
+
+		mustLoad(t, admin, BuildNodeConfig(routes, settings(stream(1, a, "ww"), stream(2, b, "tv", "kiosk"), stream(3, def))))
+		defer mustLoad(t, admin, shared)
+		for login, want := range map[string]string{"wwjan": "A", "WWADMIN": "A", "tv01": "B", "kiosk7": "B", "jan": "D"} {
+			if got := which(cookie(login)); got != want {
+				t.Errorf("login %q went to %s, want %s", login, got, want)
+			}
+		}
+		if got := which(x224CR("")); got != "D" {
+			t.Errorf("no cookie went to %s, want the default", got)
+		}
+		full := cookie("wwsplit")
+		if got := which(full[:11], full[11:]); got != "A" {
+			t.Errorf("CR split across two writes went to %s, want A", got)
+		}
+		if got := observe(t, httpAddr, httpsAddr); got != want {
+			t.Fatalf("HTTP changed with login routing: %+v", got)
+		}
+
+		// Without a default stream an unknown login is not proxied anywhere.
+		mustLoad(t, admin, BuildNodeConfig(routes, settings(stream(1, a, "ww"))))
+		if got := which(cookie("jan")); got == "A" || got == "D" {
+			t.Errorf("unknown login proxied to %s with no default stream", got)
 		}
 	})
 

@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -349,7 +351,10 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	matchValues := parseCSVList(form.MatchValues)
 	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
 	if form.MatchMode == "rdp" {
-		matchValues = nil // the RDP matcher takes no values
+		if matchValues, err = rdpLoginPrefixes(matchValues); err != nil {
+			redirectWithFlash(w, r, "/admin/streams", "", err.Error())
+			return
+		}
 	} else if form.MatchMode != "any" && len(matchValues) == 0 {
 		redirectWithFlash(w, r, "/admin/streams", "", "match_values required when match_mode is "+form.MatchMode)
 		return
@@ -416,7 +421,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if msg := listenPortClash(ctx, db, nodeID, form.Protocol, listenPort, 0); msg != "" {
+	if msg := streamPortClash(ctx, db, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); msg != "" {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
 	}
@@ -439,13 +444,14 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO stream_routes
 		   (service_id, caddy_node_id, protocol, listen_port, upstream_port, status, tag,
-		    match_mode, match_values, lb_policy, proxy_proto_in, proxy_proto_out,
+		    match_mode, match_values, share_key, lb_policy, proxy_proto_in, proxy_proto_out,
 		    cidr_allow, cidr_deny, proxy_proto_trusted)
 		 VALUES (?, ?, ?, ?, ?, 'active', ?,
-		         ?, ?, ?, ?, ?,
+		         ?, ?, ?, ?, ?, ?,
 		         ?, ?, ?)`,
 		serviceID, nodeID, form.Protocol, listenPort, upstreamPort, tagVal,
-		form.MatchMode, joinCSV(matchValues), form.LBPolicy, form.ProxyProtoIn, form.ProxyProtoOut,
+		form.MatchMode, joinCSV(matchValues), streamShareKey(form.MatchMode, listenPort, matchValues),
+		form.LBPolicy, form.ProxyProtoIn, form.ProxyProtoOut,
 		joinCSV(cidrAllow), joinCSV(cidrDeny), joinCSV(ppTrusted))
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
@@ -574,6 +580,131 @@ func reservedListenPortMsg(port int, matchMode, protocol, ppIn string) string {
 	return ""
 }
 
+// streamShareKey is the stored share_key: ” for a stream that owns its
+// port, else what tells RDP streams on one shared port apart. The unique
+// index (node, port, protocol, share_key) is the DB-level backstop for the
+// overlap check in rdpPrefixClash.
+func streamShareKey(matchMode string, port int, prefixes []string) string {
+	if matchMode != "rdp" || (port != 80 && port != 443) {
+		return ""
+	}
+	if len(prefixes) == 0 {
+		return "rdp:*"
+	}
+	p := slices.Clone(prefixes)
+	slices.Sort(p)
+	return "rdp:" + strings.Join(p, ",")
+}
+
+// rdpLoginRe is the login-prefix charset: what RDP clients put in the
+// mstshash cookie (user, domain/user, user@realm), nothing a regexp or a
+// Caddy placeholder could read as syntax.
+var rdpLoginRe = regexp.MustCompile(`^[a-z0-9._@/-]{1,16}$`)
+
+// rdpLoginPrefixes normalises the login prefixes of an RDP stream: lowercase,
+// trimmed, deduplicated. Empty means the stream takes every login.
+func rdpLoginPrefixes(in []string) ([]string, error) {
+	var out []string
+	for _, v := range in {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v == "" || slices.Contains(out, v) {
+			continue
+		}
+		if !rdpLoginRe.MatchString(v) {
+			return nil, fmt.Errorf("login prefix %q: use 1-16 of a-z 0-9 . _ @ / -", v)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// streamPortClash checks that the stream can take its listener. An RDP stream
+// on 80/443 shares the port with other RDP streams told apart by login
+// prefix; everything else needs the port to itself (checked only when
+// portChanged, since a stored stream already owns its port).
+func streamPortClash(ctx context.Context, db *sql.DB, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64, portChanged bool) string {
+	shared := matchMode == "rdp" && (port == 80 || port == 443)
+	if matchMode == "rdp" && !shared && len(prefixes) > 0 {
+		return "login prefixes are only used on the shared ports 80/443"
+	}
+	if shared {
+		return rdpPrefixClash(ctx, db, nodeID, port, prefixes, excludeID)
+	}
+	if portChanged {
+		return listenPortClash(ctx, db, nodeID, protocol, port, excludeID)
+	}
+	return ""
+}
+
+// rdpPrefixClash keeps login routing unambiguous. Each node+port has at most
+// one RDP stream without a prefix (the default), and a prefix may not equal
+// or overlap ("w" vs "ww") a prefix used by any RDP stream on any node, so a
+// login always names exactly one stream across the whole proxy.
+func rdpPrefixClash(ctx context.Context, db *sql.DB, nodeID int64, port int, prefixes []string, excludeID int64) string {
+	type rdpRow struct {
+		id, node int64
+		port     int
+		prefixes []string
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT id, caddy_node_id, listen_port, COALESCE(match_values,'') FROM stream_routes
+		  WHERE match_mode = 'rdp' AND id <> ?`, excludeID)
+	if err != nil {
+		return "could not check existing RDP streams"
+	}
+	defer rows.Close()
+	var others []rdpRow
+	var taken []string
+	for rows.Next() {
+		var o rdpRow
+		var csv string
+		if err := rows.Scan(&o.id, &o.node, &o.port, &csv); err != nil {
+			return "could not check existing RDP streams"
+		}
+		o.prefixes = parseCSVList(csv)
+		taken = append(taken, o.prefixes...)
+		others = append(others, o)
+	}
+	if rows.Err() != nil {
+		return "could not check existing RDP streams"
+	}
+	for _, o := range others {
+		if len(prefixes) == 0 && len(o.prefixes) == 0 && o.node == nodeID && o.port == port {
+			return fmt.Sprintf("stream #%d is already the default RDP stream (no login prefix) on port %d; give this one a login prefix", o.id, port)
+		}
+		for _, q := range o.prefixes {
+			for _, v := range prefixes {
+				if strings.HasPrefix(v, q) || strings.HasPrefix(q, v) {
+					msg := fmt.Sprintf("login prefix %q overlaps %q of stream #%d", v, q, o.id)
+					if alt := freeLoginPrefix(v, taken); alt != "" {
+						msg += fmt.Sprintf("; try %q", alt)
+					}
+					return msg
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// freeLoginPrefix suggests a prefix close to want that overlaps none of
+// taken: want with its last character changed, then with a shorter stem
+// ("wwa" next to "ww" gives "wa"), or "" when there is none.
+func freeLoginPrefix(want string, taken []string) string {
+	for cut := len(want) - 1; cut >= 0; cut-- {
+		for _, ch := range "abcdefghijklmnopqrstuvwxyz0123456789" {
+			c := want[:cut] + string(ch)
+			if c == want || slices.ContainsFunc(taken, func(t string) bool {
+				return strings.HasPrefix(c, t) || strings.HasPrefix(t, c)
+			}) {
+				continue
+			}
+			return c
+		}
+	}
+	return ""
+}
+
 // listenPortClash returns a flash message when another stream on the node
 // already binds the port. "both" overlaps tcp and udp, so the unique key alone
 // is not enough. excludeID skips the stream being edited.
@@ -650,7 +781,10 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 	matchValues := parseCSVList(r.FormValue("match_values"))
 	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
 	if matchMode == "rdp" {
-		matchValues = nil // the RDP matcher takes no values
+		if matchValues, err = rdpLoginPrefixes(matchValues); err != nil {
+			redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
+			return
+		}
 	} else if matchMode != "any" && len(matchValues) == 0 {
 		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", "match_values required when match_mode is "+matchMode)
 		return
@@ -695,10 +829,10 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// 80/443 is re-checked on every save: switching an RDP stream on a shared
 	// port to another mode must not keep the port.
-	if listenPort != cur.listenPort || listenPort == 80 || listenPort == 443 {
+	if listenPort != cur.listenPort || listenPort == 80 || listenPort == 443 || matchMode == "rdp" {
 		msg := reservedListenPortMsg(listenPort, matchMode, cur.protocol, ppIn)
-		if msg == "" && listenPort != cur.listenPort {
-			msg = listenPortClash(ctx, db, cur.nodeID, cur.protocol, listenPort, id)
+		if msg == "" {
+			msg = streamPortClash(ctx, db, cur.nodeID, cur.protocol, listenPort, matchMode, matchValues, id, listenPort != cur.listenPort)
 		}
 		if msg != "" {
 			redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", msg)
@@ -977,14 +1111,14 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE stream_routes
-		 SET match_mode=?, match_values=?, lb_policy=?,
+		 SET match_mode=?, match_values=?, share_key=?, lb_policy=?,
 		     proxy_proto_in=?, proxy_proto_out=?, proxy_proto_trusted=?,
 		     cidr_allow=?, cidr_deny=?,
 		     backend_ip_override=?, upstream_port=?, listen_port=?,
 		     quarantined_at=NULL, quarantine_reason=NULL,
 		     updated_at=`+store.Now()+`
 		 WHERE id=?`,
-		u.MatchMode, u.MatchValues, u.LBPolicy,
+		u.MatchMode, u.MatchValues, streamShareKey(u.MatchMode, u.ListenPort, parseCSVList(u.MatchValues)), u.LBPolicy,
 		u.ProxyProtoIn, u.ProxyProtoOut, u.ProxyProtoTrusted,
 		u.CIDRAllow, u.CIDRDeny,
 		override, u.Dest.UpstreamPort, u.ListenPort, id); err != nil {

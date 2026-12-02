@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -103,5 +104,63 @@ func TestStreamsRDPSharedPort(t *testing.T) {
 	}
 	if loc := update("rdp"); strings.Contains(loc, "err=") {
 		t.Fatalf("saving an unchanged rdp stream on 443 failed: %s", loc)
+	}
+}
+
+func TestRDPLoginPrefixes(t *testing.T) {
+	got, err := rdpLoginPrefixes([]string{" WW ", "ww", "corp/ab", ""})
+	if err != nil || fmt.Sprint(got) != "[ww corp/ab]" {
+		t.Fatalf("got %v %v", got, err)
+	}
+	for _, bad := range []string{"w{x}", "a b", "(.*)", "abcdefghijklmnopq"} {
+		if _, err := rdpLoginPrefixes([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if alt := freeLoginPrefix("ww", []string{"ww", "wa"}); alt != "wb" {
+		t.Errorf("suggestion = %q", alt)
+	}
+	if alt := freeLoginPrefix("w", []string{"w", "a"}); alt != "b" {
+		t.Errorf("suggestion = %q", alt)
+	}
+}
+
+// Prefixes are unique across the whole proxy: no equal or overlapping prefix
+// on any node or port, and one default (prefix-less) RDP stream per node+port.
+func TestStreamsRDPLoginPrefixClash(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	h.Routes.Layer4ModuleAvailable = true
+	ctx := middleware.ContextWithSession(context.Background(), &auth.Session{UserID: 1, Role: "super_admin"})
+	create := func(port, prefixes string) string {
+		form := url.Values{
+			"protocol": {"tcp"}, "listen_port": {port}, "upstream_port": {"3389"},
+			"backend_ip": {"10.0.0.10"}, "node_id": {"1"}, "match_mode": {"rdp"}, "match_values": {prefixes},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/admin/streams", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.StreamsCreate(rec, req.WithContext(ctx))
+		loc, _ := url.QueryUnescape(rec.Header().Get("Location"))
+		return loc
+	}
+	for _, tc := range []struct {
+		port, prefixes string
+		ok             bool
+		want           string
+	}{
+		{"443", "ww", true, ""},
+		{"443", "", true, ""},            // default stream on the port
+		{"443", "", false, "default"},    // second default
+		{"443", "WW", false, "overlaps"}, // same prefix, other case
+		{"80", "w", false, "overlaps"},   // overlaps "ww", other port
+		{"80", "wwa", false, "try"},      // overlap gets a suggestion
+		{"80", "wa", true, ""},
+		{"13389", "zz", false, "only used on the shared ports"},
+	} {
+		loc := create(tc.port, tc.prefixes)
+		if ok := !strings.Contains(loc, "err="); ok != tc.ok || !strings.Contains(loc, tc.want) {
+			t.Errorf("%s %q: ok=%v loc=%s", tc.port, tc.prefixes, ok, loc)
+		}
 	}
 }

@@ -245,6 +245,10 @@ See [SECURITY.md](SECURITY.md#l4-stream-target-screening).
 - **Behind an L4 balancer** with node-level PROXY protocol: the balancer must
   forward to 80/443 and its frontend must listen on 80/443 too, since the port
   is read from the PROXY header.
+- **Wrong stream or the default one**: the client sent a different login than
+  expected, or none. Capture its first packet (see DEPLOY.md, RDP on the HTTP
+  ports) and compare the `mstshash` value with the stream's login prefixes;
+  remember the 9-character cut and the domain in front.
 - The client must send a standard X.224 Connection Request. A client that
   tunnels RDP over TLS or an RD Gateway (HTTPS) needs a normal HTTP host instead.
 
