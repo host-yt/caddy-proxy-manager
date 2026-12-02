@@ -31,8 +31,8 @@ func insertUnprobedNode(t *testing.T, db *sql.DB) (int64, func()) {
 	name := fmt.Sprintf("capregress_%d", time.Now().UnixNano())
 	res, err := db.ExecContext(ctx,
 		`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, is_enabled,
-		    has_waf, has_l4, has_dns_module, has_rate_limit, has_geoip, modules_probed_at)
-		 VALUES (?, 'http://10.9.9.9:2019', 9999, 100, 1, 0, 0, 0, 0, 0, NULL)`, name)
+		    has_waf, has_l4, has_dns_module, has_rate_limit, has_geoip, modules_probed_at, approved_at)
+		 VALUES (?, 'http://10.9.9.9:2019', 9999, 100, 1, 0, 0, 0, 0, 0, NULL, NOW())`, name)
 	if err != nil {
 		t.Fatalf("insert node: %v", err)
 	}

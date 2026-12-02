@@ -397,10 +397,19 @@ func (s *Service) Resync(ctx context.Context, nodeID int64) error {
 // directly ONLY where there is no network to authenticate over (loopback, unix
 // socket, the manager's own compose bridge) or where an operator has opted that
 // single node into the legacy path. Anything else - including a key that will
-// not decrypt - gets a client that refuses to talk, so the push fails instead
+// not decrypt, or a node that has not been approved - gets a client that refuses to talk, so the push fails instead
 // of silently dropping to an unauthenticated control plane.
 func (s *Service) NodeClient(ctx context.Context, nodeID int64, apiURL string) *caddyapi.Client {
-	key, allowPlain, err := s.nodeAdminAuth(ctx, nodeID)
+	return s.nodeClient(ctx, nodeID, apiURL, true)
+}
+
+// nodeClient is NodeClient with the approval requirement made explicit. Only
+// ClearNode passes false: wiping a node to an empty config carries nothing
+// sensitive and must work on a node that was never (or is no longer)
+// approved, e.g. one enabled without approval before 1.14.0 that still
+// serves a config it was pushed back then.
+func (s *Service) nodeClient(ctx context.Context, nodeID int64, apiURL string, requireApproval bool) *caddyapi.Client {
+	key, allowPlain, err := s.nodeAdminAuth(ctx, nodeID, requireApproval)
 	switch {
 	case err != nil:
 		return caddyapi.NewBlocked(apiURL, err)
@@ -428,22 +437,27 @@ func (s *Service) NodeClient(ctx context.Context, nodeID int64, apiURL string) *
 // degrading to an unauthenticated client on a crypto error is the exact defect
 // SEC-002 names. Anything else unknown reports no key and no allowance, which
 // NodeClient resolves fail-closed for a remote endpoint.
-func (s *Service) nodeAdminAuth(ctx context.Context, nodeID int64) (key string, allowPlain bool, err error) {
+func (s *Service) nodeAdminAuth(ctx context.Context, nodeID int64, requireApproval bool) (key string, allowPlain bool, err error) {
 	if s.DB == nil || nodeID <= 0 {
 		return "", false, nil
 	}
 	c, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var enc sql.NullString
-	var allow bool
+	var allow, approved bool
 	if qerr := s.DB.QueryRowContext(c,
-		"SELECT admin_proxy_key_enc, COALESCE(allow_unauthenticated_admin,0) FROM caddy_nodes WHERE id = ?",
-		nodeID).Scan(&enc, &allow); qerr != nil {
+		"SELECT admin_proxy_key_enc, COALESCE(allow_unauthenticated_admin,0), approved_at IS NOT NULL FROM caddy_nodes WHERE id = ?",
+		nodeID).Scan(&enc, &allow, &approved); qerr != nil {
 		if s.Logger != nil && !errors.Is(qerr, sql.ErrNoRows) {
 			s.Logger.Warn("node admin transport lookup failed; treating the node as unauthenticated",
 				"node_id", nodeID, "err", qerr)
 		}
 		return "", false, nil
+	}
+	// A node nobody approved gets no admin traffic through NodeClient: no full
+	// or incremental push, resync or cache purge. Only ClearNode opts out.
+	if requireApproval && !approved {
+		return "", false, fmt.Errorf("node %d is not approved: approve it before the panel talks to its Caddy admin API", nodeID)
 	}
 	if !enc.Valid || enc.String == "" {
 		return "", allow, nil
@@ -1143,7 +1157,7 @@ func ensureStableHash(rs []caddyapi.Route) string {
 // ClearNode pushes an empty config to a node being removed, keeping the admin
 // bind the regular push uses (the node-agent proxy may sit on a socket).
 func (s *Service) ClearNode(ctx context.Context, nodeID int64, apiURL string) error {
-	return s.NodeClient(ctx, nodeID, apiURL).Load(ctx, caddyapi.EmptyNodeConfig(s.adminListenFor(nodeID)))
+	return s.nodeClient(ctx, nodeID, apiURL, false).Load(ctx, caddyapi.EmptyNodeConfig(s.adminListenFor(nodeID)))
 }
 
 // adminListenFor returns the Caddy Admin API bind to push to one node. The

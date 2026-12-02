@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +29,8 @@ func seedAuthNode(t *testing.T, apiURL, keyEnc string, allowPlain bool, decrypt 
 		t.Fatalf("seed group: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO caddy_nodes (id, name, api_url, public_hostname, node_group_id,
-	        max_routes, current_routes, is_enabled, health_status, admin_proxy_key_enc, allow_unauthenticated_admin)
-	      VALUES (1, 'edge1', ?, 'edge1.example', 1, 100, 0, 1, 'up', ?, ?)`, apiURL, enc, allow); err != nil {
+	        max_routes, current_routes, is_enabled, health_status, admin_proxy_key_enc, allow_unauthenticated_admin, approved_at)
+	      VALUES (1, 'edge1', ?, 'edge1.example', 1, 100, 0, 1, 'up', ?, ?, CURRENT_TIMESTAMP)`, apiURL, enc, allow); err != nil {
 		t.Fatalf("seed node: %v", err)
 	}
 	return &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), DecryptNodeSecret: decrypt}
@@ -93,7 +95,7 @@ func TestNodeClient_LegacyPathIsPerNode(t *testing.T) {
 func TestNodeClient_SuccessfulKeyClearsLegacyAllowance(t *testing.T) {
 	s := seedAuthNode(t, "http://10.66.0.2:2021", "enc", true,
 		func(string) (string, error) { return "a-real-admin-proxy-key-32-chars-ok", nil })
-	if _, allow, err := s.nodeAdminAuth(context.Background(), 1); err != nil || allow {
+	if _, allow, err := s.nodeAdminAuth(context.Background(), 1, true); err != nil || allow {
 		t.Fatalf("nodeAdminAuth = allow %v, err %v; want an authenticated node", allow, err)
 	}
 	var allow bool
@@ -102,5 +104,44 @@ func TestNodeClient_SuccessfulKeyClearsLegacyAllowance(t *testing.T) {
 	}
 	if allow {
 		t.Error("the legacy allowance must be cleared once the node authenticates")
+	}
+}
+
+// A node nobody approved gets no admin traffic, even on a path that would
+// otherwise be allowed (loopback admin, legacy allowance).
+func TestNodeClient_UnapprovedNodeIsBlocked(t *testing.T) {
+	s := seedAuthNode(t, "http://127.0.0.1:2019", "", true, nil)
+	if _, err := s.DB.Exec("UPDATE caddy_nodes SET approved_at = NULL WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	err := tryLoad(t, s, "http://127.0.0.1:2019")
+	if err == nil || !strings.Contains(err.Error(), "not approved") {
+		t.Fatalf("an unapproved node must not receive admin traffic, got %v", err)
+	}
+	if _, err := s.DB.Exec("UPDATE caddy_nodes SET approved_at = CURRENT_TIMESTAMP WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tryLoad(t, s, "http://127.0.0.1:2019"); err != nil && strings.Contains(err.Error(), "not approved") {
+		t.Fatalf("an approved node was still refused: %v", err)
+	}
+}
+
+// ClearNode wipes a node to an empty config even when it is not approved: a
+// node enabled without approval before 1.14.0 may still serve old config.
+func TestClearNode_WorksOnUnapprovedNode(t *testing.T) {
+	var loaded bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/load" {
+			loaded = true
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	s := seedAuthNode(t, srv.URL, "", true, nil)
+	if _, err := s.DB.Exec("UPDATE caddy_nodes SET approved_at = NULL WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearNode(context.Background(), 1, srv.URL); err != nil || !loaded {
+		t.Fatalf("ClearNode on an unapproved node: err=%v loaded=%v", err, loaded)
 	}
 }
