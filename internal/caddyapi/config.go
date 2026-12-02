@@ -293,6 +293,10 @@ func EmptyNodeConfig(adminListen string) map[string]any {
 //	apps.tls.automation.on_demand = { ask, rate_limit }
 //	apps.tls.automation.policies   = [{ on_demand: true, issuers: [acme(staging?)] }]
 func BuildNodeConfig(routes []Route, s NodeSettings) map[string]any {
+	return withStreamCloseDelay(buildNodeConfig(routes, s))
+}
+
+func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 	// Terminal routes match first-wins: a host catch-all must never precede a
 	// narrower sibling on the same host (it would shadow its auth/deny gate).
 	zones := dnsZones(s)

@@ -409,6 +409,26 @@ docker compose -f /opt/hostyt-node/docker-compose.yml logs caddy --tail=30
 
 ---
 
+### Node goes down after a config push and `GET /config/` hangs
+
+Symptom: right after a push (for example **Renew certificate now** on a host)
+the node shows as down and the Caddy container as unhealthy, while sites keep
+serving. Inside the Caddy container `curl -m 15 http://127.0.0.1:2019/config/`
+times out with no bytes, and `/debug/pprof/goroutine?debug=2` shows a config
+change blocked in `reverseproxy.writeCloseControl`.
+
+Cause: Caddy closed WebSocket streams of the previous config while holding its
+config lock, and a client that stopped reading blocked the close
+(caddyserver/caddy#8308). Panels from 1.14.0 emit `stream_close_delay` on every
+`reverse_proxy`, which avoids it.
+
+Fix: upgrade the panel; the next push carries the setting. The first push
+after the upgrade still replaces an old config without it, so it can hang a
+node once. On an older panel, right after the upgrade, or to recover a node
+that is stuck now, restart only its Caddy container
+(`docker restart <caddy container>`); traffic resumes at once and the panel
+re-pushes the config.
+
 ## 4a. A manual edit on a node keeps getting reverted
 
 **Symptom:** you change something directly on a Caddy node (its admin API, or the node's config on disk) and it disappears on the next resync.
