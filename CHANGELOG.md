@@ -58,6 +58,18 @@ is deliberately left as published.
 
 ### Fixed
 
+- A config push no longer hangs a node's Caddy admin API when a WebSocket
+  client has stopped reading (#181). Caddy closed the old config's upgraded
+  streams synchronously while holding its config lock; a stalled client
+  blocked that close, so every later push and `GET /config/` hung, the node
+  showed as down and only restarting the Caddy container helped. This is
+  upstream caddyserver/caddy#8308, fixed after Caddy 2.11.9. The panel now
+  sets `stream_close_delay` (30s) on every `reverse_proxy`, which moves the
+  close off the reload path. Side effect: after a push, a WebSocket or other
+  upgraded stream opened under the previous config normally stays up for up
+  to 30 seconds (external consoles keep their 15 minutes). The fix ships with
+  the panel; nodes pick it up on the next config push (see Upgrade notes).
+
 - Dependabot Caddy bumps no longer go red on CI's "caddy image pins disagree"
   gate. `scripts/sync-caddy-pins.sh` (and `make caddy-pins`) now also moves the
   edge image's builder stage to `caddy:<version>-builder@<digest>`, resolving
@@ -103,6 +115,11 @@ is deliberately left as published.
 
 ### Upgrade notes
 
+- The first config push after the upgrade still replaces a config without
+  `stream_close_delay`, so it can hit #181 once if a WebSocket client has
+  stalled at that moment: the node shows as down and `GET /config/` hangs.
+  Restart that node's Caddy container once; from then on pushes carry the
+  delay and are not affected.
 - Nodes that are enabled but have no approval record (added before node
   approval existed, or enabled with the toggle without being approved) are
   marked approved by the upgrade migration, with their creation time as the
