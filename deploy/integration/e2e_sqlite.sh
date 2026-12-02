@@ -19,11 +19,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.sqlite.yml"
-COMPOSE=(docker compose -p hpg-e2e-sqlite -f "$COMPOSE_FILE")
+# Per-run project name and random loopback host ports (127.0.0.1::<port> in
+# the compose file), so concurrent runs on a shared runner never collide.
+COMPOSE=(docker compose -p "${E2E_PROJECT:-hpg-e2e-sqlite-$$}" -f "$COMPOSE_FILE")
 
-PANEL="http://127.0.0.1:18180"
-CADDY_ADMIN="http://127.0.0.1:18191"
-CADDY_WEB_PORT=18181
+# Filled in by discover_ports once the stack is up.
+PANEL="" CADDY_ADMIN="" CADDY_WEB_PORT=""
 TEST_DOMAIN="app.e2e.test"
 REDIRECT_DOMAIN="redirect.e2e.test"
 
@@ -60,7 +61,7 @@ print_summary() {
 cleanup() {
 	local ec=$?
 	log "tearing down compose stack (exit code so far: $ec)"
-	"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+	"${COMPOSE[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
 	rm -f "$COOKIE_JAR"
 	exit "$ec"
 }
@@ -75,7 +76,9 @@ install_step() {
 		-H "X-Install-Token: $INSTALL_TOKEN" \
 		--data "$data" "$PANEL/install/$path")
 	code=$(printf '%s' "$raw" | awk 'NR==1{print $2}')
-	loc=$(printf '%s' "$raw" | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
+	# A rejected step re-renders with 200 and no Location: don't let pipefail
+	# abort silently before fail() can name the step.
+	loc=$(printf '%s' "$raw" | { grep -i '^location:' || true; } | tr -d '\r' | awk '{print $2}')
 	if [[ "$code" != "303" ]]; then
 		fail "install/$path did not redirect (http $code)"
 	fi
@@ -114,6 +117,18 @@ csrf_from() {
 
 log "docker compose up (panel image build may take a while on first run)"
 "${COMPOSE[@]}" up -d --build
+
+# host_port SERVICE PORT - the random loopback port compose published.
+host_port() {
+	local p
+	p=$("${COMPOSE[@]}" port "$1" "$2" | tail -1 | awk -F: '{print $NF}')
+	[[ "$p" =~ ^[0-9]+$ ]] || fail "no published host port for $1:$2"
+	printf '%s' "$p"
+}
+PANEL="http://127.0.0.1:$(host_port panel 8080)"
+CADDY_ADMIN="http://127.0.0.1:$(host_port caddy-a 2019)"
+CADDY_WEB_PORT=$(host_port caddy-a 80)
+log "panel=$PANEL caddy-admin=$CADDY_ADMIN caddy-web=127.0.0.1:$CADDY_WEB_PORT"
 
 log "waiting for panel /healthz"
 poll_until "panel container is up (/healthz)" 120 bash -c "curl -sSf -m 3 '$PANEL/healthz' >/dev/null 2>&1"
@@ -176,8 +191,8 @@ record_pass "redirect route serves 308 through the edge"
 log "minting an API key and listing routes"
 FORM_CSRF=$(csrf_from "$PANEL/admin/api-keys")
 API_KEY=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" \
-	--data "csrf_token=$FORM_CSRF&name=e2e-sqlite" "$PANEL/admin/api-keys" \
-	| grep -oE 'hpg_[A-Za-z0-9_-]{6,}_[A-Za-z0-9_-]+' | head -1)
+	--data "csrf_token=$FORM_CSRF&name=e2e-sqlite&scope_routes=1" "$PANEL/admin/api-keys" \
+	| { grep -oE 'hpg_[A-Za-z0-9_-]{6,}_[A-Za-z0-9_-]+' || true; } | head -1)
 [[ -n "$API_KEY" ]] || fail "could not mint an API key"
 HTTP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $API_KEY" "$PANEL/api/v1/routes")
 [[ "$HTTP_CODE" == "200" ]] || fail "GET /api/v1/routes returned $HTTP_CODE"

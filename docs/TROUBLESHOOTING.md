@@ -715,8 +715,9 @@ stack down on exit (`trap ... EXIT`), pass or fail.
 **Requirements:** Docker Desktop (or another compose v2 engine) running
 locally. Nothing binds host port 3306 - a local MySQL/MariaDB on that port
 is fine, the stack's own MariaDB is container-internal only. Panel/Caddy
-admin ports are published on `127.0.0.1:18080-18092` to avoid colliding with
-`deploy/integration/docker-compose.yml`'s ports.
+ports are published on random loopback ports (`127.0.0.1::<port>`) under a
+per-run compose project, which the script reads back with `docker compose
+port` - concurrent runs never collide.
 
 **Gotchas the script already routes around** (see `# TODO(api-gap):`
 comments in the script for the precise, load-bearing detail on each):

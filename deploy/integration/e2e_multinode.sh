@@ -20,17 +20,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.multinode.yml"
-# Explicit project name: the default (directory basename "integration")
-# would collide with deploy/integration/docker-compose.yml's project if both
-# are ever brought up at once.
-COMPOSE=(docker compose -p hpg-e2e-multinode -f "$COMPOSE_FILE")
+# Explicit per-run project name: the default (directory basename
+# "integration") would collide with deploy/integration/docker-compose.yml's
+# project, and a fixed name with a concurrent run on a shared runner. Host
+# ports are random loopback ports (127.0.0.1::<port>) discovered after `up`.
+COMPOSE=(docker compose -p "${E2E_PROJECT:-hpg-e2e-multinode-$$}" -f "$COMPOSE_FILE")
 
-PANEL="http://127.0.0.1:18080"
-CADDY_A_ADMIN="http://127.0.0.1:18091"
-CADDY_B_ADMIN="http://127.0.0.1:18092"
-CADDY_A_WEB_PORT=18081
-CADDY_B_WEB_PORT=18082
+# Filled in once the stack is up.
+PANEL="" CADDY_A_ADMIN="" CADDY_B_ADMIN="" CADDY_A_WEB_PORT="" CADDY_B_WEB_PORT=""
 TEST_DOMAIN="app.e2e.test"
+API_KEY_SCOPES="scope_services=1&scope_routes=1&scope_nodes=1&scope_admin_read=1&scope_admin_write=1"
 
 INSTALL_TOKEN="e2e-install-token"
 ADMIN_EMAIL="admin@e2e.test"
@@ -70,7 +69,7 @@ print_summary() {
 cleanup() {
 	local ec=$?
 	log "tearing down compose stack (exit code so far: $ec)"
-	"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+	"${COMPOSE[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
 	rm -f "$COOKIE_JAR"
 	exit "$ec"
 }
@@ -110,7 +109,9 @@ install_step() {
 		-H "X-Install-Token: $INSTALL_TOKEN" \
 		--data "$data" "$PANEL/install/$path")
 	code=$(printf '%s' "$raw" | awk 'NR==1{print $2}')
-	loc=$(printf '%s' "$raw" | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
+	# A rejected step re-renders with 200 and no Location: don't let pipefail
+	# abort silently before fail() can name the step.
+	loc=$(printf '%s' "$raw" | { grep -i '^location:' || true; } | tr -d '\r' | awk '{print $2}')
 	if [[ "$code" != "303" ]]; then
 		fail "install/$path did not redirect (http $code)"
 	fi
@@ -160,6 +161,20 @@ sql_exec() {
 log "docker compose up (panel image build may take a while on first run)"
 "${COMPOSE[@]}" up -d --build
 
+# host_port SERVICE PORT - the random loopback port compose published.
+host_port() {
+	local p
+	p=$("${COMPOSE[@]}" port "$1" "$2" | tail -1 | awk -F: '{print $NF}')
+	[[ "$p" =~ ^[0-9]+$ ]] || fail "no published host port for $1:$2"
+	printf '%s' "$p"
+}
+PANEL="http://127.0.0.1:$(host_port panel 8080)"
+CADDY_A_ADMIN="http://127.0.0.1:$(host_port caddy-a 2019)"
+CADDY_B_ADMIN="http://127.0.0.1:$(host_port caddy-b 2019)"
+CADDY_A_WEB_PORT=$(host_port caddy-a 80)
+CADDY_B_WEB_PORT=$(host_port caddy-b 80)
+log "panel=$PANEL caddy-a=$CADDY_A_ADMIN caddy-b=$CADDY_B_ADMIN"
+
 log "waiting for panel /healthz"
 poll_until "panel container is up (/healthz)" 120 bash -c "curl -sSf -m 3 '$PANEL/healthz' >/dev/null 2>&1"
 
@@ -192,10 +207,11 @@ CSRF=$(printf '%s' "$ADMIN_HTML" | grep -o 'name="csrf-token" content="[^"]*"' |
 [[ -n "$CSRF" ]] || fail "login did not yield a CSRF token (session not established)"
 record_pass "admin login established a session"
 
-log "minting an API key via /admin/api-keys (leaving scope checkboxes unchecked = unscoped/full key)"
+# An empty scope set grants nothing and is refused, so tick every box.
+log "minting an API key via /admin/api-keys (all scopes)"
 KEY_HTML=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" \
-	--data "csrf_token=$CSRF&name=e2e-harness" "$PANEL/admin/api-keys")
-API_KEY=$(printf '%s' "$KEY_HTML" | grep -oE 'hpg_[A-Za-z0-9_-]{6,}_[A-Za-z0-9_-]+' | head -1)
+	--data "csrf_token=$CSRF&name=e2e-harness&$API_KEY_SCOPES" "$PANEL/admin/api-keys")
+API_KEY=$(printf '%s' "$KEY_HTML" | { grep -oE 'hpg_[A-Za-z0-9_-]{6,}_[A-Za-z0-9_-]+' || true; } | head -1)
 [[ -n "$API_KEY" ]] || fail "could not scrape a plaintext API key out of /admin/api-keys response"
 record_pass "REST API key minted"
 
@@ -222,11 +238,15 @@ require_2xx "PATCH /api/v1/node-pools/$POOL_ID mode=active_active"
 record_pass "node_group promoted to mode=active_active"
 
 log "registering node-2 (caddy-b)"
-req POST "$PANEL/api/v1/nodes" "$(jq -nc --arg url "http://caddy-b:2019" --argjson gid "$POOL_ID" \
+req POST "$PANEL/api/v1/nodes" "$(jq -nc --arg url "http://caddy-b.e2e.internal:2019" --argjson gid "$POOL_ID" \
 	'{name:"node-2",api_url:$url,public_hostname:"caddy-b.e2e.test",public_ip:"203.0.113.11",node_group_id:$gid,max_routes:1000,priority:10}')"
 require_2xx "POST /api/v1/nodes (node-2)"
 NODE2_ID=$(printf '%s' "$RESP_BODY" | jq -r '.id')
 [[ -n "$NODE2_ID" && "$NODE2_ID" != "null" ]] || fail "node-2 create did not return an id"
+# node-2 has no node-agent admin proxy (stock Caddy), so pushes to it need the
+# per-node legacy allowance - the /admin/nodes/{id}/edit checkbox, set here
+# directly. Without it every push to node-2 is refused (SEC-002).
+sql_exec "UPDATE caddy_nodes SET allow_unauthenticated_admin = 1 WHERE id = $NODE2_ID"
 
 record_pass "both caddy nodes (node-1, node-2) registered in the active_active group"
 
