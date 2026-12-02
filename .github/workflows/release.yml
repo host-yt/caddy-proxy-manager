@@ -39,6 +39,13 @@ jobs:
   # images, since Release does not otherwise depend on CI.
   gate:
     uses: ./.github/workflows/ci.yml
+    # A called workflow cannot ask for more than its caller grants, and
+    # GitHub checks that at startup even for jobs whose `if` skips them:
+    # ci.yml's lint job (PRs only) declares pull-requests: read, so without
+    # it here every Release run fails with startup_failure.
+    permissions:
+      contents: read
+      pull-requests: read
 
   # ---------------- app ----------------------------------------------------
   app-build:
