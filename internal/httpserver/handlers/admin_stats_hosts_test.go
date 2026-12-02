@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/accesslog"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
@@ -69,7 +70,6 @@ type hostStatsFixture struct {
 	nodes      [2]int64
 	rA, rB, rC int64
 	start, end time.Time
-	cleanup    []string
 }
 
 func seedHostStats(t *testing.T, db *sql.DB) hostStatsFixture {
@@ -121,6 +121,7 @@ func seedHostStats(t *testing.T, db *sql.DB) hostStatsFixture {
 	t.Cleanup(func() {
 		ids := []any{f.rA, f.rB, f.rC}
 		_, _ = db.ExecContext(ctx, `DELETE FROM log_rollups WHERE route_id IN (?,?,?)`, ids...)
+		_, _ = db.ExecContext(ctx, `DELETE FROM host_access_log WHERE route_id IN (?,?,?)`, ids...)
 		_, _ = db.ExecContext(ctx, `DELETE FROM route_node_assignments WHERE route_id IN (?,?,?)`, ids...)
 		_, _ = db.ExecContext(ctx, `DELETE FROM routes WHERE id IN (?,?,?)`, ids...)
 		_, _ = db.ExecContext(ctx, `DELETE FROM services WHERE id IN (?,?)`, s0, s1)
@@ -207,6 +208,31 @@ func runHostStatsCases(t *testing.T, db *sql.DB) {
 	}
 	if !strings.HasSuffix(v.SortReq, "#hosts") || !strings.Contains(v.SortReq, "dir=asc") {
 		t.Errorf("sort toggle url: %s", v.SortReq)
+	}
+
+	// Rows written by the real ingest path (non-UTC timestamps, driver time
+	// encoding) must compare against the report bounds the same way.
+	ist := time.FixedZone("IST", 5*3600+1800)
+	ing := accesslog.New(func() *sql.DB { return db }, 0)
+	for _, e := range []struct {
+		at    time.Time
+		bytes int64
+	}{
+		{f.start.Add(7 * time.Minute), 100}, // first bucket: in
+		{f.end.Add(-time.Minute), 200},      // last bucket: in
+		{f.end.Add(2 * time.Minute), 4000},  // next day: out
+		{f.start.Add(-time.Minute), 8000},   // previous day: out
+	} {
+		if err := ing.Insert(ctx, accesslog.Entry{RouteID: f.rC, TS: e.at.In(ist), Method: "GET", URI: "/",
+			Status: 200, RemoteIP: "192.0.2.1", BytesResp: e.bytes, BytesReq: 1, Proto: "HTTP/1.1"}); err != nil {
+			t.Fatalf("ingest: %v", err)
+		}
+	}
+	p = base
+	p.Q = "charlie." + f.sfx
+	v = h.hostStats(ctx, db, p, dashScope{})
+	if len(v.Rows) != 1 || v.Rows[0].Requests != 3 || v.Rows[0].BytesResp != 310 || v.Rows[0].BytesReq != 3 {
+		t.Errorf("ingest-path rollups mis-bounded: %+v", v.Rows)
 	}
 }
 

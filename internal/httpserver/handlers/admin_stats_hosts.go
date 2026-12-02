@@ -189,15 +189,7 @@ func (h *AdminHandlers) hostStats(ctx context.Context, db *sql.DB, p hostStatsPa
 		v.TZHalfHr = true
 	}
 
-	if nrows, err := db.QueryContext(ctx, `SELECT id, name FROM caddy_nodes ORDER BY name, id`); err == nil {
-		for nrows.Next() {
-			var n hostStatsNode
-			if nrows.Scan(&n.ID, &n.Name) == nil {
-				v.Nodes = append(v.Nodes, n)
-			}
-		}
-		nrows.Close()
-	}
+	v.Nodes = hostStatsNodes(ctx, db)
 	v.MultiNode = len(v.Nodes) > 1
 	known := false
 	for _, n := range v.Nodes {
@@ -217,10 +209,10 @@ func (h *AdminHandlers) hostStats(ctx context.Context, db *sql.DB, p hostStatsPa
 		h.Logger.Warn("stats hosts totals", "err", err)
 		v.Err = true
 	}
-	v.Requests = humanInt(uint64(reqs))
-	v.BytesResp = humanBytes(uint64(bresp))
-	v.BytesReq = humanBytes(uint64(breq))
-	v.BytesTot = humanBytes(uint64(bresp + breq))
+	v.Requests = humanInt(nonNeg(reqs))
+	v.BytesResp = humanBytes(nonNeg(bresp))
+	v.BytesReq = humanBytes(nonNeg(breq))
+	v.BytesTot = humanBytes(nonNeg(bresp + breq))
 
 	v.Pages = max(1, (v.Matching+hostStatsPageSize-1)/hostStatsPageSize)
 	v.Page = min(p.Page, v.Pages)
@@ -230,35 +222,21 @@ func (h *AdminHandlers) hostStats(ctx context.Context, db *sql.DB, p hostStatsPa
 	if p.Dir == "asc" {
 		dir = " ASC"
 	}
-	rows, err := db.QueryContext(ctx,
-		`SELECT r.id, r.domain, COALESCE(r.path_prefix,''), r.status,
+	// order/dir are whitelisted fragments; every value is a bind arg.
+	q := `SELECT r.id, r.domain, COALESCE(r.path_prefix,''), r.status,
 		        COALESCE(SUM(lr.requests),0) AS reqs,
 		        COALESCE(SUM(lr.bytes_resp),0) AS bresp,
 		        COALESCE(SUM(COALESCE(lr.bytes_req,0)),0) AS breq,
-		        COALESCE(SUM(lr.bytes_resp),0) + COALESCE(SUM(COALESCE(lr.bytes_req,0)),0) AS btot`+where+`
+		        COALESCE(SUM(lr.bytes_resp),0) + COALESCE(SUM(COALESCE(lr.bytes_req,0)),0) AS btot` + where + `
 		 GROUP BY r.id, r.domain, r.path_prefix, r.status
-		 ORDER BY `+order+dir+`, r.path_prefix ASC, r.id ASC
-		 LIMIT ? OFFSET ?`,
-		append(args, hostStatsPageSize, (v.Page-1)*hostStatsPageSize)...)
+		 ORDER BY ` + order + dir + `, r.path_prefix ASC, r.id ASC
+		 LIMIT ? OFFSET ?`
+	rows, err := hostStatsRows(ctx, db, q, append(args, hostStatsPageSize, (v.Page-1)*hostStatsPageSize)...)
 	if err != nil {
 		h.Logger.Warn("stats hosts rows", "err", err)
 		v.Err = true
-	} else {
-		for rows.Next() {
-			var row hostStatsRow
-			var btot int64
-			if err := rows.Scan(&row.RouteID, &row.Domain, &row.PathPrefix, &row.Status,
-				&row.Requests, &row.BytesResp, &row.BytesReq, &btot); err != nil {
-				continue
-			}
-			row.RequestsH = humanInt(uint64(row.Requests))
-			row.BytesRespH = humanBytes(uint64(row.BytesResp))
-			row.BytesReqH = humanBytes(uint64(row.BytesReq))
-			row.BytesTotalH = humanBytes(uint64(btot))
-			v.Rows = append(v.Rows, row)
-		}
-		rows.Close()
 	}
+	v.Rows = rows
 
 	pp := v.hostStatsParams
 	if v.Page > 1 {
@@ -277,4 +255,54 @@ func (h *AdminHandlers) hostStats(ctx context.Context, db *sql.DB, p hostStatsPa
 	v.SortBw = toggle("bandwidth", "desc")
 	v.SortDom = toggle("domain", "asc")
 	return v
+}
+
+func hostStatsNodes(ctx context.Context, db *sql.DB) []hostStatsNode {
+	rows, err := db.QueryContext(ctx, `SELECT id, name FROM caddy_nodes ORDER BY name, id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []hostStatsNode
+	for rows.Next() {
+		var n hostStatsNode
+		if rows.Scan(&n.ID, &n.Name) == nil {
+			out = append(out, n)
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return out
+}
+
+func hostStatsRows(ctx context.Context, db *sql.DB, q string, args ...any) ([]hostStatsRow, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []hostStatsRow
+	for rows.Next() {
+		var row hostStatsRow
+		var btot int64
+		if err := rows.Scan(&row.RouteID, &row.Domain, &row.PathPrefix, &row.Status,
+			&row.Requests, &row.BytesResp, &row.BytesReq, &btot); err != nil {
+			return nil, err
+		}
+		row.RequestsH = humanInt(nonNeg(row.Requests))
+		row.BytesRespH = humanBytes(nonNeg(row.BytesResp))
+		row.BytesReqH = humanBytes(nonNeg(row.BytesReq))
+		row.BytesTotalH = humanBytes(nonNeg(btot))
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// nonNeg converts a SUM() result (never negative) for the human formatters.
+func nonNeg(n int64) uint64 {
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
 }
