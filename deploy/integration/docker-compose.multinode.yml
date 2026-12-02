@@ -3,10 +3,10 @@
 # (which is a go-test-tags=integration fixture) because this one boots the
 # actual panel image plus two edge nodes end to end.
 #
-# Everything here is throwaway/ephemeral: fixed dev-only secrets, no host
-# port 3306 (a local brew MySQL already owns it - mariadb is
-# container-internal only), high host ports for the panel/caddy admin UIs
-# so nothing collides with deploy/integration/docker-compose.yml's ports.
+# Everything here is throwaway/ephemeral: fixed dev-only secrets, mariadb
+# container-internal only, and the panel/caddy ports published on random
+# loopback host ports (127.0.0.1::<port>) that e2e_multinode.sh discovers
+# with `docker compose port` - nothing collides on a shared runner.
 #
 # Usage: make e2e-multinode (wraps this file + the test script).
 
@@ -52,8 +52,8 @@ services:
     volumes:
       - ./multinode/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "127.0.0.1:18081:80"
-      - "127.0.0.1:18091:2019"
+      - "127.0.0.1::80"
+      - "127.0.0.1::2019"
     networks: [e2e]
 
   caddy-b:
@@ -61,9 +61,14 @@ services:
     volumes:
       - ./multinode/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "127.0.0.1:18082:80"
-      - "127.0.0.1:18092:2019"
-    networks: [e2e]
+      - "127.0.0.1::80"
+      - "127.0.0.1::2019"
+    # node-2 stands in for a remote node, and the panel refuses a single-label
+    # admin host other than the bundled Caddy (CADDY_ADMIN_URL) - so it gets
+    # an FQDN, the shape docs/MULTI_NODE.md asks remote nodes to use.
+    networks:
+      e2e:
+        aliases: [caddy-b.e2e.internal]
 
   panel:
     build:
@@ -98,6 +103,13 @@ services:
       # session cookie on every non-TLS response and break the login step.
       SESSION_COOKIE_SECURE: "false"
       CADDY_ACME_EMAIL: bootstrap@invalid.local
+      # caddy-a plays the bundled Caddy: the wizard only accepts a single-label
+      # admin host that is `caddy`, `localhost` or this URL's host.
+      CADDY_ADMIN_URL: http://caddy-a:2019
+      # node-2 is a stock Caddy with no node-agent admin proxy in front, i.e.
+      # the legacy raw-:2019 shape. This re-opens its registration; the push
+      # gate is the per-node allow_unauthenticated_admin the script sets.
+      HPG_ALLOW_UNAUTHENTICATED_NODE_ADMIN: "1"
       # Redirects the panel's DNS-ownership check (internal/dns.Check) at
       # the fake zone above instead of the real 1.1.1.1/8.8.8.8 default -
       # see multinode/coredns/Corefile for why this is required at all.
@@ -114,7 +126,7 @@ services:
       DNS01_AVAILABLE: "0"
       GEOIP_AVAILABLE: "0"
     ports:
-      - "127.0.0.1:18080:8080"
+      - "127.0.0.1::8080"
     networks: [e2e]
 
 networks:

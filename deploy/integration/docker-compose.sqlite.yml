@@ -3,8 +3,8 @@
 # at all - the wizard is driven down its sqlite3 path and the panel keeps its
 # state in a tmpfs-backed /app/data.
 #
-# Ports are one hundred up from the multinode harness (181xx vs 180xx) so
-# both can run side by side.
+# Host ports are random loopback ports (127.0.0.1::<port>); the driver
+# discovers them with `docker compose port`, so runs never collide.
 #
 # Usage: make e2e-sqlite (wraps this file + the test script).
 
@@ -37,8 +37,8 @@ services:
     volumes:
       - ./multinode/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "127.0.0.1:18181:80"
-      - "127.0.0.1:18191:2019"
+      - "127.0.0.1::80"
+      - "127.0.0.1::2019"
     networks: [e2e]
 
   panel:
@@ -62,6 +62,9 @@ services:
       # session cookie on every non-TLS response and break the login step.
       SESSION_COOKIE_SECURE: "false"
       CADDY_ACME_EMAIL: bootstrap@invalid.local
+      # caddy-a plays the bundled Caddy: the wizard only accepts a single-label
+      # admin host that is `caddy`, `localhost` or this URL's host.
+      CADDY_ADMIN_URL: http://caddy-a:2019
       # See multinode/coredns/Corefile: internal/dns.Check dials these
       # resolvers directly, never Docker's embedded DNS.
       HPG_DNS_RESOLVERS: dns-fake:53
@@ -84,7 +87,7 @@ services:
         tmpfs:
           mode: 0777
     ports:
-      - "127.0.0.1:18180:8080"
+      - "127.0.0.1::8080"
     networks: [e2e]
 
 networks:
