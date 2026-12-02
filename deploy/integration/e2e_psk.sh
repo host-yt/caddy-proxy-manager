@@ -37,13 +37,18 @@
 # Usage: deploy/integration/e2e_psk.sh          (tears the stack down)
 #        KEEP=1 deploy/integration/e2e_psk.sh   (leaves it up for poking)
 set -euo pipefail
+# Token/CSRF scrapes below wrap grep in `{ grep ... || true; }`: a no-match
+# must reach the named fail(), not abort silently under pipefail.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.psk.yml"
-COMPOSE=(docker compose -p hpg-e2e-psk -f "$COMPOSE_FILE")
-CCS="docker compose -p hpg-e2e-psk -f $COMPOSE_FILE"
+# Per-run project name and a random loopback host port (127.0.0.1::8080 in
+# the compose file), so concurrent runs on a shared runner never collide.
+PROJECT="${E2E_PROJECT:-hpg-e2e-psk-$$}"
+COMPOSE=(docker compose -p "$PROJECT" -f "$COMPOSE_FILE")
+CCS="docker compose -p $PROJECT -f $COMPOSE_FILE"
 
-PANEL="http://127.0.0.1:19080"
+PANEL="" # filled in once the stack is up
 INSTALL_TOKEN="psk-install-token"
 ADMIN_EMAIL="admin@psk.test"
 ADMIN_PASSWORD="PskAdminPass1234"
@@ -71,10 +76,10 @@ summary() {
 cleanup() {
 	local ec=$?
 	if [[ "$KEEP" == "1" ]]; then
-		log "KEEP=1, leaving the stack up (docker compose -p hpg-e2e-psk down -v to clean)"
+		log "KEEP=1, leaving the stack up (docker compose -p $PROJECT -f $COMPOSE_FILE down -v --rmi local to clean)"
 	else
 		log "tearing down (exit $ec)"
-		"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+		"${COMPOSE[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
 	fi
 	rm -f "$COOKIE_JAR"
 	exit "$ec"
@@ -127,6 +132,15 @@ poll_until() {
 
 log "docker compose up --build (panel image build takes a while on first run)"
 cc up -d --build
+# host_port SERVICE PORT - the random loopback port compose published.
+host_port() {
+	local p
+	p=$(cc port "$1" "$2" | tail -1 | awk -F: '{print $NF}')
+	[[ "$p" =~ ^[0-9]+$ ]] || fail "no published host port for $1:$2"
+	printf '%s' "$p"
+}
+PANEL="http://127.0.0.1:$(host_port panel 8080)"
+log "panel=$PANEL project=$PROJECT"
 poll_until "panel is up (/healthz)" 180 bash -c "curl -sSf -m 3 '$PANEL/healthz' >/dev/null 2>&1"
 
 log "install wizard"
@@ -140,10 +154,10 @@ install_step smtp    "skip=1"
 # no wg_public_key so the config writer ignores it.
 install_step caddy   "name=node-placeholder&api_url=http%3A%2F%2F127.0.0.1%3A2019&public_hostname=placeholder.psk.test&public_ip=203.0.113.99"
 
-LOGIN_CSRF=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/auth/login" | grep -o 'name="csrf_token" value="[^"]*"' | head -1 | sed -E 's/.*value="([^"]*)".*/\1/')
+LOGIN_CSRF=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/auth/login" | { grep -o 'name="csrf_token" value="[^"]*"' || true; } | head -1 | sed -E 's/.*value="([^"]*)".*/\1/')
 ADMIN_HTML=$(curl -sS -L -b "$COOKIE_JAR" -c "$COOKIE_JAR" \
 	--data "email=$ADMIN_EMAIL&password=$ADMIN_PASSWORD&csrf_token=$LOGIN_CSRF" "$PANEL/auth/login")
-CSRF=$(printf '%s' "$ADMIN_HTML" | grep -o 'name="csrf-token" content="[^"]*"' | head -1 | sed -E 's/.*content="([^"]*)".*/\1/')
+CSRF=$(printf '%s' "$ADMIN_HTML" | { grep -o 'name="csrf-token" content="[^"]*"' || true; } | head -1 | sed -E 's/.*content="([^"]*)".*/\1/')
 [[ -n "$CSRF" ]] || fail "login yielded no CSRF token"
 
 log "enabling WireGuard (endpoint = the panel container itself)"
@@ -161,7 +175,7 @@ GID=$(sqlq "SELECT id FROM node_groups LIMIT 1;")
 join_node() {
 	local svc="$1" name="$2" ip="$3" old="$4" tok html sed_expr
 	html=$(admin_post "admin/nodes/join-token" "node_group_id=$GID&max_routes=100&priority=10&name_hint=$name")
-	tok=$(printf '%s' "$html" | grep -oE 'hpg_join_[A-Za-z0-9_-]+' | head -1)
+	tok=$(printf '%s' "$html" | { grep -oE 'hpg_join_[A-Za-z0-9_-]+' || true; } | head -1)
 	[[ -n "$tok" ]] || fail "could not mint a join token for $name"
 	# "old script" = today's script minus the capability flag, which is
 	# exactly what a node bootstrapped from a cached pre-PSK copy sends.
@@ -173,6 +187,11 @@ join_node() {
 		bash /tmp/join.sh --manager http://panel:8080 --token $tok \
 			--public-hostname $name.psk.test --public-ip $ip" >/dev/null \
 		|| fail "node-join.sh failed on $svc"
+	# The joined api_url is Caddy's plain admin API on :2019 and these nodes
+	# run no node-agent admin proxy, so HPG-SEC-002 blocks every probe and
+	# push unless the per-node legacy allowance is set (the checkbox on
+	# /admin/nodes/{id}/edit, docs/MULTI_NODE.md).
+	sqlq "UPDATE caddy_nodes SET allow_unauthenticated_admin = 1 WHERE name='$name';"
 	sqlq "SELECT id FROM caddy_nodes WHERE name='$name';"
 }
 
@@ -239,7 +258,7 @@ cc exec -T wg-panel grep -q "PresharedKey = $OLD_PSK" /config/wg0.conf \
 	|| fail "staging a rotation already changed the panel's wg0.conf"
 pass "staging left the panel's live key untouched"
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_A" \
-	| grep -oE '>[0-9a-f]{64}</pre>' | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
+	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
 [[ -n "$TOKEN" ]] || fail "node detail page printed no rekey token"
 cc exec -T node-a bash -c \
 	"umask 077; echo $TOKEN > /root/psk-token; curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://panel:8080 --token-file /root/psk-token" \
@@ -290,7 +309,7 @@ deny_proxy node-a
 BEFORE_ACTIVE=$(sqlq "SELECT SHA2(wg_psk_enc,256) FROM caddy_nodes WHERE id=$NODE_A;")
 admin_post "admin/nodes/$NODE_A/psk/rotate" "" >/dev/null
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_A" \
-	| grep -oE '>[0-9a-f]{64}</pre>' | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
+	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
 if cc exec -T node-a bash -c \
 	"curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://127.0.0.1:9999 --token $TOKEN"; then
 	fail "node-psk.sh reported success against a 403 confirm"
@@ -365,7 +384,7 @@ log "SCENARIO 6: denied confirm on a FIRST-TIME enable (node-b, no prior key)"
 deny_proxy node-b
 admin_post "admin/nodes/$NODE_B/psk/enable" "" >/dev/null
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_B" \
-	| grep -oE '>[0-9a-f]{64}</pre>' | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
+	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
 if cc exec -T node-b bash -c \
 	"curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://127.0.0.1:9999 --token $TOKEN"; then
 	fail "node-psk.sh reported success against a 403 confirm"
@@ -416,12 +435,35 @@ log "SCENARIO 7: sidecar fault injection on the preshared-key removal path"
 # A shim in front of the real wg, failing one subcommand while its marker
 # file exists. It REPLACES the binary rather than shadowing it via PATH,
 # because bash caches the resolved path of a command it has already run.
+#
+# It also emulates the OLD `wg syncconf` (wireguard-tools before
+# 1.0.20260223), which left a live preshared key alone when the config no
+# longer had one. Newer syncconf clears it itself, so on the shipped image
+# clear_removed_psks only runs as a fallback, and without this emulation
+# there would be no stale key left for the injected faults to act on. A PASS
+# here covers the sidecar's fallback path, not something the image needs
+# today.
 in_panel_ns 'set -e
 [ -f /usr/bin/wg.real ] || mv /usr/bin/wg /usr/bin/wg.real
 cat > /usr/bin/wg <<\EOF
 #!/bin/sh
 [ -e /tmp/wgfail_set ] && [ "$1" = "set" ] && { echo "e2e: injected wg set failure" >&2; exit 1; }
 [ -e /tmp/wgfail_show ] && [ "$1" = "show" ] && { echo "e2e: injected wg show failure" >&2; exit 1; }
+if [ "$1" = "syncconf" ]; then
+	before=$(/usr/bin/wg.real show "$2" preshared-keys) || exit 1
+	/usr/bin/wg.real syncconf "$2" "$3" || exit $?
+	umask 077
+	# Iterate the post-sync peers: `wg set` on a removed peer would re-add it.
+	/usr/bin/wg.real show "$2" preshared-keys | while read -r pub psk; do
+		[ "$psk" = "(none)" ] || continue
+		old=$(printf "%s\n" "$before" | awk -v p="$pub" "\$1 == p && \$2 != \"(none)\" { print \$2 }")
+		[ -n "$old" ] || continue
+		printf "%s\n" "$old" > /tmp/e2e-keep.psk
+		/usr/bin/wg.real set "$2" peer "$pub" preshared-key /tmp/e2e-keep.psk || exit 1
+	done || exit 1
+	rm -f /tmp/e2e-keep.psk
+	exit 0
+fi
 exec /usr/bin/wg.real "$@"
 EOF
 chmod +x /usr/bin/wg'

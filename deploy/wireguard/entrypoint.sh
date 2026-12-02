@@ -14,11 +14,13 @@ IFACE=wg0
 log() { printf '[wg-sidecar] %s\n' "$*"; }
 die() { printf '[wg-sidecar] ERR %s\n' "$*" >&2; exit 1; }
 
-# `wg syncconf` cannot REMOVE a preshared key: a peer block without a
-# PresharedKey line means "leave the current key alone", not "clear it". So
-# after every sync, clear the key of any peer the config no longer gives one
-# - without this an admin "Clear PSK" only rewrites the file and the key
-# stays live until the next restart, when the two ends silently split.
+# Older wireguard-tools' `wg syncconf` cannot REMOVE a preshared key: a peer
+# block without a PresharedKey line means "leave the current key alone", not
+# "clear it". The shipped image (Alpine 3.24, wireguard-tools 1.0.20260223)
+# clears it itself, so this is a fallback for older tools: after every sync,
+# clear the key of any peer the config no longer gives one - without it an
+# admin "Clear PSK" would only rewrite the file and the key would stay live
+# until the next restart, when the two ends silently split.
 clear_removed_psks() {
   local stripped="$1" live rc=0 want pub psk
   want=$(awk '
