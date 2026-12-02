@@ -75,6 +75,34 @@ The analytics package exposes the following aggregated views (used by the admin 
 - **Traffic timeseries** - request count bucketed by configurable step (min 1 min,
   max 720 buckets)
 
+## Per-host report
+
+Admin → Statistics → **Hosts** lists every host (route) with its requests,
+response bytes ("Sent"), request bytes ("Received") and their sum
+("Bandwidth"), plus totals for the selected period. It reads `log_rollups`,
+which is updated on every ingested request, so the numbers are complete
+rather than limited to the 500 raw rows per route. Rollups older than
+`analytics.rollup_retention_days` (0 = keep forever) are gone, so a range
+past that window comes back short.
+
+- **Period:** today, this month, or a custom From/To range (both days
+  inclusive, at most 366 days). Day and month boundaries follow
+  `HPG_DISPLAY_TZ` (UTC when unset). Rollups are hourly UTC buckets, so in a
+  zone offset by :30 or :45 the boundaries snap to the UTC hour.
+- **Sort** by requests, bandwidth or domain, ascending or descending.
+  **Search** matches part of the domain. Results are paged 50 at a time,
+  and sorting, search and paging all run in SQL.
+- **Node filter:** shown only when there is more than one node. It lists the
+  hosts assigned to that node, either as primary (`routes.caddy_node_id`) or
+  through fan-out (`route_node_assignments`). Rollups have no node column,
+  so a fanned-out host shows its full traffic under each of its nodes. The
+  numbers are not split per node.
+- A host with no logged requests in the period shows 0. Deleted hosts are
+  not listed.
+- Every setting is a query parameter (`range`, `from`, `to`, `sort`, `dir`,
+  `q`, `node`, `page`), so a filtered view can be shared as a link. Invalid
+  values fall back to the defaults: today, sorted by requests, descending.
+
 ## Export
 
 On Admin → Hosts → (host) → Logs, click **Export CSV** to download all raw log rows
