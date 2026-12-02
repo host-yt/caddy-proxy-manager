@@ -443,7 +443,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	if msg, err := lockedRDPPrefixClash(ctx, tx, nodeID, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
-			msg = "create failed: " + sanitizeErr(err)
+			msg = "could not save the stream: " + sanitizeErr(err)
 		}
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
