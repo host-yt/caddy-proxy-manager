@@ -25,7 +25,7 @@ func (s *Service) HealthProbe(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id, api_url FROM caddy_nodes WHERE is_enabled = 1")
+		"SELECT id, api_url FROM caddy_nodes WHERE "+store.NodeLive(""))
 	if err != nil {
 		s.Logger.Warn("health: list nodes", "err", err)
 		return
@@ -145,7 +145,7 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		 FROM routes r
 		 JOIN caddy_nodes n ON n.id = r.caddy_node_id
 		 JOIN services sv ON sv.id = r.service_id
-		 WHERE n.is_enabled = 1
+		 WHERE `+store.NodeLive("n")+`
 		   AND n.health_status = 'down'
 		   AND n.last_seen_at < `+store.DateSubParam("MINUTE")+`
 		   AND r.status IN ('active','dns_ok','pending_ssl')

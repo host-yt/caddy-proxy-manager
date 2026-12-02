@@ -1565,10 +1565,16 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args = append(args, id)
+	where := " WHERE id=?"
+	enabling := in.IsEnabled != nil && *in.IsEnabled
+	if enabling {
+		// Enabling requires approval; the whole update is refused otherwise.
+		where += " AND approved_at IS NOT NULL"
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	res, err := h.DB().ExecContext(ctx,
-		"UPDATE caddy_nodes SET "+strings.Join(parts, ", ")+" WHERE id=?", args...)
+		"UPDATE caddy_nodes SET "+strings.Join(parts, ", ")+where, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			apiErr(w, http.StatusConflict, "node name already exists")
@@ -1578,8 +1584,22 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		apiErr(w, http.StatusNotFound, "not found")
-		return
+		// 0 rows: missing node, an unapproved node being enabled, or (MySQL)
+		// an update that changed nothing.
+		var approved bool
+		err := h.DB().QueryRowContext(ctx,
+			"SELECT approved_at IS NOT NULL FROM caddy_nodes WHERE id=?", id).Scan(&approved)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			apiErr(w, http.StatusNotFound, "not found")
+			return
+		case err != nil:
+			apiErr(w, http.StatusInternalServerError, "update failed")
+			return
+		case enabling && !approved:
+			apiErr(w, http.StatusConflict, "node is not approved - approve it before enabling")
+			return
+		}
 	}
 	uid := apiCallerID(r)
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{

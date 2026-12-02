@@ -631,7 +631,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 			defer cancel()
 			var n int
 			_ = db.QueryRowContext(ctx,
-				"SELECT COUNT(*) FROM caddy_nodes WHERE is_enabled = 1 AND health_status = 'healthy'").Scan(&n)
+				"SELECT COUNT(*) FROM caddy_nodes WHERE "+store.NodeLive("")+" AND health_status = 'healthy'").Scan(&n)
 			return n
 		},
 	)

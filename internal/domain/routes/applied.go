@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Per-node apply state, as opposed to the compile outcome: what each node
@@ -85,10 +86,10 @@ func (s *Service) NodeApplyStates(ctx context.Context, ids []int64) (map[int64][
 	pj := ` LEFT JOIN node_push_pending p ON p.node_id = n.id`
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT r.id, `+cols+` FROM routes r JOIN caddy_nodes n ON n.id = r.caddy_node_id`+pj+`
-		  WHERE r.id IN (`+ph+`) AND n.is_enabled = 1
+		  WHERE r.id IN (`+ph+`) AND `+store.NodeLive("n")+`
 		 UNION
 		 SELECT a.route_id, `+cols+` FROM route_node_assignments a JOIN caddy_nodes n ON n.id = a.node_id`+pj+`
-		  WHERE a.route_id IN (`+ph+`) AND n.is_enabled = 1`, args...)
+		  WHERE a.route_id IN (`+ph+`) AND `+store.NodeLive("n"), args...)
 	if err != nil {
 		return nil, err
 	}

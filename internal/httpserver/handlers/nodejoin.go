@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -89,6 +90,10 @@ func (h *NodeJoinHandler) Join(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	resp, managerPeer, err := h.Joiner.Redeem(ctx, req, h.AskURL, h.ACMEEmail)
+	if errors.Is(err, nodejoin.ErrInvalidJoinRequest) {
+		apiErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		// Constant-text deny to avoid leaking which part failed.
 		h.Logger.Warn("node join failed", "err", err, "remote", r.RemoteAddr)
