@@ -1,18 +1,23 @@
 # Finishes Dependabot's Caddy bumps. Dependabot moves only the edge image's
-# Dockerfile (deploy/caddy), but CI requires one stock Caddy pin across the
-# compose files, remote-node stack, node-join.sh and docs, so every such PR
-# went red (#139). After CI runs on a Dependabot branch for deploy/caddy, this
-# applies scripts/sync-caddy-pins.sh and pushes the result with the host-yt
-# GitHub App token, so CI runs again; automerge.yml then treats the synced PR
-# like any other Dependabot PR (it reads the update type from Dependabot's own
-# commit, not from the sync commit on top).
+# runtime stage (deploy/caddy/Dockerfile), but CI requires one stock Caddy pin
+# across the builder stage, the compose files, remote-node stack, node-join.sh
+# and docs, so every such PR went red (#139). After CI runs on a Dependabot
+# branch for deploy/caddy, this applies scripts/sync-caddy-pins.sh and commits
+# the result with the host-yt GitHub App token, so CI runs again; automerge.yml
+# then treats the synced PR like any other Dependabot PR (it reads the update
+# type from Dependabot's own commit, not from the sync commit on top).
 #
-# Safety: the script is taken from main, never from the PR branch, and only
-# rewrites version strings in tracked files; nothing from the PR is executed.
+# Safety: the PR is never checked out. Only main is (the script source). The
+# pinned files are read from the PR head as data through the REST API into a
+# scratch dir, main's script rewrites version strings there, and only then is
+# the write token minted, for one step that commits the changed files through
+# the Git Data API. That commit's parent is the exact sha CI ran on and the ref
+# update is fast-forward only, so a branch that moved meanwhile is left alone
+# (the CI run on the newer commit triggers a fresh sync).
 name: Caddy pin sync
 
 on:
-  workflow_run:  # zizmor: ignore[dangerous-triggers] runs main's script on a Dependabot branch; never executes PR code
+  workflow_run:  # zizmor: ignore[dangerous-triggers] needs a write token after CI on Dependabot PRs; the PR is read as data only, never checked out or executed
     workflows: [CI]
     types: [completed]
 
@@ -33,13 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: Checkout main (script source)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,25 +45,91 @@ jobs:
           path: base
           persist-credentials: false
 
-      - name: Checkout the commit CI ran on
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          path: pr
-          persist-credentials: false
+      - name: Fetch the pinned files from the PR head (as data)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          api="repos/${GITHUB_REPOSITORY}"
+          # Same file set as scripts/sync-caddy-pins.sh (fixed list + docs/).
+          fixed='["deploy/caddy/Dockerfile","deploy/docker-compose.lite.yml",
+            "deploy/integration/docker-compose.sqlite.yml","deploy/integration/docker-compose.multinode.yml",
+            "deploy/remote-node/docker-compose.yml","scripts/node-join.sh","README.md"]'
+          gh api "${api}/git/trees/${HEAD_SHA}?recursive=1" > "$RUNNER_TEMP/tree.json"
+          jq -e '.truncated == false' "$RUNNER_TEMP/tree.json" >/dev/null || {
+            echo "::error::tree listing of ${HEAD_SHA} is truncated"; exit 1; }
+          # "<mode> <blob sha> <path>" for regular files only; no symlinks, no "..".
+          jq -r --argjson fixed "$fixed" '.tree[]
+            | select(.type == "blob" and (.mode == "100644" or .mode == "100755"))
+            | select((.path as $p | $fixed | index($p)) or
+                     (.path | test("^docs/[A-Za-z0-9._/-]+$") and (contains("..") | not)))
+            | "\(.mode) \(.sha) \(.path)"' "$RUNNER_TEMP/tree.json" > "$RUNNER_TEMP/manifest"
+          while read -r _ sha path; do
+            mkdir -p "$RUNNER_TEMP/pr/$(dirname "$path")" "$RUNNER_TEMP/orig/$(dirname "$path")"
+            gh api -H 'Accept: application/vnd.github.raw+json' "${api}/git/blobs/${sha}" > "$RUNNER_TEMP/pr/$path"
+            cp "$RUNNER_TEMP/pr/$path" "$RUNNER_TEMP/orig/$path"
+          done < "$RUNNER_TEMP/manifest"
+          echo "fetched $(wc -l < "$RUNNER_TEMP/manifest") files from ${HEAD_SHA}"
 
-      - name: Sync pins and push
-        working-directory: pr
+      - name: Sync pins in the scratch copy
+        id: sync
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pr"
+          "$GITHUB_WORKSPACE/base/scripts/sync-caddy-pins.sh"
+          : > "$RUNNER_TEMP/changed"
+          while read -r mode _ path; do
+            cmp -s "$RUNNER_TEMP/orig/$path" "$path" || echo "$mode $path" >> "$RUNNER_TEMP/changed"
+          done < "$RUNNER_TEMP/manifest"
+          if [[ -s "$RUNNER_TEMP/changed" ]]; then
+            cat "$RUNNER_TEMP/changed"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "nothing to sync"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: app
+        if: steps.sync.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          permission-contents: write
+
+      # Git Data API rather than GraphQL createCommitOnBranch: that mutation has
+      # no file-mode field and would drop scripts/node-join.sh's exec bit. Here
+      # every entry keeps the mode from the PR tree.
+      - name: Commit to the PR branch
+        if: steps.sync.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          ../base/scripts/sync-caddy-pins.sh
-          if git diff --quiet; then echo "nothing to sync"; exit 0; fi
-          git config user.name "host-yt-bot[bot]"
-          git config user.email "339995997+host-yt-bot[bot]@users.noreply.github.com"
-          git commit -qas -m "build(deps): sync every stock Caddy pin to the edge image" \
-            -m "Applied by .github/workflows/caddy-pin-sync.yml (scripts/sync-caddy-pins.sh)."
-          # Not a force push: if the branch moved past this commit meanwhile, this is
-          # rejected and the CI run on the newer commit triggers a fresh sync.
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"
+          set -euo pipefail
+          api="repos/${GITHUB_REPOSITORY}"
+          current=$(gh api "${api}/git/ref/heads/${BRANCH}" --jq .object.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "::notice::${BRANCH} moved to ${current}; its own CI run will sync it"; exit 0
+          fi
+          base_tree=$(gh api "${api}/git/commits/${HEAD_SHA}" --jq .tree.sha)
+          entries='[]'
+          while read -r mode path; do
+            entries=$(jq --arg p "$path" --arg m "$mode" --rawfile c "$RUNNER_TEMP/pr/$path" \
+              '. + [{path: $p, mode: $m, type: "blob", content: $c}]' <<<"$entries")
+          done < "$RUNNER_TEMP/changed"
+          # Entries go through stdin: as one argv string they can exceed Linux's 128 KiB limit.
+          tree=$(jq --arg b "$base_tree" '{base_tree: $b, tree: .}' <<<"$entries" \
+            | gh api "${api}/git/trees" --input - --jq .sha)
+          msg=$(printf '%s\n\n%s\n\n%s\n' \
+            "build(deps): sync every stock Caddy pin to the edge image" \
+            "Applied by .github/workflows/caddy-pin-sync.yml (scripts/sync-caddy-pins.sh)." \
+            "Signed-off-by: host-yt-bot[bot] <339995997+host-yt-bot[bot]@users.noreply.github.com>")
+          # No author/committer: GitHub attributes the commit to the App and signs it.
+          commit=$(jq -n --arg m "$msg" --arg t "$tree" --arg p "$HEAD_SHA" \
+              '{message: $m, tree: $t, parents: [$p]}' \
+            | gh api "${api}/git/commits" --input - --jq .sha)
+          # Fast-forward only: rejected if the branch moved past HEAD_SHA meanwhile.
+          gh api -X PATCH "${api}/git/refs/heads/${BRANCH}" -f sha="$commit" -F force=false --jq .object.sha
