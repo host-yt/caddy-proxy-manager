@@ -23,6 +23,13 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-02
+
+Observed certificate status in the route API, a per-host traffic report on
+the Statistics page, and node approval hardening. Read the upgrade notes:
+after the upgrade the panel checks every SSL route's certificate (paced to
+stay inside ACME rate limits), and enabling a node now requires approval.
+
 ### Added
 
 - Admin → Statistics has a **Hosts** tab with a per-host traffic report.
