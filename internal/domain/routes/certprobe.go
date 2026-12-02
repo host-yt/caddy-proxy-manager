@@ -46,6 +46,20 @@ const (
 	certBackoffBase   = 20 * time.Minute
 )
 
+// certProbeOrdersPerSweep caps probes that may have started an ACME order.
+// With on-demand TLS a handshake for a domain the node has no valid cert for
+// can make Caddy order one. Let's Encrypt allows 300 new orders per account
+// per 3 hours (refill ~100/h); one per one-minute sweep stays at <=60/h and
+// leaves the rest for real visitors. Charged by outcome (mayHaveOrdered): a
+// probe that finds a long-issued valid cert or never reaches the node is
+// free, so routes that already have certs are not slowed down. Rechecks of
+// issued routes are not counted at all. A var only so tests can raise it.
+var certProbeOrdersPerSweep = 1
+
+// certProbeUnissuedPass bounds the one-at-a-time pass over routes without a
+// valid cert, so slow or unreachable nodes delay the next sweep by at most this.
+const certProbeUnissuedPass = 45 * time.Second
+
 // Cert statuses stored in route_certs.status and exposed by the API.
 const (
 	CertPending = "pending"
@@ -89,7 +103,9 @@ type certObservation struct {
 // probeDialer refuses link-local, multicast and unspecified targets (cloud
 // metadata at 169.254.169.254 among them). Loopback and private ranges stay
 // allowed: they are how single-node and WireGuard installs reach their node.
-var probeDialer = &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+// The connect timeout is short on purpose: certHandshakeTimeout covers issuance
+// inside the handshake, but a node whose :443 drops packets must not stall a sweep.
+var probeDialer = &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
@@ -231,54 +247,92 @@ func (s *Service) ProbeCerts(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
-	targets := s.certProbeTargets(ctx)
-
+	// Routes last seen with a valid cert: a recheck starts no ACME order, so
+	// they run in parallel and are not charged against the order budget.
+	// ponytail: uncapped - if a node loses its cert storage, each recheck of
+	// its issued routes can start an order (up to certProbeBatch a minute).
+	// Upgrade path: stop this pass after a few results that mayHaveOrdered.
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(certProbeWorkers)
-	for _, t := range targets {
+	for _, t := range s.certProbeTargets(ctx, true) {
 		g.Go(func() error {
 			defer recoverBg(s.Logger, "certProbe")
-			now := time.Now().UTC()
-			var obs certObservation
-			if t.addr == "" {
-				obs = certObservation{err: errors.New("node has no address the panel can probe"),
-					reason: ReasonUnreachable, unreachable: true}
-			} else {
-				obs = probeCert(gctx, t.addr, t.domain, now)
-			}
-			status, ps := certStatus(obs, t.pendingSince.Time, now)
-			failCount := 0
-			if status != CertIssued {
-				failCount = t.failCount + 1
-			}
-			// Keep the last seen cert when this probe saw none (transient error).
-			fp, na := t.fingerprint, t.notAfter
-			if obs.leaf != nil {
-				fp = sql.NullString{String: CertFingerprint(obs.leaf), Valid: true}
-				na = sql.NullTime{Time: obs.leaf.NotAfter.UTC(), Valid: true}
-			}
-			var lastErr, reason, psArg any
-			if obs.err != nil {
-				lastErr, reason = truncErr(obs.err), obs.reason
-			}
-			if !ps.IsZero() {
-				psArg = ps.UTC()
-			}
-			// #nosec G202 -- only the dialect's constant upsert clause is concatenated; every value is bound.
-			if _, err := s.DB.ExecContext(gctx,
-				`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, not_after, reason, last_error,
-				                          fail_count, pending_since, checked_at, next_check_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) `+
-					store.Upsert("route_id", "domain", "node_id", "status", "fingerprint", "not_after", "reason",
-						"last_error", "fail_count", "pending_since", "checked_at", "next_check_at"),
-				t.id, t.domain, t.nodeID, status, fp, na, reason, lastErr,
-				failCount, psArg, now, certNextCheck(status, failCount, now)); err != nil {
-				s.Logger.Warn("certprobe: store", "route_id", t.id, "err", err)
-			}
+			s.probeAndStore(gctx, t)
 			return nil
 		})
 	}
 	_ = g.Wait()
+
+	// Everything else (never probed, no or wrong cert, stale row) may make
+	// Caddy order a certificate. One at a time, fewest misses then newest
+	// first, and the pass ends once certProbeOrdersPerSweep probes may have
+	// started an order or certProbeUnissuedPass has elapsed.
+	budget := certProbeOrdersPerSweep
+	deadline := time.Now().Add(certProbeUnissuedPass)
+	for _, t := range s.certProbeTargets(ctx, false) {
+		if budget <= 0 || ctx.Err() != nil || time.Now().After(deadline) {
+			return
+		}
+		if mayHaveOrdered(s.probeAndStore(ctx, t), time.Now().UTC()) {
+			budget--
+		}
+	}
+}
+
+// mayHaveOrdered reports whether a probe could have made Caddy start an ACME
+// order. Free: the node was never reached, or it already served a valid cert
+// for the domain that was issued over a day ago (an existing cert, e.g. on a
+// route that predates the probe). Anything else is charged.
+func mayHaveOrdered(obs certObservation, now time.Time) bool {
+	if obs.unreachable {
+		return false
+	}
+	if obs.err == nil && obs.leaf != nil && now.Sub(obs.leaf.NotBefore) > 24*time.Hour {
+		return false
+	}
+	return true
+}
+
+// probeAndStore probes one route and upserts its observation.
+func (s *Service) probeAndStore(ctx context.Context, t certProbeTarget) certObservation {
+	now := time.Now().UTC()
+	var obs certObservation
+	if t.addr == "" {
+		obs = certObservation{err: errors.New("node has no address the panel can probe"),
+			reason: ReasonUnreachable, unreachable: true}
+	} else {
+		obs = probeCert(ctx, t.addr, t.domain, now)
+	}
+	status, ps := certStatus(obs, t.pendingSince.Time, now)
+	failCount := 0
+	if status != CertIssued {
+		failCount = t.failCount + 1
+	}
+	// Keep the last seen cert when this probe saw none (transient error).
+	fp, na := t.fingerprint, t.notAfter
+	if obs.leaf != nil {
+		fp = sql.NullString{String: CertFingerprint(obs.leaf), Valid: true}
+		na = sql.NullTime{Time: obs.leaf.NotAfter.UTC(), Valid: true}
+	}
+	var lastErr, reason, psArg any
+	if obs.err != nil {
+		lastErr, reason = truncErr(obs.err), obs.reason
+	}
+	if !ps.IsZero() {
+		psArg = ps.UTC()
+	}
+	// #nosec G202 -- only the dialect's constant upsert clause is concatenated; every value is bound.
+	if _, err := s.DB.ExecContext(ctx,
+		`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, not_after, reason, last_error,
+		                          fail_count, pending_since, checked_at, next_check_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) `+
+			store.Upsert("route_id", "domain", "node_id", "status", "fingerprint", "not_after", "reason",
+				"last_error", "fail_count", "pending_since", "checked_at", "next_check_at"),
+		t.id, t.domain, t.nodeID, status, fp, na, reason, lastErr,
+		failCount, psArg, now, certNextCheck(status, failCount, now)); err != nil {
+		s.Logger.Warn("certprobe: store", "route_id", t.id, "err", err)
+	}
+	return obs
 }
 
 // certProbeTarget is one route due for a probe, with its previous observation
@@ -291,9 +345,20 @@ type certProbeTarget struct {
 	failCount              int
 }
 
-// certProbeTargets lists the routes due for a probe, oldest-due first.
-func (s *Service) certProbeTargets(ctx context.Context) []certProbeTarget {
+// certProbeTargets lists routes due for a probe. issued=true: routes whose
+// current observation is "issued", oldest-due first. issued=false: all other
+// due routes (no observation, not issued, or a stale row), fewest consecutive
+// misses first, then newest route: a route just created or never checked is
+// not queued behind a backlog, and routes that keep failing go last instead
+// of using the order budget ahead of everything older. Each list has its
+// own LIMIT, so neither crowds out the other.
+func (s *Service) certProbeTargets(ctx context.Context, issued bool) []certProbeTarget {
 	now := time.Now().UTC()
+	cond, order := "c.status = 'issued'", "c.next_check_at ASC, r.id ASC"
+	if !issued {
+		cond, order = "(c.route_id IS NULL OR c.status <> 'issued')", "COALESCE(c.fail_count,0) ASC, r.id DESC"
+	}
+	// #nosec G202 -- cond/order are the constant fragments above; every value is bound.
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT r.id, r.domain, r.caddy_node_id, n.api_url, COALESCE(n.wg_ip,''), COALESCE(n.public_ip,''),
 		       COALESCE(n.public_hostname,''), c.fingerprint, c.not_after, c.pending_since, COALESCE(c.fail_count,0)
@@ -305,7 +370,8 @@ func (s *Service) certProbeTargets(ctx context.Context) []certProbeTarget {
 		   AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status <> 'down'
 		   AND NOT EXISTS (SELECT 1 FROM manual_certs m WHERE m.route_id = r.id)
 		   AND (c.route_id IS NULL OR c.next_check_at IS NULL OR c.next_check_at <= ?)
-		 ORDER BY c.next_check_at ASC, r.id ASC
+		   AND `+cond+`
+		 ORDER BY `+order+`
 		 LIMIT ?`, now, certProbeBatch)
 	if err != nil {
 		s.Logger.Warn("certprobe: list routes", "err", err)

@@ -648,7 +648,11 @@ How the panel checks:
 - An issued route is checked again every 6 hours. A route without a valid
   certificate is checked again after 20 minutes, then 40, 80 and so on, up
   to every 6 hours.
-- Up to 50 routes are checked per minute.
+- Up to 50 routes that already serve a certificate are checked per minute.
+  Checks that may start an ACME order (a route without a valid certificate)
+  are limited to one per minute, newest route first, to stay inside the
+  CA's order limits. A new route is normally checked within a minute; with a
+  backlog of many routes without certificates it can stay `pending` longer.
 
 What the fields mean:
 
