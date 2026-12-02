@@ -88,11 +88,21 @@ is deliberately left as published.
 
 - After the upgrade the panel starts checking every SSL route, including
   routes nobody has visited yet. Caddy obtains certificates on demand, so
-  that first check starts issuance for those routes. No action is needed,
-  but expect a burst of ACME orders on a large install. It is spread out:
-  - at most 50 routes per minute, 4 at a time;
+  that first check starts issuance for those routes. No action is needed;
+  the checks are paced so they cannot use up the CA's limits:
+  - routes that already serve a certificate (the usual case on upgrade) are
+    checked without delay, up to 50 per minute, and start no order;
+  - at most one check per minute may start an ACME order (a route without a
+    valid certificate), i.e. 60 per hour, newest route first. Let's Encrypt
+    allows 300 new orders per account per 3 hours (refilling about 100 per
+    hour), so this leaves room for real visitors. With many routes that have
+    never been visited, the first pass over them takes a while (500 take
+    about 8 hours); until checked they read `pending`;
   - a route without a certificate is checked again after 20 minutes, then
     40, 80 and so on, up to every 6 hours.
+- Let's Encrypt also limits a registered domain to 50 new certificates per
+  7 days across all accounts. Many never-visited subdomains of one domain
+  can reach it; the checks issue them at most at the pace above.
 - Let's Encrypt allows 5 failed validations per account and hostname per
   hour, and one order can try two challenge types. The panel's checks make
   at most two attempts in a route's first hour and fewer after, so a domain

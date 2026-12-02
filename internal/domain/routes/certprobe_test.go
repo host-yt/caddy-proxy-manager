@@ -198,9 +198,10 @@ func checkProbeCerts(t *testing.T, db *sql.DB, serviceID int64) {
 	good, wrong, plain := "ok-"+tag+".example.test", "wrong-"+tag+".example.test", "plain-"+tag+".example.test"
 	addr, leaf := startTLSNode(t, good)
 	host, port, _ := net.SplitHostPort(addr)
-	prev := certProbePort
+	prev, prevOrders := certProbePort, certProbeOrdersPerSweep
 	certProbePort = port
-	t.Cleanup(func() { certProbePort = prev })
+	certProbeOrdersPerSweep = 100 // this test probes several unissued routes per sweep
+	t.Cleanup(func() { certProbePort, certProbeOrdersPerSweep = prev, prevOrders })
 
 	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, max_routes, current_routes, is_enabled, health_status, approved_at)
 		VALUES (?, ?, 'edge.example', 1, 10, 3, 1, 'healthy', CURRENT_TIMESTAMP)`, "certprobe-"+tag, "http://"+host+":2019")
@@ -310,12 +311,18 @@ func checkProbeCerts(t *testing.T, db *sql.DB, serviceID int64) {
 // it round-trips through DATETIME exactly).
 func startTLSNode(t *testing.T, host string) (string, *x509.Certificate) {
 	t.Helper()
+	return startTLSNodeIssued(t, time.Now().Add(-time.Hour), host)
+}
+
+// startTLSNodeIssued serves one self-signed cert for hosts, issued at notBefore.
+func startTLSNodeIssued(t *testing.T, notBefore time.Time, hosts ...string) (string, *x509.Certificate) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{host},
-		NotBefore: time.Now().Add(-time.Hour).Truncate(time.Second),
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: hosts,
+		NotBefore: notBefore.Truncate(time.Second),
 		NotAfter:  time.Now().Add(90 * 24 * time.Hour).Truncate(time.Second)}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -338,4 +345,132 @@ func startTLSNode(t *testing.T, host string) (string, *x509.Certificate) {
 		}
 	}()
 	return l.Addr().String(), leaf
+}
+
+// capSeed builds a single-node SQLite fixture whose node serves addr's cert
+// and returns a function adding SSL routes for domains, returning their ids.
+func capSeed(t *testing.T, addr string) (*sql.DB, int64, func(...string) []int64) {
+	t.Helper()
+	db := newPushTestDB(t)
+	for _, s := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@b.c', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'acme')`,
+		`INSERT INTO node_groups (id, name, mode) VALUES (1, 'default', 'single')`,
+		`INSERT INTO plans (id, name, node_group_id, max_domains, ssl_enabled, websocket_enabled) VALUES (1, 'basic', 1, 0, 1, 1)`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		   VALUES (1, 1, 'svc', '10.9.9.9', 10000, 20000, 1, 1)`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	host, port, _ := net.SplitHostPort(addr)
+	prev, prevOrders := certProbePort, certProbeOrdersPerSweep
+	certProbePort, certProbeOrdersPerSweep = port, 1
+	t.Cleanup(func() { certProbePort, certProbeOrdersPerSweep = prev, prevOrders })
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, current_routes, is_enabled, health_status, approved_at)
+		VALUES ('cap', ?, 1, 10, 4, 1, 'healthy', CURRENT_TIMESTAMP)`, "http://"+host+":2019")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeID, _ := res.LastInsertId()
+	add := func(domains ...string) []int64 {
+		var ids []int64
+		for _, d := range domains {
+			res, err := db.Exec(`INSERT INTO routes (service_id, caddy_node_id, domain, upstream_port, upstream_scheme, kind, ssl_enabled, status, domain_verified)
+				VALUES (1, ?, ?, 10001, 'http', 'proxy', 1, 'active', 1)`, nodeID, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, _ := res.LastInsertId()
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return db, nodeID, add
+}
+
+func capSweep(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	(&Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).ProbeCerts(ctx)
+}
+
+func capProbed(db *sql.DB, id int64) bool {
+	var n int
+	_ = db.QueryRow("SELECT COUNT(*) FROM route_certs WHERE route_id = ? AND checked_at IS NOT NULL", id).Scan(&n)
+	return n == 1
+}
+
+// Routes that already serve a cert issued long ago (e.g. on upgrade, when
+// route_certs is empty) start no order: one sweep checks all of them.
+func TestProbeCerts_ExistingCertsAreFree(t *testing.T) {
+	names := []string{"a.example.test", "b.example.test", "c.example.test", "d.example.test"}
+	addr, _ := startTLSNodeIssued(t, time.Now().Add(-30*24*time.Hour), names...)
+	db, _, add := capSeed(t, addr)
+	ids := add(names...)
+	capSweep(t, db)
+	for i, id := range ids {
+		if !capProbed(db, id) {
+			t.Fatalf("%s not checked in the first sweep", names[i])
+		}
+	}
+}
+
+// A route without a valid cert may start an order: it uses the budget and
+// ends the pass. The newest route goes first; issued rechecks are not held back.
+func TestProbeCerts_CapsOrderingProbes(t *testing.T) {
+	addr, _ := startTLSNodeIssued(t, time.Now().Add(-30*24*time.Hour), "issued.example.test")
+	db, nodeID, add := capSeed(t, addr)
+	ids := add("issued.example.test", "new1.example.test", "new2.example.test", "new3.example.test")
+	if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, next_check_at) VALUES (?, 'issued.example.test', ?, 'issued', ?)`,
+		ids[0], nodeID, time.Now().UTC().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	capSweep(t, db)
+	if !capProbed(db, ids[0]) {
+		t.Fatal("due recheck of an issued route was held back")
+	}
+	if !capProbed(db, ids[3]) || capProbed(db, ids[1]) || capProbed(db, ids[2]) {
+		t.Fatalf("want only the newest unissued route checked; got new1=%v new2=%v new3=%v",
+			capProbed(db, ids[1]), capProbed(db, ids[2]), capProbed(db, ids[3]))
+	}
+}
+
+func TestMayHaveOrdered(t *testing.T) {
+	now := time.Now()
+	old := &x509.Certificate{NotBefore: now.Add(-48 * time.Hour)}
+	fresh := &x509.Certificate{NotBefore: now.Add(-time.Minute)}
+	for _, c := range []struct {
+		name string
+		obs  certObservation
+		want bool
+	}{
+		{"unreachable", certObservation{unreachable: true, err: errors.New("x")}, false},
+		{"valid old cert", certObservation{leaf: old}, false},
+		{"valid fresh cert", certObservation{leaf: fresh}, true},
+		{"wrong name", certObservation{leaf: old, err: errors.New("x"), reason: ReasonWrongName}, true},
+		{"timeout", certObservation{err: errors.New("x"), reason: ReasonTimeout}, true},
+	} {
+		if got := mayHaveOrdered(c.obs, now); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A route that keeps failing must not spend the order budget ahead of an
+// older, never-checked route: fewest misses go first.
+func TestProbeCerts_FailingRoutesGoLast(t *testing.T) {
+	addr, _ := startTLSNodeIssued(t, time.Now().Add(-30*24*time.Hour), "old.example.test")
+	db, nodeID, add := capSeed(t, addr)
+	ids := add("old.example.test", "broken.example.test")
+	if _, err := db.Exec(`INSERT INTO route_certs (route_id, domain, node_id, status, fail_count, next_check_at) VALUES (?, 'broken.example.test', ?, 'failed', 7, ?)`,
+		ids[1], nodeID, time.Now().UTC().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	capSweep(t, db)
+	if !capProbed(db, ids[0]) {
+		t.Fatal("never-checked route starved behind a failing one")
+	}
 }
