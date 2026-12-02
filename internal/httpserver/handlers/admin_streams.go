@@ -441,6 +441,13 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
+	if msg, err := lockedRDPPrefixClash(ctx, tx, nodeID, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
+		if err != nil {
+			msg = "create failed: " + sanitizeErr(err)
+		}
+		redirectWithFlash(w, r, "/admin/streams", "", msg)
+		return
+	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO stream_routes
 		   (service_id, caddy_node_id, protocol, listen_port, upstream_port, status, tag,
@@ -636,11 +643,32 @@ func streamPortClash(ctx context.Context, db *sql.DB, nodeID int64, protocol str
 	return ""
 }
 
+// rowsQuerier is *sql.DB or *sql.Tx.
+type rowsQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// lockedRDPPrefixClash re-runs the prefix check inside the write transaction,
+// holding the stream_rdp_lock row. The check spans every node, so a row or
+// index lock on the stream itself cannot stop two concurrent saves from both
+// passing it (one taking "w", the other "ww"); the lock row serialises them.
+// SQLite needs no lock: its pool is a single connection.
+func lockedRDPPrefixClash(ctx context.Context, tx *sql.Tx, nodeID int64, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
+	if streamShareKey(matchMode, port, prefixes) == "" {
+		return "", nil
+	}
+	var one int
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM stream_rdp_lock WHERE id = 1`+store.ForUpdate()).Scan(&one); err != nil {
+		return "", err
+	}
+	return rdpPrefixClash(ctx, tx, nodeID, port, prefixes, excludeID), nil
+}
+
 // rdpPrefixClash keeps login routing unambiguous. Each node+port has at most
 // one RDP stream without a prefix (the default), and a prefix may not equal
 // or overlap ("w" vs "ww") a prefix used by any RDP stream on any node, so a
 // login always names exactly one stream across the whole proxy.
-func rdpPrefixClash(ctx context.Context, db *sql.DB, nodeID int64, port int, prefixes []string, excludeID int64) string {
+func rdpPrefixClash(ctx context.Context, db rowsQuerier, nodeID int64, port int, prefixes []string, excludeID int64) string {
 	type rdpRow struct {
 		id, node int64
 		port     int
@@ -844,7 +872,7 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		MatchMode: matchMode, MatchValues: joinCSV(matchValues), LBPolicy: lbPolicy,
 		ProxyProtoIn: ppIn, ProxyProtoOut: ppOut, ProxyProtoTrusted: joinCSV(ppTrusted),
 		CIDRAllow: joinCSV(cidrAllow), CIDRDeny: joinCSV(cidrDeny),
-		Dest: dest, ServiceBackendIP: cur.serviceBackendIP, ListenPort: listenPort,
+		Dest: dest, ServiceBackendIP: cur.serviceBackendIP, ListenPort: listenPort, NodeID: cur.nodeID,
 	}
 	// Screening runs inside the save, so a quarantine can only lift together
 	// with a destination that actually passes it.
@@ -1002,6 +1030,7 @@ type streamUpdate struct {
 	CIDRDeny          string
 	Dest              streamDestination
 	ListenPort        int
+	NodeID            int64
 	// ServiceBackendIP is services.backend_ip; the per-stream override is only
 	// stored when the destination differs, so shared services stay untouched.
 	ServiceBackendIP string
@@ -1109,6 +1138,11 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 		return fmt.Errorf("begin tx: %s", sanitizeErr(err))
 	}
 	defer func() { _ = tx.Rollback() }()
+	if msg, err := lockedRDPPrefixClash(ctx, tx, u.NodeID, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
+		return fmt.Errorf("update failed: %s", sanitizeErr(err))
+	} else if msg != "" {
+		return errors.New(msg)
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE stream_routes
 		 SET match_mode=?, match_values=?, share_key=?, lb_policy=?,

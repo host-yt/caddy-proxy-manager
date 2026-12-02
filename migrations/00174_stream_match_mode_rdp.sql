@@ -12,15 +12,32 @@ ALTER TABLE stream_routes
   ADD UNIQUE KEY uq_stream_port_proto_share (caddy_node_id, listen_port, protocol, share_key),
   DROP KEY uq_stream_port_proto;
 -- +goose StatementEnd
+-- +goose StatementBegin
+-- One row, locked FOR UPDATE while an RDP login prefix is checked and saved:
+-- prefixes are unique across all nodes, which no per-row lock can enforce.
+CREATE TABLE stream_rdp_lock (
+  id TINYINT UNSIGNED NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB;
+-- +goose StatementEnd
+-- +goose StatementBegin
+INSERT INTO stream_rdp_lock (id) VALUES (1);
+-- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
--- On its own port an RDP stream degrades to a plain forward; on 80/443 no
--- other mode may hold the port, so those streams are removed.
-UPDATE stream_routes SET match_mode = 'any' WHERE match_mode = 'rdp' AND listen_port NOT IN (80, 443);
+DROP TABLE IF EXISTS stream_rdp_lock;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DELETE FROM stream_routes WHERE match_mode = 'rdp';
+-- No stream is deleted. RDP becomes a plain forward; on 80/443 the stream is
+-- also disabled, since an enabled plain forward there would take the HTTP
+-- port from the sites. Several RDP streams on one port no longer fit the old
+-- one-per-port key: the ADD UNIQUE KEY below then fails and the rollback
+-- stops, with the rows intact, until the operator removes the extra ones.
+UPDATE stream_routes SET status = 'disabled' WHERE match_mode = 'rdp' AND listen_port IN (80, 443);
+-- +goose StatementEnd
+-- +goose StatementBegin
+UPDATE stream_routes SET match_mode = 'any' WHERE match_mode = 'rdp';
 -- +goose StatementEnd
 -- +goose StatementBegin
 ALTER TABLE stream_routes
