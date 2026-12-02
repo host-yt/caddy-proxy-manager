@@ -2,7 +2,7 @@
 # =========================================================================
 # Caddy node image. Custom build via xcaddy embeds the Souin cache module
 # so the panel's per-route `cache_enabled` flag turns into a real origin
-# cache (stock caddy:2.11.8 only ships Cache-Control header emission). Same
+# cache (stock caddy:2.11.9 only ships Cache-Control header emission). Same
 # image is used by both the central panel node and remote join nodes.
 #
 # Pinned versions: bump on Caddy minor releases (sync `FROM caddy:X.Y`
@@ -11,7 +11,7 @@
 # Also pinned by digest so CI's scan and the shipped image are the same
 # bytes; Dependabot (.github/dependabot.yml) rolls the digest forward.
 # =========================================================================
-FROM caddy:2.11.8-builder@sha256:d4eb070c36154bd2d4c94b40359a03c6168346d5af5404963c74691ab77fb63f AS builder
+FROM caddy:2.11.9-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS builder
 # Souin cache-handler (per-route real cache) + caddy-l4 (TCP/UDP stream
 # proxy used by the Streams admin page) + caddy-ratelimit (per-route
 # rate_limit handler, gated by RATE_LIMIT_AVAILABLE) + coraza WAF (per-route
@@ -58,7 +58,7 @@ RUN xcaddy build \
       --with github.com/caddy-dns/netcup@v1.0.0 \
       --with github.com/caddy-dns/powerdns@v1.0.2
 
-FROM caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf
+FROM caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 # Pull patched base packages; the pinned upstream digest lags security fixes.
 RUN apk upgrade --no-cache
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
