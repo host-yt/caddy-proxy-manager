@@ -23,6 +23,8 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-02
+
 ### Added
 
 - Streams: match mode **RDP**. On listen port 80 or 443 an RDP stream shares
