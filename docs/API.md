@@ -608,6 +608,89 @@ web console), served under your own domain:
 
 ---
 
+#### `GET /api/v1/routes/{id}`
+
+One route, with the same fields as an entry of `GET /api/v1/routes`, plus
+`certificate`: the certificate the route's node actually serves. Owner
+client or an admin in scope; other callers get 403.
+
+```json
+{
+  "id": 201,
+  "domain": "app.example.com",
+  "ssl": true,
+  "status": "active",
+  "certificate": {
+    "id": "5f1c...9a0e",
+    "status": "issued",
+    "expires_at": "2027-03-01T02:00:00Z",
+    "last_error": null
+  }
+}
+```
+
+`status: "active"` only means the configuration reached the node. Caddy
+obtains the certificate on demand, at the first TLS handshake, so check
+`certificate.status` to confirm issuance.
+
+How the panel checks:
+
+- It opens a TLS handshake to the route's primary node with SNI set to the
+  domain. It connects only to nodes an admin approved, and only through the
+  node addresses the panel stores: the `api_url` host, then the WireGuard
+  IP, the public IP, the public hostname. Link-local and unspecified
+  addresses are refused.
+- It never connects to the public domain, so a CDN in front of the node
+  does not hide the real certificate.
+- For a route served by several nodes (fan-out, failover), only the
+  primary node's certificate is reported.
+- The first check can start issuance for a route nobody has visited yet.
+- An issued route is checked again every 6 hours. A route without a valid
+  certificate is checked again after 20 minutes, then 40, 80 and so on, up
+  to every 6 hours.
+- Up to 50 routes are checked per minute.
+
+What the fields mean:
+
+- `issued`: the node serves a certificate that covers the domain and is
+  inside its validity period. It does not mean publicly trusted: the chain
+  is not checked, so a certificate from Let's Encrypt staging, a custom or
+  internal ACME CA, or a self-signed manual certificate also counts as
+  `issued`.
+- `pending`: not checked yet, or no valid certificate for less than 30
+  minutes. This includes a node that serves a certificate for another name.
+  It stays `pending` if the panel cannot reach the node on port 443: an
+  unreachable node says nothing about the certificate, so it never turns
+  `failed`.
+- `failed`: no valid certificate for 30 minutes or more, or the node
+  served an expired certificate, or one not valid yet. The `cert_failing`
+  alert fires for these routes.
+- `id`: the hex SHA-256 fingerprint of the leaf certificate (DER), as
+  `openssl x509 -noout -fingerprint -sha256` prints it, but lowercase and
+  without colons. `null` until a certificate has been seen.
+- `expires_at`: the leaf's `notAfter`. After a failed check, `id` and
+  `expires_at` still describe the last certificate seen.
+- `last_error`: a generic reason when the last check found no valid
+  certificate, otherwise `null`:
+  - `node unreachable`
+  - `handshake timeout`
+  - `handshake failed`
+  - `no certificate presented`
+  - `certificate does not cover domain`
+  - `certificate expired`
+  - `certificate not yet valid`
+  - `manual certificate expired`
+
+  Admins see the detailed error, including the node address, on
+  `/admin/certs`.
+- After a domain change or a move to another node, the old result no longer
+  counts: the route reads `pending` until the new node has been checked.
+- A route with an attached manual certificate reports that certificate:
+  `issued`, or `failed` once it has expired.
+- `certificate` is `null` when `ssl` is false.
+
+---
+
 #### `PATCH /api/v1/routes/{id}`
 
 Update a route.
@@ -1561,7 +1644,10 @@ SSL certificate provisioning is also asynchronous. After creating a route:
 
 1. Point the domain's DNS A/AAAA record to the node's public IP.
 2. Call `POST /api/v1/routes/{id}/verify-dns` to trigger a DNS check.
-3. Poll `GET /api/v1/services/{id}/routes` and watch `status` - it moves from `pending_ssl` to `active` once Caddy obtains the certificate.
+3. Poll `GET /api/v1/routes/{id}` until `certificate.status` is `issued`
+   (or `failed`, with the reason in `certificate.last_error`). Route
+   `status: active` only means the configuration reached the node; Caddy
+   obtains the certificate at the first TLS handshake.
 
 ---
 

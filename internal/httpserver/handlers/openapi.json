@@ -190,6 +190,27 @@
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
+      "RouteDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/RouteObject" },
+          {
+            "type": "object",
+            "properties": {
+              "certificate": {
+                "type": "object",
+                "nullable": true,
+                "description": "Certificate the route's node actually serves, observed by a panel TLS handshake to the node with SNI=domain (or the attached manual certificate). null when ssl is false. Route status=active does not imply issuance.",
+                "properties": {
+                  "id": { "type": "string", "nullable": true, "description": "Hex SHA-256 fingerprint of the leaf certificate DER. null until a certificate has been seen.", "example": "5f1c0e7d2b9a4c3e8f6a1b0d9c7e5f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c9a0e" },
+                  "status": { "type": "string", "enum": ["pending", "issued", "failed"], "description": "issued = the node serves a certificate that covers the domain and is within its validity period. Not a statement of public trust: the chain is not checked, so staging, internal/custom ACME CAs and self-signed manual certs count. failed = no valid cert for 30 min, or an expired / not-yet-valid cert served. pending = not checked yet, still inside the 30 min window (including a cert for another name), or node unreachable on :443." },
+                  "expires_at": { "type": "string", "format": "date-time", "nullable": true, "example": "2027-03-01T02:00:00Z" },
+                  "last_error": { "type": "string", "nullable": true, "enum": ["node unreachable", "handshake timeout", "handshake failed", "no certificate presented", "certificate does not cover domain", "certificate expired", "certificate not yet valid", "manual certificate expired", null], "description": "Generic reason; the detailed error (with node address) is admin-only on /admin/certs." }
+                }
+              }
+            }
+          }
+        ]
+      },
       "PlanObject": {
         "type": "object",
         "properties": {
@@ -844,13 +865,13 @@
         "tags": ["Routes"],
         "summary": "Get a route by ID",
         "operationId": "routeGet",
-        "description": "Returns a single route. Clients can only fetch routes belonging to their own services.",
+        "description": "Returns a single route, including the certificate its node actually serves. Clients can only fetch routes belonging to their own services.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
         ],
         "responses": {
-          "200": { "description": "Route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RouteObject" } } } },
+          "200": { "description": "Route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RouteDetail" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Forbidden", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }

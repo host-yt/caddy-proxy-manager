@@ -35,6 +35,27 @@ is deliberately left as published.
   `HPG_DISPLAY_TZ`. Every filter is a query parameter, so a view can be
   linked (#169).
 
+- `GET /api/v1/routes/{id}` returns `certificate` (`id`, `status`,
+  `expires_at`, `last_error`), the certificate the route's node actually
+  serves. Route `status: active` only means the config reached the node;
+  `certificate.status: issued` confirms the node serves a certificate that
+  covers the domain and is valid now (#168).
+  - The panel opens a TLS handshake to the route's primary node with
+    SNI = domain. It connects only to approved nodes, through the node
+    addresses it stores, never via the public domain.
+  - `issued` does not mean publicly trusted. The chain is not checked, so
+    staging, internal or custom ACME CAs and self-signed manual
+    certificates count too.
+  - `id` is the hex SHA-256 fingerprint of the leaf certificate.
+    `last_error` is a generic reason such as `handshake timeout`; the
+    detail with the node address is shown to admins only.
+  - A route without a valid certificate for 30 minutes, or serving an
+    expired one, is `failed`. A node that cannot be reached keeps the
+    route `pending`. Routes with a manual certificate report that
+    certificate.
+  - A domain change or node move discards the old result.
+  - `/admin/certs` shows the observed certificate status, expiry and error.
+
 ### Fixed
 
 - Dependabot Caddy bumps no longer go red on CI's "caddy image pins disagree"
@@ -44,6 +65,11 @@ is deliberately left as published.
   and failing loudly if it cannot. Dependabot never bumped that line, and xcaddy
   builds whatever Caddy version the builder image carries.
 
+- The `cert_failing` alert never fired on a real ACME failure. It watched
+  for routes stuck in `pending_ssl`, which only the bulk action writes, so
+  failed issuance left routes `active` with no alert. It now also fires when
+  the certificate check marks a route `failed` (#168).
+
 ### Security
 
 - The Caddy pin sync workflow no longer checks out the Dependabot PR next to a
@@ -52,6 +78,24 @@ is deliberately left as published.
   scratch copy, and mints the GitHub App token only for the final step, which
   commits through the Git Data API with the exact CI-tested commit as parent and
   a fast-forward-only ref update.
+
+### Upgrade notes
+
+- After the upgrade the panel starts checking every SSL route, including
+  routes nobody has visited yet. Caddy obtains certificates on demand, so
+  that first check starts issuance for those routes. No action is needed,
+  but expect a burst of ACME orders on a large install. It is spread out:
+  - at most 50 routes per minute, 4 at a time;
+  - a route without a certificate is checked again after 20 minutes, then
+    40, 80 and so on, up to every 6 hours.
+- Let's Encrypt allows 5 failed validations per account and hostname per
+  hour, and one order can try two challenge types. The panel's checks make
+  at most two attempts in a route's first hour and fewer after, so a domain
+  whose DNS points elsewhere stays under that limit. Visitors' own
+  connections can still start attempts, as before.
+- Routes whose domain no longer points at the node turn `failed` after
+  30 minutes, and `cert_failing` fires for them. Disable SSL on such routes
+  or fix their DNS, or the alert keeps firing.
 
 ## [1.14.0] - 2026-11-20
 

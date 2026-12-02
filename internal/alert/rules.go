@@ -77,14 +77,21 @@ func routeFailed(ctx context.Context, db *sql.DB, _ Config) []Alert {
 	return out
 }
 
-// certFailing fires for routes stuck in pending_ssl past the threshold =
-// cert issuance not completing.
+// certFailing fires for routes whose certificate the panel's TLS probe marked
+// failed (route_certs, written by routes.ProbeCerts), and for routes stuck in
+// pending_ssl past the threshold. The route lifecycle never writes
+// pending_ssl, so the probe result is what reflects real ACME issuance.
 func certFailing(ctx context.Context, db *sql.DB, cfg Config) []Alert {
+	// #nosec G202 -- only the dialect's constant date expression is concatenated; the threshold is bound.
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, domain
-		  FROM routes
-		 WHERE status = 'pending_ssl'
-		   AND updated_at < `+store.DateSubParam("MINUTE")+``,
+		SELECT r.id, r.domain, COALESCE(c.status,''), COALESCE(c.last_error,'')
+		  FROM routes r
+		  LEFT JOIN route_certs c ON c.route_id = r.id AND c.domain = r.domain AND c.node_id = r.caddy_node_id
+		 WHERE (c.status = 'failed' AND r.ssl_enabled = 1 AND r.status IN ('active','pending_ssl')
+		        -- the probe skips manual-cert routes, so their row is stale
+		        AND NOT EXISTS (SELECT 1 FROM manual_certs m WHERE m.route_id = r.id))
+		    OR (r.status = 'pending_ssl'
+		        AND r.updated_at < `+store.DateSubParam("MINUTE")+`)`,
 		cfg.CertStuckMinutes)
 	if err != nil {
 		return nil
@@ -93,15 +100,19 @@ func certFailing(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 	var out []Alert
 	for rows.Next() {
 		var id int64
-		var domain string
-		if err := rows.Scan(&id, &domain); err != nil {
+		var domain, certStatus, lastErr string
+		if err := rows.Scan(&id, &domain, &certStatus, &lastErr); err != nil {
 			continue
+		}
+		detail := fmt.Sprintf("pending_ssl for >%dm; issuance may be blocked", cfg.CertStuckMinutes)
+		if certStatus == "failed" {
+			detail = "node does not serve a valid certificate: " + lastErr
 		}
 		out = append(out, Alert{
 			RuleID:   "cert_failing",
 			Severity: SeverityWarning,
 			Title:    "Certificate stuck: " + domain,
-			Detail:   fmt.Sprintf("pending_ssl for >%dm; issuance may be blocked", cfg.CertStuckMinutes),
+			Detail:   detail,
 			Labels:   map[string]string{"route_id": strconv.FormatInt(id, 10), "domain": domain},
 		})
 	}
