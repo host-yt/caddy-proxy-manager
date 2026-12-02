@@ -1,9 +1,10 @@
 {{define "stats"}}
 <!-- Tab bar -->
 <div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
-  <nav class="r-segment" role="tablist" data-stats-tabs>
+  <nav class="r-segment" role="tablist" data-stats-tabs{{if .HostsTab}} data-default="hosts"{{end}}>
     <button type="button" class="r-segment-item hpg-stats-tab" data-tab="overview" aria-selected="true">Overview</button>
     <button type="button" class="r-segment-item hpg-stats-tab" data-tab="traffic" aria-selected="false">Traffic</button>
+    <button type="button" class="r-segment-item hpg-stats-tab" data-tab="hosts" aria-selected="false">Hosts</button>
     <button type="button" class="r-segment-item hpg-stats-tab" data-tab="cache" aria-selected="false">Cache</button>
     <button type="button" class="r-segment-item hpg-stats-tab" data-tab="security" aria-selected="false">Security &amp; Ops</button>
   </nav>
@@ -370,6 +371,93 @@
 {{end}}
 </div><!-- /Traffic -->
 
+<!-- Hosts (per-host traffic report, #169) -->
+<div data-pane="hosts" hidden>
+{{with .Hosts}}
+<section class="r-card mb-6">
+  <form method="GET" action="/admin/stats#hosts" class="flex flex-wrap items-end gap-3" role="search">
+    <input type="hidden" name="sort" value="{{.Sort}}">
+    <input type="hidden" name="dir" value="{{.Dir}}">
+    <label class="flex flex-col gap-1">
+      <span class="t-eyebrow">Period</span>
+      <select name="range" class="r-select">
+        <option value="today"{{if eq .Range "today"}} selected{{end}}>Today</option>
+        <option value="month"{{if eq .Range "month"}} selected{{end}}>This month</option>
+        <option value="custom"{{if eq .Range "custom"}} selected{{end}}>Custom range</option>
+      </select>
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="t-eyebrow">From</span>
+      <input type="date" name="from" value="{{.From}}" class="r-input">
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="t-eyebrow">To</span>
+      <input type="date" name="to" value="{{.To}}" class="r-input">
+    </label>
+    {{if .MultiNode}}
+    <label class="flex flex-col gap-1">
+      <span class="t-eyebrow">Node</span>
+      <select name="node" class="r-select">
+        <option value="">All nodes</option>
+        {{$sel := .Node}}{{range .Nodes}}<option value="{{.ID}}"{{if eq .ID $sel}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}
+    <label class="flex flex-col gap-1">
+      <span class="t-eyebrow">Domain</span>
+      <input type="search" name="q" value="{{.Q}}" maxlength="100" placeholder="Search domain" class="r-input">
+    </label>
+    <button type="submit" class="r-btn-primary">Apply</button>
+  </form>
+  <p class="t-caption mt-3">
+    {{.From}}{{if ne .From .To}} &ndash; {{.To}}{{end}} ({{.TZ}}), from hourly rollups{{if .TZHalfHr}}; this zone is not on a whole-hour UTC offset, so day edges snap to the UTC hour{{end}}.
+    From/To apply when the period is "Custom range" (max 366 days).
+    {{if .MultiNode}}A node filter lists the hosts assigned to that node; traffic is per host and not split per node.{{end}}
+  </p>
+</section>
+
+<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+  <div class="r-card"><div class="t-eyebrow">Hosts</div><div class="t-display mt-1 tabular-nums">{{.Matching}}</div></div>
+  <div class="r-card"><div class="t-eyebrow">Requests</div><div class="t-display mt-1 tabular-nums">{{.Requests}}</div></div>
+  <div class="r-card"><div class="t-eyebrow">Sent (responses)</div><div class="t-display mt-1 tabular-nums">{{.BytesResp}}</div></div>
+  <div class="r-card"><div class="t-eyebrow">Received (requests)</div><div class="t-display mt-1 tabular-nums">{{.BytesReq}}</div><div class="t-small mt-1 tabular-nums">{{.BytesTot}} total</div></div>
+</div>
+
+<section class="r-card mb-6">
+  <h2 class="t-h3 mb-3">Traffic per host</h2>
+  {{if .Err}}<p class="t-small mb-3" style="color:rgb(var(--danger))">Could not load the per-host report; see the panel log.</p>{{end}}
+  <div class="overflow-x-auto">
+    <table class="r-table">
+      <thead>
+        <tr>
+          <th><a href="{{.SortDom}}" class="hover:text-[rgb(var(--accent))]">Domain{{if eq .Sort "domain"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th class="text-right"><a href="{{.SortReq}}" class="hover:text-[rgb(var(--accent))]">Requests{{if eq .Sort "requests"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th class="text-right">Sent</th>
+          <th class="text-right">Received</th>
+          <th class="text-right"><a href="{{.SortBw}}" class="hover:text-[rgb(var(--accent))]">Bandwidth{{if eq .Sort "bandwidth"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Rows}}
+        <tr>
+          <td><a href="/admin/hosts/{{.RouteID}}/edit" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Domain}}{{.PathPrefix}}</a>{{if ne .Status "active"}} <span class="t-caption">{{.Status}}</span>{{end}}</td>
+          <td class="font-mono tabular-nums text-right">{{.RequestsH}}</td>
+          <td class="font-mono tabular-nums text-right">{{.BytesRespH}}</td>
+          <td class="font-mono tabular-nums text-right">{{.BytesReqH}}</td>
+          <td class="font-mono tabular-nums text-right">{{.BytesTotalH}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" class="px-3 py-6 text-center t-muted">No hosts match.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "pagination" (dict "Total" .Matching "TotalPgs" .Pages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" 50)}}
+  <p class="t-caption mt-3">Sent = response bytes, Received = request bytes, Bandwidth = both. A host with no logged traffic in the period shows 0. Deleted hosts are not listed.</p>
+</section>
+{{end}}
+</div><!-- /Hosts -->
+
 <!-- Cache -->
 <div data-pane="cache" hidden>
 <section class="r-card mb-6">
@@ -571,7 +659,7 @@
     tabs.forEach(function(t){ t.addEventListener('click', function(){ show(t.getAttribute('data-tab')); }); });
     var initial = (location.hash || '').replace('#','');
     var valid = Array.prototype.some.call(tabs, function(t){ return t.getAttribute('data-tab') === initial; });
-    show(valid ? initial : 'overview');
+    show(valid ? initial : (bar.getAttribute('data-default') || 'overview'));
   }
 })();
 </script>

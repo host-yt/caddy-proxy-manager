@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/accesslog"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
 
 type nodeStatRow struct {
@@ -149,6 +151,10 @@ type statsData struct {
 	TrafficValues     jsonRaw
 	ActivityLabels    jsonRaw
 	ActivityValues    jsonRaw
+
+	// Per-host report (Hosts tab); HostsTab opens it when filter params are set.
+	Hosts    hostStatsView
+	HostsTab bool
 }
 
 // jsonRaw is rendered without HTML escaping (numbers/strings only - never user input).
@@ -492,6 +498,13 @@ func (h *AdminHandlers) Stats(w http.ResponseWriter, r *http.Request) {
 	al, av := h.activityTimeseries(ctx, db)
 	d.ActivityLabels = jsonRaw(mustJSON(al))
 	d.ActivityValues = jsonRaw(mustJSON(av))
+
+	// --- Per-host report (own timeout: the shared ctx is spent above) -----
+	hp := parseHostStatsParams(r.URL.Query(), time.Now(), view.DisplayLocation())
+	hCtx, hCancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer hCancel()
+	d.Hosts = h.hostStats(hCtx, db, hp, h.dashboardScope(hCtx, middleware.SessionFromContext(r.Context())))
+	d.HostsTab = r.URL.Query().Has("range")
 
 	h.render(w, "stats", d)
 }

@@ -125,3 +125,6 @@ var displayLoc = sync.OnceValue(func() *time.Location {
 
 // LocalTime formats t in the display zone; shared by templates and JSON feeds.
 func LocalTime(t time.Time, layout string) string { return t.In(displayLoc()).Format(layout) }
+
+// DisplayLocation is the HPG_DISPLAY_TZ zone (UTC when unset/invalid).
+func DisplayLocation() *time.Location { return displayLoc() }

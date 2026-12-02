@@ -23,6 +23,18 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Added
+
+- Admin → Statistics has a **Hosts** tab with a per-host traffic report.
+  Each host shows requests, response bytes and request bytes for today,
+  this month or a custom date range, along with totals for the period. You
+  can sort by requests, bandwidth or domain, search by domain, and page
+  through results 50 at a time. With several nodes you can also filter to
+  one node; a fanned-out host then shows its full traffic under each of its
+  nodes, because rollups are not split per node. Day boundaries follow
+  `HPG_DISPLAY_TZ`. Every filter is a query parameter, so a view can be
+  linked (#169).
+
 ### Fixed
 
 - Dependabot Caddy bumps no longer go red on CI's "caddy image pins disagree"
