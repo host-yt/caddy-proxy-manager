@@ -23,6 +23,8 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-02
+
 ### Fixed
 
 - Certificate rechecks of routes that already have a certificate now count
