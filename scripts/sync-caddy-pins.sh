@@ -10,11 +10,19 @@
 #
 #   caddy:A.B.C@sha256:<old>  ->  caddy:X.Y.Z@sha256:<new>
 #   caddy:A.B.C (bare text)   ->  caddy:X.Y.Z
+#   caddy:A.B.C-builder@sha256:<old>  ->  caddy:X.Y.Z-builder@sha256:<builder>
 #
-# The builder stage (caddy:X.Y.Z-builder@...) is left to Dependabot: it has
-# its own digest. Run from the repository root. Idempotent; prints what it
-# changed and exits 0 either way. Used by .github/workflows/caddy-pin-sync.yml
-# and by `make caddy-pins`.
+# The builder stage must follow too: xcaddy builds the Caddy version of the
+# builder image, and Dependabot never bumps that line. The builder image has
+# its own digest, resolved from the registry with
+# `docker buildx imagetools inspect caddy:X.Y.Z-builder` (no daemon needed)
+# only when the builder version differs from the runtime one. Set
+# CADDY_BUILDER_DIGEST=sha256:... to skip the lookup (offline, tests). A
+# failed lookup exits non-zero and changes nothing.
+#
+# Run from the repository root. Idempotent; prints what it changed and exits
+# 0 when done. Used by .github/workflows/caddy-pin-sync.yml (against a scratch
+# copy of the PR's files) and by `make caddy-pins`.
 set -euo pipefail
 
 dockerfile=deploy/caddy/Dockerfile
@@ -35,16 +43,36 @@ runtime=$(grep -E '^FROM caddy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}' "$doc
 ver=$(sed -E 's/^FROM caddy:([0-9]+\.[0-9]+\.[0-9]+)@.*/\1/' <<<"$runtime")
 digest=$(sed -E 's/^FROM caddy:[^@]+@(sha256:[0-9a-f]{64}).*/\1/' <<<"$runtime")
 
+# Builder stage: resolve its digest only when it lags the runtime version, so a
+# no-op run needs no network and a rebuilt upstream tag cannot cause churn.
+bdigest=
+bver=$(sed -nE 's/^FROM caddy:([0-9]+\.[0-9]+\.[0-9]+)-builder@sha256:[0-9a-f]{64}.*/\1/p' "$dockerfile" | tail -n1)
+if [[ -n "$bver" && "$bver" != "$ver" ]]; then
+  bdigest=${CADDY_BUILDER_DIGEST:-}
+  if [[ -z "$bdigest" ]]; then
+    bdigest=$(docker buildx imagetools inspect "caddy:$ver-builder" \
+      | awk '$1 == "Digest:" {print $2; exit}') || true
+  fi
+  [[ "$bdigest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+    echo "cannot resolve digest of caddy:$ver-builder (got '${bdigest}'); the builder stage must match the runtime $ver." >&2
+    echo "Check 'docker buildx imagetools inspect caddy:$ver-builder', or set CADDY_BUILDER_DIGEST=sha256:..." >&2
+    exit 1
+  }
+fi
+
 existing=()
 for f in "${files[@]}"; do [[ -f "$f" ]] && existing+=("$f"); done
 before=$(cat "${existing[@]}" | sha256sum)
 
 for f in "${existing[@]}"; do
-  # Digest-pinned stock image (not the -builder variant), then bare mentions.
-  # The bare rule skips "-builder" so the builder stage keeps its own pin.
-  VER="$ver" DIGEST="$digest" perl -pi -e '
+  # Digest-pinned stock image, the digest-pinned builder (only when its digest
+  # was resolved above), then bare mentions (incl. bare "-builder" text). The
+  # bare rule never touches a digest-pinned image, so a builder pin keeps its
+  # own digest unless it was resolved.
+  VER="$ver" DIGEST="$digest" BDIGEST="$bdigest" perl -pi -e '
     s{caddy:\d+\.\d+\.\d+\@sha256:[0-9a-f]{64}}{caddy:$ENV{VER}\@$ENV{DIGEST}}g;
-    s{caddy:\d+\.\d+\.\d+(?!\d|\.\d|-builder|\@)}{caddy:$ENV{VER}}g;
+    s{caddy:\d+\.\d+\.\d+-builder\@sha256:[0-9a-f]{64}}{caddy:$ENV{VER}-builder\@$ENV{BDIGEST}}g if $ENV{BDIGEST};
+    s{caddy:\d+\.\d+\.\d+(?!\d|\.\d|\@|-builder\@)}{caddy:$ENV{VER}}g;
   ' "$f"
 done
 

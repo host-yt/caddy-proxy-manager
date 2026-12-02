@@ -23,6 +23,24 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Fixed
+
+- Dependabot Caddy bumps no longer go red on CI's "caddy image pins disagree"
+  gate. `scripts/sync-caddy-pins.sh` (and `make caddy-pins`) now also moves the
+  edge image's builder stage to `caddy:<version>-builder@<digest>`, resolving
+  the digest with `docker buildx imagetools inspect` (or `CADDY_BUILDER_DIGEST`)
+  and failing loudly if it cannot. Dependabot never bumped that line, and xcaddy
+  builds whatever Caddy version the builder image carries.
+
+### Security
+
+- The Caddy pin sync workflow no longer checks out the Dependabot PR next to a
+  write token (OpenSSF Scorecard Dangerous-Workflow). It reads only the pinned
+  files from the PR head as data through the REST API, runs main's script on a
+  scratch copy, and mints the GitHub App token only for the final step, which
+  commits through the Git Data API with the exact CI-tested commit as parent and
+  a fast-forward-only ref update.
+
 ## [1.14.0] - 2026-11-20
 
 A faster, paged infrastructure map for larger installs. No upgrade action
