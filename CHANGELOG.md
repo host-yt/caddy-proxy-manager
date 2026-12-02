@@ -23,6 +23,19 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Added
+
+- Streams: match mode **RDP**. On listen port 80 or 443 an RDP stream shares
+  the port with the HTTP/HTTPS sites: RDP connections go to the stream's
+  upstream and everything else reaches the sites as before, with no extra port
+  mapping. Outbound PROXY protocol, CIDR allow/deny and tunnel upstreams work
+  as on other streams. Several RDP streams can share 80/443, told apart by
+  the prefix of the login the client sends; prefixes are unique across the
+  proxy and the panel suggests a free one on a clash. Ports 80/443 stay
+  reserved for every other mode, and a node gets the new listener wrapper only
+  while it has an RDP stream on those ports and the layer4 module. See
+  docs/DEPLOY.md.
+
 ## [1.15.0] - 2026-12-02
 
 ### Fixed

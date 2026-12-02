@@ -435,7 +435,20 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 
 	// listener_wrappers key omitted entirely when disabled - existing nodes
 	// must see byte-identical JSON on every rebuild (drift-hash safety).
-	if lw := buildProxyProtocolWrappers(s); lw != nil {
+	lw := buildProxyProtocolWrappers(s)
+	if s.Layer4ModuleAvailable {
+		if l4 := buildSharedPortWrapper(s.StreamRoutes); l4 != nil {
+			// After proxy_protocol (so the ACL sees the real client), before
+			// tls (RDP is matched on the raw bytes, ahead of the handshake).
+			tlsW := map[string]any{"wrapper": "tls"}
+			if lw == nil {
+				lw = []any{l4, tlsW}
+			} else {
+				lw = []any{lw[0], l4, tlsW}
+			}
+		}
+	}
+	if lw != nil {
 		srv0["listener_wrappers"] = lw
 	}
 

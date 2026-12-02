@@ -232,6 +232,26 @@ See [SECURITY.md](SECURITY.md#l4-stream-target-screening).
 
 ---
 
+## 3e. RDP on port 80/443 does not connect
+
+- **Push failed on the node page**: the node image lacks the modules. Run
+  `caddy list-modules` in the node's Caddy container and look for
+  `layer4.matchers.rdp` and `caddy.listeners.layer4`; update the node image.
+  Caddy keeps the previous config, so the sites keep working meanwhile.
+- **Node has no layer4 module ticked**: the wrapper is not emitted. Enable it on
+  the node and resync.
+- **Connection closed at once**: the client is outside the stream's CIDR
+  allow-list or inside its deny list.
+- **Behind an L4 balancer** with node-level PROXY protocol: the balancer must
+  forward to 80/443 and its frontend must listen on 80/443 too, since the port
+  is read from the PROXY header.
+- **Wrong stream or the default one**: the client sent a different login than
+  expected, or none. Capture its first packet (see DEPLOY.md, RDP on the HTTP
+  ports) and compare the `mstshash` value with the stream's login prefixes;
+  remember the 9-character cut and the domain in front.
+- The client must send a standard X.224 Connection Request. A client that
+  tunnels RDP over TLS or an RD Gateway (HTTPS) needs a normal HTTP host instead.
+
 ## 4. Caddy node shows offline
 
 ### WireGuard not connected (remote nodes)

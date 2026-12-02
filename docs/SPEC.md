@@ -183,6 +183,14 @@ Requires `caddy-l4` module. Admin defines TCP/UDP stream endpoints:
 
 Emitted as `apps.layer4` routes in the Caddy config. Guarded by `LAYER4_AVAILABLE` flag.
 
+Match mode `rdp` matches a Remote Desktop Connection Request. On listen port 80
+or 443 it does not bind a listener: it is emitted as a `layer4` listener
+wrapper on the HTTP server (`[proxy_protocol,] layer4, tls`), matched on the
+local port (and, when set, the login prefix in the `mstshash` cookie), and
+unmatched connections fall through to HTTP/HTTPS. Ports 80/443
+are refused for every other mode. See
+[DEPLOY.md](DEPLOY.md#rdp-on-the-http-ports-80443).
+
 Destinations are screened against an infrastructure deny set (managed node
 addresses, the WireGuard control-plane subnet, tunnel gateways, port 2019
 anywhere) on write and again at emission; an unsafe row is quarantined rather
