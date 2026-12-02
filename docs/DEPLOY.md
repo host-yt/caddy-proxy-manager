@@ -71,6 +71,44 @@ Stream settings:
   closes every connection.
 - Upstream weights other than 1 are refused (one line per backend, no weight).
 
+### RDP on the HTTP ports (80/443)
+
+A stream with match mode **RDP (share HTTP port 80/443)** can use listen port
+80 or 443 without taking the port away from the HTTP sites. Remote Desktop
+clients send no SNI and no Host header, but their first bytes are a TPKT +
+X.224 Connection Request, which never looks like TLS or HTTP. The panel puts a
+`caddy.listeners.layer4` listener wrapper in front of the HTTP server: RDP
+connections go to the stream's upstream, every other connection reaches the
+normal sites unchanged.
+
+- No extra port mapping: 80/443 are already published for the `caddy` service.
+- Protocol is TCP. Inbound PROXY protocol comes from the node setting
+  (Nodes -> PROXY protocol), not from the stream; outbound PROXY protocol, CIDR
+  allow/deny and upstreams (including tunnel peers) work as on any stream.
+  The allow/deny list applies to RDP connections only.
+- One RDP stream per node and port. RDP on any other port gets its own
+  listener as usual (map the port as above).
+- The wrapper is emitted only while an enabled RDP stream exists on a node that
+  has the layer4 module; otherwise the node config is unchanged.
+- The wrapper covers both 80 and 443 as soon as one RDP stream uses either
+  (Caddy serves both ports from one HTTP server); each RDP stream only matches
+  its own port. A new connection on 80/443 that stays silent for 10 s is
+  closed, since the matcher waits for its first bytes. Browsers and TLS
+  clients speak first and are not affected. Open RDP sessions survive config
+  reloads.
+- Behind an L4 balancer with node-level PROXY protocol, the balancer's
+  frontend ports must also be 80/443: the port is taken from the PROXY header.
+- Requires the node image's `caddy-l4` (v0.1.1 or later: `layer4.matchers.rdp`,
+  `caddy.listeners.layer4`). Check with
+  `docker compose exec caddy caddy list-modules | grep -E 'layer4.matchers.rdp|listeners.layer4'`.
+
+**Blast radius:** this wrapper sits in front of every connection on ports 80
+and 443, for every site. If Caddy rejects the generated config, `/load` fails and Caddy
+keeps running the previous config, so sites stay up; the push shows as failed
+on the node page. Test it with `deploy/integration/rdp_shared_port.sh`, which
+loads the generated config into the node image and checks HTTPS, HTTP and RDP
+on the same ports.
+
 ---
 
 ## 2. Docker Compose production deploy

@@ -114,7 +114,7 @@ type streamForm struct {
 
 // validMatchMode checks the match_mode enum.
 func validMatchMode(s string) bool {
-	return s == "any" || s == "sni" || s == "http_host"
+	return s == "any" || s == "sni" || s == "http_host" || s == "rdp"
 }
 
 // validLBPolicy checks the lb_policy enum.
@@ -314,7 +314,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "ports must be 1..65535")
 		return
 	}
-	if msg := reservedListenPortMsg(listenPort); msg != "" {
+	if msg := reservedListenPortMsg(listenPort, form.MatchMode, form.Protocol, form.ProxyProtoIn); msg != "" {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
 	}
@@ -348,7 +348,9 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	matchValues := parseCSVList(form.MatchValues)
 	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
-	if form.MatchMode != "any" && len(matchValues) == 0 {
+	if form.MatchMode == "rdp" {
+		matchValues = nil // the RDP matcher takes no values
+	} else if form.MatchMode != "any" && len(matchValues) == 0 {
 		redirectWithFlash(w, r, "/admin/streams", "", "match_values required when match_mode is "+form.MatchMode)
 		return
 	}
@@ -551,10 +553,23 @@ func (h *AdminHandlers) StreamsEdit(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "streams_edit", d)
 }
 
-// reservedListenPortMsg blocks ports that would clash with Caddy's own listeners.
-func reservedListenPortMsg(port int) string {
-	if port == 80 || port == 443 || port == 2019 {
-		return "listen_port " + itoa64(int64(port)) + " is reserved (HTTP/HTTPS/admin)"
+// reservedListenPortMsg blocks ports that would clash with Caddy's own
+// listeners. 80/443 are open to RDP only: it rides on the HTTP server's
+// listener (caddyapi.SharesHTTPPort), which is TCP and takes PROXY headers
+// from the node-level setting, never from the stream.
+func reservedListenPortMsg(port int, matchMode, protocol, ppIn string) string {
+	p := itoa64(int64(port))
+	switch {
+	case port == 2019:
+		return "listen_port 2019 is reserved (admin)"
+	case port != 80 && port != 443:
+		return ""
+	case matchMode != "rdp":
+		return "listen_port " + p + " is reserved for HTTP/HTTPS; only the RDP match mode can share it"
+	case protocol != "tcp":
+		return "RDP on shared port " + p + " must use protocol tcp"
+	case ppIn != "none" && ppIn != "":
+		return "PROXY protocol in cannot be set on shared port " + p + "; use the node's PROXY protocol setting"
 	}
 	return ""
 }
@@ -634,7 +649,9 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	matchValues := parseCSVList(r.FormValue("match_values"))
 	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
-	if matchMode != "any" && len(matchValues) == 0 {
+	if matchMode == "rdp" {
+		matchValues = nil // the RDP matcher takes no values
+	} else if matchMode != "any" && len(matchValues) == 0 {
 		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", "match_values required when match_mode is "+matchMode)
 		return
 	}
@@ -676,9 +693,11 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		listenPort = p
 	}
-	if listenPort != cur.listenPort {
-		msg := reservedListenPortMsg(listenPort)
-		if msg == "" {
+	// 80/443 is re-checked on every save: switching an RDP stream on a shared
+	// port to another mode must not keep the port.
+	if listenPort != cur.listenPort || listenPort == 80 || listenPort == 443 {
+		msg := reservedListenPortMsg(listenPort, matchMode, cur.protocol, ppIn)
+		if msg == "" && listenPort != cur.listenPort {
 			msg = listenPortClash(ctx, db, cur.nodeID, cur.protocol, listenPort, id)
 		}
 		if msg != "" {

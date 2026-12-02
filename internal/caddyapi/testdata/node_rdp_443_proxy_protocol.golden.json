@@ -1,0 +1,477 @@
+{
+  "admin": {
+    "listen": "0.0.0.0:2019"
+  },
+  "apps": {
+    "http": {
+      "servers": {
+        "srv0": {
+          "errors": {
+            "routes": [
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e400 · Bad request\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e400\u003c/div\u003e\u003ch1\u003eBad request\u003c/h1\u003e\u003cp\u003eThe request was malformed.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 400
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 400"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e401 · Authentication required\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e401\u003c/div\u003e\u003ch1\u003eAuthentication required\u003c/h1\u003e\u003cp\u003ePlease sign in to access this resource.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 401
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 401"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e403 · Access denied\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e403\u003c/div\u003e\u003ch1\u003eAccess denied\u003c/h1\u003e\u003cp\u003eYou don\u0026#39;t have permission to view this page.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 403
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 403"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e404 · Page not found\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e404\u003c/div\u003e\u003ch1\u003ePage not found\u003c/h1\u003e\u003cp\u003eThe page you\u0026#39;re looking for doesn\u0026#39;t exist or has moved.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 404
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 404"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e405 · Method not allowed\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e405\u003c/div\u003e\u003ch1\u003eMethod not allowed\u003c/h1\u003e\u003cp\u003eThis endpoint does not accept the request method you used.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 405
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 405"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e408 · Request timeout\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e408\u003c/div\u003e\u003ch1\u003eRequest timeout\u003c/h1\u003e\u003cp\u003eThe server gave up waiting for the request to complete.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 408
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 408"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e429 · Too many requests\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e429\u003c/div\u003e\u003ch1\u003eToo many requests\u003c/h1\u003e\u003cp\u003eYou\u0026#39;ve hit the rate limit. Please slow down and try again shortly.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 429
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 429"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e500 · Server error\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e500\u003c/div\u003e\u003ch1\u003eServer error\u003c/h1\u003e\u003cp\u003eSomething went wrong on our side. Please try again in a moment.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 500
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 500"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e502 · Bad gateway\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e502\u003c/div\u003e\u003ch1\u003eBad gateway\u003c/h1\u003e\u003cp\u003eThe upstream service responded with an error.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 502
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 502"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e503 · Service unavailable\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e503\u003c/div\u003e\u003ch1\u003eService unavailable\u003c/h1\u003e\u003cp\u003eThe service is temporarily unavailable. Please try again shortly.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 503
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 503"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e504 · Gateway timeout\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e504\u003c/div\u003e\u003ch1\u003eGateway timeout\u003c/h1\u003e\u003cp\u003eThe upstream service took too long to respond.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": 504
+                  }
+                ],
+                "match": [
+                  {
+                    "expression": "{http.error.status_code} == 504"
+                  }
+                ],
+                "terminal": true
+              },
+              {
+                "handle": [
+                  {
+                    "body": "\u003c!doctype html\u003e\u003chtml lang=\"en\"\u003e\u003chead\u003e\u003cmeta charset=\"utf-8\"\u003e\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\u003ctitle\u003e0 · Something went wrong\u003c/title\u003e\u003cstyle\u003e*{box-sizing:border-box}html,body{margin:0;padding:0;min-height:100%;}body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Inter,system-ui,sans-serif;background:#1f2937;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:2rem;line-height:1.5;}.wrap{max-width:32rem;width:100%;text-align:center;}.logo,.brand{display:inline-block;margin:0 0 2rem;text-decoration:none;color:#f1f5f9;font-weight:600;font-size:1.25rem;letter-spacing:.02em;}.logo img,img.logo{max-height:48px;max-width:240px;display:block;margin:0 auto;}.status{font-size:4.5rem;font-weight:700;color:#f8fafc;margin:0 0 .5rem;letter-spacing:-.04em;line-height:1;}h1{font-size:1.5rem;font-weight:600;color:#f1f5f9;margin:0 0 1rem;}p{color:#94a3b8;margin:0;font-size:1rem;}\u003c/style\u003e\u003c/head\u003e\u003cbody\u003e\u003cdiv class=\"wrap\"\u003e\u003cspan class=\"brand\"\u003eHostyt\u003c/span\u003e\u003cdiv class=\"status\"\u003e0\u003c/div\u003e\u003ch1\u003eSomething went wrong\u003c/h1\u003e\u003cp\u003eAn unexpected error occurred.\u003c/p\u003e\u003c/div\u003e\u003c/body\u003e\u003c/html\u003e",
+                    "handler": "static_response",
+                    "headers": {
+                      "Cache-Control": [
+                        "no-store"
+                      ],
+                      "Content-Type": [
+                        "text/html; charset=utf-8"
+                      ]
+                    },
+                    "status_code": "{http.error.status_code}"
+                  }
+                ],
+                "terminal": true
+              }
+            ]
+          },
+          "listen": [
+            ":80",
+            ":443",
+            "[::]:80",
+            "[::]:443"
+          ],
+          "listener_wrappers": [
+            {
+              "allow": [
+                "10.1.0.0/16"
+              ],
+              "timeout": "5s",
+              "wrapper": "proxy_protocol"
+            },
+            {
+              "matching_timeout": "10s",
+              "routes": [
+                {
+                  "handle": [
+                    {
+                      "handler": "subroute",
+                      "routes": [
+                        {
+                          "handle": [
+                            {
+                              "handler": "proxy",
+                              "upstreams": [
+                                {
+                                  "dial": [
+                                    "10.0.0.7:3389"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "match": [
+                    {
+                      "rdp": {},
+                      "vars_regexp": {
+                        "{l4.conn.local_addr}": {
+                          "pattern": ":443$"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "wrapper": "layer4"
+            },
+            {
+              "wrapper": "tls"
+            }
+          ],
+          "metrics": {},
+          "protocols": [
+            "h1",
+            "h2"
+          ],
+          "routes": [
+            {
+              "@id": "route_route_1",
+              "handle": [
+                {
+                  "handler": "headers",
+                  "request": {
+                    "delete": [
+                      "X-Mtls-Subject"
+                    ]
+                  }
+                },
+                {
+                  "encodings": {
+                    "gzip": {},
+                    "zstd": {}
+                  },
+                  "handler": "encode",
+                  "minimum_length": 1024,
+                  "prefer": [
+                    "zstd",
+                    "gzip"
+                  ]
+                },
+                {
+                  "handler": "subroute",
+                  "routes": [
+                    {
+                      "handle": [
+                        {
+                          "body": "WebSocket connections are disabled on this route.\n",
+                          "handler": "static_response",
+                          "headers": {
+                            "Connection": [
+                              "Upgrade"
+                            ],
+                            "Upgrade": [
+                              "HTTP/2.0"
+                            ]
+                          },
+                          "status_code": 426
+                        }
+                      ],
+                      "match": [
+                        {
+                          "header": {
+                            "Connection": [
+                              "*Upgrade*"
+                            ]
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    }
+                  ]
+                },
+                {
+                  "flush_interval": -1,
+                  "handler": "reverse_proxy",
+                  "stream_close_delay": "30s",
+                  "transport": {
+                    "dial_timeout": "10s",
+                    "protocol": "http"
+                  },
+                  "upstreams": [
+                    {
+                      "dial": "10.0.0.5:8080"
+                    }
+                  ]
+                }
+              ],
+              "match": [
+                {
+                  "host": [
+                    "site.example.com"
+                  ]
+                }
+              ],
+              "terminal": true
+            }
+          ]
+        }
+      }
+    },
+    "layer4": {
+      "servers": {
+        "tcp_2222": {
+          "listen": [
+            "tcp/:2222"
+          ],
+          "routes": [
+            {
+              "handle": [
+                {
+                  "handler": "proxy",
+                  "upstreams": [
+                    {
+                      "dial": [
+                        "10.0.0.9:22"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "tls": {
+      "automation": {
+        "on_demand": {
+          "permission": {
+            "endpoint": "http://panel:8080/caddy/ask",
+            "module": "http"
+          }
+        },
+        "policies": [
+          {
+            "issuers": [
+              {
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ],
+            "on_demand": true
+          }
+        ]
+      }
+    }
+  }
+}

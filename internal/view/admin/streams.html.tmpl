@@ -115,6 +115,7 @@
         <div>
           <label class="t-eyebrow block mb-1">Listen port (public)</label>
           <input name="listen_port" type="number" min="1" max="65535" value="{{.Form.ListenPort}}" required class="r-input w-full">
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">80/443 only with match mode RDP.</p>
         </div>
         <div>
           <label class="t-eyebrow block mb-1">Backend IP (primary upstream)</label>
@@ -145,9 +146,14 @@
             <option value="any"       {{if eq .Form.MatchMode "any"}}selected{{end}}>Any (plain forward) [stable]</option>
             <option value="sni"       {{if eq .Form.MatchMode "sni"}}selected{{end}}>SNI (TLS server name)</option>
             <option value="http_host" {{if eq .Form.MatchMode "http_host"}}selected{{end}}>HTTP Host header</option>
+            <option value="rdp"       {{if eq .Form.MatchMode "rdp"}}selected{{end}}>RDP (share HTTP port 80/443)</option>
           </select>
         </div>
-        <div id="hpg-create-match-values-wrap" class="{{if eq .Form.MatchMode "any"}}hidden{{end}}">
+        <div id="hpg-create-rdp-note" class="sm:col-span-2 {{if ne .Form.MatchMode "rdp"}}hidden{{end}} rounded border border-[rgb(var(--border))] p-3 t-caption">
+          <p>RDP is matched on its first bytes (the X.224 Connection Request), so it can share listen port 80 or 443 with HTTP/HTTPS: every other connection on that port goes to the normal sites unchanged. Ports 80/443 are already published by the Caddy container, so no extra port mapping in docker-compose is needed. Use protocol TCP; PROXY protocol in comes from the node setting. Any other listen port gets a listener of its own.</p>
+          <p class="mt-1" style="color:rgb(var(--warning))"><strong>Warning:</strong> on 80/443 this puts a layer4 listener wrapper in front of every connection on ports 80 and 443 of this node, for all sites. If Caddy rejects that config the push fails and Caddy keeps running the previous config.</p>
+        </div>
+        <div id="hpg-create-match-values-wrap" class="{{if or (eq .Form.MatchMode "any") (eq .Form.MatchMode "rdp")}}hidden{{end}}">
           <label class="t-eyebrow block mb-1">Match values (comma/newline)</label>
           <textarea name="match_values" rows="3" placeholder="db.example.com"
                     class="r-input w-full font-mono text-xs">{{.Form.MatchValues}}</textarea>
@@ -231,7 +237,7 @@
       <svg class="w-4 h-4 flex-shrink-0 mt-0.5 text-[rgb(var(--muted))]" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/>
       </svg>
-      <p class="t-caption text-[rgb(var(--muted))]">Ports 80, 443, 2019 are reserved (HTTPS + admin). The Caddy container must publish the listen port on the host (edit <code class="text-xs">deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code class="text-xs">caddy-l4</code> module.</p>
+      <p class="t-caption text-[rgb(var(--muted))]">Ports 80 and 443 belong to HTTP/HTTPS and only the RDP match mode can share them; 2019 is reserved for admin. For any other port the Caddy container must publish the listen port on the host (edit <code class="text-xs">deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code class="text-xs">caddy-l4</code> module.</p>
     </div>
   </section>
 </div>
@@ -258,7 +264,9 @@
   var cMode = document.getElementById('hpg-create-match-mode');
   var cValWrap = document.getElementById('hpg-create-match-values-wrap');
   function syncCreate(){
-    if(cMode && cValWrap) cValWrap.classList.toggle('hidden', cMode.value === 'any');
+    if(cMode && cValWrap) cValWrap.classList.toggle('hidden', cMode.value === 'any' || cMode.value === 'rdp');
+    var n = document.getElementById('hpg-create-rdp-note');
+    if(cMode && n) n.classList.toggle('hidden', cMode.value !== 'rdp');
   }
   if(cMode) cMode.addEventListener('change', syncCreate);
 })();

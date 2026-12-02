@@ -154,6 +154,22 @@ jobs:
           HPG_TEST_REDIS_ADDR: "127.0.0.1:${{ job.services.redis.ports['6379'] }}"
         run: go test -race -count=1 ./...
 
+  # RDP sharing :80/:443 with the HTTP sites puts a listener wrapper in front
+  # of every connection on the port, so its generated config is loaded into
+  # the real node image and checked end to end (HTTPS, HTTP, RDP, rollback).
+  l4-shared-port:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache: true
+      - name: RDP on shared HTTP ports against the node image
+        run: deploy/integration/rdp_shared_port.sh
+
   terraform-provider:
     runs-on: ubuntu-latest
     steps:
