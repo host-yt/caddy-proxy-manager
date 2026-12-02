@@ -59,6 +59,10 @@ RUN xcaddy build \
       --with github.com/caddy-dns/powerdns@v1.0.2
 
 FROM caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+# Release passes a fresh APK_REFRESH (run id) so this layer is never served
+# from the build cache: a cached `apk upgrade` would ship packages from the
+# first build after the base digest changed and miss later Alpine fixes.
+ARG APK_REFRESH=
 # Pull patched base packages; the pinned upstream digest lags security fixes.
 RUN apk upgrade --no-cache
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
