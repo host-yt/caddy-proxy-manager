@@ -3,9 +3,11 @@
 // Integration tests against the docker-compose stack at
 // deploy/integration/docker-compose.yml. Run with:
 //
-//	docker compose -f deploy/integration/docker-compose.yml up -d
-//	go test -tags=integration ./internal/integration/...
-//	docker compose -f deploy/integration/docker-compose.yml down -v
+//	deploy/integration/run_integration.sh
+//
+// The stack publishes on random loopback ports; the script exports them as
+// HPG_TEST_* env vars (see stackEnv). A test skips when its var is unset and
+// fails when it is set but the service does not answer.
 //
 // These do not run in CI by default (the // +build tag keeps them out
 // of `go test ./...`). They exist because the unit suite cannot reach
@@ -33,14 +35,25 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// stackEnv returns the address run_integration.sh exported in name, or
+// skips the test when it is unset (stack not started via the script).
+func stackEnv(t *testing.T, name string) string {
+	t.Helper()
+	v := os.Getenv(name)
+	if v == "" {
+		t.Skipf("%s not set (run deploy/integration/run_integration.sh)", name)
+	}
+	return v
+}
+
 // TestPebbleReachable verifies the Pebble ACME directory is up and
 // returns the expected JSON shape. Validates the stack is healthy.
 func TestPebbleReachable(t *testing.T) {
 	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	hc := &http.Client{Transport: tr, Timeout: 5 * time.Second}
-	resp, err := hc.Get("https://127.0.0.1:14000/dir")
+	resp, err := hc.Get(stackEnv(t, "HPG_TEST_PEBBLE_DIR"))
 	if err != nil {
-		t.Skipf("pebble not reachable (start integration stack): %v", err)
+		t.Fatalf("pebble: %v", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -52,11 +65,11 @@ func TestPebbleReachable(t *testing.T) {
 // it back via Mailpit's HTTP API. Exercises the panel's go-mail config
 // envelope without going to a real provider.
 func TestMailpitSMTPRoundtrip(t *testing.T) {
-	auth := smtp.PlainAuth("", "", "", "127.0.0.1")
-	_ = auth
-	c, err := smtp.Dial("127.0.0.1:11025")
+	smtpAddr := stackEnv(t, "HPG_TEST_SMTP_ADDR")
+	apiURL := stackEnv(t, "HPG_TEST_MAILPIT_URL")
+	c, err := smtp.Dial(smtpAddr)
 	if err != nil {
-		t.Skipf("mailpit not reachable (start integration stack): %v", err)
+		t.Fatalf("mailpit smtp: %v", err)
 	}
 	defer c.Close()
 	if err := c.Mail("panel@hpg.test"); err != nil {
@@ -78,7 +91,7 @@ func TestMailpitSMTPRoundtrip(t *testing.T) {
 	_ = c.Quit()
 
 	hc := &http.Client{Timeout: 3 * time.Second}
-	resp, err := hc.Get("http://127.0.0.1:18025/api/v1/messages?limit=10")
+	resp, err := hc.Get(apiURL + "/api/v1/messages?limit=10")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +103,20 @@ func TestMailpitSMTPRoundtrip(t *testing.T) {
 
 // TestDexDiscovery hits Dex's well-known config to prove the OIDC issuer
 // is reachable and serves a valid discovery document.
+//
+// Dex's issuer is its in-network URL (http://dex:5556, see
+// deploy/integration/dex/config.yaml) because the host port is random.
+// InsecureIssuerURLContext makes go-oidc expect that issuer while it
+// fetches discovery from the host port, so this test does not check the
+// issuer match. Discovery only: the document's endpoints point at
+// dex:5556, which the host cannot reach.
 func TestDexDiscovery(t *testing.T) {
+	base := stackEnv(t, "HPG_TEST_DEX_URL")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := oidc.NewProvider(ctx, "http://127.0.0.1:15556")
-	if err != nil {
-		t.Skipf("dex not reachable (start integration stack): %v", err)
+	ctx = oidc.InsecureIssuerURLContext(ctx, "http://dex:5556")
+	if _, err := oidc.NewProvider(ctx, base); err != nil {
+		t.Fatalf("dex discovery: %v", err)
 	}
 }
 
@@ -109,11 +130,12 @@ func TestSFTPLoginUploadDownload(t *testing.T) {
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         5 * time.Second,
 	}
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:12222", 5*time.Second)
+	addr := stackEnv(t, "HPG_TEST_SFTP_ADDR")
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
-		t.Skipf("sftp not reachable (start integration stack): %v", err)
+		t.Fatalf("sftp: %v", err)
 	}
-	sshConn, chans, reqs, err := ssh.NewClientConn(conn, "127.0.0.1:12222", cfg)
+	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		t.Fatalf("ssh handshake: %v", err)
 	}

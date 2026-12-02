@@ -1,4 +1,4 @@
-issuer: http://127.0.0.1:15556
+issuer: http://dex:5556   # in-network URL; the host port is random, see run_integration.sh
 
 storage:
   type: memory

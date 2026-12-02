@@ -39,7 +39,7 @@ func TestACMEOrderViaPebble(t *testing.T) {
 	hc := &http.Client{Transport: tr, Timeout: 10 * time.Second}
 	cli := &acme.Client{
 		Key:          key,
-		DirectoryURL: "https://127.0.0.1:14000/dir",
+		DirectoryURL: stackEnv(t, "HPG_TEST_PEBBLE_DIR"),
 		HTTPClient:   hc,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
