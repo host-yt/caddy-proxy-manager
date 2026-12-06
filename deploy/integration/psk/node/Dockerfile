@@ -7,7 +7,7 @@
 # coverage of the WireGuard paths this harness exists to test.
 FROM caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b AS caddybin
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       wireguard-tools iproute2 iptables curl jq ca-certificates procps \
       openresolv iputils-ping \
