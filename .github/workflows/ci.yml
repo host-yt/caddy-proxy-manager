@@ -13,7 +13,8 @@ on:
 # workflow_call, so Release's gate run lands in its own group.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Release's tag gate runs here too; never cancel a tag release.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -21,6 +22,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Backs the fail-closed DB integration tests (internal/domain/routes) with
     # a real MariaDB instead of letting them silently t.Skip (HPG-030). One
     # service on the existing job, not a second full test run, to keep the
@@ -159,6 +161,7 @@ jobs:
   # the real node image and checked end to end (HTTPS, HTTP, RDP, rollback).
   l4-shared-port:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +176,7 @@ jobs:
 
   terraform-provider:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -198,6 +202,7 @@ jobs:
   lint:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read  # only-new-issues reads the PR diff
@@ -216,6 +221,7 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -247,6 +253,7 @@ jobs:
   caddy-image:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

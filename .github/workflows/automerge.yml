@@ -85,6 +85,7 @@ jobs:
     needs: dependabot
     if: needs.dependabot.outputs.pr != '' && needs.dependabot.outputs.auto == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
