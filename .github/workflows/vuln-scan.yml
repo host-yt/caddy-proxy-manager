@@ -1,0 +1,189 @@
+# copy of host-yt/.github vuln-scan.yml; public repos can't call the private shared workflows.
+# Daily dependency vulnerability scan. No AI. One open issue per HIGH/CRITICAL vulnerability ID,
+# labels `security` + `severity:high|critical`; an open issue with the same ID is updated, never
+# duplicated. Nothing is closed automatically.
+# - trivy fs (same image as security.yml): every lockfile, severity from its DB.
+# - govulncheck: every Go module; marks trivy findings that the code actually calls, and adds
+#   called vulns trivy missed (severity from the GitHub advisory DB, unrated ones only warn).
+name: Vuln scan
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the issues instead of opening/updating them
+        type: boolean
+        default: false
+
+concurrency:
+  group: vuln-scan-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: hashFiles('**/go.mod') != ''
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: false
+      - name: govulncheck
+        if: hashFiles('**/go.mod') != ''
+        run: |
+          export GOBIN="$RUNNER_TEMP/bin" GOFLAGS=-p=2
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          mkdir -p "$RUNNER_TEMP/govuln"; n=0
+          releases=$(curl -fsSL --retry 3 'https://go.dev/dl/?mode=json&include=all')
+          # Vendored third-party modules (e.g. wireguard-apple) aren't ours to fix.
+          find . -name go.mod -not -path '*/node_modules/*' -not -path '*/vendor/*' -not -path '*/third_party/*' | sort |
+          while read -r mod; do
+            dir=${mod%/go.mod}; n=$((n + 1))
+            # stdlib = latest patch of the module's Go minor, as golang:1.x images build with.
+            # ponytail: assumes builds float on the minor; a repo pinning an old patch looks cleaner than it is.
+            minor=$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' "$mod")
+            tc=$(jq -r --arg m "go$minor." '[.[].version | select(startswith($m))][0] // "auto"' <<<"$releases")
+            if (cd "$dir" && GOTOOLCHAIN=$tc "$GOBIN/govulncheck" -format json ./... > "$RUNNER_TEMP/govuln/$n.json"); then
+              echo "$dir" > "$RUNNER_TEMP/govuln/$n.dir"
+            else
+              rm -f "$RUNNER_TEMP/govuln/$n.json"
+              echo "::warning::govulncheck failed in $dir (not scanned for reachability; trivy still covers its go.mod)"
+            fi
+          done
+      - name: trivy
+        run: |
+          # Same retry as security.yml: the VM sometimes gets corrupted TLS reads.
+          img=aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+          cache="$RUNNER_TEMP/trivy-cache"
+          for i in 1 2 3 4; do
+            docker run --rm -v "$cache:/root/.cache/trivy" "$img" fs --download-db-only && break
+            [ "$i" = 4 ] && exit 1
+            echo "::warning::trivy DB download failed (attempt $i), retrying"; sleep 10
+          done
+          docker run --rm -v "$PWD:/src" -v "$cache:/root/.cache/trivy" -v "$RUNNER_TEMP:/out" "$img" \
+            fs --skip-db-update --scanners vuln --severity HIGH,CRITICAL --format json --output /out/trivy.json /src
+      - name: issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run == true }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, subprocess
+          tmp, dry = os.environ["RUNNER_TEMP"], os.environ["DRY_RUN"] == "true"
+          SEV = {"HIGH", "CRITICAL"}
+          vulns = {}  # canonical id -> {sev, title, url, aliases, rows, reach}
+
+          def add(vid, sev, title, url, aliases, row):
+              v = vulns.setdefault(vid, {"sev": sev, "title": title, "url": url, "aliases": {vid}, "rows": set(), "reach": set()})
+              v["aliases"] |= set(aliases)
+              v["rows"].add(row)
+              return v
+
+          rated = {}  # alias -> trivy entry, for govulncheck findings trivy doesn't list as a package
+          for res in json.load(open(f"{tmp}/trivy.json")).get("Results") or []:
+              for x in res.get("Vulnerabilities") or []:
+                  if x["Severity"] not in SEV:
+                      continue
+                  for a in [x["VulnerabilityID"], *(x.get("VendorIDs") or [])]:
+                      rated[a] = x
+                  # trivy takes stdlib from go.mod's `go` line (the minimum, not the build toolchain): only
+                  # a severity source; govulncheck decides on stdlib.
+                  if x["PkgName"] != "stdlib":
+                      add(x["VulnerabilityID"], x["Severity"], x.get("Title", ""), x.get("PrimaryURL", ""), x.get("VendorIDs") or [],
+                          (x["PkgName"], x.get("InstalledVersion", ""), x.get("FixedVersion") or "no fix yet", res["Target"]))
+
+          def gh_severity(aliases):
+              for a in sorted(aliases):
+                  path = f"advisories/{a}" if a.startswith("GHSA-") else f"advisories?cve_id={a}" if a.startswith("CVE-") else None
+                  if not path:
+                      continue
+                  r = subprocess.run(["gh", "api", path, "--jq", "if type == \"array\" then .[0].severity // empty else .severity end"],
+                                     capture_output=True, text=True)
+                  if r.returncode == 0 and r.stdout.strip():
+                      return r.stdout.strip().upper()
+              return None
+
+          # govulncheck -format json: a stream of pretty-printed objects.
+          for f in sorted(glob.glob(f"{tmp}/govuln/*.json")):
+              moddir = open(f[:-5] + ".dir").read().strip().removeprefix("./") or "."
+              text, dec, i, osvs, called = open(f).read(), json.JSONDecoder(), 0, {}, {}
+              while i < len(text):
+                  if text[i].isspace():
+                      i += 1; continue
+                  o, i = dec.raw_decode(text, i)
+                  if "osv" in o:
+                      osvs[o["osv"]["id"]] = o["osv"]
+                  t = (o.get("finding") or {}).get("trace") or []
+                  if t and t[0].get("function"):  # symbol level = the code calls it
+                      called[o["finding"]["osv"]] = (t[0].get("module", ""), t[0].get("version", ""), o["finding"].get("fixed_version") or "no fix yet")
+              for gid, (mod, ver, fix) in called.items():
+                  aliases = {gid, *osvs.get(gid, {}).get("aliases", [])}
+                  hit = [v for v in vulns.values() if v["aliases"] & aliases]
+                  t = next((rated[a] for a in sorted(aliases) if a in rated), None)
+                  if not hit and t:
+                      hit = [add(t["VulnerabilityID"], t["Severity"], t.get("Title", ""), t.get("PrimaryURL", ""), aliases, (mod, ver, fix, f"{moddir}/go.mod"))]
+                  if not hit:
+                      sev = gh_severity(aliases)
+                      if sev not in SEV:
+                          print(f"::warning::govulncheck: {moddir} calls {gid} ({', '.join(sorted(aliases - {gid}))}), severity {sev or 'unknown'}: no issue")
+                          continue
+                      vid = min((a for a in aliases if a.startswith("CVE-")), default=None) or min((a for a in aliases if a.startswith("GHSA-")), default=gid)
+                      hit = [add(vid, sev, osvs.get(gid, {}).get("summary", ""), f"https://pkg.go.dev/vuln/{gid}", aliases, (mod, ver, fix, f"{moddir}/go.mod"))]
+                  for v in hit:
+                      v["reach"].add(moddir)
+
+          def label(name, color, desc):
+              if not dry:
+                  subprocess.run(["gh", "label", "create", name, "--color", color, "--description", desc], capture_output=True)
+
+          label("security", "d73a4a", "Security issue")
+          label("severity:critical", "b60205", "Critical severity")
+          label("severity:high", "d93f0b", "High severity")
+          r = subprocess.run(["gh", "issue", "list", "--state", "open", "--label", "security", "--limit", "1000", "--json", "number,title,body"],
+                             capture_output=True, text=True, check=True)
+          open_issues = json.loads(r.stdout)
+          cell = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
+          summary = [f"### Vuln scan: {len(vulns)} HIGH/CRITICAL" + (" (dry run)" if dry else ""), ""]
+          for vid, v in sorted(vulns.items(), key=lambda kv: (kv[1]["sev"] != "CRITICAL", kv[0])):
+              pkgs = sorted({row[0] for row in v["rows"]})
+              title = f"[security] {vid} in {', '.join(pkgs)}"[:200]
+              body = "\n".join([
+                  f"**{vid}** ({v['sev']}): {cell(v['title'])}", v["url"], "",
+                  "| Package | Installed | Fixed in | Found in |", "|---|---|---|---|",
+                  *[f"| {' | '.join(cell(c) for c in row)} |" for row in sorted(v["rows"])], "",
+                  f"Called from code (govulncheck): {', '.join(sorted(v['reach']))}" if v["reach"] else "",
+                  f"Aliases: {', '.join(sorted(v['aliases'] - {vid}))}" if v["aliases"] - {vid} else "", "",
+                  "_Daily vuln scan (host-yt/.github vuln-scan.yml). Updated while the vulnerability is present; "
+                  "never closed automatically: close it once fixed._",
+              ])
+              lab = f"severity:{v['sev'].lower()}"
+              old = next((x for x in open_issues if x["title"].startswith(f"[security] {vid} ")), None)
+              with open(f"{tmp}/body.md", "w") as fh:
+                  fh.write(body)
+              if old:
+                  action = f"#{old['number']} " + ("updated" if old["body"].strip() != body.strip() else "unchanged")
+                  if not dry and old["body"].strip() != body.strip():
+                      subprocess.run(["gh", "issue", "edit", str(old["number"]), "--body-file", f"{tmp}/body.md", "--add-label", lab], check=True)
+              elif dry:
+                  action = "would open"
+              else:
+                  out = subprocess.run(["gh", "issue", "create", "--title", title, "--body-file", f"{tmp}/body.md", "--label", f"security,{lab}"],
+                                       capture_output=True, text=True, check=True).stdout.strip()
+                  action = f"opened {out}"
+              print(f"{v['sev']:8} {vid}: {action}")
+              summary.append(f"- {v['sev']} {vid} ({', '.join(pkgs)}): {action}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("\n".join(summary) + "\n")
+          PY
