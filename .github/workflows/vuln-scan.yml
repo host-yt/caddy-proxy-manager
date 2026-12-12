@@ -1,7 +1,7 @@
 # copy of host-yt/.github vuln-scan.yml; public repos can't call the private shared workflows.
-# Daily dependency vulnerability scan. No AI. One open issue per HIGH/CRITICAL vulnerability ID,
-# labels `security` + `severity:high|critical`; an open issue with the same ID is updated, never
-# duplicated. Nothing is closed automatically.
+# Daily dependency vulnerability scan. No AI. Public repo: no issues (they would disclose the vuln
+# to everyone) and GITHUB_TOKEN can't draft security advisories, so HIGH/CRITICAL findings are
+# listed in the run log/summary and fail the run; Actions emails the failure.
 # - trivy fs (same image as security.yml): every lockfile, severity from its DB.
 # - govulncheck: every Go module; marks trivy findings that the code actually calls, and adds
 #   called vulns trivy missed (severity from the GitHub advisory DB, unrated ones only warn).
@@ -11,11 +11,6 @@ on:
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
-    inputs:
-      dry-run:
-        description: Print the issues instead of opening/updating them
-        type: boolean
-        default: false
 
 concurrency:
   group: vuln-scan-${{ github.workflow }}-${{ github.ref }}
@@ -30,7 +25,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +71,7 @@ jobs:
       - name: issues
         env:
           GH_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ inputs.dry-run == true }}
+          DRY_RUN: "true"  # never open issues here (public)
         run: |
           python3 - <<'PY'
           import glob, json, os, subprocess
@@ -151,9 +145,7 @@ jobs:
           label("security", "d73a4a", "Security issue")
           label("severity:critical", "b60205", "Critical severity")
           label("severity:high", "d93f0b", "High severity")
-          r = subprocess.run(["gh", "issue", "list", "--state", "open", "--label", "security", "--limit", "1000", "--json", "number,title,body"],
-                             capture_output=True, text=True, check=True)
-          open_issues = json.loads(r.stdout)
+          open_issues = []
           cell = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
           summary = [f"### Vuln scan: {len(vulns)} HIGH/CRITICAL" + (" (dry run)" if dry else ""), ""]
           for vid, v in sorted(vulns.items(), key=lambda kv: (kv[1]["sev"] != "CRITICAL", kv[0])):
@@ -177,7 +169,7 @@ jobs:
                   if not dry and old["body"].strip() != body.strip():
                       subprocess.run(["gh", "issue", "edit", str(old["number"]), "--body-file", f"{tmp}/body.md", "--add-label", lab], check=True)
               elif dry:
-                  action = "would open"
+                  action = "found"
               else:
                   out = subprocess.run(["gh", "issue", "create", "--title", title, "--body-file", f"{tmp}/body.md", "--label", f"security,{lab}"],
                                        capture_output=True, text=True, check=True).stdout.strip()
@@ -186,4 +178,6 @@ jobs:
               summary.append(f"- {v['sev']} {vid} ({', '.join(pkgs)}): {action}")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
               fh.write("\n".join(summary) + "\n")
+          if vulns:
+              raise SystemExit(f"::error::{len(vulns)} HIGH/CRITICAL vulnerabilities, see the list above")
           PY
