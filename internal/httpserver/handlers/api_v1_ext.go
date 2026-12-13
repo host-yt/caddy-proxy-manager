@@ -1145,8 +1145,10 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 var errStaffClientLogin = errors.New("client is linked to a staff login; manage it as a user")
 
 // clientLoginUserID returns the login behind a client record, refusing any
-// login whose role is not client.
-func clientLoginUserID(ctx context.Context, db *sql.DB, clientID int64) (int64, error) {
+// login whose role is not client. The user id is returned with
+// errStaffClientLogin too, so a caller may still edit the client's own row.
+// Shared by the v1 API and the panel (ClientsUpdate/Delete/Bulk).
+func clientLoginUserID(ctx context.Context, db rowQuerier, clientID int64) (int64, error) {
 	var userID int64
 	var role string
 	err := db.QueryRowContext(ctx,

@@ -411,8 +411,9 @@ func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 			fail++
 			continue
 		}
-		var userID int64
-		if err := h.DB().QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id=?", id).Scan(&userID); err != nil {
+		// Staff self-client logins are managed under Users, never here.
+		userID, err := clientLoginUserID(ctx, h.DB(), id)
+		if err != nil {
 			fail++
 			continue
 		}

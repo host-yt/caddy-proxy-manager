@@ -2432,12 +2432,6 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := db.QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id = ?", id).Scan(&userID); err != nil {
-		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
-		return
-	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
@@ -2445,7 +2439,22 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	if _, err := tx.ExecContext(ctx,
+	userID, err := clientLoginUserID(ctx, tx, id)
+	staff := errors.Is(err, errStaffClientLogin)
+	if err != nil && !staff {
+		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
+		return
+	}
+	// A staff self-client keeps its metadata editable, but its login belongs
+	// to user management.
+	if staff {
+		var curEmail string
+		_ = tx.QueryRowContext(ctx, "SELECT email FROM users WHERE id = ?", userID).Scan(&curEmail)
+		if !strings.EqualFold(email, curEmail) {
+			redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; change its email under Users")
+			return
+		}
+	} else if _, err := tx.ExecContext(ctx,
 		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
@@ -2656,13 +2665,18 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := db.QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id = ?", id).Scan(&userID); err != nil {
+	userID, err := clientLoginUserID(ctx, db, id)
+	if errors.Is(err, errStaffClientLogin) {
+		redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+		return
+	}
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
 		return
 	}
 	// ON DELETE CASCADE will remove the clients row when we delete the user.
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	// role='client' again in the DELETE so a concurrent promotion cannot slip in.
+	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
