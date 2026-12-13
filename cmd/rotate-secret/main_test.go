@@ -422,3 +422,35 @@ func TestResolveDBPass(t *testing.T) {
 		t.Fatal("missing password file must fail, not fall back silently")
 	}
 }
+
+func TestResolveDBTLS(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		name     string
+		state    string
+		override *bool
+		want     bool
+		wantErr  bool
+	}{
+		{name: "saved enabled", state: `{"db":{"tls":true}}`, want: true},
+		{name: "saved disabled", state: `{"db":{"tls":false}}`},
+		{name: "legacy", state: `{"db":{"password_cipher":"unused"}}`},
+		{name: "enable explicitly", state: `{"db":{"tls":false}}`, override: &on, want: true},
+		{name: "disable explicitly", state: `{"db":{"tls":true}}`, override: &off},
+		{name: "invalid policy", state: `{"db":{"tls":"true"}}`, wantErr: true},
+		{name: "missing file", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "install_state.json")
+			if tc.state != "" {
+				if err := os.WriteFile(path, []byte(tc.state), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := resolveDBTLS(path, tc.override)
+			if got != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("resolveDBTLS = (%t, %v), want (%t, error=%t)", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}

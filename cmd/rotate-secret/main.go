@@ -30,6 +30,9 @@
 //	  --state ./data/install_state.json \
 //	  --db-host 127.0.0.1 --db-port 3306 --db-name hpg --db-user hpg
 //
+// The DB connection inherits db.tls from --state. Pass --db-tls=true to
+// require verified TLS, or --db-tls=false to explicitly allow plaintext.
+//
 // Secrets go in env (or --db-pass-file), not flags: argv is visible to other
 // local users in process listings.
 //
@@ -57,11 +60,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -75,10 +80,14 @@ func main() {
 	user := flag.String("db-user", "", "MariaDB user")
 	pass := flag.String("db-pass", "", "DEPRECATED, visible in process listings: use env DB_PASSWORD or --db-pass-file")
 	passFile := flag.String("db-pass-file", "", "file holding the MariaDB password (default: env DB_PASSWORD)")
+	dbTLS := flag.Bool("db-tls", false, "override saved db.tls (true requires verified TLS; false disables TLS)")
 	apply := flag.Bool("apply", false, "actually write (default: dry-run)")
 	flag.Parse()
+	var tlsOverride *bool
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "db-tls":
+			tlsOverride = dbTLS
 		case "db-pass", "old-secret", "new-secret":
 			fmt.Fprintf(os.Stderr, "[warn] --%s is visible to other local users in process listings; use its env variable or file instead\n", f.Name)
 		}
@@ -104,9 +113,11 @@ func main() {
 		if err != nil {
 			fail(err.Error())
 		}
-		dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true&loc=UTC&charset=utf8mb4&multiStatements=true",
-			*user, dbPass, *host, *port, *name)
-		db, err = sql.Open("mysql", dsn)
+		useTLS, err := resolveDBTLS(*statePath, tlsOverride)
+		if err != nil {
+			fail(err.Error())
+		}
+		db, err = openRotationDB(*host, *port, *name, *user, dbPass, useTLS)
 		if err != nil {
 			fail("db open: " + err.Error())
 		}
@@ -121,6 +132,51 @@ func main() {
 	if err := runRotation(*statePath, *oldSecret, *newSecret, oldKey, newKey, db, *apply, os.Stdout); err != nil {
 		fail(err.Error())
 	}
+}
+
+// Read the transport policy before opening the database. A missing db.tls
+// in legacy state defaults to false, as it does in the panel.
+func resolveDBTLS(statePath string, override *bool) (bool, error) {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return false, fmt.Errorf("read database TLS policy: %w", err)
+	}
+	var state struct {
+		DB struct {
+			TLS bool `json:"tls"`
+		} `json:"db"`
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		return false, fmt.Errorf("decode database TLS policy: %w", err)
+	}
+	if override != nil {
+		return *override, nil
+	}
+	return state.DB.TLS, nil
+}
+
+func openRotationDB(host string, port int, name, user, password string, useTLS bool) (*sql.DB, error) {
+	cfg := mysql.NewConfig()
+	cfg.User, cfg.Passwd, cfg.DBName = user, password, name
+	cfg.Net = "tcp"
+	// Keep accepting bracketed IPv6 literals as well as bare literals.
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	cfg.Addr = net.JoinHostPort(host, strconv.Itoa(port))
+	cfg.ParseTime = true
+	cfg.MultiStatements = true
+	if err := cfg.Apply(mysql.Charset("utf8mb4", "")); err != nil {
+		return nil, err
+	}
+	if useTLS {
+		cfg.TLSConfig = "true"
+	}
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
 }
 
 // resolveDBPass picks the DB password: --db-pass-file, then the deprecated
