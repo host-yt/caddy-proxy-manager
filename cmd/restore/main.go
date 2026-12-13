@@ -33,21 +33,30 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/backup"
 )
 
+// Match the 2 GiB ceiling used by the restore drill for dump.sql. Operators
+// restoring larger trusted backups can raise the limits to fit their storage.
+const defaultExtractBytes = 2 << 30
+
 func main() {
 	in := flag.String("in", "", "encrypted/plain backup artifact (.tgz.age or .tgz)")
 	secret := flag.String("secret", os.Getenv("APP_SECRET"), "APP_SECRET (or env APP_SECRET). Required for .age files.")
 	out := flag.String("out", "./restored", "output directory (must not exist or be empty)")
+	maxEntryBytes := flag.Int64("max-entry-bytes", defaultExtractBytes, "maximum expanded bytes per file (positive)")
+	maxTotalBytes := flag.Int64("max-total-bytes", defaultExtractBytes, "maximum expanded bytes across all files (positive)")
 	flag.Parse()
 
 	if *in == "" {
 		fail("missing --in")
 	}
-	if err := run(*in, *secret, *out); err != nil {
+	if err := run(*in, *secret, *out, *maxEntryBytes, *maxTotalBytes); err != nil {
 		fail(err.Error())
 	}
 }
 
-func run(in, secret, out string) error {
+func run(in, secret, out string, maxEntryBytes, maxTotalBytes int64) error {
+	if maxEntryBytes <= 0 || maxTotalBytes <= 0 {
+		return errors.New("--max-entry-bytes and --max-total-bytes must be positive")
+	}
 	if err := ensureEmptyDir(out); err != nil {
 		return err
 	}
@@ -64,6 +73,7 @@ func run(in, secret, out string) error {
 		}
 		key := deriveKey(secret)
 		pr, pw := io.Pipe()
+		defer pr.Close() // Unblock the decryptor when extraction stops early.
 		go func() {
 			defer pw.Close()
 			if err := backup.StreamDecrypt(f, pw, key); err != nil {
@@ -81,6 +91,7 @@ func run(in, secret, out string) error {
 	tr := tar.NewReader(gz)
 
 	fmt.Printf("Restoring %s → %s\n", in, out)
+	remaining := maxTotalBytes
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -88,6 +99,9 @@ func run(in, secret, out string) error {
 		}
 		if err != nil {
 			return fmt.Errorf("tar: %w", err)
+		}
+		if err := validateEntry(hdr, maxEntryBytes, remaining); err != nil {
+			return err
 		}
 		// Defence in depth: refuse traversal.
 		if !filepath.IsLocal(hdr.Name) {
@@ -102,17 +116,44 @@ func run(in, secret, out string) error {
 		if err != nil {
 			return err
 		}
-		n, err := io.Copy(of, tr)
-		_ = of.Close()
+		// The checked size fits both limits; enforce it at the copy as well.
+		n, err := io.Copy(of, io.LimitReader(tr, hdr.Size))
+		closeErr := of.Close()
 		if err != nil {
-			return err
+			return fmt.Errorf("extract %q: %w", hdr.Name, err)
 		}
+		if closeErr != nil {
+			return fmt.Errorf("close %q: %w", hdr.Name, closeErr)
+		}
+		if n != hdr.Size {
+			return fmt.Errorf("extract %q: %w", hdr.Name, io.ErrUnexpectedEOF)
+		}
+		remaining -= n
 		fmt.Printf("  %s (%d bytes)\n", clean, n)
 	}
 	fmt.Println("Done. Restore is manual:")
 	fmt.Println("  mysql ... < " + filepath.Join(out, "dump.sql"))
 	fmt.Println("  cp " + filepath.Join(out, "install_state.json") + " <panel-data>/install_state.json")
 	fmt.Println("  cp " + filepath.Join(out, "wg/*") + " <panel>/wg/")
+	return nil
+}
+
+func validateEntry(hdr *tar.Header, maxEntryBytes, remaining int64) error {
+	if hdr.Typeflag != tar.TypeReg {
+		return fmt.Errorf("unsupported archive entry type %q for %q", hdr.Typeflag, hdr.Name)
+	}
+	// GNU PAX sparse entries can have the same type flag as regular files.
+	for key := range hdr.PAXRecords {
+		if strings.HasPrefix(key, "GNU.sparse.") {
+			return fmt.Errorf("unsupported sparse archive entry %q", hdr.Name)
+		}
+	}
+	if hdr.Size < 0 || hdr.Size > maxEntryBytes {
+		return fmt.Errorf("archive entry %q has size %d outside --max-entry-bytes limit of %d", hdr.Name, hdr.Size, maxEntryBytes)
+	}
+	if hdr.Size > remaining {
+		return fmt.Errorf("archive entry %q needs %d bytes but only %d remain under --max-total-bytes", hdr.Name, hdr.Size, remaining)
+	}
 	return nil
 }
 
