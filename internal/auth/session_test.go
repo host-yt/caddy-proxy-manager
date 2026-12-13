@@ -27,7 +27,9 @@ func TestSessionCookieFlags(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rr := httptest.NewRecorder()
-	m.Destroy(context.Background(), rr, req)
+	if err := m.Destroy(context.Background(), rr, req); err != nil {
+		t.Fatal(err)
+	}
 
 	cookies := rr.Result().Cookies()
 	if len(cookies) != 1 {
@@ -49,7 +51,9 @@ func TestSessionCookieFlags(t *testing.T) {
 	// loop. See GitHub issue #1.
 	reqHTTP := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	rrHTTP := httptest.NewRecorder()
-	m.Destroy(context.Background(), rrHTTP, reqHTTP)
+	if err := m.Destroy(context.Background(), rrHTTP, reqHTTP); err != nil {
+		t.Fatal(err)
+	}
 	hc := rrHTTP.Result().Cookies()
 	if len(hc) != 1 {
 		t.Fatalf("expected 1 cookie over HTTP, got %d", len(hc))

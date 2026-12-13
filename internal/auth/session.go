@@ -391,11 +391,14 @@ func (m *Manager) destroyForUserIn(ctx context.Context, prefix string, userID in
 	return killed, errors.Join(errs...)
 }
 
-// Destroy removes the session and clears the cookie.
-func (m *Manager) Destroy(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+// Destroy removes the session and clears the cookie. On a Redis error it
+// leaves the cookie intact so the caller can retry revoking the same session.
+func (m *Manager) Destroy(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 	c, err := r.Cookie(m.cookieName)
 	if err == nil {
-		_ = m.rdb.Del(ctx, sessionKeyPrefix+c.Value).Err()
+		if err := m.rdb.Del(ctx, sessionKeyPrefix+c.Value).Err(); err != nil {
+			return fmt.Errorf("delete session from redis: %w", err)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     m.cookieName,
@@ -406,6 +409,7 @@ func (m *Manager) Destroy(ctx context.Context, w http.ResponseWriter, r *http.Re
 		SameSite: m.sameSite,
 		MaxAge:   -1,
 	})
+	return nil
 }
 
 func randomID(n int) (string, error) {

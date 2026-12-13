@@ -1153,15 +1153,22 @@ func (h *AuthHandlers) tryRecoveryCode(ctx context.Context, db *sql.DB, userID i
 
 func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if db := h.DB(); db != nil {
-		if sess, _ := h.Sessions.Load(ctx, r); sess != nil {
-			uid := sess.UserID
-			audit.Write(ctx, db, h.Logger, r, audit.Entry{
-				UserID: &uid, Action: "logout", Entity: "auth", EntityID: sess.Email,
-			})
-		}
+	db := h.DB()
+	var sess *auth.Session
+	if db != nil {
+		sess, _ = h.Sessions.Load(ctx, r)
 	}
-	h.Sessions.Destroy(ctx, w, r)
+	if err := h.Sessions.Destroy(ctx, w, r); err != nil {
+		h.Logger.Error("logout: revoke session", "err", err)
+		http.Error(w, "Could not sign out. Please try again.", http.StatusServiceUnavailable)
+		return
+	}
+	if sess != nil {
+		uid := sess.UserID
+		audit.Write(ctx, db, h.Logger, r, audit.Entry{
+			UserID: &uid, Action: "logout", Entity: "auth", EntityID: sess.Email,
+		})
+	}
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
 
@@ -1183,13 +1190,16 @@ func (h *AuthHandlers) EndImpersonation(w http.ResponseWriter, r *http.Request) 
 	// Re-read the admin: a demotion or deletion during impersonation must not
 	// be restored from the session's cached identity.
 	admin, err := loadSessionClaims(ctx, db, sess.ImpersonatorUserID)
+	if revokeErr := h.Sessions.Destroy(ctx, w, r); revokeErr != nil {
+		h.Logger.Error("end impersonation: revoke session", "err", revokeErr)
+		http.Error(w, "Could not end impersonation. Please try again.", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
-		h.Sessions.Destroy(ctx, w, r)
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
 	admin.ClientID = 0
-	h.Sessions.Destroy(ctx, w, r)
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(admin)); err != nil {
 		h.Logger.Error("end impersonation: create admin session", "err", err)
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)

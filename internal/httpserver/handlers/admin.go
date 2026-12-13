@@ -3863,7 +3863,11 @@ func (h *AdminHandlers) UsersImpersonate(w http.ResponseWriter, r *http.Request)
 
 	adminID := sess.UserID
 	adminEmail := sess.Email
-	h.Sessions.Destroy(ctx, w, r)
+	if err := h.Sessions.Destroy(ctx, w, r); err != nil {
+		h.Logger.Error("impersonate: revoke session", "err", err)
+		http.Error(w, "Could not start impersonation. Please try again.", http.StatusServiceUnavailable)
+		return
+	}
 	// resellerID=0/restricted=false: the effective identity is the target client
 	// (role=='client' enforced above), never the impersonating admin's scope.
 	ns := auth.NewSession{
