@@ -1157,12 +1157,21 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 		}
 		// Forward only through the last complete line. A trailing partial line
 		// (Caddy mid-write) stays unconsumed: offset advances by exactly the
-		// bytes we shipped, so the remainder is re-read next tick.
-		nl := bytes.LastIndexByte(buf, '\n')
-		if nl < 0 {
+		// bytes we shipped, so the remainder is re-read next tick. A record
+		// that fills the whole window without a newline (e.g. huge response
+		// headers) is over the panel's line cap anyway: skip it, or it would
+		// block every later record. Its unterminated tail lands at the start of
+		// the next batch as one malformed line, which the panel drops.
+		batchLen, skip := wafBatchBounds(buf, len(buf) >= maxBatch)
+		if skip {
+			log.Warn("access-log record exceeds read window; skipping to avoid stall", "skip_bytes", len(buf))
+			offset += int64(len(buf))
+			continue
+		}
+		if batchLen == 0 {
 			continue // no complete line yet
 		}
-		batch := buf[:nl+1]
+		batch := buf[:batchLen]
 		if len(batch) > softBatch {
 			if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
 				batch = batch[:i+1]
@@ -1450,7 +1459,8 @@ func postWAFBatch(ctx context.Context, c config, events []wafEventPayload) bool 
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
-// wafBatchBounds decides how much of a read buffer to process. It returns the
+// wafBatchBounds (used by both the WAF and access-log forwarders) decides how
+// much of a read buffer to process. It returns the
 // length up to and including the last newline (the complete-lines prefix), and
 // skip=true when the buffer is a single oversized record (no newline AND the
 // read filled the window) that must be discarded so forwarding can't stall.
