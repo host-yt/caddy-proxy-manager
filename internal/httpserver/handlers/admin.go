@@ -1890,19 +1890,19 @@ func (h *AdminHandlers) PlansList(w http.ResponseWriter, r *http.Request) {
 	rid, all, ok := h.planScope(ctx, middleware.SessionFromContext(r.Context()))
 	d.CanManage = ok
 	d.ResellerScoped = ok && !all
-	planWhere := ""
-	var planArgs []any
+	// A denied scope sees global plans only, never every tenant's.
+	own := int64(0)
 	if d.ResellerScoped {
-		planWhere = " WHERE (p.reseller_id IS NULL OR p.reseller_id = ?)"
-		planArgs = append(planArgs, rid)
+		own = rid
 	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT p.id, p.name, p.kind, p.max_domains, p.max_ports, p.ssl_enabled,
 		        p.path_routing_enabled, p.websocket_enabled, p.wildcard_enabled,
 		        p.external_proxy_enabled, COALESCE(p.allow_egress_ip,0), p.rate_limit_rpm,
 		        p.wg_key_rotation_days, p.node_group_id, ng.name, COALESCE(p.reseller_id,0)
-		 FROM plans p JOIN node_groups ng ON ng.id = p.node_group_id`+planWhere+`
-		 ORDER BY p.id DESC`, planArgs...)
+		 FROM plans p JOIN node_groups ng ON ng.id = p.node_group_id
+		 WHERE (? OR p.reseller_id IS NULL OR p.reseller_id = ?)
+		 ORDER BY p.id DESC`, ok && all, own)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2817,14 +2817,14 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Plan dropdown: reseller-admins see global plans plus their own reseller's.
-	planQ := "SELECT id, name, max_ports FROM plans"
-	var planArgs []any
-	if prid, pall, pok := h.planScope(ctx, middleware.SessionFromContext(r.Context())); pok && !pall {
-		planQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
-		planArgs = append(planArgs, prid)
+	// A denied scope gets global plans only.
+	prid, pall, pok := h.planScope(ctx, middleware.SessionFromContext(r.Context()))
+	if !pok {
+		prid = 0
 	}
-	planQ += " ORDER BY id DESC"
-	prows, err := db.QueryContext(ctx, planQ, planArgs...)
+	prows, err := db.QueryContext(ctx,
+		`SELECT id, name, max_ports FROM plans
+		  WHERE (? OR reseller_id IS NULL OR reseller_id = ?) ORDER BY id DESC`, pok && pall, prid)
 	if err == nil {
 		defer prows.Close()
 		for prows.Next() {

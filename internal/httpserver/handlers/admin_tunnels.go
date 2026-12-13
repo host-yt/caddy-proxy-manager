@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -825,7 +826,8 @@ func (h *AdminHandlers) planScope(ctx context.Context, sess *auth.Session) (rese
 		return 0, false, false
 	}
 	if sess.ResellerID > 0 {
-		return sess.ResellerID, false, true
+		// A suspended reseller's users manage nothing, even after a fresh login.
+		return sess.ResellerID, false, reseller.IsActive(ctx, h.DB(), sess.ResellerID)
 	}
 	if _, sAll, sOk := h.adminClientScope(ctx, sess); sOk && sAll {
 		return 0, true, true
@@ -901,7 +903,7 @@ func (h *AdminHandlers) selfProvisionScope(ctx context.Context, sess *auth.Sessi
 		return false, true
 	}
 	if sess.ResellerID > 0 {
-		return true, true
+		return true, reseller.IsActive(ctx, h.DB(), sess.ResellerID)
 	}
 	return false, false
 }
