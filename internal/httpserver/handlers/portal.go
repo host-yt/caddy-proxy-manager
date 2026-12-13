@@ -801,17 +801,21 @@ var portalLogoutTmpl = template.Must(template.New("portal_logout").Parse(`<!doct
 </body></html>`))
 
 func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID int64, email, username string, rememberMe bool) error {
+	epoch, err := auth.UserEpoch(ctx, h.DB(), userID)
+	if err != nil {
+		return err
+	}
+	return h.createPortalSessionAtEpoch(ctx, w, userID, epoch, email, username, rememberMe)
+}
+
+// createPortalSessionAtEpoch preserves the supplied epoch so a concurrent
+// revocation cannot renew the authentication proof used to create the session.
+func (h *PortalHandlers) createPortalSessionAtEpoch(ctx context.Context, w http.ResponseWriter, userID, epoch int64, email, username string, rememberMe bool) error {
 	idb := make([]byte, 32)
 	if _, err := rand.Read(idb); err != nil {
 		return err
 	}
 	id := base64.RawURLEncoding.EncodeToString(idb)
-	// Stamp the epoch the session is minted against; an unreadable epoch must
-	// not mint a session that can never be revoked.
-	epoch, err := auth.UserEpoch(ctx, h.DB(), userID)
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	ttl := h.ttl()
 	if rememberMe {

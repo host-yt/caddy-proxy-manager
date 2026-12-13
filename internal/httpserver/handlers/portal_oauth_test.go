@@ -19,8 +19,8 @@ import (
 func TestPortalOAuthCompleteBindsHostAndBrowser(t *testing.T) {
 	rdb := portalTestRedis(t)
 	db := portalVerifyDB(t)
-	res, err := db.Exec(`INSERT INTO users (email, password_hash, role, full_name, is_active)
-		VALUES ('o@example.com', 'x', 'client', 'O', 1)`)
+	res, err := db.Exec(`INSERT INTO users (email, password_hash, role, full_name, is_active, auth_epoch)
+		VALUES ('o@example.com', 'x', 'client', 'O', 1, 7)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,4 +86,21 @@ func TestPortalOAuthCompleteBindsHostAndBrowser(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("uses the validated epoch without another mint-time lookup", func(t *testing.T) {
+		// The portal service can validate the handoff. Session creation should
+		// then use that epoch without depending on the handler's DB getter.
+		h.DB = func() *sql.DB { return nil }
+		rec := complete("app.example", issue("/"), "browser-nonce")
+		cookie := cookieNamed(rec, portalCookie)
+		if cookie == nil {
+			t.Fatalf("no session cookie (status %d)", rec.Code)
+		}
+		req := httptest.NewRequest(http.MethodGet, "https://app.example/", nil)
+		req.AddCookie(cookie)
+		session := h.loadPortalSession(ctx, req)
+		if session == nil || session.Epoch != epoch {
+			t.Fatalf("session = %+v, want a valid session at epoch %d", session, epoch)
+		}
+	})
 }
