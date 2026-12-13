@@ -201,7 +201,9 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		mtlsRBACKey = nil
 	}
 
+	alertCfg := alert.LoadConfig()
 	routesSvc := &routes.Service{
+		AutoFailoverDefault:      alertCfg.AutoFailoverEnabled,
 		DB:                       wizard.DB(),
 		MTLSRBACKey:              mtlsRBACKey,
 		Quota:                    &quota.Service{DB: wizard.DB},
@@ -396,7 +398,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	alertEval := &alert.Evaluator{
 		DB: wizard.DB, Logger: logger,
 		Webhooks: whSvc, Mailer: mailer, SMS: smsSvc,
-		Cfg:      alert.LoadConfig(),
+		Cfg:      alertCfg,
 		RouteSvc: routesSvc,
 		Metrics:  mtr,
 	}

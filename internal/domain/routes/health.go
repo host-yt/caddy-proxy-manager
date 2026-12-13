@@ -140,6 +140,14 @@ func (s *Service) AutoFailover(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
+	enabled, err := store.AutoFailoverEnabled(ctx, s.DB, s.AutoFailoverDefault)
+	if err != nil {
+		s.Logger.Warn("autofailover: read enable setting", "err", err)
+		return
+	}
+	if !enabled {
+		return
+	}
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT r.id, r.domain, r.caddy_node_id, n.node_group_id, r.via_wg_peer_id, sv.client_id
 		 FROM routes r

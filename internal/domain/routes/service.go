@@ -47,6 +47,9 @@ type Service struct {
 	AskURL      string
 	ACMEEmail   string
 	ACMEStaging bool
+
+	// AutoFailoverDefault is used only when no operator setting is saved.
+	AutoFailoverDefault bool
 	// ACMECaURL / ACMEEabKID / ACMEEabHMAC mirror caddyapi.NodeSettings fields.
 	ACMECaURL   string
 	ACMEEabKID  string

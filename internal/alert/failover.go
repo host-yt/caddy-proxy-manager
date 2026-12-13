@@ -13,11 +13,12 @@ import (
 // sibling, then resyncs the sibling. No-op when feature is disabled or wiring
 // is missing.
 func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int64) {
-	// DB setting takes precedence over env; allows runtime toggle without restart.
-	autoEnabled := e.Cfg.AutoFailoverEnabled
-	var dbVal string
-	if db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key`=?", "failover.auto_enabled").Scan(&dbVal) == nil {
-		autoEnabled = dbVal == "1"
+	autoEnabled, err := store.AutoFailoverEnabled(ctx, db, e.Cfg.AutoFailoverEnabled)
+	if err != nil {
+		if e.Logger != nil {
+			e.Logger.Warn("auto_failover: read enable setting", "err", err)
+		}
+		return
 	}
 	if !autoEnabled {
 		return
@@ -28,7 +29,7 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 
 	// Find a healthy enabled sibling in the same failover node_group.
 	var siblingID int64
-	err := db.QueryRowContext(ctx, `
+	err = db.QueryRowContext(ctx, `
 		SELECT n2.id
 		  FROM caddy_nodes n1
 		  JOIN caddy_nodes n2
