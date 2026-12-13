@@ -84,7 +84,8 @@ func TestAdminProxyAllowed(t *testing.T) {
 		{http.MethodPatch, "/config/apps/cache"},
 		{http.MethodPatch, "/id/route_42"},
 		{http.MethodDelete, "/id/route_42"},
-		{http.MethodPost, "/souin-api/souin/"},
+		{"PURGE", "/souin-api/souin/"},
+		{"PURGE", "/souin-api/souin/flush"},
 	}
 	for _, c := range allowed {
 		if !adminProxyAllowed(c.method, c.path) {
@@ -105,6 +106,9 @@ func TestAdminProxyAllowed(t *testing.T) {
 		{http.MethodDelete, "/config//admin"},
 		{http.MethodPatch, "/config/"},
 		{http.MethodPost, "/config/"},
+		{http.MethodPost, "/souin-api/souin/"},
+		{"PURGE", "/config/apps/cache"},
+		{"PURGE", "/souin-api/../stop"},
 	}
 	for _, c := range refused {
 		if adminProxyAllowed(c.method, c.path) {
