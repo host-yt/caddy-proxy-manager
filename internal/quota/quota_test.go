@@ -103,6 +103,11 @@ func TestRouteQuotaOversellAndNPM(t *testing.T) {
 	if err := s.CanCreateRoute(ctx, db(s), 7, 2); !errors.Is(err, ErrDomainQuota) {
 		t.Fatalf("npm route at cap: want ErrDomainQuota, got %v", err)
 	}
+	// Overselling OFF + retail service: npm routes already used the whole cap,
+	// so the retail allocation must not buy extra routes past it.
+	if err := s.CanCreateRoute(ctx, db(s), 7, 1); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("retail route over real cap: want ErrDomainQuota, got %v", err)
+	}
 	// Overselling ON: retail service also real-counted.
 	db(s).Exec(`UPDATE resellers SET overselling_allowed=1 WHERE id=7`)
 	if err := s.CanCreateRoute(ctx, db(s), 7, 1); !errors.Is(err, ErrDomainQuota) {

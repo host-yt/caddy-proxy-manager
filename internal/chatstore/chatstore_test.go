@@ -1,8 +1,13 @@
 package chatstore_test
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/chatstore"
 )
@@ -37,6 +42,51 @@ func TestErrNotFoundSentinel(t *testing.T) {
 	}
 	if chatstore.ErrNotFound.Error() == "" {
 		t.Fatal("ErrNotFound must have a non-empty message")
+	}
+}
+
+// A deleted session id reused by another user must not take the previous
+// owner's late writes, and a bounded read returns only the newest messages.
+func TestAppendOwnerBoundAndTailLimit(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, s := range []string{
+		`CREATE TABLE ai_chat_sessions (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, provider TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE ai_chat_messages (id INTEGER PRIMARY KEY, session_id INTEGER, role TEXT, content TEXT,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := chatstore.New(db)
+	ctx := context.Background()
+	first, _ := st.CreateSession(ctx, 1, "", "")
+	if err := st.DeleteSession(ctx, 1, first); err != nil {
+		t.Fatal(err)
+	}
+	reused, _ := st.CreateSession(ctx, 2, "", "")
+	if reused != first {
+		t.Skipf("driver did not reuse the session id (%d vs %d)", reused, first)
+	}
+	if _, err := st.AppendMessage(ctx, 1, reused, "assistant", "late reply"); !errors.Is(err, chatstore.ErrNotFound) {
+		t.Fatalf("previous owner's write: want ErrNotFound, got %v", err)
+	}
+	for _, c := range []string{"a", "b", "c"} {
+		if _, err := st.AppendMessage(ctx, 2, reused, "user", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, msgs, err := st.GetSession(ctx, 2, reused, 2)
+	if err != nil || len(msgs) != 2 || msgs[0].Content != "b" || msgs[1].Content != "c" {
+		t.Fatalf("tail read: got %+v, %v; want [b c]", msgs, err)
+	}
+	if _, all, err := st.GetSession(ctx, 2, reused, 0); err != nil || len(all) != 3 {
+		t.Fatalf("full read: got %d msgs, %v; want 3", len(all), err)
 	}
 }
 

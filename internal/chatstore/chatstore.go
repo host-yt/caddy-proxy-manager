@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,13 +60,21 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, title, provider
 	return id, nil
 }
 
-// AppendMessage inserts a message into an existing session and returns its id.
-// No ownership check here - callers must have verified session ownership first.
-func (s *Store) AppendMessage(ctx context.Context, sessionID int64, role, content string) (int64, error) {
-	const q = `INSERT INTO ai_chat_messages (session_id, role, content) VALUES (?, ?, ?)`
-	res, err := s.db.ExecContext(ctx, q, sessionID, role, content)
+// AppendMessage inserts a message into a session owned by userID and returns
+// its id. Ownership is re-checked inside the INSERT: a session id can be freed
+// and reused by another user while a reply is still being generated, so an
+// earlier check alone is not enough. Returns ErrNotFound on a foreign/missing id.
+func (s *Store) AppendMessage(ctx context.Context, userID, sessionID int64, role, content string) (int64, error) {
+	const q = `INSERT INTO ai_chat_messages (session_id, role, content)
+		SELECT id, ?, ? FROM ai_chat_sessions WHERE id = ? AND user_id = ?`
+	res, err := s.db.ExecContext(ctx, q, role, content, sessionID, userID)
 	if err != nil {
 		return 0, fmt.Errorf("chatstore: append message: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return 0, fmt.Errorf("chatstore: append message affected: %w", err)
+	} else if n == 0 {
+		return 0, ErrNotFound
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -102,9 +112,11 @@ func (s *Store) ListSessions(ctx context.Context, userID int64, limit, offset in
 	return sessions, nil
 }
 
-// GetSession returns the session header and all its messages.
+// GetSession returns the session header and its messages, oldest first. A
+// limit > 0 returns only the newest limit messages, so a caller that replays
+// a bounded window never loads the whole transcript; 0 returns all of them.
 // Returns ErrNotFound if the session does not exist or belongs to a different user.
-func (s *Store) GetSession(ctx context.Context, userID, sessionID int64) (Session, []Message, error) {
+func (s *Store) GetSession(ctx context.Context, userID, sessionID int64, limit int) (Session, []Message, error) {
 	const sq = `
 		SELECT id, user_id, title, provider, created_at, updated_at
 		FROM ai_chat_sessions
@@ -121,12 +133,20 @@ func (s *Store) GetSession(ctx context.Context, userID, sessionID int64) (Sessio
 		return Session{}, nil, fmt.Errorf("chatstore: get session: %w", err)
 	}
 
+	// Owner-bound again: the id may have been deleted and reused by another
+	// user since the header read. Newest first so LIMIT keeps the tail; the
+	// slice is reversed below. LIMIT -1 is no limit in SQLite but invalid in
+	// MySQL, so an unbounded read uses a limit no transcript reaches.
 	const mq = `
-		SELECT id, session_id, role, content, created_at
-		FROM ai_chat_messages
-		WHERE session_id = ?
-		ORDER BY id ASC`
-	rows, err := s.db.QueryContext(ctx, mq, sessionID)
+		SELECT m.id, m.session_id, m.role, m.content, m.created_at
+		FROM ai_chat_messages m JOIN ai_chat_sessions s ON s.id = m.session_id
+		WHERE m.session_id = ? AND s.user_id = ?
+		ORDER BY m.id DESC
+		LIMIT ?`
+	if limit <= 0 {
+		limit = math.MaxInt32
+	}
+	rows, err := s.db.QueryContext(ctx, mq, sessionID, userID, limit)
 	if err != nil {
 		return Session{}, nil, fmt.Errorf("chatstore: get session messages: %w", err)
 	}
@@ -143,6 +163,7 @@ func (s *Store) GetSession(ctx context.Context, userID, sessionID int64) (Sessio
 	if err := rows.Err(); err != nil {
 		return Session{}, nil, fmt.Errorf("chatstore: get session messages rows: %w", err)
 	}
+	slices.Reverse(msgs)
 	return sess, msgs, nil
 }
 

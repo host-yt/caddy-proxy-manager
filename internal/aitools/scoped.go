@@ -467,6 +467,10 @@ func (r *Registry) serviceDetailScoped(ctx context.Context, scope Scope, raw jso
 // client accounts (scope.ClientIDs) - i.e. the caller's assigned tenants, not
 // just the caller. A client role's scope is its own client id, so it sees only
 // its own events; the query never crosses the scope boundary (AI-07).
+//
+// Only client-role actors count: an admin can own an in-scope "admin self"
+// client while acting across every tenant, so its events are not attributable
+// to the scoped client and are left out.
 func (r *Registry) auditLogScoped(ctx context.Context, scope Scope, raw json.RawMessage) (string, error) {
 	var a struct {
 		Limit int `json:"limit"`
@@ -479,7 +483,8 @@ func (r *Registry) auditLogScoped(ctx context.Context, scope Scope, raw json.Raw
 	}
 	q := `SELECT DATE_FORMAT(al.created_at,'%Y-%m-%dT%H:%i:%sZ'), al.action, al.entity, COALESCE(al.entity_id,''), COALESCE(al.ip,'')
 	      FROM audit_log al
-	      WHERE al.user_id IN (SELECT user_id FROM clients WHERE id IN ` + in + `)
+	      WHERE al.user_id IN (SELECT c.user_id FROM clients c JOIN users u ON u.id = c.user_id
+	                           WHERE u.role = 'client' AND c.id IN ` + in + `)
 	      ORDER BY al.created_at DESC LIMIT ?`
 	args := append(idArgs, limit)
 	rows, err := r.db.QueryContext(ctx, q, args...)

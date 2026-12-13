@@ -129,7 +129,7 @@ func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	sess, msgs, err := h.ChatStore.GetSession(ctx, uid, id)
+	sess, msgs, err := h.ChatStore.GetSession(ctx, uid, id, 0)
 	if errors.Is(err, chatstore.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
@@ -204,8 +204,9 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 	}
 
 	// Ownership: GetSession is user-scoped and 404s on a foreign/missing id.
+	// Only the replay window is loaded, never the whole transcript.
 	getCtx, getCancel := context.WithTimeout(r.Context(), 5*time.Second)
-	sess, history, err := h.ChatStore.GetSession(getCtx, uid, id)
+	sess, history, err := h.ChatStore.GetSession(getCtx, uid, id, chatHistoryLimit)
 	getCancel()
 	if errors.Is(err, chatstore.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
@@ -231,9 +232,9 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Persist the user turn (ownership already verified above).
+	// Persist the user turn (ownership re-checked by the insert).
 	persistCtx, persistCancel := context.WithTimeout(r.Context(), 5*time.Second)
-	if _, err := h.ChatStore.AppendMessage(persistCtx, id, "user", content); err != nil {
+	if _, err := h.ChatStore.AppendMessage(persistCtx, uid, id, "user", content); err != nil {
 		persistCancel()
 		h.Logger.Warn("ai chat send: append user", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "save failed"})
@@ -273,10 +274,22 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 	defer streamCancel()
 
 	var reply string
-	var toolsUsed []string
 	if toolsAvailable {
 		answer, used, err := h.runToolLoop(streamCtx, client, msgs, scope)
-		toolsUsed = used
+		// AI-02: audit every AI tool query (the actions that read tenant data) so
+		// a cross-tenant fetch via the assistant leaves a trail. Written as soon
+		// as the loop returns, before any exit below (failed loop, failed save),
+		// and with a Background ctx so a disconnected client still records it.
+		if len(used) > 0 {
+			actor := uid
+			auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			audit.Write(auditCtx, h.DB(), h.Logger, r, audit.Entry{
+				UserID: &actor, ActorType: audit.ActorUser,
+				Action: "ai.tool_query", Entity: "ai_chat", EntityID: strconv.FormatInt(id, 10),
+				Meta: map[string]any{"tools": used, "scope": scopeSummary(scope)},
+			})
+			auditCancel()
+		}
 		if err != nil && !errors.Is(err, aichat.ErrToolsUnsupported) {
 			h.Logger.Warn("ai chat tool loop", "err", err)
 			sseError(w, rc, "stream error")
@@ -311,7 +324,7 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 	// Persist the full assistant reply. Use Background so a closed client
 	// connection does not abort the write of an already-generated answer.
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	assistantID, serr := h.ChatStore.AppendMessage(saveCtx, id, "assistant", reply)
+	assistantID, serr := h.ChatStore.AppendMessage(saveCtx, uid, id, "assistant", reply)
 	saveCancel()
 	if serr != nil {
 		h.Logger.Warn("ai chat send: append assistant", "err", serr)
@@ -326,20 +339,6 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 			_ = h.ChatStore.UpdateTitle(tctx, uid, id, title)
 			tcancel()
 		}
-	}
-
-	// AI-02: audit every AI tool query (the actions that read tenant data) so a
-	// cross-tenant fetch via the assistant leaves a trail. Background ctx: record
-	// even if the client already disconnected.
-	if len(toolsUsed) > 0 {
-		actor := uid
-		auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		audit.Write(auditCtx, h.DB(), h.Logger, r, audit.Entry{
-			UserID: &actor, ActorType: audit.ActorUser,
-			Action: "ai.tool_query", Entity: "ai_chat", EntityID: strconv.FormatInt(id, 10),
-			Meta: map[string]any{"tools": toolsUsed, "scope": scopeSummary(scope)},
-		})
-		auditCancel()
 	}
 
 	donePayload, _ := json.Marshal(map[string]any{"id": assistantID})
