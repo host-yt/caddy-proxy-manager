@@ -54,7 +54,11 @@ type DBState struct {
 	User           string `json:"user"`
 	PasswordCipher string `json:"password_cipher"` // AES-GCM encrypted
 	TLS            bool   `json:"tls"`
-	SQLitePath     string `json:"sqlite_path,omitempty"`
+	// TLSCAPEM pins the CA the server's certificate must chain to (PEM). Set
+	// for servers with a private or self-signed CA; the host name is then not
+	// checked. Empty means verify against the system roots.
+	TLSCAPEM   string `json:"tls_ca_pem,omitempty"`
+	SQLitePath string `json:"sqlite_path,omitempty"`
 }
 
 type AdminState struct {
@@ -168,6 +172,29 @@ func (m *Manager) Get() State {
 func (m *Manager) Save(s *State) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.saveLocked(s)
+}
+
+// Update applies fn to a copy of the current state and saves it, all under
+// the state lock, so a concurrent Save cannot be lost in between.
+func (m *Manager) Update(fn func(*State) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var s State
+	if m.cache != nil {
+		s = *m.cache
+	}
+	if s.DB != nil {
+		db := *s.DB
+		s.DB = &db
+	}
+	if err := fn(&s); err != nil {
+		return err
+	}
+	return m.saveLocked(&s)
+}
+
+func (m *Manager) saveLocked(s *State) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)

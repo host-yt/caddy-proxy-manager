@@ -49,6 +49,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       DB_TLS: ${DB_TLS:-false}
       DB_REQUIRE_TLS: ${DB_REQUIRE_TLS:-false}
+      DB_TLS_OFF: ${DB_TLS_OFF:-false}
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}

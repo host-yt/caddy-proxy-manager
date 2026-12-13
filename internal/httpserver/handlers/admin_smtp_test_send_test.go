@@ -73,6 +73,8 @@ func TestDeliveryAndSSOSettingsRequireSuperAdmin(t *testing.T) {
 		{"sms save", "", h.SettingsSMS},
 		{"sms test", "", h.SettingsSMSTest},
 		{"oidc test", "", h.SettingsOIDCTestDiscovery},
+		{"database CA", "", h.SettingsDatabaseCandidate},
+		{"database TLS", "", h.SettingsDatabaseEnableTLS},
 	}
 	for _, c := range cases {
 		form := url.Values{"action": {c.action}, "host": {"attacker.example.test"}}

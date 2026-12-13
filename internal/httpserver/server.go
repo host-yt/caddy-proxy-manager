@@ -744,6 +744,8 @@ func (s *Server) routes() {
 			r.Post("/external-allowlist", s.deps.Admin.ExternalAllowlistCreate)
 			r.Post("/external-allowlist/{id}/delete", s.deps.Admin.ExternalAllowlistDelete)
 			r.Post("/smtp", s.deps.Admin.SettingsSMTP)
+			r.Post("/database/ca", s.deps.Admin.SettingsDatabaseCandidate)
+			r.Post("/database/tls", s.deps.Admin.SettingsDatabaseEnableTLS)
 			r.Post("/acme", s.deps.Admin.SettingsACME)
 			r.Post("/mtls", s.deps.Admin.SettingsMTLS)
 			r.Post("/analytics", s.deps.Admin.SettingsAnalytics)

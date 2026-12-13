@@ -4318,6 +4318,7 @@ type wireguardView struct {
 type settingsData struct {
 	baseAdminData
 	AppURL          string
+	Database        databaseView
 	SMTP            smtpView
 	ACME            acmeView
 	GeoIP           geoipView
@@ -4487,6 +4488,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 		if v := kv["failover.auto_enabled"]; v != "" {
 			d.AutoFailoverEnabled = v == "1"
 		}
+		d.Database = h.databaseView(ctx, db)
 		// Load alert threshold overrides; fall back to env-loaded defaults when absent.
 		alertCfg := h.AlertCfg
 		alertKV := h.loadSettings(ctx, db, []string{

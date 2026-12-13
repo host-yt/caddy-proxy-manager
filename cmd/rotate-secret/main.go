@@ -110,11 +110,11 @@ func main() {
 		if err != nil {
 			fail(err.Error())
 		}
-		savedTLS, err := savedDBTLS(*statePath)
+		savedTLS, savedCA, err := savedDBTLS(*statePath)
 		if err != nil {
 			fail(err.Error())
 		}
-		st, err := installstate.ApplyDBTLSPolicy(installstate.DBState{Host: *host, Port: *port, Name: *name, User: *user, TLS: savedTLS || *dbTLS})
+		st, err := installstate.ApplyDBTLSPolicy(installstate.DBState{Host: *host, Port: *port, Name: *name, User: *user, TLS: savedTLS || *dbTLS, TLSCAPEM: savedCA})
 		if err != nil {
 			fail(err.Error())
 		}
@@ -152,20 +152,24 @@ func resolveDBPass(flagPass, file, env string) (string, error) {
 	return env, nil
 }
 
-// savedDBTLS reads db.tls from the install state: the panel connects with TLS
-// when it is set, so the rotation must not fall back to plaintext.
-func savedDBTLS(statePath string) (bool, error) {
+// savedDBTLS reads db.tls and the pinned CA from the install state: the panel
+// connects with TLS when it is set, so the rotation must not fall back to
+// plaintext.
+func savedDBTLS(statePath string) (bool, string, error) {
 	b, err := os.ReadFile(statePath)
 	if err != nil {
-		return false, fmt.Errorf("read state for db.tls: %w", err)
+		return false, "", fmt.Errorf("read state for db.tls: %w", err)
 	}
 	var st struct {
 		DB *installstate.DBState `json:"db"`
 	}
 	if err := json.Unmarshal(b, &st); err != nil {
-		return false, fmt.Errorf("parse state for db.tls: %w", err)
+		return false, "", fmt.Errorf("parse state for db.tls: %w", err)
 	}
-	return st.DB != nil && st.DB.TLS, nil
+	if st.DB == nil {
+		return false, "", nil
+	}
+	return st.DB.TLS, st.DB.TLSCAPEM, nil
 }
 
 // envTrue mirrors the panel's boolean env parsing (internal/config.envBool).
