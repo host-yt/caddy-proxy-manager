@@ -24,9 +24,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
-      (github.event.workflow_run.actor.login == 'dependabot[bot]' ||
-       github.event.workflow_run.actor.login == 'host-yt-bot[bot]')
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -47,6 +45,13 @@ jobs:
           pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json number,headRefOid \
             --jq ".[] | select(.headRefOid == \"$SHA\") | .number")
           [ -n "$pr" ] || { echo "PR closed or has newer commits, skipping"; exit 0; }
+          # Trust gate: who pushed this exact sha, per GitHub's own activity log
+          # (workflow_run.actor is forgeable context). Numeric ids:
+          # dependabot[bot]=49699333, host-yt-bot[bot]=339995997.
+          pusher=$(gh api "repos/$GITHUB_REPOSITORY/activity?ref=refs/heads/$BRANCH&per_page=100" \
+            --jq "[.[] | select(.after == \"$SHA\")][0].actor.id")
+          [ "$pusher" = 49699333 ] || [ "$pusher" = 339995997 ] || {
+            echo "$SHA pushed by id '$pusher', not a trusted bot, skipping"; exit 0; }
           # every other check and status on the commit must pass too, not just CI.
           # REST, not `gh pr checks`: that one needs actions:read on the caller.
           while :; do
@@ -66,7 +71,7 @@ jobs:
           msg=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr/commits?per_page=100" --jq '.[].commit.message')
           # Only Dependabot and the pin-sync bot may have commits on the branch.
           others=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr/commits?per_page=100" \
-            --jq '[.[] | select(.author.login != "dependabot[bot]" and .author.login != "host-yt-bot[bot]")] | length')
+            --jq '[.[] | select(.author.id != 49699333 and .author.id != 339995997)] | length')
           [ "$others" = 0 ] || { echo "PR #$pr has commits from others, leaving it for a human"; exit 0; }
           # merge minor/patch; majors only for GitHub Actions or dev-only deps (CI covers them).
           # Unknown update-type counts as major. Runtime majors wait for a human.

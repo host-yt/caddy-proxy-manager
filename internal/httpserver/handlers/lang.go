@@ -13,7 +13,7 @@ import (
 func LangSwitch(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimPrefix(r.URL.Path, "/lang/")
 	code = strings.TrimSpace(code)
-	i18n.SetLangCookie(w, code)
+	i18n.SetLangCookie(w, r, code)
 	// Only honour a same-origin Referer to avoid open-redirect (mirror ThemeSwitch).
 	dest := "/"
 	if ref := r.Header.Get("Referer"); ref != "" {

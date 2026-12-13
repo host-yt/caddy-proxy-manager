@@ -82,11 +82,17 @@ func TestVerifyDeniesWithoutTrustedURI(t *testing.T) {
 	db := portalVerifyDB(t)
 	h := &PortalHandlers{DB: func() *sql.DB { return db }, Portal: portal.New(func() *sql.DB { return db })}
 
-	for _, uri := range []string{"", "not-a-path", "https://evil.example/team-a"} {
+	for _, uri := range []string{"", "not-a-path", "https://evil.example/team-a", "//evil.example/x", "/\\evil.example"} {
 		rec := httptest.NewRecorder()
-		h.Verify(rec, verifyRequest(uri))
+		r := verifyRequest(uri)
+		r.Header.Set("X-Forwarded-Host", "evil.example")
+		h.Verify(rec, r)
 		if rec.Code != http.StatusFound {
 			t.Errorf("X-Forwarded-Uri %q: status = %d, want 302 (deny)", uri, rec.Code)
+		}
+		// Open-redirect guard: host-relative login URL, back pinned to "/".
+		if loc := rec.Header().Get("Location"); loc != portalLoginPath+"?back=%2F" {
+			t.Errorf("X-Forwarded-Uri %q: Location = %q, want same-origin login with back=/", uri, loc)
 		}
 	}
 }

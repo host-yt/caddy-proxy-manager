@@ -29,12 +29,34 @@ permissions:
   contents: read
 
 jobs:
-  sync:
+  # Trust gate: only a sha pushed by dependabot[bot] (id 49699333), per GitHub's
+  # activity log; workflow_run.actor is forgeable context. The bot's own sync
+  # commits are skipped here, so a sync never re-syncs itself.
+  gate:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'dependabot/docker/deploy/caddy/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.who.outputs.ok }}
+    steps:
+      - id: who
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          pusher=$(gh api "repos/$GITHUB_REPOSITORY/activity?ref=refs/heads/$BRANCH&per_page=100" \
+            --jq "[.[] | select(.after == \"$SHA\")][0].actor.id")
+          echo "ok=$([ "$pusher" = 49699333 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  sync:
+    needs: gate
+    if: >-
+      needs.gate.outputs.ok == 'true' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
