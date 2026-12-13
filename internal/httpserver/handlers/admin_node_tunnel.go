@@ -352,8 +352,7 @@ func (h *AdminHandlers) NodeTunnelRotate(w http.ResponseWriter, r *http.Request)
 
 // NodeTunnelDisable handles POST /admin/nodes/{id}/tunnel/disable.
 // Does NOT delete the keys/peers (so re-enable is non-destructive); only
-// flips the flag so the agent stops reconciling on next pull (panel
-// returns 403 when tunnel_enabled=0 — handled at PeersForNode).
+// flips the flag so the agent removes its live peers on the next successful pull.
 func (h *AdminHandlers) NodeTunnelDisable(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chiURLParamHosts(r, "id"), 10, 64)
 	if id == 0 {

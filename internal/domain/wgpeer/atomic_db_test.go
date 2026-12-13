@@ -59,3 +59,42 @@ func TestConsumeBootstrapKeepsTokenOnFailure(t *testing.T) {
 		t.Fatalf("second consume: want ErrTokenInvalid, got %v", err)
 	}
 }
+
+func TestConsumeBootstrapRefusesDisabledTunnel(t *testing.T) {
+	db := openTestDB(t)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	clientID := insertTestClient(t, db, ctx)
+	primary := insertTunnelNode(t, db, ctx, "100.96.54.0/24", 1)
+	sibling := insertTunnelNode(t, db, ctx, "100.96.55.0/24", 1)
+	svc := newTestSvc(db)
+	groupID, _, token, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{primary, sibling}, Name: "ha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nodeID := range []int64{primary, sibling} {
+		if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=0 WHERE id=?", nodeID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.ConsumeBootstrap(ctx, token); !errors.Is(err, ErrTokenInvalid) {
+			t.Fatalf("redeem with node %d disabled: want ErrTokenInvalid, got %v", nodeID, err)
+		}
+		var pending int
+		if err := db.QueryRow("SELECT COUNT(*) FROM customer_wg_peer WHERE peer_group_id=? AND status='pending'", groupID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending != 2 {
+			t.Fatalf("denied redemption left %d pending peers, want 2", pending)
+		}
+		if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=1 WHERE id=?", nodeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := svc.ConsumeBootstrap(ctx, token)
+	if err != nil || len(cfg.HAPeers) != 1 {
+		t.Fatalf("redeem after re-enable: got %d siblings, err %v", len(cfg.HAPeers), err)
+	}
+	if _, err := svc.ConsumeBootstrap(ctx, token); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("second successful redemption must be denied: %v", err)
+	}
+}

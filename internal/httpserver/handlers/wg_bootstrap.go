@@ -303,8 +303,7 @@ func (h *WGBootstrapHandler) InstallScript(w http.ResponseWriter, r *http.Reques
 }
 
 // NodePeersPull serves GET /api/node/wg/peers - called by hpg-node-agent
-// every ~30s. Authenticated by per-node token (caddy_nodes.join_secret
-// or a dedicated tunnel_node_token; for now reuse the join secret).
+// every ~30s. Authenticated by the per-node agent token.
 func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Request) {
 	// Header only - a query-string token would end up in access/proxy logs.
 	token := bearerHeaderOnly(r)
@@ -320,9 +319,10 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	var nodeID int64
+	var tunnelEnabled bool
 	if err := db.QueryRowContext(ctx,
-		`SELECT id FROM caddy_nodes WHERE agent_token_hash IS NOT NULL AND agent_token_hash = SHA2(?, 256) LIMIT 1`,
-		token).Scan(&nodeID); err != nil {
+		`SELECT id, tunnel_enabled FROM caddy_nodes WHERE agent_token_hash IS NOT NULL AND agent_token_hash = SHA2(?, 256) LIMIT 1`,
+		token).Scan(&nodeID, &tunnelEnabled); err != nil {
 		// Log every miss so misconfigured agents are visible instead of
 		// silently looping 403 every 30s with no signal.
 		h.Logger.Warn("node-agent token mismatch", "ip", security.ClientIP(r), "token_fp", tokenFingerprint(token))
@@ -335,12 +335,14 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 	// silently drop every one of those tunnels on the next syncconf. Its
 	// current config still works, so refusing is what keeps it working.
 	capable := r.Header.Get("X-HPG-Agent-PSK") == "1"
-	// Record what THIS request declared before the peer lookup reads it back:
-	// PeersForNode gates PSK delivery on the stored flag, and nothing else on
-	// the pull path ever raises it. An agent upgraded after a rollback would
-	// otherwise be served a keyless peer set and read that as "the panel
-	// dropped every key". Fail closed - a peer set built on a capability we
-	// failed to record is exactly how that goes wrong.
+	// A successful empty snapshot clears the live peers. Send it before
+	// capability checks, which can refuse a pull and leave old peers in place.
+	if !tunnelEnabled {
+		writeNodePeers(w, nil, capable)
+		return
+	}
+	// Keep the stored capability current for provisioning. Fail closed if
+	// the write fails, as we do for an unknown PSK peer count below.
 	if err := h.setPSKCapability(ctx, db, r, nodeID, capable); err != nil {
 		h.Logger.Error("could not record the node-agent preshared-key capability",
 			"node_id", nodeID, "err", err)
@@ -374,6 +376,10 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "lookup failed", http.StatusInternalServerError)
 		return
 	}
+	writeNodePeers(w, peers, capable)
+}
+
+func writeNodePeers(w http.ResponseWriter, peers []wgpeer.NodePeerSnapshot, capable bool) {
 	// JSON: { "psk_managed": true, "peers": [ { "pubkey": "...", "allowed_ip": "100.96.5.42/32", "status": "active" } ] }
 	var b strings.Builder
 	b.WriteString(`{`)

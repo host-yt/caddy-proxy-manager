@@ -595,6 +595,27 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		return BootstrapResult{}, ErrTokenInvalid
 	}
 
+	var (
+		tunnelEnabled            bool
+		endpoint, tunPub, subnet sql.NullString
+		listenPort               sql.NullInt64
+		transport                sql.NullString
+		wstunnelPort             sql.NullInt64
+	)
+	// Hold the node row until redemption commits so disablement and
+	// redemption are ordered with respect to each other.
+	if err := tx.QueryRowContext(ctx,
+		`SELECT tunnel_enabled, tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port
+		   FROM caddy_nodes WHERE id=?`+store.ForUpdate(),
+		nodeID).Scan(&tunnelEnabled, &endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort); err != nil {
+		return BootstrapResult{}, err
+	}
+	if !tunnelEnabled {
+		return BootstrapResult{}, ErrTokenInvalid
+	}
+	if !endpoint.Valid || !tunPub.Valid || !subnet.Valid {
+		return BootstrapResult{}, errors.New("wgpeer: node tunnel not configured")
+	}
 	priv, err := s.Enc.Decrypt(string(encPriv))
 	if err != nil {
 		return BootstrapResult{}, fmt.Errorf("decrypt priv: %w", err)
@@ -606,20 +627,6 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		return BootstrapResult{}, err
 	}
 
-	var (
-		endpoint, tunPub, subnet sql.NullString
-		listenPort               sql.NullInt64
-		transport                sql.NullString
-		wstunnelPort             sql.NullInt64
-	)
-	if err := tx.QueryRowContext(ctx,
-		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port FROM caddy_nodes WHERE id=?`,
-		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort); err != nil {
-		return BootstrapResult{}, err
-	}
-	if !endpoint.Valid || !tunPub.Valid || !subnet.Valid {
-		return BootstrapResult{}, errors.New("wgpeer: node tunnel not configured")
-	}
 	// Repair endpoint missing the :port (older rows saved before validation).
 	// wg-quick rejects bare hostnames with 'Unable to find port of endpoint'.
 	endpoint.String = ensureEndpointPort(endpoint.String, listenPort.Int64)
@@ -646,9 +653,9 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 	var haPeers []HAPeerInfo
 	if peerGroup.Valid && peerGroup.String != "" {
 		rows, err := tx.QueryContext(ctx,
-			`SELECT p.assigned_ip, n.tunnel_endpoint, n.tunnel_pubkey, n.tunnel_subnet, n.tunnel_listen_port, p.psk_enc
+			`SELECT p.assigned_ip, n.tunnel_endpoint, n.tunnel_pubkey, n.tunnel_subnet, n.tunnel_listen_port, p.psk_enc, n.tunnel_enabled
 			   FROM customer_wg_peer p JOIN caddy_nodes n ON n.id = p.node_id
-			  WHERE p.peer_group_id = ? AND p.id <> ? AND p.status <> 'revoked'`,
+			  WHERE p.peer_group_id = ? AND p.id <> ? AND p.status <> 'revoked'`+store.ForUpdate(),
 			peerGroup.String, peerID)
 		// The token survives a failure now, so an incomplete failover set
 		// fails the download instead of shipping a degraded .conf.
@@ -658,12 +665,16 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		defer rows.Close()
 		for rows.Next() {
 			var (
-				hp     HAPeerInfo
-				port   sql.NullInt64
-				sibPSK sql.NullString
+				hp      HAPeerInfo
+				port    sql.NullInt64
+				sibPSK  sql.NullString
+				enabled bool
 			)
-			if err := rows.Scan(&hp.AssignedIP, &hp.Endpoint, &hp.TunnelPubkey, &hp.TunnelSubnet, &port, &sibPSK); err != nil {
+			if err := rows.Scan(&hp.AssignedIP, &hp.Endpoint, &hp.TunnelPubkey, &hp.TunnelSubnet, &port, &sibPSK, &enabled); err != nil {
 				return BootstrapResult{}, fmt.Errorf("ha peer scan: %w", err)
+			}
+			if !enabled {
+				return BootstrapResult{}, ErrTokenInvalid
 			}
 			sib, derr := s.decryptPSK(sibPSK)
 			if derr != nil {
@@ -746,12 +757,14 @@ type NodePeerSnapshot struct {
 // its "authoritative" claim came from the request would tell the agent to
 // clear every live key. One caller-supplied decision drives both.
 // An agent that doesn't understand PresharedKey must never see one, because a
-// single unknown line makes `wg syncconf` drop every peer on the node.
+// single unknown line makes `wg syncconf` reject the config.
+// Check enablement in the snapshot query as the node may have been disabled
+// after the handler authenticated the request.
 func (s *Service) PeersForNode(ctx context.Context, nodeID int64, withPSK bool) ([]NodePeerSnapshot, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT p.pubkey, p.assigned_ip, p.status, p.psk_enc
-		   FROM customer_wg_peer p
-		  WHERE p.node_id=? AND p.pubkey IS NOT NULL`, nodeID)
+		   FROM customer_wg_peer p JOIN caddy_nodes n ON n.id = p.node_id
+		  WHERE p.node_id=? AND n.tunnel_enabled = 1 AND p.pubkey IS NOT NULL`, nodeID)
 	if err != nil {
 		return nil, err
 	}
