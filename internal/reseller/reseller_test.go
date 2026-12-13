@@ -216,34 +216,49 @@ func TestValidatePlanBounds(t *testing.T) {
 	}
 }
 
-// Deleting a reseller must not leave its admins as bare platform admins:
-// ON DELETE SET NULL clears reseller_id but says nothing about privilege.
+// Deleting a reseller must keep its staff confined to client assignments
+// without granting write access to support.
 func TestDeleteConfinesBoundUsers(t *testing.T) {
-	dbf := openDB(t)
-	s := New(dbf)
-	ctx := context.Background()
-	id, _ := s.Create(ctx, Reseller{Name: "Acme", Slug: "acme"})
-	if _, err := dbf().Exec(
-		`INSERT INTO users (id, email, role, is_active, reseller_id, is_restricted) VALUES (50,'ra@x','admin',1,?,0)`,
-		id); err != nil {
-		t.Fatalf("insert bound admin: %v", err)
+	s := New(openDB(t))
+	id, err := s.Create(context.Background(), Reseller{Name: "Acme", Slug: "acme"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
 	}
-	if err := s.Delete(ctx, id); err != nil {
+	checkDeleteConfinesBoundUsers(t, s, id)
+}
+
+func checkDeleteConfinesBoundUsers(t *testing.T, s *Store, id int64) {
+	t.Helper()
+	db := s.db()
+	users := []struct {
+		id         int
+		role, want string
+	}{
+		{50, "admin", "admin"},
+		{51, "reseller", "admin"},
+		{52, "support", "support"},
+	}
+	for _, user := range users {
+		if _, err := db.Exec(`INSERT INTO users (id, role, is_active, reseller_id, is_restricted) VALUES (?,?,1,?,0)`,
+			user.id, user.role, id); err != nil {
+			t.Fatalf("insert bound %s: %v", user.role, err)
+		}
+	}
+	if err := s.Delete(context.Background(), id); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	var role string
-	var restricted int
-	var resellerID sql.NullInt64
-	if err := dbf().QueryRow(`SELECT role, is_restricted, reseller_id FROM users WHERE id=50`).
-		Scan(&role, &restricted, &resellerID); err != nil {
-		t.Fatalf("read user: %v", err)
-	}
-	if restricted != 1 {
-		t.Errorf("orphaned reseller admin must be restricted, got role=%q restricted=%d", role, restricted)
-	}
-	// HPG-016: cleared explicitly by Delete, not by a FK this schema doesn't have.
-	if resellerID.Valid {
-		t.Errorf("users.reseller_id left dangling at %d after reseller delete", resellerID.Int64)
+	for _, user := range users {
+		var role string
+		var restricted int
+		var resellerID sql.NullInt64
+		if err := db.QueryRow(`SELECT role, is_restricted, reseller_id FROM users WHERE id=?`, user.id).
+			Scan(&role, &restricted, &resellerID); err != nil {
+			t.Fatalf("read former %s: %v", user.role, err)
+		}
+		if role != user.want || restricted != 1 || resellerID.Valid {
+			t.Errorf("former %s: got role=%q restricted=%d reseller_id=%v, want role=%q restricted=1 reseller_id=NULL",
+				user.role, role, restricted, resellerID, user.want)
+		}
 	}
 }
 

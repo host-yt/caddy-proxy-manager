@@ -242,10 +242,12 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return fmt.Errorf("reseller: delete: %w", err)
 	}
-	// Confine the bound users FIRST: an admin-role binding must not fall out
-	// as a bare unrestricted platform admin the moment its reseller disappears.
+	// Confine the bound users before clearing ownership so they fall back to
+	// explicit client assignments. Only the reseller role needs conversion;
+	// support must remain read-only.
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET role='admin', is_restricted=1 WHERE reseller_id=? AND role IN ('reseller','admin','support')`,
+		`UPDATE users SET role=CASE WHEN role='reseller' THEN 'admin' ELSE role END, is_restricted=1
+		 WHERE reseller_id=? AND role IN ('reseller','admin','support')`,
 		id); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("reseller: delete confine: %w", err)

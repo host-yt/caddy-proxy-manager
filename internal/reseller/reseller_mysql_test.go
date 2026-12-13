@@ -77,7 +77,8 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 		`CREATE TABLE plans (id BIGINT UNSIGNED PRIMARY KEY, reseller_id BIGINT UNSIGNED NULL,
 			CONSTRAINT fk_plans_reseller FOREIGN KEY (reseller_id) REFERENCES resellers(id) ON DELETE SET NULL) ENGINE=InnoDB`,
 		`CREATE TABLE users (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) UNIQUE,
-			password_hash VARCHAR(255), password_set TINYINT(1), role VARCHAR(32), full_name VARCHAR(255),
+			password_hash VARCHAR(255), password_set TINYINT(1),
+			role ENUM('super_admin','admin','support','client','api','reseller') NOT NULL, full_name VARCHAR(255),
 			is_active TINYINT(1), is_restricted TINYINT(1) NOT NULL DEFAULT 0, reseller_id BIGINT UNSIGNED NULL,
 			CONSTRAINT fk_users_reseller FOREIGN KEY (reseller_id) REFERENCES resellers(id) ON DELETE SET NULL) ENGINE=InnoDB`,
 		`INSERT INTO clients (id) VALUES (100)`,
@@ -100,9 +101,7 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 		t.Fatalf("seed plan ownership: %v", err)
 	}
 
-	if err := s.Delete(ctx, id); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
+	checkDeleteConfinesBoundUsers(t, s, id)
 
 	var clientReseller, planReseller sql.NullInt64
 	if err := db.QueryRowContext(ctx, `SELECT reseller_id FROM clients WHERE id=100`).Scan(&clientReseller); err != nil {
