@@ -119,6 +119,11 @@ func (h *AdminHandlers) HostsToggle(w http.ResponseWriter, r *http.Request) {
 	}
 	go func() {
 		defer recoverBg(h.Logger, "resync")
+		// Fan-out peers serve the route too; the anchor resync alone leaves a
+		// disabled host live on them.
+		qctx, qcancel := context.WithTimeout(h.Routes.BackgroundCtx(), 10*time.Second)
+		h.Routes.SchedulePushForRoute(qctx, id)
+		qcancel()
 		ctx, cancel := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
 		defer cancel()
 		_ = h.Routes.Resync(ctx, nodeID)
@@ -775,6 +780,9 @@ func (h *AdminHandlers) HostsRegenerateSecret(w http.ResponseWriter, r *http.Req
 	// Re-push so the node enforces the new bearer immediately.
 	go func() {
 		defer recoverBg(h.Logger, "resync")
+		qctx, qcancel := context.WithTimeout(h.Routes.BackgroundCtx(), 10*time.Second)
+		h.Routes.SchedulePushForRoute(qctx, id) // peers must drop the old bearer too
+		qcancel()
 		c, cn := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
 		defer cn()
 		_ = h.Routes.Resync(c, nodeID)

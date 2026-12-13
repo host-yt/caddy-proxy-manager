@@ -37,6 +37,9 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 
 	ok, fail := 0, 0
 	touchedNodes := map[int64]struct{}{}
+	// Routes whose served config changed: their fan-out peers need a push too,
+	// not just the anchor (a disabled route would keep serving on the peers).
+	var pushRoutes []int64
 	for _, s := range ids {
 		id, err := strconv.ParseInt(s, 10, 64)
 		if err != nil || id == 0 {
@@ -149,7 +152,23 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 			fail++
 			continue
 		}
+		switch action {
+		case "disable", "enable", "maintenance_on", "maintenance_off", "retry_ssl", "resync":
+			pushRoutes = append(pushRoutes, id)
+		}
 		ok++
+	}
+	// Durable push for every node serving a changed route (anchor + peers);
+	// queued on its own context before the network-bound resyncs below.
+	if len(pushRoutes) > 0 {
+		go func() {
+			defer recoverBg(h.Logger, "bulk-push")
+			qctx, qcancel := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
+			defer qcancel()
+			for _, rid := range pushRoutes {
+				h.Routes.SchedulePushForRoute(qctx, rid)
+			}
+		}()
 	}
 	// Single resync per affected node, not per row.
 	for nodeID := range touchedNodes {
