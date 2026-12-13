@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -75,7 +76,7 @@ func runDoctor() int {
 	checks = append(checks, doctorStoredRoutesInventory(ctx, db)...)
 	checks = append(checks, doctorWireGuardHost()...)
 
-	printChecks(checks)
+	printChecks(os.Stdout, checks)
 	return summarize(checks)
 }
 
@@ -369,9 +370,12 @@ func doctorNodeAdminBind(ctx context.Context, c *caddyapi.Client, label string) 
 		// was already proven by the check above, so this is not a failure.
 		return check{label + ": admin endpoint", statusPass, "Caddy default bind (not set in the node's config)"}
 	}
-	listen := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	var listen string
+	if err := json.Unmarshal(raw, &listen); err != nil {
+		return check{label + ": admin endpoint", statusWarn, "could not verify Caddy bind: expected a JSON string or null"}
+	}
 	switch {
-	case listen == "" || listen == "null":
+	case listen == "":
 		return check{label + ": admin endpoint", statusPass, "Caddy default bind"}
 	case strings.HasPrefix(strings.ToLower(listen), "unix/"):
 		return check{label + ": admin endpoint", statusPass,
@@ -419,11 +423,26 @@ func doctorWireGuardHost() []check {
 	return checks
 }
 
-func printChecks(checks []check) {
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+// doctorCell escapes nonprinting characters before they can act as table
+// delimiters or terminal controls. Leave normal diagnostic text readable.
+func doctorCell(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			quoted := strconv.QuoteRune(r)
+			b.WriteString(quoted[1 : len(quoted)-1])
+		}
+	}
+	return b.String()
+}
+
+func printChecks(out io.Writer, checks []check) {
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "STATUS\tCHECK\tDETAIL")
 	for _, c := range checks {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", c.status, c.name, c.detail)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", doctorCell(string(c.status)), doctorCell(c.name), doctorCell(c.detail))
 	}
 	w.Flush()
 }
