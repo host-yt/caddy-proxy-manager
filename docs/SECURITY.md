@@ -257,6 +257,10 @@ own streams and cannot clear a quarantine without fixing the destination.
 `cmd/rotate-secret` re-encrypts every at-rest blob under a new key. It is
 **not** a zero-downtime operation, and it invalidates API keys:
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:602c5eb6bd2f7e1ffb75bdd69c3614dd32c5397c17085a8e463e117be1df9562 -->
+
 1. **Stop the panel.** The tool rewrites rows the panel reads on boot; running
    it against a live instance is unsupported.
 2. **Back up** the database and `data/install_state.json` anyway. An
@@ -274,10 +278,12 @@ own streams and cannot clear a quarantine without fixing the destination.
    file would leave them undecryptable.
 4. Set the new `APP_SECRET` in `.env` (or the orchestrator's secret store) and
    start the panel.
-5. **Re-issue every API key.** `api_keys.key_hmac` is keyed off `APP_SECRET`
-   and cannot be re-derived from a hash, so rotation nulls it out. Existing
-   integration tokens stop working: create replacements in
-   **Admin → API keys** and distribute them before the next automated run.
+5. **Re-issue every API key.** Rotation revokes existing keys in the same
+   database transaction as the secret updates, including legacy keys that
+   only have an Argon2id hash. Create replacements in **Admin → API keys**
+   and distribute them before the next automated run.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Node admin-proxy keys, WireGuard keys and TOTP secrets are re-encrypted in
 place and need no operator action. A restored backup paired with a *different*

@@ -163,8 +163,8 @@ func VerifyAPIKey(ctx context.Context, db *sql.DB, token, clientIP string) (user
 	// Fast path: constant-time HMAC compare. A usable stored HMAC is
 	// AUTHORITATIVE - a mismatch denies here. Falling through to Argon2 on
 	// every miss let anyone who knew a prefix force 64 MiB of uncancellable
-	// KDF work per request. Rotating APP_SECRET nulls key_hmac (cmd/rotate-
-	// secret), which is what puts a row back on the compat path deliberately.
+	// KDF work per request. APP_SECRET rotation revokes existing keys, so
+	// they are denied before reaching either verification path.
 	if want, ok := storedHMAC(hmacCol); ok {
 		got, gerr := hex.DecodeString(hmacHex(secret))
 		if gerr == nil && subtle.ConstantTimeCompare(want, got) == 1 {
@@ -174,9 +174,9 @@ func VerifyAPIKey(ctx context.Context, db *sql.DB, token, clientIP string) (user
 		return 0, 0, "", "", ErrAPIKeyInvalid
 	}
 
-	// Legacy compat path: no usable HMAC on the row (key predates HMAC, or a
-	// secret rotation cleared it). Argon2id from key_hash, under its own
-	// budget; on success write key_hmac so the next call takes the fast path.
+	// Legacy compat path: no usable HMAC on the row. Verify Argon2id from
+	// key_hash under its own budget; on success write key_hmac so the next
+	// call takes the fast path.
 	release, berr := legacyKDF.acquire(ctx, prefix)
 	if berr != nil {
 		return 0, 0, "", "", berr
