@@ -73,11 +73,20 @@ func ConsumeResetToken(ctx context.Context, db *sql.DB, plain string) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE password_resets SET used_at = NOW() WHERE id = ?", id); err != nil {
+	// Retire this link and every sibling: one left valid could replace the
+	// password again after this reset.
+	if err := InvalidateResetTokensTx(ctx, tx, userID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return userID, nil
+}
+
+// InvalidateResetTokensTx retires every unused reset link for userID. Call it
+// in the transaction that replaces the account's password.
+func InvalidateResetTokensTx(ctx context.Context, tx *sql.Tx, userID int64) error {
+	_, err := tx.ExecContext(ctx, "UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL", userID)
+	return err
 }
