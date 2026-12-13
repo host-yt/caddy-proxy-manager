@@ -134,3 +134,40 @@ func TestPortalLoginRequiresSMSFactor(t *testing.T) {
 		t.Fatalf("valid SMS code did not mint a session: status %d body %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestPortal2FARejectsExpiredState(t *testing.T) {
+	rdb := portalTestRedis(t)
+	ctx := context.Background()
+	challenge := &http.Cookie{Name: portal2FACookie, Value: "expired-" + time.Now().Format(time.RFC3339Nano)}
+	key := portal2FARedisPfx + challenge.Value
+	t.Cleanup(func() { _ = rdb.Del(ctx, key).Err() })
+	h := &PortalHandlers{
+		RDB: rdb,
+		DB: func() *sql.DB {
+			t.Error("expired challenge reached factor lookup")
+			return nil
+		},
+	}
+	// Redis may still have a record after its embedded deadline.
+	b, err := json.Marshal(portal2FAState{UserID: 1, ExpiresAt: time.Now().Add(-time.Minute).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Set(ctx, key, b, time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, step := range []struct {
+		path   string
+		handle http.HandlerFunc
+	}{
+		{"/hpg-portal/2fa/send", h.Portal2FASend},
+		{"/hpg-portal/2fa", h.Portal2FASubmit},
+	} {
+		rec := httptest.NewRecorder()
+		step.handle(rec, portalPost(step.path, url.Values{}, challenge))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/hpg-portal/login" || cookieNamed(rec, portalCookie) != nil {
+			t.Errorf("%s: status %d location %q, want redirect to login without a session", step.path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}

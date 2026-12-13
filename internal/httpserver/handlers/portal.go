@@ -390,10 +390,14 @@ type portal2FAState struct {
 	Host       string `json:"h"`
 	RememberMe bool   `json:"r"`
 	Attempts   int    `json:"a,omitempty"`
-	ExpiresAt  int64  `json:"x,omitempty"` // unix seconds; do not extend TTL on bad code
+	ExpiresAt  int64  `json:"x,omitempty"` // absolute deadline in Unix seconds
 	// OTPMethod/OTPTicket bind a sent sms|email code to this challenge.
 	OTPMethod string `json:"om,omitempty"`
 	OTPTicket string `json:"ot,omitempty"`
+}
+
+func (st *portal2FAState) expired() bool {
+	return time.Now().Unix() >= st.ExpiresAt
 }
 
 func (h *PortalHandlers) startPortal2FA(ctx context.Context, w http.ResponseWriter, r *http.Request,
@@ -442,7 +446,7 @@ func (h *PortalHandlers) loadPortal2FA(ctx context.Context, r *http.Request) (st
 		return "", nil
 	}
 	var st portal2FAState
-	if json.Unmarshal(raw, &st) != nil {
+	if json.Unmarshal(raw, &st) != nil || st.expired() {
 		return "", nil
 	}
 	return c.Value, &st
@@ -491,6 +495,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	nonce, st := h.loadPortal2FA(ctx, r)
 	if st == nil {
+		h.clearPortal2FACookie(w)
 		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return
 	}
@@ -508,6 +513,11 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ticket, err := h.Auth.sendLoginOTP(ctx, r, st.UserID, st.Email, method)
+	if st.expired() {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
 	if err != nil {
 		d.Error = "Could not send a code. Try again later."
 		var se *otpSendError
@@ -519,9 +529,16 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	}
 	st.OTPMethod, st.OTPTicket = method, ticket
 	b, _ := json.Marshal(st)
-	if err := h.RDB.Set(ctx, portal2FARedisPfx+nonce, b, redis.KeepTTL).Err(); err != nil {
+	// Delivery can outlast the challenge or race with submission. Never recreate it.
+	updated, err := h.RDB.SetXX(ctx, portal2FARedisPfx+nonce, b, redis.KeepTTL).Result()
+	if err != nil {
 		d.Error = "Could not send a code. Try again later."
 		h.render2FA(w, r, http.StatusInternalServerError, d)
+		return
+	}
+	if !updated {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/hpg-portal/2fa?m="+method, http.StatusSeeOther)
@@ -600,7 +617,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var st portal2FAState
-	if err := json.Unmarshal(raw, &st); err != nil {
+	if json.Unmarshal(raw, &st) != nil || st.expired() {
 		h.clearPortal2FACookie(w)
 		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return
@@ -655,12 +672,16 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
+	if st.expired() {
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
 	if err := h.createPortalSession(ctx, w, st.UserID, st.Email, st.Username, st.RememberMe); err != nil {
 		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Error: "Could not create session."})
 		return
 	}
+	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.auditPortalLogin(ctx, r, &st.UserID, "portal.login.success", st.Email, st.Host, "")
 	if h.Metrics != nil {
 		h.Metrics.LoginEvent("success", "portal", mfa)
