@@ -20,7 +20,7 @@ import (
 //	                serves. See docs/MULTI_NODE.md "Certificates on failover".
 //
 // Capacity check uses current_routes < max_routes per node.
-func nodePlacement(ctx context.Context, db *sql.DB, groupID int64) (primary int64, all []int64, mode string, err error) {
+func nodePlacement(ctx context.Context, db routeCreateReader, groupID int64) (primary int64, all []int64, mode string, err error) {
 	if err := db.QueryRowContext(ctx,
 		"SELECT mode FROM node_groups WHERE id = ?", groupID,
 	).Scan(&mode); err != nil {

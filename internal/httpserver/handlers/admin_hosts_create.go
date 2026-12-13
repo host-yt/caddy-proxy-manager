@@ -13,6 +13,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/customfields"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 )
 
 type hostsNewData struct {
@@ -103,14 +104,8 @@ func (h *AdminHandlers) HostsNew(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "hosts_new", d)
 }
 
-// HostsCreate handles /admin/hosts/new (POST). It atomically:
-//  1. Ensures the super-admin has a clients row (1:1 with their user).
-//  2. Ensures the "_admin-self" plan exists (kind=npm, uncapped).
-//  3. Finds or creates a services row for (admin client, backend_ip).
-//     Range is 1-65535 so the admin can map any port without re-editing
-//     the service.
-//  4. Calls Routes.Create which performs the placement, INSERT, and
-//     Caddy push in one transaction.
+// HostsCreate handles /admin/hosts/new (POST). It provisions the caller's
+// client, internal plan, service and route in one transaction.
 func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -302,37 +297,6 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
-	if err != nil {
-		h.Logger.Error("admin hosts: ensure client", "err", err)
-		h.renderHostsNewErr(w, r, form, "could not provision admin client")
-		return
-	}
-	planID, err := ensureAdminPlan(ctx, db, nodeGroupID)
-	if err != nil {
-		h.Logger.Error("admin hosts: ensure plan", "err", err)
-		h.renderHostsNewErr(w, r, form, "could not provision admin plan")
-		return
-	}
-	// Tunnel with empty backend: key the bookkeeping service on peer IP.
-	if form.BackendIP == "" && viaWGPeerID > 0 {
-		var peerIP string
-		_ = db.QueryRowContext(ctx,
-			"SELECT COALESCE(assigned_ip,'') FROM customer_wg_peer WHERE id = ? AND client_id = ? AND status <> 'revoked'",
-			viaWGPeerID, clientID).Scan(&peerIP)
-		if peerIP == "" {
-			h.renderHostsNewErr(w, r, form, "selected tunnel not found or not yours")
-			return
-		}
-		form.BackendIP = peerIP
-	}
-	serviceID, err := ensureAdminService(ctx, db, clientID, form.BackendIP, port, planID, nodeGroupID)
-	if err != nil {
-		h.Logger.Error("admin hosts: ensure service", "err", err)
-		h.renderHostsNewErr(w, r, form, "could not provision admin service")
-		return
-	}
-
 	// Validate the mTLS CA up front for a readable error; Create re-checks it
 	// (it is the choke point for every create path) and refuses otherwise.
 	if form.RequireClientCert {
@@ -379,14 +343,8 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A limited admin is a tenant, not the operator: pass their clientID so the
-	// route must prove DNS ownership. Only a platform admin stays trusted.
-	ownerScope := int64(0)
-	if tenantScoped {
-		ownerScope = clientID
-	}
-	routeID, err := h.Routes.Create(ctx, ownerScope, routes.CreateInput{
-		ServiceID:      serviceID,
+	provisionError := ""
+	routeID, err := h.Routes.CreateWithProvisioning(ctx, routes.CreateInput{
 		UpstreamPort:   port,
 		UpstreamScheme: form.UpstreamScheme,
 		Domain:         form.Domain,
@@ -413,10 +371,52 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 
 		RequireClientCert: form.RequireClientCert,
 		MTLSCAID:          form.MTLSCAID,
+	}, func(ctx context.Context, tx *sql.Tx) (int64, int64, error) {
+		if err := quota.LockReseller(ctx, tx, sess.ResellerID); err != nil {
+			provisionError = "could not check reseller quota"
+			return 0, 0, err
+		}
+		clientID, err := ensureAdminClient(ctx, tx, sess.UserID, sess.ResellerID)
+		if err != nil {
+			provisionError = "could not provision admin client"
+			return 0, 0, err
+		}
+		backend := form.BackendIP
+		if backend == "" && viaWGPeerID > 0 {
+			err := tx.QueryRowContext(ctx,
+				"SELECT COALESCE(assigned_ip,'') FROM customer_wg_peer WHERE id = ? AND client_id = ? AND status <> 'revoked'",
+				viaWGPeerID, clientID).Scan(&backend)
+			if err != nil || backend == "" {
+				provisionError = "selected tunnel not found or not yours"
+				if err == nil {
+					err = sql.ErrNoRows
+				}
+				return 0, 0, err
+			}
+		}
+		planID, err := ensureAdminPlan(ctx, tx, nodeGroupID)
+		if err != nil {
+			provisionError = "could not provision admin plan"
+			return 0, 0, err
+		}
+		serviceID, err := ensureAdminService(ctx, tx, clientID, backend, port, planID, nodeGroupID, sess.ResellerID)
+		if err != nil {
+			provisionError = "could not provision admin service"
+			return 0, 0, err
+		}
+		form.BackendIP = backend
+		// Tenant-owned routes still require DNS ownership proof.
+		if tenantScoped {
+			return serviceID, clientID, nil
+		}
+		return serviceID, 0, nil
 	})
 	if err != nil {
 		h.Logger.Warn("admin hosts: route create", "err", err)
-		h.renderHostsNewErr(w, r, form, "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
+		if provisionError == "" {
+			provisionError = "create failed: " + sanitizeErr(err)
+		}
+		h.renderHostsNewErr(w, r, form, adminProvisionError(err, provisionError))
 		return
 	}
 

@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -34,7 +35,7 @@ func openResellerAPIDB(t *testing.T) *sql.DB {
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER)`,
-		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
+		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT, reseller_plan_id INTEGER, overselling_allowed INTEGER)`,
 		`INSERT INTO resellers (id, status) VALUES (7, 'active'), (9, 'active')`,
 		`INSERT INTO users (id, reseller_id) VALUES (1, 7)`,
 		`INSERT INTO clients (id, user_id, reseller_id) VALUES (100, 50, 7), (101, 51, 7), (200, 60, 9)`,
@@ -115,28 +116,37 @@ func TestAPIPlanAccessible(t *testing.T) {
 // TestEnsureAdminClientStampsReseller covers finding 3: a reseller-admin's
 // self-client must carry reseller_id so self-provisioned hosts stay in scope.
 func TestEnsureAdminClientStampsReseller(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db := openResellerAPIDB(t)
 	ctx := context.Background()
 
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
 	// New self-client for a fresh reseller-admin user (id 70, reseller 7).
-	id, err := ensureAdminClient(ctx, db, 70, 7)
+	id, err := ensureAdminClient(ctx, tx, 70, 7)
 	if err != nil {
 		t.Fatalf("ensureAdminClient: %v", err)
 	}
 	var rid sql.NullInt64
-	db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", id).Scan(&rid)
+	tx.QueryRow("SELECT reseller_id FROM clients WHERE id=?", id).Scan(&rid)
 	if !rid.Valid || rid.Int64 != 7 {
 		t.Fatalf("new self-client reseller_id = %v, want 7", rid)
 	}
 
 	// A pre-existing platform-direct self-client is repaired to the reseller.
-	res, _ := db.Exec("INSERT INTO clients (user_id, display_name, reseller_id) VALUES (71, 'x', NULL)")
+	res, _ := tx.Exec("INSERT INTO clients (user_id, display_name, reseller_id) VALUES (71, 'x', NULL)")
 	existing, _ := res.LastInsertId()
-	got, err := ensureAdminClient(ctx, db, 71, 7)
+	got, err := ensureAdminClient(ctx, tx, 71, 7)
 	if err != nil || got != existing {
 		t.Fatalf("ensureAdminClient existing: id=%d err=%v", got, err)
 	}
-	db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", existing).Scan(&rid)
+	tx.QueryRow("SELECT reseller_id FROM clients WHERE id=?", existing).Scan(&rid)
 	if !rid.Valid || rid.Int64 != 7 {
 		t.Fatalf("existing self-client not repaired, reseller_id = %v", rid)
 	}

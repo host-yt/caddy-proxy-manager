@@ -30,7 +30,7 @@ func TestEnsureAdminServicePicksPortRange(t *testing.T) {
 		port int
 		want int64
 	}{{80, 1}, {5000, 2}, {0, 1}, {8080, 3}} { // 8080 matches nothing: new service
-		got, err := ensureAdminService(ctx, db, 1, "10.0.0.1", c.port, 1, 1)
+		got, err := ensureAdminService(ctx, db, 1, "10.0.0.1", c.port, 1, 1, 0)
 		if err != nil || got != c.want {
 			t.Fatalf("port %d: got %d err %v, want %d", c.port, got, err, c.want)
 		}

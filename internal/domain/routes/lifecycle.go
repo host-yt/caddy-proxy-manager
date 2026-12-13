@@ -25,6 +25,17 @@ import (
 // (best-effort), and pushes the node config to Caddy. Returns the new
 // route id.
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
+	return s.create(ctx, clientID, in, nil)
+}
+
+// CreateWithProvisioning lets a caller provision the service and route in one
+// transaction. provision returns the service ID and the route's client scope.
+// Route activation and pushes only run after the transaction commits.
+func (s *Service) CreateWithProvisioning(ctx context.Context, in CreateInput, provision func(context.Context, *sql.Tx) (serviceID, clientScope int64, err error)) (int64, error) {
+	return s.create(ctx, 0, in, provision)
+}
+
+func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, provision func(context.Context, *sql.Tx) (int64, int64, error)) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
 	pathPrefix := strings.TrimSpace(in.PathPrefix)
 	if domain == "" || !validDomain(domain) || !caddyapi.ValidHostMatcher(domain) {
@@ -54,6 +65,30 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 
+	var tx *sql.Tx
+	var db routeCreateReader = s.DB
+	var externalHost, encSecret string
+	if provision != nil {
+		// External preflight can query the DB pool; run it before taking
+		// SQLite's only connection or holding reseller quota locks.
+		if in.External {
+			externalHost, encSecret, err = s.prepareExternalCreate(ctx, &in)
+			if err != nil {
+				return 0, err
+			}
+		}
+		tx, err = s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback() //nolint:errcheck
+		db = tx
+		in.ServiceID, clientID, err = provision(ctx, tx)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	// Verify service ownership + read port range + node_group + plan.
 	var (
 		backendIP    string
@@ -68,7 +103,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		planWild     bool
 		planExtProxy bool
 	)
-	err = s.DB.QueryRowContext(ctx,
+	err = db.QueryRowContext(ctx,
 		`SELECT s.client_id, s.backend_ip, s.allowed_port_start, s.allowed_port_end, s.node_group_id,
 		        p.ssl_enabled, p.websocket_enabled, p.path_routing_enabled, p.max_domains, p.wildcard_enabled,
 		        p.external_proxy_enabled
@@ -89,39 +124,14 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// External-HTTPS-upstream setup (admin-only). Validate the FQDN against
 	// the allowlist (primary open-relay defense) and force the route shape:
 	// https proxy to the origin's :443, its own cert via On-Demand TLS.
-	var externalHost, encSecret string
 	if in.External {
-		// Per-plan gate. Admin/API context (clientID==0) still requires the
-		// plan flag; the admin-self plan is kind='npm' which the migration
-		// sets external_proxy_enabled=1, so super_admin works out of the box.
 		if !planExtProxy {
 			return 0, ErrExternalNotInPlan
 		}
-		externalHost = strings.ToLower(strings.TrimSpace(in.ExternalHost))
-		if err := s.CheckExternalHost(ctx, externalHost); err != nil {
-			return 0, err
-		}
-		in.Kind = "proxy"
-		in.UpstreamScheme = "https"
-		in.SSL = true
-		if in.UpstreamPort == 0 {
-			in.UpstreamPort = 443
-		}
-		// Every caller (API included) gets the same deny set as the UI save:
-		// control plane, managed nodes, reserved ports.
-		if err := screenExternalTarget(ctx, s.DB, externalHost, in.UpstreamPort); err != nil {
-			if errors.Is(err, errScreenUnavailable) {
-				return 0, err
-			}
-			return 0, fmt.Errorf("%w: %v", ErrExternalTargetDenied, err)
-		}
-		if in.ProxySecretPlain != "" {
-			if s.EncryptSecret == nil {
-				return 0, fmt.Errorf("external route secret encryption not configured")
-			}
-			encSecret, err = s.EncryptSecret(in.ProxySecretPlain)
+		if provision == nil {
+			externalHost, encSecret, err = s.prepareExternalCreate(ctx, &in)
 			if err != nil {
-				return 0, fmt.Errorf("encrypt proxy secret: %w", err)
+				return 0, err
 			}
 		}
 	}
@@ -152,7 +162,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 	// Same allocation rules the update paths enforce, from one implementation:
 	// port range, port collision, path routing and the plan feature flags.
-	if err := s.checkRouteState(ctx, in.ServiceID, 0, RouteState{
+	if err := checkRouteState(ctx, db, in.ServiceID, 0, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 		PathPrefix: pathPrefix, SSL: in.SSL, WebSocket: in.WebSocket,
 		RedirectURL: in.RedirectURL,
@@ -163,11 +173,19 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// the insert transaction below; only the owning reseller is resolved here.
 	var resellerID int64
 	if s.Quota != nil {
-		rid, qerr := s.Quota.ResellerOfClient(ctx, ownerClient)
-		if qerr != nil {
-			s.Logger.Warn("reseller quota check skipped", "client", ownerClient, "err", qerr)
+		if provision == nil {
+			rid, qerr := s.Quota.ResellerOfClient(ctx, ownerClient)
+			if qerr != nil {
+				s.Logger.Warn("reseller quota check skipped", "client", ownerClient, "err", qerr)
+			}
+			resellerID = rid
+		} else {
+			var rid sql.NullInt64
+			if err := tx.QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id=?", ownerClient).Scan(&rid); err != nil {
+				return 0, fmt.Errorf("service reseller lookup: %w", err)
+			}
+			resellerID = rid.Int64
 		}
-		resellerID = rid
 	}
 
 	// Wildcard DNS-01: plan-gated for customers (admin clientID==0 bypasses,
@@ -188,7 +206,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			return 0, ErrWildcardZoneMismatch
 		}
 		var n int
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM dns_providers WHERE name = ?", wildcardZone).Scan(&n); err != nil || n == 0 {
 			return 0, ErrWildcardNoProvider
 		}
@@ -210,7 +228,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		// derives it); store the same so the row reads as what is served.
 		in.ForceHTTPS = true
 		var usable int
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM mtls_cas WHERE id = ? AND status = 'active' AND COALESCE(cert_pem,'') <> ''`,
 			mtlsCAID).Scan(&usable); err != nil || usable == 0 {
 			return 0, ErrMTLSCAUnusable
@@ -225,7 +243,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		allNodes    []int64
 		groupMode   string
 	)
-	primaryNode, allNodes, groupMode, err = nodePlacement(ctx, s.DB, nodeGroupID)
+	primaryNode, allNodes, groupMode, err = nodePlacement(ctx, db, nodeGroupID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ErrNoNodeFound
@@ -240,7 +258,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// dedupe below.
 	var tunnelPeerIP string
 	if in.ViaWGPeerID > 0 {
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			`SELECT COALESCE(p_base.assigned_ip,'') FROM customer_wg_peer p_base
 			  WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
 			    AND EXISTS (SELECT 1 FROM customer_wg_peer p_use
@@ -253,11 +271,17 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 
 	// Insert + increment counter in a transaction.
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
+	if tx == nil {
+		tx, err = s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback() //nolint:errcheck
+	}
+	// Use the same lock order as self-provisioning: reseller before service.
+	if err := quota.LockReseller(ctx, tx, resellerID); err != nil {
 		return 0, err
 	}
-	defer tx.Rollback() //nolint:errcheck
 	if err := CheckLockedPort(ctx, tx, in.ServiceID, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 	}); err != nil {
@@ -500,6 +524,41 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		}
 	}
 	return routeID, nil
+}
+
+// routeCreateReader lets preflight queries see uncommitted provisioned rows.
+type routeCreateReader interface {
+	quota.Querier
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (s *Service) prepareExternalCreate(ctx context.Context, in *CreateInput) (host, encSecret string, err error) {
+	host = strings.ToLower(strings.TrimSpace(in.ExternalHost))
+	if err := s.CheckExternalHost(ctx, host); err != nil {
+		return "", "", err
+	}
+	in.Kind = "proxy"
+	in.UpstreamScheme = "https"
+	in.SSL = true
+	if in.UpstreamPort == 0 {
+		in.UpstreamPort = 443
+	}
+	if err := screenExternalTarget(ctx, s.DB, host, in.UpstreamPort); err != nil {
+		if errors.Is(err, errScreenUnavailable) {
+			return "", "", err
+		}
+		return "", "", fmt.Errorf("%w: %v", ErrExternalTargetDenied, err)
+	}
+	if in.ProxySecretPlain != "" {
+		if s.EncryptSecret == nil {
+			return "", "", fmt.Errorf("external route secret encryption not configured")
+		}
+		encSecret, err = s.EncryptSecret(in.ProxySecretPlain)
+		if err != nil {
+			return "", "", fmt.Errorf("encrypt proxy secret: %w", err)
+		}
+	}
+	return host, encSecret, nil
 }
 
 // VerifyDNS re-runs the DNS check for an existing route and re-pushes
@@ -1105,8 +1164,7 @@ func (s *Service) DeleteExpired(ctx context.Context) {
 // aggregate domain quota inside the create transaction. Standalone COUNT(*)s
 // before the transaction let parallel creates all see the same last free slot,
 // so the service row (plan limit) and reseller row (aggregate) are locked
-// first, and only then counted. Locks come before any count so the counts read
-// after every competing create has committed.
+// first, and only then counted. The caller already holds the reseller lock.
 //
 // Lookup errors log and allow, as before: a business limit must not brick
 // creates on a transient. The quota errors themselves are returned.
@@ -1117,12 +1175,6 @@ func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID i
 		if err := tx.QueryRowContext(ctx,
 			"SELECT id FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&locked); err != nil {
 			return fmt.Errorf("lock service: %w", err)
-		}
-	}
-	if checkReseller {
-		if err := tx.QueryRowContext(ctx,
-			"SELECT id FROM resellers WHERE id = ?"+store.ForUpdate(), resellerID).Scan(&locked); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("lock reseller: %w", err)
 		}
 	}
 	if planMaxDom > 0 {

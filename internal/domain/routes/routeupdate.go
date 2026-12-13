@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -56,7 +57,7 @@ func (s *Service) ValidateRouteState(ctx context.Context, serviceID, routeID int
 	if err != nil {
 		return err
 	}
-	return s.checkRouteState(ctx, serviceID, routeID, st, p)
+	return checkRouteState(ctx, s.DB, serviceID, routeID, st, p)
 }
 
 func (s *Service) loadRoutePlan(ctx context.Context, serviceID int64) (routePlan, error) {
@@ -78,14 +79,14 @@ func (s *Service) loadRoutePlan(ctx context.Context, serviceID int64) (routePlan
 // checkRouteState is the rule set itself. Redirect routes never dial, external
 // routes target the origin's own port, so neither is bound by the customer port
 // allocation.
-func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64, st RouteState, p routePlan) error {
+func checkRouteState(ctx context.Context, db quota.Querier, serviceID, routeID int64, st RouteState, p routePlan) error {
 	dials := st.Kind != "redirect" && !st.External
 	if dials {
 		if st.UpstreamPort < p.portStart || st.UpstreamPort > p.portEnd {
 			return ErrPortOutOfRange
 		}
 		var used int
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM routes WHERE service_id = ? AND upstream_port = ? AND id <> ?",
 			serviceID, st.UpstreamPort, routeID).Scan(&used); err == nil && used > 0 {
 			return ErrPortInUse

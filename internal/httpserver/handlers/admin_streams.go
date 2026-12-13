@@ -18,6 +18,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
@@ -405,21 +406,6 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", errPlacementNotGranted.Error())
 		return
 	}
-	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
-	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin client")
-		return
-	}
-	planID, err := ensureAdminPlan(ctx, db, nodeGroupID)
-	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin plan")
-		return
-	}
-	serviceID, err := ensureAdminService(ctx, db, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID)
-	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
-		return
-	}
 
 	if msg := streamPortClash(ctx, db, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); msg != "" {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
@@ -441,6 +427,12 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := quota.LockReseller(ctx, tx, sess.ResellerID); err != nil {
+		h.Logger.Warn("stream reseller quota lock", "err", err)
+		redirectWithFlash(w, r, "/admin/streams", "", "could not check reseller quota")
+		return
+	}
+	// Take the RDP lock before provisioning establishes the read snapshot.
 	if msg, err := lockedRDPPrefixClash(ctx, tx, nodeID, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
 			msg = "could not save the stream: " + sanitizeErr(err)
@@ -448,6 +440,23 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
 	}
+
+	clientID, err := ensureAdminClient(ctx, tx, sess.UserID, sess.ResellerID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", adminProvisionError(err, "could not provision admin client"))
+		return
+	}
+	planID, err := ensureAdminPlan(ctx, tx, nodeGroupID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin plan")
+		return
+	}
+	serviceID, err := ensureAdminService(ctx, tx, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID, sess.ResellerID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", adminProvisionError(err, "could not provision admin service"))
+		return
+	}
+
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO stream_routes
 		   (service_id, caddy_node_id, protocol, listen_port, upstream_port, status, tag,

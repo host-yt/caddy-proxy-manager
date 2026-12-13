@@ -242,9 +242,9 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 	)
 	// A dry run still needs the node lookup to say whether an import is
 	// possible at all, but must not create the admin client/plan/service rows
-	// a real import would.
+	// a real import would. The tools routes are only available to platform admins.
 	if !dryRun {
-		clientID, err = ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
+		clientID, err = ensureAdminClient(ctx, db, sess.UserID, 0)
 		if err != nil {
 			h.Logger.Warn("npm import: admin client setup failed", "err", err)
 			result.Errors = append(result.Errors, "admin client setup failed")
@@ -307,7 +307,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 		var serviceID int64
 		if !dryRun {
 			// One service per upstream backend (matches existing admin convention).
-			id, err := ensureAdminService(ctx, db, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
+			id, err := ensureAdminService(ctx, db, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID, 0)
 			if err != nil {
 				result.add(kind, name, npmActionSkipped, "service create failed")
 				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", ph.ForwardHost, err))
@@ -392,7 +392,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			// A redirect route never dials an upstream, but every route hangs
 			// off a service; key it on the redirect target so a repeated import
 			// reuses one row.
-			id, err := ensureAdminService(ctx, db, clientID, target, 0, planID, nodeGroupID)
+			id, err := ensureAdminService(ctx, db, clientID, target, 0, planID, nodeGroupID, 0)
 			if err != nil {
 				result.add(kind, name, npmActionSkipped, "service create failed")
 				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", target, err))

@@ -12,6 +12,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -218,27 +219,31 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 	return oldNodeID, nil
 }
 
-// ensureAdminClient returns the clients.id for the admin user, creating
-// it on first call. Each user has at most one clients row (uq_clients_user).
+type adminProvisionDB interface {
+	quota.Querier
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
 // ensureAdminClient returns the self-client for an admin, creating it on first
-// use. resellerID is the caller's Session.ResellerID: for a reseller-admin the
-// self-client must carry that reseller_id so hosts/streams they self-provision
-// stay inside their reseller scope (scope is derived from clients.reseller_id).
+// use. Reseller callers must hold the quota lock in the provisioning transaction.
 // A pre-existing self-client with a mismatched/NULL reseller_id is repaired.
-func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64) (int64, error) {
+func ensureAdminClient(ctx context.Context, db adminProvisionDB, userID, resellerID int64) (int64, error) {
 	var id int64
 	var curReseller sql.NullInt64
 	err := db.QueryRowContext(ctx, "SELECT id, reseller_id FROM clients WHERE user_id = ?", userID).Scan(&id, &curReseller)
-	if err == nil {
-		if resellerID > 0 && (!curReseller.Valid || curReseller.Int64 != resellerID) {
-			if _, uerr := db.ExecContext(ctx, "UPDATE clients SET reseller_id = ? WHERE id = ?", resellerID, id); uerr != nil {
-				return 0, uerr
-			}
-		}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if err == nil && (resellerID == 0 || curReseller.Int64 == resellerID) {
 		return id, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+	q := quota.Service{}
+	if qerr := q.CanCreateClient(ctx, db, resellerID); qerr != nil {
+		return 0, qerr
+	}
+	if err == nil {
+		_, err = db.ExecContext(ctx, "UPDATE clients SET reseller_id = ? WHERE id = ?", resellerID, id)
+		return id, err
 	}
 	var resellerCol any
 	if resellerID > 0 {
@@ -250,14 +255,13 @@ func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64
 	if err != nil {
 		return 0, err
 	}
-	id, _ = res.LastInsertId()
-	return id, nil
+	return res.LastInsertId()
 }
 
 // ensureAdminPlan returns the id of the "_admin-self" plan, creating it
 // in the supplied node_group on first call. The plan is kind=npm with
 // no caps so admin hosts never trip plan limits.
-func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64, error) {
+func ensureAdminPlan(ctx context.Context, db adminProvisionDB, nodeGroupID int64) (int64, error) {
 	// Plans are keyed by (name, node_group_id). Without the group filter,
 	// the first call wins and subsequent groups silently inherit the wrong
 	// node_group - services then get placed against routes the wrong
@@ -290,7 +294,7 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 // single service can carry many admin-added routes. New backends get
 // new services on demand; deleting the last route does not GC the
 // service (cheap, lets the admin reuse it later).
-func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+func ensureAdminService(ctx context.Context, db adminProvisionDB, clientID int64, backendIP string, port int, planID, nodeGroupID, resellerID int64) (int64, error) {
 	var id int64
 	err := db.QueryRowContext(ctx,
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ?
@@ -303,6 +307,10 @@ func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backend
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
+	q := quota.Service{}
+	if err := q.CanCreateService(ctx, db, resellerID, planID); err != nil {
+		return 0, err
+	}
 	res, err := db.ExecContext(ctx,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end,
 		   plan_id, node_group_id, status)
@@ -313,4 +321,14 @@ func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backend
 	}
 	id, _ = res.LastInsertId()
 	return id, nil
+}
+
+// adminProvisionError exposes only known quota errors; callers log other failures.
+func adminProvisionError(err error, fallback string) string {
+	for _, limit := range []error{quota.ErrClientQuota, quota.ErrServiceQuota, quota.ErrDomainQuota} {
+		if errors.Is(err, limit) {
+			return limit.Error()
+		}
+	}
+	return fallback
 }

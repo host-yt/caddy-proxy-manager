@@ -59,6 +59,20 @@ type Querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// LockReseller serializes provisioning before its first consistent read, so
+// quota counts also see earlier commits on MySQL's repeatable read isolation.
+func LockReseller(ctx context.Context, tx *sql.Tx, resellerID int64) error {
+	if resellerID == 0 {
+		return nil
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, "SELECT id FROM resellers WHERE id = ?"+store.ForUpdate(), resellerID).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lock reseller: %w", err)
+	}
+	return nil
+}
+
 // limitsOn locks the reseller row: inside the caller's transaction this
 // serializes concurrent creates so a count stays binding until commit.
 func limitsOn(ctx context.Context, db Querier, resellerID int64) (limits, bool, error) {
