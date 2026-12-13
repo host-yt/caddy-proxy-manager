@@ -971,6 +971,10 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
 		return
 	}
+	if err := h.checkChildPorts(ctx, sess, id, serviceID, kind, external, newUpstreams, newLocationRules); err != nil {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
+		return
+	}
 
 	// Backend edits are PER-ROUTE via routes.backend_ip_override so editing
 	// one route does NOT cascade to siblings sharing the same service.

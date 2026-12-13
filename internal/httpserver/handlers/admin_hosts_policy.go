@@ -264,10 +264,18 @@ func (h *AdminHandlers) resolveCustomConfig(ctx context.Context, sess *auth.Sess
 		return "", errors.New("lookup failed")
 	}
 	storedRaw := strings.TrimSpace(stored.String)
+	tenantScoped, provOK := h.selfProvisionScope(ctx, sess)
+	platform := provOK && !tenantScoped
+	// The form has no Custom JSON field for anyone else: an empty or unchanged
+	// submission keeps the stored chain as is. A rejected chain therefore stays
+	// stored and its route stays quarantined until a platform admin acts.
+	if t := strings.TrimSpace(raw); !platform && (t == "" || t == storedRaw) {
+		return storedRaw, nil
+	}
 	current, cerr := sanitizeCustomConfig(storedRaw)
 	if cerr != nil {
-		// Legacy non-conforming chain: drop it instead of re-persisting it, and
-		// do not block an unrelated edit that resubmits the prefilled value.
+		// Legacy non-conforming chain: a platform admin resubmitting the
+		// prefilled value drops it instead of re-persisting it.
 		current = ""
 		if strings.TrimSpace(raw) == storedRaw {
 			return "", nil
@@ -280,7 +288,7 @@ func (h *AdminHandlers) resolveCustomConfig(ctx context.Context, sess *auth.Sess
 	if submitted == current {
 		return current, nil
 	}
-	if tenantScoped, provOK := h.selfProvisionScope(ctx, sess); !provOK || tenantScoped {
+	if !platform {
 		return "", errors.New("custom Caddy handlers are platform-admin only")
 	}
 	return submitted, nil
@@ -360,12 +368,93 @@ func resellerGrantsNodeGroup(ctx context.Context, q rowQuerier, resellerID, node
 }
 
 // servicePortOverlap reports whether [start,end] overlaps another service on the same backend.
-func servicePortOverlap(ctx context.Context, q rowQuerier, backendIP string, start, end int, excludeID int64) (bool, error) {
-	var n int
-	err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM services WHERE backend_ip = ? AND NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
-		backendIP, start, end, excludeID).Scan(&n)
-	return n > 0, err
+// IP backends compare by parsed address, so another spelling of the same IP
+// (::ffff:10.0.0.1, 2001:DB8:0::1) cannot claim ports already reserved on it.
+func servicePortOverlap(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, backendIP string, start, end int, excludeID int64) (bool, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT backend_ip FROM services WHERE NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
+		start, end, excludeID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	ip := net.ParseIP(backendIP)
+	for rows.Next() {
+		var stored string
+		if err := rows.Scan(&stored); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(stored, backendIP) || (ip != nil && ip.Equal(net.ParseIP(stored))) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// checkChildPorts holds a scoped editor's extra dial targets (enabled pool
+// members, proxy location rules) to the service's port allocation, as the
+// primary port already is. Targets already stored on the route stay accepted so
+// an existing host remains editable; platform admins are not bound.
+func (h *AdminHandlers) checkChildPorts(ctx context.Context, sess *auth.Session, routeID, serviceID int64,
+	kind string, external bool, ups []upstreamRow, locs []locationRuleRow) error {
+	if kind == "redirect" {
+		return nil
+	}
+	if tenantScoped, provOK := h.selfProvisionScope(ctx, sess); provOK && !tenantScoped {
+		return nil
+	}
+	type target struct {
+		host string
+		port int
+	}
+	var want []target
+	if !external { // the pool is only emitted for internal upstreams
+		for _, u := range ups {
+			if u.Enabled {
+				want = append(want, target{u.Host, u.Port})
+			}
+		}
+	}
+	for _, l := range locs {
+		if l.Action == "proxy" {
+			want = append(want, target{l.UpstreamHost, l.UpstreamPort})
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var start, end int
+	if err := h.DB().QueryRowContext(ctx,
+		"SELECT allowed_port_start, allowed_port_end FROM services WHERE id = ?", serviceID).Scan(&start, &end); err != nil {
+		return errors.New("service lookup failed")
+	}
+	rows, err := h.DB().QueryContext(ctx,
+		`SELECT host, port FROM route_upstreams WHERE route_id = ? AND enabled = 1
+		 UNION ALL
+		 SELECT upstream_host, upstream_port FROM route_location_rules
+		  WHERE route_id = ? AND upstream_host IS NOT NULL AND upstream_port IS NOT NULL`, routeID, routeID)
+	if err != nil {
+		return errors.New("child target lookup failed")
+	}
+	defer rows.Close() // no further queries below: safe on SQLite's single connection
+	stored := map[target]bool{}
+	for rows.Next() {
+		var t target
+		if rows.Scan(&t.host, &t.port) == nil {
+			stored[t] = true
+		}
+	}
+	if rows.Err() != nil {
+		return errors.New("child target lookup failed")
+	}
+	for _, t := range want {
+		if (t.port < start || t.port > end) && !stored[t] {
+			return fmt.Errorf("backend %s:%d: %w (%d-%d)", t.host, t.port, routes.ErrPortOutOfRange, start, end)
+		}
+	}
+	return nil
 }
 
 // planAllowsOnEnable applies create's plan gate when an edit turns a feature on:

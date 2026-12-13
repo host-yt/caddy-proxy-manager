@@ -199,7 +199,9 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 		args = append(args, d.GroupFilter)
 	}
 	// Scope: non-super_admins see only routes owned by their assigned clients.
-	if allowed, all, ok := h.adminClientScope(ctx, middleware.SessionFromContext(r.Context())); !ok || !all {
+	allowed, all, scopeOK := h.adminClientScope(ctx, middleware.SessionFromContext(r.Context()))
+	seeAll := scopeOK && all
+	if !seeAll {
 		if len(allowed) == 0 {
 			where = append(where, "1=0")
 		} else {
@@ -215,16 +217,19 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	}
 	whereSQL := strings.Join(where, " AND ")
 
-	// Aggregate counts per status across ALL non-deleted routes (no filter).
+	// Counts per status across every non-deleted route the caller may see,
+	// independent of the search and page filters.
 	d.StatusCounts = make(map[string]int)
 	scRows, err := db.QueryContext(ctx,
-		`SELECT status, COUNT(*) FROM routes WHERE status NOT IN ('deleted') GROUP BY status`)
+		`SELECT r.status, s.client_id, COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
+		  WHERE r.status <> 'deleted' GROUP BY r.status, s.client_id`)
 	if err == nil {
 		for scRows.Next() {
 			var st string
+			var clientID int64
 			var cnt int
-			if scRows.Scan(&st, &cnt) == nil {
-				d.StatusCounts[st] = cnt
+			if scRows.Scan(&st, &clientID, &cnt) == nil && (seeAll || allowed[clientID]) {
+				d.StatusCounts[st] += cnt
 			}
 		}
 		scRows.Close()

@@ -120,13 +120,27 @@ func TestCustomConfigScopeEndToEnd(t *testing.T) {
 		t.Fatal("restricted admin stored the exploit chain")
 	}
 	// A legacy chain the allow-list now rejects must not lock a scoped admin out
-	// of unrelated edits, but it is quarantined rather than carried forward
-	// (r13 FINDING 2: the old passthrough kept the payload executable).
+	// of unrelated edits, and their save must not lift its quarantine either:
+	// an omitted or unchanged field keeps the stored chain, which emission
+	// quarantines. Only a platform admin's resubmission drops it.
 	if _, err := db.Exec(`UPDATE routes SET custom_config=? WHERE id=10`, exploit); err != nil {
 		t.Fatalf("seed legacy: %v", err)
 	}
-	if got, err := h.resolveCustomConfig(ctx, restrictedSess, 10, exploit); err != nil || got != "" {
-		t.Errorf("unchanged legacy chain = (%q,%v), want quarantine ('',nil)", got, err)
+	for _, sub := range []string{exploit, ""} {
+		for _, sess := range []*auth.Session{restrictedSess, resellerSess} {
+			if got, err := h.resolveCustomConfig(ctx, sess, 10, sub); err != nil || got != exploit {
+				t.Errorf("scoped save of legacy chain (submitted %q) = (%q,%v), want stored chain kept", sub, got, err)
+			}
+		}
+	}
+	if _, err := h.resolveCustomConfig(ctx, restrictedSess, 10, benign); err == nil {
+		t.Error("scoped admin replaced a quarantined chain")
+	}
+	if got, err := h.resolveCustomConfig(ctx, platformSess, 10, exploit); err != nil || got != "" {
+		t.Errorf("platform resubmission of legacy chain = (%q,%v), want dropped ('',nil)", got, err)
+	}
+	if reason := caddyapi.CustomHandlerQuarantine(caddyapi.Route{CustomHandlers: exploit}); reason == "" {
+		t.Error("kept legacy chain is not quarantined at emission")
 	}
 	if _, err := db.Exec(`UPDATE routes SET custom_config=NULL WHERE id=10`); err != nil {
 		t.Fatalf("clear legacy: %v", err)
