@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
@@ -120,6 +121,9 @@ type npmImportResult struct {
 	Manual   int             `json:"manual"`
 	Items    []npmImportItem `json:"items"`
 	Errors   []string        `json:"errors"`
+
+	reportBytes int
+	truncated   bool
 }
 
 func (res *npmImportResult) add(kind, name, action, detail string) {
@@ -131,14 +135,61 @@ func (res *npmImportResult) add(kind, name, action, detail string) {
 	case npmActionManual:
 		res.Manual++
 	}
-	// Bound the report: a huge backup should not produce a megabyte of JSON.
-	if len(res.Items) < npmMaxReportItems {
+	if len(res.Items) == npmMaxReportItems {
+		res.markTruncated()
+		return
+	}
+	name, detail = npmReportText(name), npmReportText(detail)
+	if res.reserveReportBytes(len(kind) + len(name) + len(action) + len(detail)) {
 		res.Items = append(res.Items, npmImportItem{Kind: kind, Name: name, Action: action, Detail: detail})
 	}
 }
 
-// npmMaxReportItems caps the per-entry report; the counters stay exact.
-const npmMaxReportItems = 2000
+func (res *npmImportResult) addError(message string) {
+	message = npmReportText(message)
+	if res.reserveReportBytes(len(message)) {
+		res.Errors = append(res.Errors, message)
+	}
+}
+
+func (res *npmImportResult) reserveReportBytes(textBytes int) bool {
+	// encoding/json can use six bytes per input byte (for example, for '<').
+	// Allow 64 more per entry for keys, quotes, and separators. Reserve 256
+	// bytes outside this budget for the report envelope and truncation notice.
+	cost := 64 + 6*textBytes
+	if cost > npmMaxReportBytes-256-res.reportBytes {
+		res.markTruncated()
+		return false
+	}
+	res.reportBytes += cost
+	return true
+}
+
+func (res *npmImportResult) markTruncated() {
+	if !res.truncated {
+		res.truncated = true
+		res.Errors = append(res.Errors, "Report shortened; some entries are omitted.")
+	}
+}
+
+const (
+	npmMaxReportItems = 2000 // the counters still include omitted items
+	npmMaxReportBytes = 1 << 20
+	npmMaxReportText  = 1024
+)
+
+// npmReportText limits display text without changing the underlying route data.
+func npmReportText(s string) string {
+	if len(s) <= npmMaxReportText {
+		return s
+	}
+	const ellipsis = "…"
+	end := npmMaxReportText - len(ellipsis)
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + ellipsis
+}
 
 // npmImportPageData is the template data for GET /admin/tools/npm-import.
 type npmImportPageData struct {
@@ -214,16 +265,16 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 
 	db := h.DB()
 	if db == nil {
-		result.Errors = append(result.Errors, "database unavailable")
+		result.addError("database unavailable")
 		return result
 	}
 	if h.Routes == nil {
-		result.Errors = append(result.Errors, "route service not wired")
+		result.addError("route service not wired")
 		return result
 	}
 	sess := middleware.SessionFromContext(r.Context())
 	if sess == nil {
-		result.Errors = append(result.Errors, "session missing")
+		result.addError("session missing")
 		return result
 	}
 
@@ -247,7 +298,7 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		clientID, err = ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin client setup failed", "err", err)
-			result.Errors = append(result.Errors, "admin client setup failed")
+			result.addError("admin client setup failed")
 			return result
 		}
 	}
@@ -257,20 +308,23 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		"SELECT node_group_id FROM caddy_nodes WHERE approved_at IS NOT NULL AND is_enabled = 1 ORDER BY id ASC LIMIT 1",
 	).Scan(&nodeGroupID); err != nil {
 		h.Logger.Warn("npm import: no available node", "err", err)
-		result.Errors = append(result.Errors, "no available node")
+		result.addError("no available node")
 		return result
 	}
 	if !dryRun {
 		planID, err = ensureAdminPlan(ctx, db, nodeGroupID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin plan setup failed", "err", err)
-			result.Errors = append(result.Errors, "admin plan setup failed")
+			result.addError("admin plan setup failed")
 			return result
 		}
 	}
 
 	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, planID, nodeGroupID, dryRun)
 	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, planID, nodeGroupID, dryRun)
+	if ctx.Err() != nil {
+		result.addError("Import stopped before completion")
+	}
 	return result
 }
 
@@ -279,6 +333,9 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
+		if ctx.Err() != nil {
+			return
+		}
 		name := strings.Join(ph.DomainNames, ", ")
 		if ph.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
@@ -290,8 +347,8 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 		}
 		// SSRF: refuse forward hosts that resolve to loopback/link-local/metadata.
 		if err := screenBackendHost(ctx, db, ph.ForwardHost, ph.ForwardPort); err != nil {
-			result.add(kind, name, npmActionSkipped, fmt.Sprintf("forward host %s rejected: %s", ph.ForwardHost, err))
-			result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", ph.ForwardHost, err))
+			result.add(kind, name, npmActionSkipped, fmt.Sprintf("forward host %s rejected: %s", npmReportText(ph.ForwardHost), npmReportText(err.Error())))
+			result.addError(fmt.Sprintf("%s: %s", npmReportText(ph.ForwardHost), npmReportText(err.Error())))
 			continue
 		}
 		// Per-host settings the panel expresses differently, or not at all.
@@ -310,13 +367,16 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			id, err := ensureAdminService(ctx, db, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
 			if err != nil {
 				result.add(kind, name, npmActionSkipped, "service create failed")
-				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", ph.ForwardHost, err))
+				result.addError(fmt.Sprintf("service for %s: %s", npmReportText(ph.ForwardHost), npmReportText(err.Error())))
 				continue
 			}
 			serviceID = id
 		}
 
 		for _, domain := range ph.DomainNames {
+			if ctx.Err() != nil {
+				return
+			}
 			if domain == "" {
 				result.add(kind, "(empty)", npmActionSkipped, "empty domain name")
 				continue
@@ -327,7 +387,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 					continue
 				}
 				result.add(kind, domain, npmActionImported,
-					fmt.Sprintf("would proxy to %s://%s:%d", scheme, ph.ForwardHost, ph.ForwardPort))
+					fmt.Sprintf("would proxy to %s://%s:%d", scheme, npmReportText(ph.ForwardHost), ph.ForwardPort))
 				continue
 			}
 			in := routes.CreateInput{
@@ -343,11 +403,11 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			}
 			if _, err := h.Routes.Create(ctx, 0, in); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
-				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
+				result.addError(fmt.Sprintf("%s: %s", npmReportText(domain), npmReportText(err.Error())))
 				continue
 			}
 			result.add(kind, domain, npmActionImported,
-				fmt.Sprintf("proxy to %s://%s:%d", scheme, ph.ForwardHost, ph.ForwardPort))
+				fmt.Sprintf("proxy to %s://%s:%d", scheme, npmReportText(ph.ForwardHost), ph.ForwardPort))
 		}
 	}
 }
@@ -357,6 +417,9 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 	hosts []npmRedirectHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "redirect"
 	for _, rh := range hosts {
+		if ctx.Err() != nil {
+			return
+		}
 		name := strings.Join(rh.DomainNames, ", ")
 		if rh.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
@@ -395,23 +458,32 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			id, err := ensureAdminService(ctx, db, clientID, target, 0, planID, nodeGroupID)
 			if err != nil {
 				result.add(kind, name, npmActionSkipped, "service create failed")
-				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", target, err))
+				result.addError(fmt.Sprintf("service for %s: %s", npmReportText(target), npmReportText(err.Error())))
 				continue
 			}
 			serviceID = id
 		}
 
+		var dest string
+		verb := "would redirect"
+		if !dryRun {
+			dest = scheme + "://" + target
+			verb = "redirect"
+		}
+		detail := npmReportText(fmt.Sprintf("%s %d to %s://%s", verb, code, scheme, npmReportText(target)))
 		for _, domain := range rh.DomainNames {
+			if ctx.Err() != nil {
+				return
+			}
 			if domain == "" {
 				continue
 			}
-			dest := scheme + "://" + target
 			if dryRun {
 				if domainAlreadyMapped(ctx, db, domain) {
 					result.add(kind, domain, npmActionSkipped, "domain already mapped in this panel")
 					continue
 				}
-				result.add(kind, domain, npmActionImported, fmt.Sprintf("would redirect %d to %s", code, dest))
+				result.add(kind, domain, npmActionImported, detail)
 				continue
 			}
 			in := routes.CreateInput{
@@ -426,10 +498,10 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			}
 			if _, err := h.Routes.Create(ctx, 0, in); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
-				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
+				result.addError(fmt.Sprintf("%s: %s", npmReportText(domain), npmReportText(err.Error())))
 				continue
 			}
-			result.add(kind, domain, npmActionImported, fmt.Sprintf("redirect %d to %s", code, dest))
+			result.add(kind, domain, npmActionImported, detail)
 		}
 	}
 }
@@ -476,7 +548,7 @@ func reportUnsupported(result *npmImportResult, backup npmBackup) {
 			proto = "udp"
 		}
 		result.add("stream", fmt.Sprintf(":%d", s.IncomingPort), npmActionManual,
-			fmt.Sprintf("recreate as an L4 stream (%s) to %s:%d", proto, s.ForwardingHost, s.ForwardingPort))
+			fmt.Sprintf("recreate as an L4 stream (%s) to %s:%d", proto, npmReportText(s.ForwardingHost), s.ForwardingPort))
 	}
 	for _, a := range backup.AccessLists {
 		result.add("access list", a.Name, npmActionManual,

@@ -1,12 +1,16 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 
@@ -108,6 +112,43 @@ func TestNpmImport_DryRunReportsWithoutWriting(t *testing.T) {
 	}
 	if routeCount != 1 {
 		t.Errorf("dry run wrote routes: %d rows (want the 1 pre-existing)", routeCount)
+	}
+}
+
+func TestNpmImport_DryRunBoundsRedirectReport(t *testing.T) {
+	db := newNpmTestDB(t)
+	domains := make([]string, 250, 251)
+	for i := range domains {
+		domains[i] = fmt.Sprintf("old-%d.example", i)
+	}
+	domains = append(domains, "taken.example")
+	res := npmDryRun(t, db, npmBackup{RedirectionHosts: []npmRedirectHost{{
+		DomainNames: domains, Enabled: 1,
+		ForwardDomainName: "new.example/" + strings.Repeat("<界", 1024),
+	}}})
+
+	if res.Imported != len(domains)-1 || res.Skipped != 1 {
+		t.Fatalf("imported = %d, skipped = %d; want %d and 1", res.Imported, res.Skipped, len(domains)-1)
+	}
+	if len(res.Items) == 0 || len(res.Items) >= len(domains) {
+		t.Fatalf("expected byte budget to omit some rows, kept %d", len(res.Items))
+	}
+	for _, it := range res.Items {
+		if it.Action == npmActionImported && (!strings.HasPrefix(it.Detail, "would redirect 301 to https://new.example/") ||
+			!strings.HasSuffix(it.Detail, "…") || !utf8.ValidString(it.Detail)) {
+			t.Fatalf("expected a readable, shortened destination, got %q", it.Detail)
+		}
+	}
+	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "omitted") {
+		t.Fatalf("expected one report truncation notice, got %v", res.Errors)
+	}
+
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(res); err != nil {
+		t.Fatal(err)
+	}
+	if body.Len() > npmMaxReportBytes {
+		t.Errorf("encoded report = %d bytes, want at most %d", body.Len(), npmMaxReportBytes)
 	}
 }
 
