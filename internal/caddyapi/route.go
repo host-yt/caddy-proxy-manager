@@ -1495,21 +1495,23 @@ func forceHTTPSWrap(inner []any, hosts []string) []any {
 						"protocol": "http",
 						"host":     hosts,
 					}},
-					"handle": []any{
-						map[string]any{
-							"handler":     "static_response",
-							"status_code": 308,
-							"headers": map[string]any{
-								"Location": []string{"https://{http.request.host}{http.request.uri}"},
-							},
-						},
-					},
+					"handle": []any{httpsRedirectHandler()},
 				},
 				map[string]any{
 					"handle":   innerCopy,
 					"terminal": true,
 				},
 			},
+		},
+	}
+}
+
+func httpsRedirectHandler() map[string]any {
+	return map[string]any{
+		"handler":     "static_response",
+		"status_code": 308,
+		"headers": map[string]any{
+			"Location": []string{"https://{http.request.host}{http.request.uri}"},
 		},
 	}
 }

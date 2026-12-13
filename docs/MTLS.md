@@ -72,9 +72,10 @@ enable it on one and the whole hostname is covered.
 
 An mTLS-enforced host also forces HTTPS. Enforcement lives entirely in the
 TLS connection policy, so it never applied to the plaintext listener on port
-80 - the host was reachable there with no client-cert check at all. `BuildRoute`
-now derives `force_https` from `require_client_cert` on every route, closing
-that gap regardless of the stored flag. Every write path that can set
+80. The node configuration redirects HTTP for every hostname with a
+client-authentication policy before evaluating proxy routes. This covers
+unflagged sibling paths and shared verified aliases without forcing HTTPS on
+unrelated names. Every write path that can set
 `require_client_cert` (host create, the host edit page - also used by
 reseller-scoped/tenant admins editing their own hosts - and
 `PATCH /api/v1/routes/{id}`) keeps the stored `force_https` in sync so the

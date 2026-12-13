@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -122,6 +124,56 @@ func TestBuildNodeConfig_EmitsConnPolicies(t *testing.T) {
 	b, _ := json.Marshal(cfg)
 	if !contains(string(b), `"tls_connection_policies"`) {
 		t.Errorf("node config missing tls_connection_policies\n%s", string(b))
+	}
+}
+
+func TestBuildNodeConfig_RedirectsPlaintextForClientAuthHosts(t *testing.T) {
+	ca := testCAPEM(t)
+	routes := []Route{
+		{ID: "1", Hosts: []string{"secure.example.com", "shared.example.com"},
+			RequireClientCert: true, MTLSCACertPEM: ca, UpstreamIP: "10.0.0.1", UpstreamPort: 80},
+		{ID: "2", Hosts: []string{"secure.example.com", "shared.example.com", "public.example.com"},
+			PathPrefix: "/sibling", UpstreamIP: "10.0.0.2", UpstreamPort: 80},
+		{ID: "3", Hosts: []string{"pq.example.com"}, TLSPQOnly: true, UpstreamIP: "10.0.0.3", UpstreamPort: 80},
+		{ID: "4", Hosts: []string{"SHARED.example.com"}, PathPrefix: "/case",
+			RequireClientCert: true, MTLSCACertPEM: ca, UpstreamIP: "10.0.0.4", UpstreamPort: 80},
+	}
+	for _, failOpen := range []bool{false, true} {
+		cfg := BuildNodeConfig(routes, NodeSettings{MTLSFailOpen: failOpen, PQCurveAvailable: true})
+		srv := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["srv0"].(map[string]any)
+		out := srv["routes"].([]any)
+
+		// Both a base hostname and a shared alias must be redirected before
+		// any proxy route, without affecting the sibling's unrelated alias or
+		// the PQ-only host. No path matcher means every sibling path is covered.
+		first := out[0].(map[string]any)
+		match := first["match"].([]any)[0].(map[string]any)
+		want := []string{"secure.example.com", "shared.example.com"}
+		hosts, _ := match["host"].([]string)
+		if len(match) != 2 || match["protocol"] != "http" ||
+			!slices.EqualFunc(slices.SortedFunc(slices.Values(hosts), func(a, b string) int {
+				return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+			}), want, strings.EqualFold) {
+			t.Fatalf("failOpen=%v: unexpected plaintext redirect match: %v", failOpen, match)
+		}
+		h := first["handle"].([]any)[0].(map[string]any)
+		if first["terminal"] != true || h["handler"] != "static_response" || h["status_code"] != 308 {
+			t.Fatalf("failOpen=%v: first route must terminate with a redirect; got %v", failOpen, first)
+		}
+
+		found := false
+		for _, raw := range out[1:] {
+			r := raw.(map[string]any)
+			if r["@id"] == "route_2" {
+				found = true
+				if _, _, wrapped := cleartextBranch(t, r); wrapped {
+					t.Fatal("the sibling's unrelated alias must still serve HTTP")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("the sibling route must still be emitted")
+		}
 	}
 }
 

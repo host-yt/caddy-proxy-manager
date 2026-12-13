@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 // NodeSettings carries per-node TLS + ACME knobs needed to build a full
@@ -301,7 +303,18 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 	// narrower sibling on the same host (it would shadow its auth/deny gate).
 	zones := dnsZones(s)
 	routes = SortRoutesForEmission(withWildcardHosts(routes, zones))
+	connPolicies := buildConnPolicies(routes, s.MTLSFailOpen, s.PQCurveAvailable)
+	mtlsHosts := clientAuthHosts(connPolicies)
 	out := make([]any, 0, len(routes)+1)
+	if len(mtlsHosts) > 0 {
+		// Client auth runs only during TLS. Redirect plaintext before any
+		// proxy can match, including siblings with no mTLS flag of their own.
+		out = append(out, map[string]any{
+			"match":    []any{map[string]any{"host": mtlsHosts, "protocol": "http"}},
+			"handle":   []any{httpsRedirectHandler()},
+			"terminal": true,
+		})
+	}
 	if s.PanelRoute != nil {
 		pr := *s.PanelRoute
 		pr.CacheModuleAvailable = s.CacheModuleAvailable
@@ -421,14 +434,14 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 	// so the builder appends a catch-all {} policy: Caddy only supplies a
 	// default policy when the list is nil, and an unmatched ClientHello on a
 	// non-empty list fails the handshake outright. Skipped when no route opts in.
-	if pols := buildConnPolicies(routes, s.MTLSFailOpen, s.PQCurveAvailable); len(pols) > 0 {
-		srv0["tls_connection_policies"] = pols
+	if len(connPolicies) > 0 {
+		srv0["tls_connection_policies"] = connPolicies
 		// Policies match by SNI, requests by Host. Without this a client can
 		// handshake under a non-mTLS SNI and put the mTLS host in the Host
 		// header (domain fronting). Caddy defaults it on when any policy has
 		// client auth; pinned explicitly so the invariant does not rest on a
 		// default we do not control.
-		if hasClientAuth(pols) {
+		if len(mtlsHosts) > 0 {
 			srv0["strict_sni_host"] = true
 		}
 	}
@@ -741,15 +754,30 @@ func buildConnPolicies(routes []Route, failOpen, pqAvailable bool) []any {
 	return out
 }
 
-// hasClientAuth reports whether any emitted connection policy requires or
-// requests a client certificate.
-func hasClientAuth(pols []any) bool {
+// clientAuthHosts lists the hostnames whose emitted policy requires or
+// verifies client certificates during TLS.
+func clientAuthHosts(pols []any) []string {
+	var hosts []string
+	seen := map[string]bool{}
 	for _, p := range pols {
-		if _, ok := p.(map[string]any)["client_authentication"]; ok {
-			return true
+		policy := p.(map[string]any)
+		if _, ok := policy["client_authentication"]; ok {
+			for _, host := range policy["match"].(map[string]any)["sni"].([]string) {
+				// Caddy's HTTP host matcher rejects duplicates after IDNA
+				// conversion and case folding, even across different TLS policies.
+				ascii, err := idna.ToASCII(host)
+				if err != nil {
+					ascii = host
+				}
+				key := strings.ToLower(ascii)
+				if !seen[key] {
+					seen[key] = true
+					hosts = append(hosts, host)
+				}
+			}
 		}
 	}
-	return false
+	return hosts
 }
 
 // pqSubjects lists, in route order and deduplicated, every hostname that ends

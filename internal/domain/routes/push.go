@@ -915,6 +915,11 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 			}
 			return nil
 		}
+		// The client-auth policy and its plaintext redirect are node-wide.
+		// Updating only the proxy route cannot publish either of them.
+		if built.RequireClientCert {
+			return s.pushNodeConfigLocked(ctx, nodeID)
+		}
 		obj := caddyapi.BuildRoute(built)
 		present, sharesHost, perr := s.routePresenceAndHostClash(ctx, client, routeID, built.Hosts)
 		switch {
