@@ -457,7 +457,7 @@ func TestBuildRoutePortalForwardAuth(t *testing.T) {
 		`"dial":"app:8080"`,
 		// The panel derives the authorization subject from these, and only
 		// from `set`: a `default`/`add` spelling makes the portal deny all.
-		`"set":{"Host":["{http.request.host}"],"X-Forwarded-Host":["{http.request.host}"],"X-Forwarded-Method":["{http.request.method}"],"X-Forwarded-Proto":["{http.request.scheme}"],"X-Forwarded-Uri":["{http.request.orig_uri}"],"X-Real-IP":["{http.request.client_ip}"]}`,
+		`"set":{"Host":["{http.request.host}"],"X-Forwarded-Host":["{http.request.host}"],"X-Forwarded-Method":["{http.request.method}"],"X-Forwarded-Proto":["{http.request.scheme}"],"X-Forwarded-Uri":["{http.request.orig_uri}"],"X-Hpg-Portal-Route":["55"],"X-Real-IP":["{http.request.client_ip}"]}`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("portal emission missing %q\nfull: %s", want, s)

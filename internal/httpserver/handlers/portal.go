@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/portal"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
@@ -200,30 +202,51 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 		h.denyVerify(w, r, host, 0, 0, "unknown_route")
 		return
 	}
-	if !protect {
+	var guarded []int64
+	if protect {
+		guarded = append(guarded, routeID)
+	}
+	// The gate also names the route it guards. Host+path can resolve to a
+	// different one (a public route on another node, or one Caddy's matcher
+	// never picked), so enforce the named route too. Never instead: a gate
+	// emitted before the header existed passes a client-sent copy through, so
+	// the header may only add a requirement.
+	if id, perr := strconv.ParseInt(r.Header.Get(caddyapi.PortalRouteHeader), 10, 64); perr == nil && id > 0 && id != routeID {
+		named, nerr := h.Portal.RouteProtected(ctx, id)
+		if nerr != nil && !errors.Is(nerr, portal.ErrNoRoute) {
+			h.denyVerify(w, r, host, id, 0, "lookup_error")
+			return
+		}
+		if named {
+			guarded = append(guarded, id)
+		}
+	}
+	if len(guarded) == 0 {
 		// Portal disabled for this route: nothing to enforce, allow through.
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 	sess := h.loadPortalSession(ctx, r)
 	if sess == nil {
-		h.denyVerify(w, r, host, routeID, 0, "no_session")
+		h.denyVerify(w, r, host, guarded[0], 0, "no_session")
 		return
 	}
-	allowed, aerr := h.Portal.IsAllowed(ctx, routeID, sess.UserID)
-	if aerr != nil {
-		// Query error => deny.
-		h.denyVerify(w, r, host, routeID, sess.UserID, "lookup_error")
-		return
-	}
-	if !allowed {
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &sess.UserID, ActorType: audit.ActorUser, Action: "portal.access.deny",
-			Entity: "route", EntityID: itoa64(routeID),
-			Meta: map[string]any{"host": host, "email": sess.Email},
-		})
-		h.denyVerify(w, r, host, routeID, sess.UserID, "not_member")
-		return
+	for _, routeID := range guarded {
+		allowed, aerr := h.Portal.IsAllowed(ctx, routeID, sess.UserID)
+		if aerr != nil {
+			// Query error => deny.
+			h.denyVerify(w, r, host, routeID, sess.UserID, "lookup_error")
+			return
+		}
+		if !allowed {
+			audit.Write(ctx, db, h.Logger, r, audit.Entry{
+				UserID: &sess.UserID, ActorType: audit.ActorUser, Action: "portal.access.deny",
+				Entity: "route", EntityID: itoa64(routeID),
+				Meta: map[string]any{"host": host, "email": sess.Email},
+			})
+			h.denyVerify(w, r, host, routeID, sess.UserID, "not_member")
+			return
+		}
 	}
 	// Allowed: surface identity headers so Caddy can forward them upstream.
 	user := sess.Username
@@ -310,11 +333,12 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		totpEnabled bool
 		smsEnabled  bool
 		mailEnabled bool
+		proofEpoch  int64 // read with the hash: the epoch this password proof belongs to
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled
+		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch
 		   FROM users WHERE email = ? LIMIT 1`, email).
-		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled)
+		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled, &proofEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Equalize timing against account enumeration (same trick as panel login).
 		_ = auth.VerifyPassword(decoyPasswordHash(), password)
@@ -350,7 +374,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	// Any enrolled factor gates the session, same rule as the panel login.
 	if totpEnabled || smsEnabled || mailEnabled {
-		if err := h.startPortal2FA(ctx, w, r, userID, email, fullName.String, back, host, rememberMe); err != nil {
+		if err := h.startPortal2FA(ctx, w, r, userID, proofEpoch, email, fullName.String, back, host, rememberMe); err != nil {
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
 			return
 		}
@@ -361,7 +385,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.clearPortalFails(ctx, email, ip)
-	if err := h.createPortalSession(ctx, w, userID, email, fullName.String, rememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not create session.", Back: back, Host: host})
 		return
 	}
@@ -384,6 +408,7 @@ const portal2FAMaxAttempts = 3
 
 type portal2FAState struct {
 	UserID     int64  `json:"u"`
+	Epoch      int64  `json:"ep"` // auth_epoch of the password proof; a revocation since voids it
 	Email      string `json:"e"`
 	Username   string `json:"n"`
 	Back       string `json:"b"`
@@ -397,14 +422,14 @@ type portal2FAState struct {
 }
 
 func (h *PortalHandlers) startPortal2FA(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	userID int64, email, username, back, host string, rememberMe bool) error {
+	userID, proofEpoch int64, email, username, back, host string, rememberMe bool) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(raw)
 	st := portal2FAState{
-		UserID: userID, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
+		UserID: userID, Epoch: proofEpoch, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
 		ExpiresAt: time.Now().Add(portal2FATTR).Unix(),
 	}
 	b, _ := json.Marshal(st)
@@ -517,9 +542,24 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		h.render2FA(w, r, http.StatusOK, d)
 		return
 	}
+	// Delivery can outlast the challenge. Re-write with its absolute expiry and
+	// only while it still exists: SET KEEPTTL on a lapsed key recreates it
+	// with no TTL at all.
+	remaining := time.Until(time.Unix(st.ExpiresAt, 0))
+	if remaining <= 0 {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
 	st.OTPMethod, st.OTPTicket = method, ticket
 	b, _ := json.Marshal(st)
-	if err := h.RDB.Set(ctx, portal2FARedisPfx+nonce, b, redis.KeepTTL).Err(); err != nil {
+	kept, err := h.RDB.SetXX(ctx, portal2FARedisPfx+nonce, b, remaining).Result()
+	if err == nil && !kept {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
+	if err != nil {
 		d.Error = "Could not send a code. Try again later."
 		h.render2FA(w, r, http.StatusInternalServerError, d)
 		return
@@ -600,7 +640,9 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var st portal2FAState
-	if err := json.Unmarshal(raw, &st); err != nil {
+	// ExpiresAt is the absolute bound; a record that outlived its Redis TTL
+	// (or lost it) must not complete a login.
+	if err := json.Unmarshal(raw, &st); err != nil || !time.Now().Before(time.Unix(st.ExpiresAt, 0)) {
 		h.clearPortal2FACookie(w)
 		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return
@@ -657,7 +699,10 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 
 	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
-	if err := h.createPortalSession(ctx, w, st.UserID, st.Email, st.Username, st.RememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	} else if err != nil {
 		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Error: "Could not create session."})
 		return
 	}
@@ -800,17 +845,25 @@ var portalLogoutTmpl = template.Must(template.New("portal_logout").Parse(`<!doct
 </div>
 </body></html>`))
 
-func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID int64, email, username string, rememberMe bool) error {
+// errPortalProofStale: the account's auth_epoch moved since the login proof.
+var errPortalProofStale = errors.New("portal: login proof revoked")
+
+// createPortalSession mints a session for a login proof taken at proofEpoch.
+// The session is stamped with that epoch, not a fresh read, so a revocation
+// after the proof (password reset, suspension) also voids the new session.
+func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID, proofEpoch int64, email, username string, rememberMe bool) error {
 	idb := make([]byte, 32)
 	if _, err := rand.Read(idb); err != nil {
 		return err
 	}
 	id := base64.RawURLEncoding.EncodeToString(idb)
-	// Stamp the epoch the session is minted against; an unreadable epoch must
-	// not mint a session that can never be revoked.
+	// An unreadable epoch must not mint a session that can never be revoked.
 	epoch, err := auth.UserEpoch(ctx, h.DB(), userID)
 	if err != nil {
 		return err
+	}
+	if epoch != proofEpoch {
+		return errPortalProofStale
 	}
 	now := time.Now().UTC()
 	ttl := h.ttl()
@@ -819,7 +872,7 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 	}
 	s := portalSession{
 		UserID: userID, Email: email, Username: username,
-		Epoch: epoch, Ver: portalSessionVer,
+		Epoch: proofEpoch, Ver: portalSessionVer,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
 	b, _ := json.Marshal(s)
@@ -973,6 +1026,12 @@ func portalSafeBack(raw, host string) string {
 	// u.Path is decoded: "/%2F/evil.com" becomes "//evil.com", which browsers
 	// follow cross-origin, so re-check the decoded form.
 	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
+		return "/"
+	}
+	// The output is decoded and gets validated again on later legs (OAuth
+	// state, handoff). Browsers drop tab/CR/LF from a Location, so a decoded
+	// "/\t/evil.com" would become "//evil.com": refuse control characters.
+	if strings.ContainsFunc(u.Path, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
 		return "/"
 	}
 	out := u.Path

@@ -137,19 +137,30 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		registerRateMu.Unlock()
 	}
 
-	// Check email uniqueness.
-	var existing int64
-	_ = db.QueryRowContext(ctx, "SELECT id FROM users WHERE email = ? LIMIT 1", email).Scan(&existing)
-	if existing != 0 {
-		renderErr("An account with that email already exists.")
-		return
-	}
-
-	// Hash password using the project-standard Argon2id hasher.
+	// Hash first so a taken and a free address cost the same Argon2id work.
 	hash, err := auth.HashPassword(password)
 	if err != nil {
 		h.Logger.Error("register hash password", "err", err)
 		h.renderRegister(w, http.StatusInternalServerError, h.stampRegister(r, registerViewData{Error: "Server error."}))
+		return
+	}
+
+	// A taken address gets the same redirect as a new one, so the form does
+	// not reveal which accounts exist. Only the mailbox owner learns why.
+	var existing int64
+	_ = db.QueryRowContext(ctx, "SELECT id FROM users WHERE email = ? LIMIT 1", email).Scan(&existing)
+	if existing != 0 {
+		if h.Mailer != nil {
+			loginURL := strings.TrimRight(h.AppURL, "/") + "/auth/login"
+			if serr := h.Mailer.Send(ctx, email, "Hostyt Proxy sign-up attempt", "notice", map[string]any{
+				"Subject": "You already have an account",
+				"Body": "Someone tried to register a new account with this email address, which already has one. " +
+					"If it was you, sign in or reset your password at:\n\n" + loginURL + "\n\nOtherwise you can ignore this email.",
+			}); serr != nil {
+				h.Logger.Warn("register existing-account notice send", "err", serr, "user_id", existing)
+			}
+		}
+		http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 		return
 	}
 
@@ -226,8 +237,12 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	http.Redirect(w, r, "/auth/login?flash=Check+your+email+to+verify+your+account+before+signing+in", http.StatusSeeOther)
+	http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 }
+
+// registerDoneURL is the one answer to every accepted sign-up form, whether or
+// not the address already had an account.
+const registerDoneURL = "/auth/login?flash=Check+your+email+to+verify+your+account+before+signing+in"
 
 // emailVerifyTokenTTL matches the password-reset link lifetime.
 const emailVerifyTokenTTL = 30 * time.Minute
@@ -296,7 +311,14 @@ func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET email_verified = 1, is_active = 1 WHERE id = ?", userID); err != nil {
+	// Tokens are issued only at signup, where the account starts at epoch 0.
+	// Any later admin action (suspend, password, role) bumps the epoch, and
+	// confirming the email must not undo it: verify, but activate only an
+	// account nobody has touched since signup.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET email_verified = 1,
+		        is_active = CASE WHEN auth_epoch = 0 THEN 1 ELSE is_active END
+		  WHERE id = ?`, userID); err != nil {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}

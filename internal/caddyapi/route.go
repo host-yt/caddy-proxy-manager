@@ -2165,6 +2165,9 @@ func upstreamRequestHeaders(r Route) map[string]any {
 // original method/uri/proto for the redirect-back handshake. Static assets +
 // XHR are skipped (same rationale as SSO) so a hard refresh doesn't stampede
 // the verifier and so cross-origin XHR redirects don't break SPAs.
+// PortalRouteHeader carries the guarded route's id on portal verify calls.
+const PortalRouteHeader = "X-Hpg-Portal-Route"
+
 func buildPortalForwardAuth(r Route) []any {
 	mkRP := func(extra map[string]any) map[string]any {
 		rp := map[string]any{
@@ -2209,18 +2212,23 @@ func buildPortalForwardAuth(r Route) []any {
 	hr := map[string]any{"match": map[string]any{"status_code": []int{2}}}
 	// Bounded buffering: preserves the body across the verify subrequest
 	// without letting an unauthenticated client buffer unlimited bytes.
+	set := map[string]any{
+		"Host":               []string{"{http.request.host}"},
+		"X-Forwarded-Method": []string{"{http.request.method}"},
+		"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
+		"X-Forwarded-Host":   []string{"{http.request.host}"},
+		"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
+		"X-Real-IP":          []string{"{http.request.client_ip}"},
+	}
+	// Name the route this gate guards: host+path alone can resolve to another
+	// route (e.g. a public one on a different node). Always `set`, even when
+	// empty, so a client-sent copy never reaches the panel.
+	set[PortalRouteHeader] = []string{r.ID}
 	fwd := mkRP(map[string]any{
 		"request_buffers": authRequestBodyMaxBytes,
 		"headers": map[string]any{
 			"request": map[string]any{
-				"set": map[string]any{
-					"Host":               []string{"{http.request.host}"},
-					"X-Forwarded-Method": []string{"{http.request.method}"},
-					"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
-					"X-Forwarded-Host":   []string{"{http.request.host}"},
-					"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
-					"X-Real-IP":          []string{"{http.request.client_ip}"},
-				},
+				"set":    set,
 				"delete": []string{"Content-Length"},
 			},
 		},
