@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -85,7 +86,7 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 		return cfg, nil, nil, err
 	}
 	// Use a safe HTTP client for discovery + JWKS fetch. Done WITHOUT the lock.
-	discoCtx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
+	discoCtx := discoveryContext(ctx)
 	p, err := goOIDC.NewProvider(discoCtx, cfg.Issuer)
 	if err != nil {
 		return cfg, nil, nil, fmt.Errorf("oidc discover: %w", err)
@@ -108,6 +109,30 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 	s.cacheTime = time.Now()
 	s.mu.Unlock()
 	return cfg, oc, p, nil
+}
+
+const maxOIDCResponseBytes = 1 << 20 // 1 MiB for discovery metadata or JWKS.
+
+func discoveryContext(ctx context.Context) context.Context {
+	client := security.SafeHTTPClient(10 * time.Second)
+	client.Transport = oidcResponseLimitTransport{client.Transport}
+	// NewProvider saves this client for the provider's later JWKS fetches.
+	return goOIDC.ClientContext(ctx, client)
+}
+
+type oidcResponseLimitTransport struct {
+	http.RoundTripper
+}
+
+func (t oidcResponseLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	// The underlying transport has already wrapped gzip responses in a
+	// decompressor. Fail on overflow rather than passing truncated JSON.
+	resp.Body = http.MaxBytesReader(nil, resp.Body, maxOIDCResponseBytes)
+	return resp, nil
 }
 
 // validateIssuer re-checks the stored issuer on every load: legacy rows or
@@ -301,7 +326,7 @@ func resolveScopes(s string) []string {
 	return fields
 }
 
-// TestDiscovery probes the issuer's discovery + JWKS endpoints without
+// DiscoveryProbe contains the issuer's discovered endpoint URLs, without
 // performing a login. Returns the discovered endpoint URLs on success so
 // the admin can sanity-check what they configured.
 type DiscoveryProbe struct {
@@ -312,8 +337,8 @@ type DiscoveryProbe struct {
 	UserInfoURL   string `json:"userinfo_endpoint,omitempty"`
 }
 
-// TestDiscovery validates the issuer URL (SSRF guard) then runs OIDC
-// discovery + JWKS fetch using SafeHTTPClient. Read-only; never mutates
+// TestDiscovery validates the issuer URL (SSRF guard) then fetches OIDC
+// discovery metadata using SafeHTTPClient. Read-only; never mutates
 // the cache. Intended for the Settings → OIDC "Test discovery" button.
 func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryProbe, error) {
 	var p DiscoveryProbe
@@ -328,7 +353,7 @@ func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryPr
 	if err := security.ValidateOutboundURL(u); err != nil {
 		return p, fmt.Errorf("issuer rejected: %w", err)
 	}
-	dctx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
+	dctx := discoveryContext(ctx)
 	prov, err := goOIDC.NewProvider(dctx, issuer)
 	if err != nil {
 		return p, fmt.Errorf("discovery failed: %w", err)
