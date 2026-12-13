@@ -132,15 +132,16 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 			// domain_verified=1 is required: pending_ssl is a serving status, so
 			// without it a scoped admin could repoint a route at an unowned
 			// hostname and bulk-retry it straight back into the host matcher.
+			// A disabled route is skipped: retrying must not re-enable it.
 			var retryable int
 			_ = h.DB().QueryRowContext(ctx,
-				"SELECT COUNT(*) FROM routes WHERE id=? AND ssl_enabled=1 AND domain_verified=1", id).Scan(&retryable)
+				"SELECT COUNT(*) FROM routes WHERE id=? AND ssl_enabled=1 AND domain_verified=1 AND status <> 'disabled'", id).Scan(&retryable)
 			if retryable == 0 {
 				fail++
 				continue
 			}
 			if _, derr := h.DB().ExecContext(ctx,
-				"UPDATE routes SET status=?, last_error=NULL, updated_at=NOW() WHERE id=? AND ssl_enabled=1 AND domain_verified=1",
+				"UPDATE routes SET status=?, last_error=NULL, updated_at=NOW() WHERE id=? AND ssl_enabled=1 AND domain_verified=1 AND status <> 'disabled'",
 				"pending_ssl", id); derr != nil {
 				fail++
 				continue

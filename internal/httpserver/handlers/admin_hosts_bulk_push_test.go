@@ -55,3 +55,26 @@ func TestBulkDisableQueuesFanOutPeers(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Bulk retry_ssl must not move a disabled route (e.g. an NPM host imported
+// disabled) into pending_ssl, a serving status.
+func TestBulkRetrySSLSkipsDisabled(t *testing.T) {
+	db := hostsR14DB(t)
+	if _, err := db.Exec(`UPDATE routes SET status='disabled' WHERE id=10`); err != nil {
+		t.Fatal(err)
+	}
+	h := hostsR14Handlers(db)
+	form := url.Values{"action": {"retry_ssl"}, "ids": {"10"}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/hosts/bulk", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(middleware.ContextWithSession(req.Context(),
+		&auth.Session{UserID: 3, Role: "super_admin"}))
+	h.HostsBulk(httptest.NewRecorder(), req)
+	var status string
+	if err := db.QueryRow("SELECT status FROM routes WHERE id=10").Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "disabled" {
+		t.Errorf("status = %q, want disabled", status)
+	}
+}
