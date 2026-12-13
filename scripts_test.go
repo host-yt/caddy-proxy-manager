@@ -6,7 +6,88 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// The WireGuard sidecar must apply a config rewrite that keeps the same
+// whole-second mtime - such a rewrite can be the removal of a revoked peer.
+func TestWGSidecarAppliesSameSecondRewrite(t *testing.T) {
+	for _, bin := range []string{"bash", "sha256sum"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not available", bin)
+		}
+	}
+	src, err := os.ReadFile("deploy/wireguard/entrypoint.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "wg0.conf")
+	synced := filepath.Join(dir, "synced")
+	script := strings.Replace(string(src), "CONF=/config/wg0.conf", "CONF="+conf, 1)
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realSleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep not available")
+	}
+	fakes := map[string]string{
+		"ip":       "#!/bin/sh\nexit 1\n",
+		"wg-quick": "#!/bin/sh\n[ \"$1\" = strip ] && cat \"$2\"\nexit 0\n",
+		"wg":       "#!/bin/sh\n[ \"$1\" = syncconf ] && cat \"$3\" >> " + synced + "\nexit 0\n",
+		"sleep":    "#!/bin/sh\nexec " + realSleep + " 0.2\n",
+	}
+	for n, body := range fakes {
+		if err := os.WriteFile(filepath.Join(bin, n), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mtime := time.Unix(1_700_000_000, 0)
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(conf, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("[Interface]\n# peer-revoked\n")
+
+	logPath := filepath.Join(dir, "sidecar.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	output := func() string { b, _ := os.ReadFile(logPath); return string(b) }
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s\nsidecar output:\n%s", what, output())
+	}
+	waitFor("the watch loop", func() bool { return strings.Contains(output(), "entering watch loop") })
+	time.Sleep(500 * time.Millisecond) // a couple of idle ticks
+	write("[Interface]\n# peer-removed\n")
+	waitFor("the same-second rewrite to be synced", func() bool {
+		b, _ := os.ReadFile(synced)
+		return strings.Contains(string(b), "peer-removed")
+	})
+}
 
 // A process argument is readable by every local user under /proc, so the
 // rekey script must not hand the new preshared key to awk with -v.

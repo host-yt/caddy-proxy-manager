@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hostyt Proxy Gateway - WG sidecar.
 #   - Brings wg0 up from /config/wg0.conf on first run.
-#   - Watches the file mtime and applies peer changes via `wg syncconf`
+#   - Watches the file (mtime + content) and applies peer changes via `wg syncconf`
 #     when the app re-renders the config (e.g. after a new node joins).
 #
 # Requires NET_ADMIN + (on most kernels) host network namespace.
@@ -58,20 +58,31 @@ log "waiting for $CONF"
 until [ -s "$CONF" ]; do sleep 2; done
 log "config present, bringing up $IFACE"
 
+# marker identifies the config version: mtime (so a `touch` forces a resync)
+# plus a content hash, because whole-second mtimes miss a rewrite within the
+# same second - and a missed rewrite can be a revoked peer that stays live.
+marker() {
+  printf '%s %s' "$(stat -c %Y "$CONF" 2>/dev/null || echo 0)" \
+    "$(sha256sum < "$CONF" 2>/dev/null || true)"
+}
+
 # Always-clean start: if a stale interface exists from a previous run,
 # tear it down so wg-quick up can claim the name.
 ip link show "$IFACE" >/dev/null 2>&1 && wg-quick down "$CONF" || true
+# Read the marker BEFORE applying: a rewrite that lands in between then
+# differs from it and is synced on the first tick, instead of being taken
+# as already applied.
+last=$(marker)
 wg-quick up "$CONF"
 log "$IFACE up; entering watch loop"
-
-last=$(stat -c %Y "$CONF" 2>/dev/null || echo 0)
 
 trap 'log "SIGTERM, taking $IFACE down"; wg-quick down "$CONF" || true; exit 0' TERM INT
 
 while true; do
-  cur=$(stat -c %Y "$CONF" 2>/dev/null || echo 0)
+  # Taken before the strip below, for the same reason as at startup.
+  cur=$(marker)
   if [ "$cur" != "$last" ]; then
-    log "config changed (mtime $last -> $cur), wg syncconf"
+    log "config changed, wg syncconf"
     # syncconf adds/removes peers and updates AllowedIPs without resetting
     # the interface. Setting or changing a PresharedKey is applied too;
     # removing one is not, hence clear_removed_psks below.
@@ -83,7 +94,7 @@ while true; do
     if wg-quick strip "$CONF" > "$strip" && wg syncconf "$IFACE" "$strip" && clear_removed_psks "$strip"; then
       last="$cur"
     else
-      log "ERR reload of mtime $cur failed, keeping the applied marker at $last - retrying next tick"
+      log "ERR reload failed, keeping the applied marker at $last - retrying next tick"
     fi
     rm -f "$strip"
   fi
