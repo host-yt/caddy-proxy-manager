@@ -322,9 +322,12 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		   ON p_use.node_id = ? AND p_use.status <> 'revoked'
 		  AND p_use.client_id = p_base.client_id
 		  AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
+		 LEFT JOIN customer_wg_peer sso_base
+		   ON sso_base.id = r.sso_via_wg_peer_id AND sso_base.client_id = sv.client_id
 		 LEFT JOIN customer_wg_peer sso_peer
-		   ON sso_peer.id = r.sso_via_wg_peer_id AND sso_peer.client_id = sv.client_id
-		      AND sso_peer.node_id = ? AND sso_peer.status <> 'revoked'
+		   ON sso_peer.node_id = ? AND sso_peer.status <> 'revoked'
+		  AND sso_peer.client_id = sso_base.client_id
+		  AND (sso_peer.id = sso_base.id OR sso_peer.peer_group_id = sso_base.peer_group_id)
 		 LEFT JOIN customer_wg_peer dns_base
 		   ON dns_base.id = r.dns_resolver_via_wg_peer_id AND dns_base.client_id = sv.client_id
 		 LEFT JOIN customer_wg_peer dns_peer
