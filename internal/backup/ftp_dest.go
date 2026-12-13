@@ -97,8 +97,7 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 	// data connection gets validated too - a malicious server cannot steer us
 	// at loopback or link-local by failing EPSV. The library skips its own TLS
 	// wrapping once dialFunc is set, so we must apply it here: implicit wraps
-	// the control channel as well, explicit only the data channels (its control
-	// channel starts plain and is upgraded by AUTH TLS).
+	// the control channel immediately, and explicit upgrades it after AUTH TLS.
 	var controlDialed atomic.Bool
 	dialFn := func(network, address string) (net.Conn, error) {
 		pinned, perr := pinnedAddr(ctx, address, d.lan)
@@ -111,7 +110,10 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 			return nil, cerr
 		}
 		isControl := controlDialed.CompareAndSwap(false, true)
-		if d.tlsMode == "implicit" || (!isControl && d.tlsMode == "explicit") {
+		if isControl {
+			return newFTPControlConn(conn, d.tlsMode, tlsCfg)
+		}
+		if d.tlsMode != "" {
 			return tls.Client(conn, tlsCfg), nil
 		}
 		return conn, nil
@@ -122,11 +124,10 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 		ftp.DialWithTimeout(20 * time.Second),
 		ftp.DialWithDialFunc(dialFn),
 	}
-	// Still declare the mode so the library performs AUTH TLS / PBSZ / PROT.
-	if d.tlsMode == "implicit" {
+	// The control connection handles AUTH TLS so replies can be bounded after
+	// the upgrade too. Tell the library to negotiate PBSZ / PROT as before.
+	if d.tlsMode != "" {
 		opts = append(opts, ftp.DialWithTLS(tlsCfg))
-	} else if d.tlsMode == "explicit" {
-		opts = append(opts, ftp.DialWithExplicitTLS(tlsCfg))
 	}
 	c, err := ftp.Dial(d.addr, opts...)
 	if err != nil {
