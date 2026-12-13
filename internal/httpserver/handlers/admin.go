@@ -5789,6 +5789,12 @@ func (h *AdminHandlers) SettingsWireguard(w http.ResponseWriter, r *http.Request
 	if controlIP == "" {
 		controlIP = "10.66.0.1"
 	}
+	// Both end up in the wg0.conf [Interface] section run by a root wg-quick.
+	// A bare-IP subnet stays accepted (rendered as /24, as before).
+	if _, _, err := net.ParseCIDR(subnet); (err != nil && net.ParseIP(subnet) == nil) || net.ParseIP(controlIP) == nil {
+		redirectWithFlash(w, r, "/admin/settings", "", "control IP must be an IP address and subnet a CIDR such as 10.66.0.0/24")
+		return
+	}
 	if port == 0 {
 		port = 51820
 	}

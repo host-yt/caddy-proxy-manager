@@ -79,14 +79,33 @@ func TestWriteAtomic(t *testing.T) {
 
 func TestPrefixLen(t *testing.T) {
 	cases := map[string]string{
-		"10.66.0.0/24":  "24",
-		"10.0.0.0/16":   "16",
-		"172.16.0.0/12": "12",
-		"badinput":      "24",
+		"10.66.0.0/24":              "24",
+		"10.0.0.0/16":               "16",
+		"172.16.0.0/12":             "12",
+		"badinput":                  "",
+		"10.66.0.0":                 "24",
+		"10.66.0.0\nPostUp = id":    "",
+		"10.66.0.0/24\nPostUp = id": "",
 	}
 	for in, want := range cases {
 		if got := prefixLen(in); got != want {
 			t.Errorf("prefixLen(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// control_ip and subnet land in the [Interface] section a root wg-quick reads;
+// a newline in either must not become a PostUp hook.
+func TestRenderRejectsDirectiveInjection(t *testing.T) {
+	cw := &ConfigWriter{Dir: t.TempDir()}
+	for _, cp := range []ControlPlane{
+		{ControlIP: "10.66.0.1\nPostUp = id", Subnet: "10.66.0.0/24"},
+		{ControlIP: "10.66.0.1", Subnet: "10.66.0.0/24\nPostUp = id"},
+	} {
+		cp.PrivateKey, cp.PublicKey = "KEY", "PUB"
+		// Validation precedes the peer query, so no DB is needed.
+		if out, err := cw.Render(context.Background(), nil, cp); err == nil {
+			t.Fatalf("rendered injected address fields:\n%s", out)
 		}
 	}
 }
