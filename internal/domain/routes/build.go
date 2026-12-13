@@ -306,15 +306,8 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		 LEFT JOIN mtls_cas mca ON mca.id = r.mtls_ca_id AND mca.status = 'active'
 		 LEFT JOIN customer_wg_peer p_base
 		   ON p_base.id = r.via_wg_peer_id
-		 LEFT JOIN customer_wg_peer p_use ON (
-		     (p_base.peer_group_id IS NOT NULL
-		         AND p_use.peer_group_id = p_base.peer_group_id
-		         AND p_use.node_id = ?
-		         AND p_use.status <> 'revoked')
-		     OR (p_base.peer_group_id IS NULL
-		         AND p_use.id = r.via_wg_peer_id
-		         AND p_use.status <> 'revoked')
-		 )
+		 LEFT JOIN customer_wg_peer p_use
+		   ON `+store.RouteTunnelPeer("p_base", "p_use", "sv.client_id", "?")+`
 		 LEFT JOIN customer_wg_peer sso_peer
 		   ON sso_peer.id = r.sso_via_wg_peer_id
 		      AND sso_peer.status <> 'revoked'
@@ -490,8 +483,8 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		// silently falling back to the static backend_ip - Caddy returning
 		// 502 is preferable to "huh, my traffic suddenly bypassed the VPN".
 		if viaPeerID.Valid && (!peerStatus.Valid || peerStatus.String == "revoked") {
-			s.Logger.Warn("skipping route with revoked/missing tunnel",
-				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64)
+			s.Logger.Warn("skipping route without an eligible tunnel on this node",
+				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64, "node_id", nodeID)
 			continue
 		}
 		// Only PROVEN aliases become host matchers: an alias whose ownership was

@@ -76,13 +76,27 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 		return
 	}
 
-	// Move each route and write an audit trail.
+	// Check tunnel eligibility in the UPDATE so a route edited after the
+	// candidate scan cannot move with a stale authorization decision.
 	for _, rid := range routeIDs {
-		if _, err := db.ExecContext(ctx,
-			`UPDATE routes SET caddy_node_id = ? WHERE id = ?`, siblingID, rid); err != nil {
+		// #nosec G202 -- the peer predicate uses constant SQL fragments; every value is bound.
+		result, err := db.ExecContext(ctx, `
+			UPDATE routes SET caddy_node_id = ?
+			 WHERE id = ? AND caddy_node_id = ? AND status = 'active'
+			   AND (via_wg_peer_id IS NULL OR EXISTS (
+			       SELECT 1 FROM services sv
+			       JOIN customer_wg_peer p_base ON p_base.client_id = sv.client_id
+			       JOIN customer_wg_peer p_use ON `+store.RouteTunnelPeer("p_base", "p_use", "sv.client_id", "?")+`
+			       WHERE sv.id = routes.service_id AND p_base.id = routes.via_wg_peer_id
+			   ))`, siblingID, rid, nodeID, siblingID)
+		if err != nil {
 			if e.Logger != nil {
 				e.Logger.Warn("auto_failover: route update failed", "route_id", rid, "err", err)
 			}
+			continue
+		}
+		moved, err := result.RowsAffected()
+		if err != nil || moved == 0 {
 			continue
 		}
 		audit.Write(ctx, db, e.Logger, nil, audit.Entry{
