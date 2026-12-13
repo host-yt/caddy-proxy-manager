@@ -265,6 +265,70 @@ func TestScreenHTTPSetIgnoresUnusedPrimaryWhenPoolPresent(t *testing.T) {
 	}
 }
 
+func TestScreenHTTPSetScreensSelectedPrimary(t *testing.T) {
+	infra := screenTestInfra(t)
+	for _, tc := range []struct {
+		name, primary, member, kind string
+		maintenance, wantDrop       bool
+	}{
+		{name: "blocked fallback", primary: "rebound.tenant.example", member: "gone.tenant.example", wantDrop: true},
+		{name: "missing fallback", member: "gone.tenant.example", wantDrop: true},
+		{name: "pinned fallback", primary: "app.tenant.example", member: "gone.tenant.example"},
+		{name: "blocked maintenance primary", primary: "rebound.tenant.example", member: "pool-a.tenant.example", maintenance: true, wantDrop: true},
+		{name: "pinned maintenance primary", primary: "app.tenant.example", member: "pool-a.tenant.example", maintenance: true},
+		{name: "maintenance takes precedence over redirect", primary: "rebound.tenant.example", member: "pool-a.tenant.example", kind: "redirect", maintenance: true, wantDrop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := caddyapi.Route{
+				ID: "1", Kind: tc.kind, UpstreamIP: tc.primary, UpstreamPort: 443, UpstreamScheme: "https",
+				Upstreams: []caddyapi.Upstream{{Host: tc.member, Port: 8443}},
+			}
+			if tc.maintenance {
+				r.MaintenanceMode = true
+				r.MaintenanceAllow = []string{"192.0.2.1/32"}
+			}
+			out, ids, drops := screenHTTPSet(infra, []caddyapi.Route{r}, []int64{1}, fakePin)
+			if tc.wantDrop {
+				if len(out) != 0 || len(ids) != 0 || len(drops) == 0 || drops[len(drops)-1].part != "primary backend" {
+					t.Fatalf("expected primary rejection, got ids %v, drops %+v", ids, drops)
+				}
+				return
+			}
+			if len(out) != 1 {
+				t.Fatalf("expected a route with a screened primary, got %+v", drops)
+			}
+			raw, err := json.Marshal(caddyapi.BuildRoute(out[0]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if js := string(raw); !strings.Contains(js, `"dial":"198.51.100.10:443"`) ||
+				!strings.Contains(js, `"server_name":"app.tenant.example"`) ||
+				(tc.maintenance && !strings.Contains(js, `"Host":["app.tenant.example:443"]`)) ||
+				strings.Contains(js, `pool-a.tenant.example`) || strings.Contains(js, `198.51.100.20`) {
+				t.Errorf("expected only the pinned primary with its original TLS name: %s", js)
+			}
+		})
+	}
+}
+
+func TestScreenHTTPSetStoredResolverCannotOverrideScreenedPool(t *testing.T) {
+	r := caddyapi.Route{
+		ID: "1", UpstreamIP: "gone.tenant.example", UpstreamPort: 443, DNSResolverIP: "10.0.0.53",
+		Upstreams: []caddyapi.Upstream{{Host: "pool-a.tenant.example", Port: 8443}},
+	}
+	out, _, drops := screenHTTPSet(screenTestInfra(t), []caddyapi.Route{r}, []int64{1}, fakePin)
+	if len(out) != 1 || len(drops) != 0 {
+		t.Fatalf("expected the screened pool to survive, got %+v", drops)
+	}
+	raw, err := json.Marshal(caddyapi.BuildRoute(out[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if js := string(raw); !strings.Contains(js, `"dial":"198.51.100.20:8443"`) || strings.Contains(js, `"dynamic_upstreams"`) {
+		t.Errorf("expected the pinned pool to be selected: %s", js)
+	}
+}
+
 // HPG-SEC-001a: a custom DNS resolver (or an auto-bound tunnel peer) is not a
 // waiver. The panel still picks and screens the address, and the resolver that
 // no longer decides anything is dropped from the emitted config.

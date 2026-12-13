@@ -151,28 +151,11 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			drops = append(drops, httpDrop{r, "sso provider", err})
 			continue
 		}
-		if r.Kind == "redirect" {
+		// Maintenance takes precedence over redirects in the renderer.
+		maintenanceDial := r.MaintenanceMode && len(r.MaintenanceAllow) > 0
+		if r.Kind == "redirect" && !maintenanceDial {
 			outRoutes, outIDs = append(outRoutes, r), append(outIDs, idAt(ids, i))
 			continue
-		}
-		// A pool overrides the single dial, so with one present the primary
-		// is deny-set screened only: nothing dials it, and a name nobody
-		// dials must not be able to drop the route.
-		poolActive := !r.External && len(r.Upstreams) > 0
-		primaryMode := modePin
-		if poolActive {
-			primaryMode = modeLiteral
-		}
-		addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, primaryMode)
-		if err != nil {
-			drops = append(drops, httpDrop{r, "primary backend", err})
-			continue
-		}
-		r.UpstreamIP, r.PinnedSNI = addr, sni
-		// The panel picked the address, so a stored resolver decides nothing:
-		// drop it rather than emit a dynamic upstream that is ignored.
-		if !nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil {
-			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
 		}
 		ups := r.Upstreams[:0:0]
 		poolSNI, poolMode := "", modePin
@@ -192,7 +175,29 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			ups = append(ups, u)
 		}
 		r.Upstreams = ups
-		if poolActive && poolSNI != "" {
+		// Only a surviving pool can override the primary, and maintenance
+		// allowances always dial the primary directly.
+		poolOverridesPrimary := !r.MaintenanceMode && !r.External && len(ups) > 0
+		primaryDial := maintenanceDial || (!r.MaintenanceMode && !poolOverridesPrimary)
+		primaryMode := modeLiteral
+		if primaryDial {
+			primaryMode = modePin
+		}
+		addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, primaryMode)
+		if err == nil && primaryDial && (addr == "" || r.UpstreamPort == 0) {
+			err = errors.New("primary backend has no dialable host:port")
+		}
+		if err != nil {
+			drops = append(drops, httpDrop{r, "primary backend", err})
+			continue
+		}
+		r.UpstreamIP, r.PinnedSNI = addr, sni
+		// Without a node-side waiver, a stored resolver must not override
+		// either a screened pool or a primary pinned by the panel.
+		if !nodeResolves(r) && (poolOverridesPrimary || net.ParseIP(r.UpstreamIP) != nil) {
+			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
+		}
+		if poolOverridesPrimary {
 			r.PinnedSNI = poolSNI
 		}
 		rules := r.LocationRules[:0:0]

@@ -496,14 +496,21 @@ func buildRoute(r Route) map[string]any {
 		var handlers []any
 		if len(r.MaintenanceAllow) > 0 {
 			// Allow-listed IPs see the real backend; everyone else gets the
-			// 503 page. Build a minimal reverse_proxy primary (no cache, no
-			// headers - maintenance is a fault state, keep it boring).
+			// 503 page. Build a minimal reverse_proxy without cache or custom headers.
 			rp := map[string]any{
 				"handler":   "reverse_proxy",
 				"upstreams": []any{map[string]any{"dial": dial(r.UpstreamIP, r.UpstreamPort)}},
 			}
 			if r.UpstreamScheme == "https" {
 				tlsBlock := map[string]any{}
+				if r.PinnedSNI != "" {
+					tlsBlock["server_name"] = r.PinnedSNI
+					// Caddy defaults the HTTPS Host header to the dial address.
+					// Preserve the original hostname and port after pinning.
+					rp["headers"] = map[string]any{"request": map[string]any{
+						"set": map[string]any{"Host": []string{dial(r.PinnedSNI, r.UpstreamPort)}},
+					}}
+				}
 				if r.UpstreamSkipTLSVerify {
 					tlsBlock["insecure_skip_verify"] = true
 				}
