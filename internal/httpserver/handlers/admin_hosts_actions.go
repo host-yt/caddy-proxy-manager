@@ -239,6 +239,10 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newID, _ := res.LastInsertId()
+	if err := routes.DetachRetiredRouteID(ctx, tx, newID); err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return

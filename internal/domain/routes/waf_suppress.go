@@ -65,3 +65,21 @@ func appendWAFDirectives(base, extra string) string {
 	}
 	return base + "\n" + extra
 }
+
+// DetachRetiredRouteID unlinks WAF rows left behind by a deleted route whose
+// numeric ID a new route has just taken. waf_events and waf_rule_suppressions
+// hold route_id as a soft reference (no FK), and SQLite's INTEGER PRIMARY KEY
+// reuses the highest ID after it is deleted, so without this the new route's
+// owner would read the old route's history and inherit its rule suppressions.
+// History is kept (route_id NULL, visible to super_admin); a stale route-scoped
+// suppression is dropped. Run it in the transaction that inserted routeID; on
+// MariaDB (IDs never reused) it matches nothing.
+func DetachRetiredRouteID(ctx context.Context, tx *sql.Tx, routeID int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE waf_events SET route_id = NULL WHERE route_id = ?`, routeID); err != nil {
+		return fmt.Errorf("detach retired waf events: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM waf_rule_suppressions WHERE route_id = ?`, routeID); err != nil {
+		return fmt.Errorf("drop retired waf suppressions: %w", err)
+	}
+	return nil
+}
