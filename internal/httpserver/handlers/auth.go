@@ -2382,6 +2382,13 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only a factor that is still enrolled may complete the login (same rule
+	// as TOTPVerify): disabling it must void codes sent before the change.
+	if _, hasSMS, _, _, _ := h.twoFAOptions(ctx, pend.UserID); !hasSMS {
+		h.Sessions.ClearCookie(w, r, "hpg_smsotp")
+		http.Redirect(w, r, "/auth/login?flash=That+method+is+not+enabled+for+this+account", http.StatusSeeOther)
+		return
+	}
 	ticket := pending2FATicket(r)
 	userID, err := auth.VerifySMSOTP(ctx, h.RDB, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
@@ -2523,6 +2530,13 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		h.consumePending2FA(r)
 		h.Sessions.ClearCookie(w, r, "hpg_emailotp")
 		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+		return
+	}
+	// Only a factor that is still enrolled may complete the login (same rule
+	// as TOTPVerify): disabling it must void codes sent before the change.
+	if _, _, hasEmail, _, _ := h.twoFAOptions(ctx, pend.UserID); !hasEmail {
+		h.Sessions.ClearCookie(w, r, "hpg_emailotp")
+		http.Redirect(w, r, "/auth/login?flash=That+method+is+not+enabled+for+this+account", http.StatusSeeOther)
 		return
 	}
 	ticket := pending2FATicket(r)

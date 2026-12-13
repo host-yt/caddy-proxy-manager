@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,58 @@ func TestLinkedIdentityOwnerRequiresExactMatch(t *testing.T) {
 	}
 	if _, err := linkedIdentityOwner(ctx, db, "oidc", iss, "unknown-subject"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("unknown subject: got %v, want sql.ErrNoRows", err)
+	}
+}
+
+// factor that was disabled after its code was sent.
+func TestLegacyOTPVerifyRequiresEnrolledFactor(t *testing.T) {
+	db := openTestDBHandlers(t)
+	rdb := portalTestRedis(t)
+	ctx := context.Background()
+	h := epochTestHandlers(db)
+	h.RDB = rdb
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", false, "lax", time.Hour)
+
+	for _, method := range []string{"sms", "email"} {
+		t.Run(method, func(t *testing.T) {
+			id, email, cleanup := insertEpochTestUser(t, db, "admin")
+			defer cleanup()
+			// Factor disabled (the column default); the code was sent while it was on.
+			pending, err := h.issuePending2FA(ctx, id, email, "admin", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var (
+				ticket, cookie, path string
+				code                 = "123456"
+			)
+			if method == "sms" {
+				cookie, path = "hpg_smsotp", "/auth/sms-otp"
+				ticket, err = auth.StoreSMSOTP(ctx, rdb, id, code)
+			} else {
+				cookie, path = "hpg_emailotp", "/auth/email-otp"
+				ticket, err = auth.StoreEmailOTP(ctx, rdb, id, code)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"code": {code}}.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(&http.Cookie{Name: "hpg_2fa_pending", Value: pending})
+			req.AddCookie(&http.Cookie{Name: cookie, Value: ticket})
+			rec := httptest.NewRecorder()
+			if method == "sms" {
+				h.SMSOTPVerify(rec, req)
+			} else {
+				h.EmailOTPVerify(rec, req)
+			}
+			if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/auth/login") {
+				t.Fatalf("disabled %s factor completed login: status %d, Location %q", method, rec.Code, loc)
+			}
+			if c := cookieNamed(rec, "hpg_session"); c != nil && c.Value != "" {
+				t.Fatal("session cookie issued for a disabled factor")
+			}
+		})
 	}
 }
 
