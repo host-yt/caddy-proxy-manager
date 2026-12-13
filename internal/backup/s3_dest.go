@@ -73,11 +73,7 @@ func newS3Dest(cfg map[string]string) (*s3Dest, error) {
 	if cfg["path_style"] == "1" {
 		opts.BucketLookup = minio.BucketLookupPath
 	}
-	// Pin the dial to the address we just SSRF-checked - the endpoint host
-	// could re-resolve elsewhere between here and every later PutObject.
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.DialContext = pinnedDialer(allowPrivate(cfg))
-	opts.Transport = tr
+	opts.Transport = newS3Transport(allowPrivate(cfg))
 	cli, err := minio.New(endpoint, opts)
 	if err != nil {
 		return nil, fmt.Errorf("s3: new client: %w", err)
@@ -87,6 +83,18 @@ func newS3Dest(cfg map[string]string) (*s3Dest, error) {
 		bucket: bucket,
 		prefix: strings.TrimSpace(cfg["prefix"]),
 	}, nil
+}
+
+// newS3Transport pins the dial to the address we just SSRF-checked - the
+// endpoint host could re-resolve elsewhere between here and every later
+// PutObject.
+func newS3Transport(lan bool) *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = pinnedDialer(lan)
+	// MinIO's own default: a gzip-encoded XML reply from the endpoint would
+	// otherwise be inflated transparently, with no bound, before decoding.
+	tr.DisableCompression = true
+	return tr
 }
 
 func (d *s3Dest) keyWithPrefix(key string) string {

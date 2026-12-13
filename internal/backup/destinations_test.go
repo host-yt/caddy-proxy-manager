@@ -83,6 +83,15 @@ func TestS3UseSSLGate(t *testing.T) {
 // The FTP dial hook must validate every address it is handed, not just the
 // control one: a malicious server can fail EPSV and advertise a private PASV
 // host to steer the panel at internal services.
+// The S3 transport must not inflate gzip replies: MinIO decodes XML from the
+// endpoint without a size bound, so a small compressed body could exhaust memory.
+func TestS3TransportHardening(t *testing.T) {
+	tr := newS3Transport(false)
+	if !tr.DisableCompression {
+		t.Error("S3 transport negotiates gzip")
+	}
+}
+
 func TestPinnedAddrRejectsPrivateTargets(t *testing.T) {
 	ctx := context.Background()
 	for _, addr := range []string{
