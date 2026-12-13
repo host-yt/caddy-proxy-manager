@@ -519,6 +519,9 @@ func (s *Service) VerifyDNS(ctx context.Context, clientID, routeID int64) error 
 	return nil
 }
 
+// txtContains is the DNS TXT proof lookup. Var so tests can stub DNS.
+var txtContains = dns.TXTContains
+
 // ErrAlreadyVerified: the route's domain is already proven; nothing to do.
 var ErrAlreadyVerified = errors.New("domain already verified")
 
@@ -565,7 +568,21 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		// rather than silently verifying.
 		return token, recordName, ErrVerifyTokenMissing
 	}
-	if !dns.TXTContains(ctx, recordName, token) {
+	if !txtContains(ctx, recordName, token) {
+		return token, recordName, ErrVerifyTokenMissing
+	}
+	// Commit the proof only against the hostname, path and token that were
+	// actually checked: a concurrent edit re-arms proof with a fresh token, and
+	// a stale success must not verify the replacement hostname.
+	res, err := s.DB.ExecContext(ctx,
+		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
+		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
+		    AND verify_token = ? AND domain_verified = 0`,
+		routeID, domain, pathPrefix, token)
+	if err != nil {
+		return token, recordName, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
 		return token, recordName, ErrVerifyTokenMissing
 	}
 
@@ -606,11 +623,6 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		}
 	}
 
-	if _, err = s.DB.ExecContext(ctx,
-		"UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW() WHERE id = ?",
-		routeID); err != nil {
-		return token, recordName, err
-	}
 	s.advanceRoute(ctx, routeID)
 	return token, recordName, nil
 }
