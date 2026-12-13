@@ -536,12 +536,16 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// Raw Caddy handlers are node-operator power, not route-owner power: only a
 	// full platform admin may change them. Limited admins keep the stored chain.
-	cfgCtx, cfgCancel := context.WithTimeout(r.Context(), 3*time.Second)
-	customCfg, err3 := h.resolveCustomConfig(cfgCtx, sess, id, r.FormValue("custom_config"))
-	cfgCancel()
-	if err3 != nil {
-		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "custom config: "+sanitizeErr(err3))
-		return
+	var customCfg *string
+	if r.PostForm.Has("custom_config") {
+		cfgCtx, cfgCancel := context.WithTimeout(r.Context(), 3*time.Second)
+		cfg, err := h.resolveCustomConfig(cfgCtx, sess, id, r.PostForm.Get("custom_config"))
+		cfgCancel()
+		if err != nil {
+			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "custom config: "+sanitizeErr(err))
+			return
+		}
+		customCfg = cfg
 	}
 	aliases, errAli := sanitizeAliases(r.FormValue("aliases"), domain, wildcardAliasZone(wildcardEnabled, wildcardZone))
 	if errAli != nil {
@@ -1038,16 +1042,13 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	if cacheVary != "" {
 		cacheVaryVal = sql.NullString{String: cacheVary, Valid: true}
 	}
-	var accessAllowVal, accessDenyVal, customCfgVal, aliasesVal sql.NullString
+	var accessAllowVal, accessDenyVal, aliasesVal sql.NullString
 	var maintAllowVal, ssoPathsVal, ssoHostsVal sql.NullString
 	if accessAllow != "" {
 		accessAllowVal = sql.NullString{String: accessAllow, Valid: true}
 	}
 	if accessDeny != "" {
 		accessDenyVal = sql.NullString{String: accessDeny, Valid: true}
-	}
-	if customCfg != "" {
-		customCfgVal = sql.NullString{String: customCfg, Valid: true}
 	}
 	if aliases != "" {
 		aliasesVal = sql.NullString{String: aliases, Valid: true}
@@ -1194,7 +1195,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			   cache_vary = ?,
 			   access_allow = ?, access_deny = ?,
 			   access_block_all = ?, maintenance_allow = ?,
-			   custom_config = ?,
 			   basic_auth_user = ?,
 			   sso_provider_url = ?, sso_copy_headers = ?, sso_trusted_proxies = ?,
 			   sso_paths = ?, sso_hosts = ?, sso_via_wg_peer_id = ?, sso_strict_mode = ?,
@@ -1232,7 +1232,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			cacheVaryVal,
 			accessAllowVal, accessDenyVal,
 			accessBlockAll, maintAllowVal,
-			customCfgVal,
 			basicUserUpdate,
 			ssoProviderURLVal, ssoCopyHeadersVal, ssoTrustedProxiesVal,
 			ssoPathsVal, ssoHostsVal, nullableInt64(ssoViaPeerID), ssoStrictMode,
@@ -1272,7 +1271,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			   cache_vary = ?,
 			   access_allow = ?, access_deny = ?,
 			   access_block_all = ?, maintenance_allow = ?,
-			   custom_config = ?,
 			   basic_auth_user = ?, basic_auth_bcrypt = ?,
 			   sso_provider_url = ?, sso_copy_headers = ?, sso_trusted_proxies = ?,
 			   sso_paths = ?, sso_hosts = ?, sso_via_wg_peer_id = ?, sso_strict_mode = ?,
@@ -1310,7 +1308,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			cacheVaryVal,
 			accessAllowVal, accessDenyVal,
 			accessBlockAll, maintAllowVal,
-			customCfgVal,
 			basicUserUpdate, basicHashUpdate,
 			ssoProviderURLVal, ssoCopyHeadersVal, ssoTrustedProxiesVal,
 			ssoPathsVal, ssoHostsVal, nullableInt64(ssoViaPeerID), ssoStrictMode,
@@ -1329,6 +1326,14 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("host update", "id", id, "err", err)
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 		return
+	}
+	// No-op edits must not write a stale copy over a concurrent platform edit.
+	if customCfg != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE routes SET custom_config = ? WHERE id = ?", nullableString(*customCfg), id); err != nil {
+			h.Logger.Warn("host update: custom config", "id", id, "err", err)
+			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
+			return
+		}
 	}
 	// One column, same transaction: cheaper than a third copy of the
 	// 60-column UPDATE above just to carry one flag.

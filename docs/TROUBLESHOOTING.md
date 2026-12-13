@@ -183,10 +183,15 @@ The route's stored custom Caddy JSON no longer passes the handler allow-list, so
 it is served as a terminal 503 instead of being emitted unguarded. The reason is
 in the audit log under `route.custom_handlers.quarantined`.
 
-Open the host and save it - the stored chain is re-sanitized on every save and a
-non-conforming chain is dropped, so the route returns to normal on the next
-push. To keep custom handlers, rewrite the chain against the allow-list in
-[ROUTES.md](ROUTES.md#4-custom-caddy-json-allow-list-and-quarantine).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e874f2db7585d103ea499bb5d9ba50d12b6bcaf3f7ceabb028a025bff0c88d9f -->
+
+A full platform admin can clear the Custom JSON field or replace the chain with
+one that passes the [allow-list](ROUTES.md#4-custom-caddy-json-allow-list-and-quarantine),
+then save the host. The change takes effect on the next push.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ---
 
@@ -219,7 +224,13 @@ See [SECURITY.md](SECURITY.md#l4-stream-target-screening).
 
 **Cause:** a second pill under Health tracks the last real compile/push outcome for the route, separately from route status - it can legitimately contradict Health, that's the point. Hover the pill for the stored reason.
 
-- **`quarantined`** - custom handler chain or a stored placeholder failed validation. See §3b above. Re-save the host to re-sanitize.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d39eb2914672461b65a6d1c69e525d42b74e5b1e5be8597573264029e057bf08 -->
+
+- **`quarantined`** - custom handler chain or a stored placeholder failed validation. For custom handlers, follow the recovery steps in §3b. For a rejected placeholder, correct the stored value and save.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **`rejected`** - access-portal or mTLS client-cert enforcement could not be emitted (no group/user granted, verifier not configured, or a cert-enforcement gap). Fix the portal/mTLS setting on the host and save.
 - **`target rejected`** - a backend/upstream dial target failed the same infrastructure deny-set screen used for L4 streams (§3c above). Point the backend at a destination that passes screening and save.
 - **`not emitted`** - the external upstream host is not allow-listed, or its stored secret can't be decrypted. Fix the external-upstream allow-list entry or re-enter the secret.

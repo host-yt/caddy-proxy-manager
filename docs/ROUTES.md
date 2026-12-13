@@ -233,10 +233,16 @@ The reason is deliberately not in the response body. It is in the audit log as
 `reason`), and in the panel log as `route quarantined: custom handler chain
 rejected`.
 
-**Recovery:** open the host and save it. The stored chain is re-sanitized on
-every save, so a non-conforming chain is dropped rather than carried forward,
-and the route goes back to serving normally on the next push. To keep custom
-handlers, rewrite the chain so it passes the allow-list.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:685b7d33b297054344a50c18f955ded6f1050a1baf3c0467439766fde86bff34 -->
+
+**Recovery:** a full platform admin must clear the Custom JSON field or replace
+the chain with one that passes the allow-list, then save the host. The change
+takes effect on the next push. Saving without changing the chain keeps the route
+quarantined.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ---
 

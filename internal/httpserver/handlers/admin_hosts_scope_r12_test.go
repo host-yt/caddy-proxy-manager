@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -103,12 +103,12 @@ func TestCustomConfigScopeEndToEnd(t *testing.T) {
 		}
 	}
 	// Platform admin keeps the capability.
-	if got, err := h.resolveCustomConfig(ctx, platformSess, 10, benign); err != nil || got == "" {
-		t.Errorf("platform admin custom config = (%q,%v), want a stored chain", got, err)
+	if got, err := h.resolveCustomConfig(ctx, platformSess, 10, benign); err != nil || (got == nil || *got != benign) {
+		t.Errorf("platform admin custom config: want valid replacement, got error %v", err)
 	}
 	// Unchanged submissions from a scoped admin pass through untouched.
-	if got, err := h.resolveCustomConfig(ctx, restrictedSess, 10, ""); err != nil || got != "" {
-		t.Errorf("no-op edit = (%q,%v), want ('',nil)", got, err)
+	if got, err := h.resolveCustomConfig(ctx, restrictedSess, 10, ""); err != nil || got != nil {
+		t.Errorf("no-op edit should leave the chain untouched, got error %v", err)
 	}
 
 	// End-to-end: the exploit never survives validation, so it never reaches
@@ -119,30 +119,75 @@ func TestCustomConfigScopeEndToEnd(t *testing.T) {
 	if _, err := h.resolveCustomConfig(ctx, restrictedSess, 10, exploit); err == nil {
 		t.Fatal("restricted admin stored the exploit chain")
 	}
-	// A legacy chain the allow-list now rejects must not lock a scoped admin out
-	// of unrelated edits, but it is quarantined rather than carried forward
-	// (r13 FINDING 2: the old passthrough kept the payload executable).
-	if _, err := db.Exec(`UPDATE routes SET custom_config=? WHERE id=10`, exploit); err != nil {
-		t.Fatalf("seed legacy: %v", err)
-	}
-	if got, err := h.resolveCustomConfig(ctx, restrictedSess, 10, exploit); err != nil || got != "" {
-		t.Errorf("unchanged legacy chain = (%q,%v), want quarantine ('',nil)", got, err)
-	}
-	if _, err := db.Exec(`UPDATE routes SET custom_config=NULL WHERE id=10`); err != nil {
-		t.Fatalf("clear legacy: %v", err)
-	}
-	var stored sql.NullString
-	if err := db.QueryRow(`SELECT custom_config FROM routes WHERE id=10`).Scan(&stored); err != nil {
-		t.Fatalf("read back: %v", err)
-	}
-	built, _ := json.Marshal(caddyapi.BuildRoute(caddyapi.Route{
-		Hosts: []string{"owned.example"}, UpstreamIP: "10.0.0.5", UpstreamPort: 80,
-		CustomHandlers: stored.String,
-	}))
-	for _, needle := range []string{"2019", "reverse_proxy\",\"upstreams\":[{\"dial\":\"127.0.0.1"} {
-		if strings.Contains(string(built), needle) {
-			t.Errorf("emitted config reaches the Caddy admin API: %s", built)
+}
+
+// Verify the actual host save leaves the quarantined chain in the row used by
+// emission and still commits unrelated edits by an authorized route editor.
+func TestHostsUpdatePreservesQuarantinedCustomConfig(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	const legacy = `[{"handler":"retired_handler"}]`
+	const benign = `[{"handler":"vars","tier":"gold"}]`
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role, is_restricted) VALUES (2, 'scoped@b.c', 'x', 'admin', 1)`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("seed: %v", err)
 		}
+	}
+	for _, tc := range []struct {
+		name, raw  string
+		present    bool
+		platform   bool
+		wantConfig sql.NullString
+		wantError  string
+	}{
+		{name: "scoped omitted", wantConfig: nullableString(legacy)},
+		{name: "scoped identical", raw: legacy, present: true, wantConfig: nullableString(legacy)},
+		{name: "scoped clear", present: true, wantConfig: nullableString(legacy), wantError: "platform-admin only"},
+		{name: "scoped replace", raw: benign, present: true, wantConfig: nullableString(legacy), wantError: "platform-admin only"},
+		{name: "platform omitted", platform: true, wantConfig: nullableString(legacy)},
+		{name: "platform identical", raw: legacy, present: true, platform: true, wantConfig: nullableString(legacy)},
+		{name: "platform invalid replacement", raw: `[{"handler":"other_retired_handler"}]`, present: true, platform: true, wantConfig: nullableString(legacy), wantError: "is not permitted"},
+		{name: "platform clear", present: true, platform: true},
+		{name: "platform replace", raw: benign, present: true, platform: true, wantConfig: nullableString(benign)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := db.Exec(`UPDATE routes SET custom_config = ?, upstream_port = 10001 WHERE id = 7`, legacy); err != nil {
+				t.Fatal(err)
+			}
+			form := baseEditForm()
+			form.Set("port", "10002")
+			if tc.present {
+				form.Set("custom_config", tc.raw)
+			}
+			var out string
+			if tc.platform {
+				out = postHostEdit(t, db, form)
+			} else {
+				out = postHostEditScoped(t, db, form)
+			}
+			wantPort := 10002
+			if tc.wantError != "" {
+				wantPort = 10001
+				decoded, err := url.QueryUnescape(out)
+				if err != nil || !strings.Contains(decoded, tc.wantError) {
+					t.Fatalf("save result = %q, want %q", out, tc.wantError)
+				}
+			}
+			var stored sql.NullString
+			var port int
+			if err := db.QueryRow(`SELECT custom_config, upstream_port FROM routes WHERE id = 7`).Scan(&stored, &port); err != nil {
+				t.Fatal(err)
+			}
+			if stored != tc.wantConfig || port != wantPort {
+				t.Fatalf("stored config and port = (%+v, %d), want (%+v, %d); response %q", stored, port, tc.wantConfig, wantPort, out)
+			}
+			route := caddyapi.Route{Hosts: []string{"locked.example"}, UpstreamIP: "10.9.9.9", UpstreamPort: port, CustomHandlers: stored.String}
+			if got := caddyapi.CustomHandlerQuarantine(route) != ""; got != (tc.wantConfig.String == legacy) {
+				t.Errorf("emission quarantine = %v for stored chain %q", got, stored.String)
+			}
+		})
 	}
 }
 

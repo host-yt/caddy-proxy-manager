@@ -252,38 +252,29 @@ func (h *AdminHandlers) verificationResetRequired(ctx context.Context, sess *aut
 	return !provOK || tenantScoped
 }
 
-// resolveCustomConfig returns the custom_config value that may actually be
-// persisted for routeID. Both the stored and the submitted chain go through the
-// allow-list: a chain written before the current policy is quarantined rather
-// than carried forward. Any real change is platform-admin only, because a raw
-// Caddy handler reaches the node's local admin API and every tenant on it.
-func (h *AdminHandlers) resolveCustomConfig(ctx context.Context, sess *auth.Session, routeID int64, raw string) (string, error) {
+// resolveCustomConfig returns a validated replacement, or nil to leave the
+// column untouched. Keeping an unchanged legacy chain lets emission quarantine
+// the route until a platform admin explicitly clears or replaces the chain.
+func (h *AdminHandlers) resolveCustomConfig(ctx context.Context, sess *auth.Session, routeID int64, raw string) (*string, error) {
 	var stored sql.NullString
 	if err := h.DB().QueryRowContext(ctx,
 		"SELECT custom_config FROM routes WHERE id = ?", routeID).Scan(&stored); err != nil {
-		return "", errors.New("lookup failed")
+		return nil, errors.New("lookup failed")
 	}
-	storedRaw := strings.TrimSpace(stored.String)
-	current, cerr := sanitizeCustomConfig(storedRaw)
-	if cerr != nil {
-		// Legacy non-conforming chain: drop it instead of re-persisting it, and
-		// do not block an unrelated edit that resubmits the prefilled value.
-		current = ""
-		if strings.TrimSpace(raw) == storedRaw {
-			return "", nil
-		}
+	if strings.TrimSpace(raw) == strings.TrimSpace(stored.String) {
+		return nil, nil
 	}
 	submitted, err := sanitizeCustomConfig(raw)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if submitted == current {
-		return current, nil
+	if current, err := sanitizeCustomConfig(stored.String); err == nil && submitted == current {
+		return nil, nil
 	}
 	if tenantScoped, provOK := h.selfProvisionScope(ctx, sess); !provOK || tenantScoped {
-		return "", errors.New("custom Caddy handlers are platform-admin only")
+		return nil, errors.New("custom Caddy handlers are platform-admin only")
 	}
-	return submitted, nil
+	return &submitted, nil
 }
 
 // checkWAFDirectives is the write-time gate for custom SecLang. One node
