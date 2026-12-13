@@ -21,6 +21,7 @@ func TestBulkDisableQueuesFanOutPeers(t *testing.T) {
 	t.Cleanup(func() { store.SetDriver(prev) })
 
 	db := hostsR14DB(t)
+	db.SetMaxOpenConns(1) // as store.Open does for SQLite: the resync and push goroutines otherwise hit SQLITE_BUSY
 	for _, s := range []string{
 		`CREATE TABLE route_node_assignments (route_id INTEGER, node_id INTEGER)`,
 		`CREATE TABLE node_push_pending (node_id INTEGER PRIMARY KEY, seq INTEGER,
