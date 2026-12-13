@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 )
 
@@ -38,6 +39,63 @@ func seedFanoutRoute(t *testing.T) *sql.DB {
 func quietService(db *sql.DB) *Service {
 	// Long debounce: tests assert on the desired generation, not network traffic.
 	return &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), PushDebounceMs: 60000}
+}
+
+func TestDisableRoute_QueuesEveryServingNode(t *testing.T) {
+	db := seedFanoutRoute(t)
+	svc := quietService(db)
+	ctx := context.Background()
+
+	assertServing := func(nodeID int64, want bool) {
+		t.Helper()
+		_, ids, err := svc.buildRoutesForNode(ctx, nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(ids, int64(1)) != want {
+			t.Errorf("node %d: route IDs = %v, want route 1 present = %v", nodeID, ids, want)
+		}
+	}
+	for _, nodeID := range []int64{1, 2} {
+		assertServing(nodeID, true)
+	}
+
+	nodes, err := svc.DisableRoute(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(nodes)
+	if !slices.Equal(nodes, []int64{1, 2}) {
+		t.Errorf("nodes to resync = %v, want primary 1 and peer 2", nodes)
+	}
+	for _, nodeID := range []int64{1, 2} {
+		if _, pending := readPending(t, db, nodeID); !pending {
+			t.Errorf("node %d has no durable rebuild request", nodeID)
+		}
+		assertServing(nodeID, false)
+	}
+}
+
+func TestDisableRoute_RollsBackOnQueueFailure(t *testing.T) {
+	db := seedFanoutRoute(t)
+	svc := quietService(db)
+	if _, err := db.Exec(`CREATE TRIGGER reject_peer_push BEFORE INSERT ON node_push_pending
+		WHEN NEW.node_id = 2 BEGIN SELECT RAISE(ABORT, 'queue write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DisableRoute(context.Background(), 1); err == nil {
+		t.Fatal("disable succeeded despite failing to queue the peer")
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM routes WHERE id = 1`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" {
+		t.Errorf("route status = %q after rollback, want active", status)
+	}
+	if _, pending := readPending(t, db, 1); pending {
+		t.Error("primary rebuild request survived rollback")
+	}
 }
 
 // A wildcard route served only through a fan-out assignment still needs its

@@ -747,6 +747,50 @@ func unprovenHosts(aliases, verified string) []string {
 	return out
 }
 
+// DisableRoute disables an authorized route and commits rebuild markers for
+// every placement with the status change. The caller can resync the returned
+// nodes immediately; the outbox retries pushes that did not complete.
+func (s *Service) DisableRoute(ctx context.Context, routeID int64) ([]int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE routes SET status = 'disabled', updated_at = NOW() WHERE id = ?`, routeID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT caddy_node_id FROM routes WHERE id = ?
+		 UNION SELECT node_id FROM route_node_assignments WHERE route_id = ?`, routeID, routeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var nodes []int64
+	for rows.Next() {
+		var nodeID int64
+		if err := rows.Scan(&nodeID); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, nodeID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	if err := s.markPushPending(ctx, tx, nodes...); err != nil {
+		return nil, fmt.Errorf("push marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return nodes, nil
+}
+
 // Delete removes the route, decrements the node counter, and rebuilds the
 // node config so Caddy stops serving the domain.
 func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {

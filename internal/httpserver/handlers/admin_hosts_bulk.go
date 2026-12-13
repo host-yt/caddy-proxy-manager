@@ -49,8 +49,10 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var nodeID int64
-		_ = h.DB().QueryRowContext(ctx,
-			"SELECT caddy_node_id FROM routes WHERE id = ?", id).Scan(&nodeID)
+		if action != "disable" {
+			_ = h.DB().QueryRowContext(ctx,
+				"SELECT caddy_node_id FROM routes WHERE id = ?", id).Scan(&nodeID)
+		}
 		switch action {
 		case "delete":
 			if derr := h.Routes.Delete(ctx, 0, id); derr != nil {
@@ -58,12 +60,15 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		case "disable":
-			if _, derr := h.DB().ExecContext(ctx,
-				"UPDATE routes SET status='disabled', updated_at=NOW() WHERE id=?", id); derr != nil {
+			nodes, derr := h.Routes.DisableRoute(ctx, id)
+			if derr != nil {
+				h.Logger.Warn("admin host bulk: disable failed", "route_id", id, "err", derr)
 				fail++
 				continue
 			}
-			touchedNodes[nodeID] = struct{}{}
+			for _, nid := range nodes {
+				touchedNodes[nid] = struct{}{}
+			}
 		case "enable":
 			if werr := h.revalidateStoredWAF(ctx, sess, id); werr != nil {
 				h.Logger.Warn("admin host bulk: enable rejected", "route_id", id, "err", werr)
