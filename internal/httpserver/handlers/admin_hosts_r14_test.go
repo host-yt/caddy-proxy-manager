@@ -95,28 +95,33 @@ func TestBulkRetrySSLRequiresVerifiedDomain(t *testing.T) {
 
 // FINDING 1 (r14): migration 00138 parks the 00136 backfill instead of trusting
 // it. The report must name the aliases that stopped serving, and approving a
-// claim must restore only aliases the route still lists.
+// claim must restore only aliases the route still lists and no other tenant's
+// verified route serves.
 func TestLegacyAliasReviewAndApprove(t *testing.T) {
 	db := hostsR14DB(t)
 	h := hostsR14Handlers(db)
 	ctx := context.Background()
 
-	if _, err := db.Exec(
-		`UPDATE routes SET aliases='legacy.example,fresh.example', aliases_verified=NULL WHERE id=10`); err != nil {
-		t.Fatal(err)
-	}
-	// 00138 recorded only what 00136 had backfilled; fresh.example was added later.
-	if _, err := db.Exec(
-		`INSERT INTO route_alias_legacy_claims (route_id, aliases) VALUES (10, 'legacy.example,gone.example')`); err != nil {
-		t.Fatal(err)
+	for _, s := range []string{
+		`UPDATE routes SET aliases='legacy.example,fresh.example,taken.example', aliases_verified=NULL WHERE id=10`,
+		// 00138 recorded only what 00136 had backfilled; fresh.example was added later.
+		`INSERT INTO route_alias_legacy_claims (route_id, aliases) VALUES (10, 'legacy.example,gone.example,taken.example')`,
+		// Another tenant proved taken.example while the claim sat pending.
+		`INSERT INTO services (id, client_id) VALUES (2, 2)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, status, ssl_enabled, domain_verified)
+		   VALUES (20, 2, 1, 'taken.example', 'active', 1, 1)`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	rows := loadLegacyAliasRows(ctx, db)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}
-	if got := strings.Join(rows[0].Unproven, ","); got != "legacy.example" {
-		t.Errorf("not-serving report = %q, want legacy.example", got)
+	if got := strings.Join(rows[0].Unproven, ","); got != "legacy.example,taken.example" {
+		t.Errorf("not-serving report = %q, want legacy.example,taken.example", got)
 	}
 
 	n, err := h.approveLegacyAliases(ctx, nil, 10)
@@ -128,7 +133,7 @@ func TestLegacyAliasReviewAndApprove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if verified != "legacy.example" {
-		t.Errorf("aliases_verified = %q, want legacy.example (fresh + removed aliases must not be vouched for)", verified)
+		t.Errorf("aliases_verified = %q, want legacy.example (fresh, removed and foreign-held aliases must not be vouched for)", verified)
 	}
 	if err := db.QueryRow("SELECT status FROM route_alias_legacy_claims WHERE route_id=10").Scan(&status); err != nil {
 		t.Fatal(err)

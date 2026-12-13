@@ -354,15 +354,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// subject to the anti-squat eviction below; an alias that was never proven
 	// is not served either, so it must not reserve the hostname against the
 	// tenant that can actually prove it.
-	var foreign int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
-		  WHERE r.status <> 'deleted' AND r.domain_verified = 1 AND s.client_id <> ?
-		    AND (r.domain = ? OR FIND_IN_SET(?, REPLACE(COALESCE(r.aliases_verified,''), ' ', '')) > 0)`,
-		ownerClient, domain, domain).Scan(&foreign); err != nil {
+	foreign, err := HostHeldByOtherTenant(ctx, tx, ownerClient, domain)
+	if err != nil {
 		return 0, fmt.Errorf("domain collision check: %w", err)
 	}
-	if foreign > 0 {
+	if foreign {
 		return 0, ErrDomainTaken
 	}
 	var conflictID, conflictVerified int64
@@ -648,6 +644,20 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 	return token, recordName, nil
 }
 
+// HostHeldByOtherTenant reports whether a verified route of a tenant other than
+// ownerClient serves host, as its primary domain or as a proven alias. Every
+// path that marks a hostname as served (create, alias proof, legacy alias
+// approval) refuses it then, so two tenants never share a served hostname.
+func HostHeldByOtherTenant(ctx context.Context, q quota.Querier, ownerClient int64, host string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
+		  WHERE r.status <> 'deleted' AND r.domain_verified = 1 AND s.client_id <> ?
+		    AND (r.domain = ? OR FIND_IN_SET(?, REPLACE(COALESCE(r.aliases_verified,''), ' ', '')) > 0)`,
+		ownerClient, host, host).Scan(&n)
+	return n > 0, err
+}
+
 // verifyAliases proves each alias with the same TXT nonce at _hpg-verify.<alias>
 // and records the proven subset in routes.aliases_verified. An alias that is not
 // proven is never emitted as a host matcher and never gets a certificate, so an
@@ -659,8 +669,10 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 		return nil
 	}
 	var prev sql.NullString
+	var owner int64
 	if err := s.DB.QueryRowContext(ctx,
-		"SELECT COALESCE(aliases_verified,'') FROM routes WHERE id = ?", routeID).Scan(&prev); err != nil {
+		`SELECT COALESCE(r.aliases_verified,''), sv.client_id
+		   FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`, routeID).Scan(&prev, &owner); err != nil {
 		return nil
 	}
 	proven := map[string]bool{}
@@ -678,6 +690,11 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 			continue
 		}
 		if !proven[a] {
+			// A hostname another tenant already serves stays unproven: a TXT
+			// record alone must not put it on a second tenant's route.
+			if held, err := HostHeldByOtherTenant(ctx, s.DB, owner, a); err != nil || held {
+				continue
+			}
 			if !aliasTXTContains(ctx, "_hpg-verify."+a, token) {
 				continue
 			}
@@ -690,9 +707,15 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 	if !changed && joined == strings.Join(splitHostList(prev.String), ",") {
 		return out
 	}
-	if _, err := s.DB.ExecContext(ctx,
-		"UPDATE routes SET aliases_verified = ? WHERE id = ?", joined, routeID); err != nil {
+	// Only against the alias list that was swept: an edit that removed an alias
+	// meanwhile must not get its proof back from this stale result.
+	res, err := s.DB.ExecContext(ctx,
+		"UPDATE routes SET aliases_verified = ? WHERE id = ? AND COALESCE(aliases,'') = ?", joined, routeID, aliases)
+	if err != nil {
 		s.Logger.Warn("alias verification: persist", "route_id", routeID, "err", err)
+		return splitHostList(prev.String)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return splitHostList(prev.String)
 	}
 	s.SchedulePushForRoute(ctx, routeID)

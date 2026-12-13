@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 )
 
 // legacyAliasRow is one route whose aliases lost their backfilled proof in
@@ -215,9 +216,10 @@ func (h *AdminHandlers) approveLegacyAliases(ctx context.Context, actor *int64, 
 		return 0, sql.ErrConnDone
 	}
 	q := `SELECT c.route_id, c.aliases, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
-	             COALESCE(r.caddy_node_id,0)
+	             COALESCE(r.caddy_node_id,0), COALESCE(sv.client_id,0)
 	        FROM route_alias_legacy_claims c
 	        LEFT JOIN routes r ON r.id = c.route_id
+	        LEFT JOIN services sv ON sv.id = r.service_id
 	       WHERE c.status='pending'`
 	args := []any{}
 	if routeID > 0 {
@@ -229,33 +231,39 @@ func (h *AdminHandlers) approveLegacyAliases(ctx context.Context, actor *int64, 
 		return 0, err
 	}
 	type job struct {
-		id, node int64
-		merged   string
+		id, node, owner  int64
+		claimed, current string
+		verified         string
 	}
 	var jobs []job
 	for rows.Next() {
-		var (
-			j                          job
-			claimed, current, verified string
-		)
-		if rows.Scan(&j.id, &claimed, &current, &verified, &j.node) != nil {
+		var j job
+		if rows.Scan(&j.id, &j.claimed, &j.current, &j.verified, &j.node, &j.owner) != nil {
 			continue
 		}
-		// Approve only what the route still lists: an alias added after the
-		// migration never carried a legacy claim and must prove itself.
-		keep := splitHostCSV(verified)
-		for _, a := range splitHostCSV(current) {
-			if contains(splitHostCSV(claimed), a) && !contains(keep, a) {
-				keep = append(keep, a)
-			}
-		}
-		j.merged = strings.Join(keep, ",")
 		jobs = append(jobs, j)
 	}
 	rows.Close()
 	for _, j := range jobs {
+		// Approve only what the route still lists: an alias added after the
+		// migration never carried a legacy claim and must prove itself. A
+		// hostname another tenant's verified route already serves is not
+		// restored; it stays unproven on this route.
+		keep := splitHostCSV(j.verified)
+		for _, a := range splitHostCSV(j.current) {
+			if !contains(splitHostCSV(j.claimed), a) || contains(keep, a) {
+				continue
+			}
+			held, err := routes.HostHeldByOtherTenant(ctx, db, j.owner, a)
+			if err != nil {
+				return 0, err
+			}
+			if !held {
+				keep = append(keep, a)
+			}
+		}
 		if _, err := db.ExecContext(ctx,
-			"UPDATE routes SET aliases_verified=? WHERE id=?", j.merged, j.id); err != nil {
+			"UPDATE routes SET aliases_verified=? WHERE id=?", strings.Join(keep, ","), j.id); err != nil {
 			return 0, err
 		}
 		if _, err := db.ExecContext(ctx,

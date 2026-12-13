@@ -123,3 +123,47 @@ func TestRecheckPendingAliasesPagesPastFirstBatch(t *testing.T) {
 		t.Fatalf("route 12 alias not verified past the first batch: %q", got)
 	}
 }
+
+// An alias proof must not put a hostname on this route while another tenant's
+// verified route serves it, nor restore proof for an alias an edit removed
+// while the TXT lookup ran.
+func TestVerifyAliasesRefusesForeignAndRemovedAliases(t *testing.T) {
+	db := lifecycleDB(t)
+	for _, s := range []string{
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id, status)
+		   VALUES (2, 2, 'other', '10.0.0.8', 10000, 20000, 1, 1, 'active')`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, upstream_scheme, status, kind, domain_verified)
+		   VALUES (20, 2, 1, 'taken.example', 10001, 'http', 'active', 'proxy', 1)`,
+		`UPDATE routes SET aliases = 'taken.example,mine.example', verify_token = 'tok' WHERE id = 10`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("exec %q: %v", s, err)
+		}
+	}
+	prev := aliasTXTContains
+	t.Cleanup(func() { aliasTXTContains = prev })
+	aliasTXTContains = func(context.Context, string, string) bool { return true }
+	svc := &Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000}
+	ctx := context.Background()
+	verifiedOf := func() string {
+		var got string
+		if err := db.QueryRow(`SELECT COALESCE(aliases_verified,'') FROM routes WHERE id = 10`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	svc.verifyAliases(ctx, 10, "taken.example,mine.example", "tok")
+	if got := verifiedOf(); got != "mine.example" {
+		t.Errorf("aliases_verified = %q, want mine.example (taken.example is another tenant's)", got)
+	}
+
+	// The owner drops mine.example while a stale sweep of the old list runs.
+	if _, err := db.Exec(`UPDATE routes SET aliases = 'other.example', aliases_verified = '' WHERE id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	svc.verifyAliases(ctx, 10, "taken.example,mine.example", "tok")
+	if got := verifiedOf(); got != "" {
+		t.Errorf("aliases_verified = %q after the alias was removed, want empty", got)
+	}
+}
