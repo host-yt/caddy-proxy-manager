@@ -23,6 +23,8 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-13
+
 ### Added
 
 - Customers can issue a fresh install link for their own tunnel from
