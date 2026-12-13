@@ -5,10 +5,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
-	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -132,6 +132,8 @@ func screenStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []
 	return out, rejected
 }
 
+const quarantineStreamSQL = `UPDATE stream_routes SET quarantined_at = ?, quarantine_reason = ? WHERE id = ? AND revision = ?`
+
 // quarantineStream parks an unsafe stream so it stops being re-emitted, and
 // leaves a visible trail instead of silently dropping it.
 func (s *Service) quarantineStream(ctx context.Context, r caddyapi.StreamRoute, cause error) {
@@ -142,8 +144,7 @@ func (s *Service) quarantineStream(ctx context.Context, r caddyapi.StreamRoute, 
 	// Compare-and-set on revision: the verdict is about the config rendered
 	// earlier, so a stream edited since then is left for the next push.
 	res, err := s.DB.ExecContext(ctx,
-		`UPDATE stream_routes SET quarantined_at = `+store.Now()+`, quarantine_reason = ? WHERE id = ? AND revision = ?`,
-		reason, r.ID, r.Revision)
+		quarantineStreamSQL, time.Now().UTC(), reason, r.ID, r.Revision)
 	if err != nil {
 		if s.Logger != nil {
 			s.Logger.Error("stream quarantine flag failed", "stream_id", r.ID, "err", err)
