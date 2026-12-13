@@ -91,8 +91,8 @@ type Route struct {
 	CacheModuleAvailable bool
 
 	// MaintenanceMode short-circuits all traffic with a 503 + HTML body so
-	// the operator can take a backend down without dropping the route. When
-	// set it overrides Kind (no proxy / no redirect).
+	// the operator can take a backend down without dropping the route. Only
+	// MaintenanceAllow addresses get past the page (see maintenanceWrap).
 	MaintenanceMode    bool
 	MaintenanceMessage string // optional plain-text shown inside the page
 
@@ -105,8 +105,9 @@ type Route struct {
 	AccessAllow    []string
 	AccessDeny     []string
 	AccessBlockAll bool
-	// MaintenanceAllow: IPs that see the real backend even when
-	// Kind=maintenance. Empty = everyone gets the maintenance page.
+	// MaintenanceAllow: IPs that skip the maintenance page and run the
+	// route's regular handler chain (every gate included). Empty = everyone
+	// gets the maintenance page.
 	MaintenanceAllow []string
 	// BasicAuthUser + BasicAuthBcrypt drive Caddy's basic_auth handler.
 	// Empty means no auth gate. Hash format must be bcrypt (cost ≥ 10).
@@ -478,66 +479,6 @@ func buildRoute(r Route) map[string]any {
 	}
 
 	var primary map[string]any
-	if r.MaintenanceMode {
-		msg := r.MaintenanceMessage
-		if msg == "" {
-			msg = "We are performing scheduled maintenance. Please check back shortly."
-		}
-		maintenancePage := map[string]any{
-			"handler":     "static_response",
-			"status_code": 503,
-			"headers": map[string]any{
-				"Content-Type":  []string{"text/html; charset=utf-8"},
-				"Retry-After":   []string{"60"},
-				"Cache-Control": []string{"no-store"},
-			},
-			"body": routeMaintenanceBody(r, msg),
-		}
-		var handlers []any
-		if len(r.MaintenanceAllow) > 0 {
-			// Allow-listed IPs see the real backend; everyone else gets the
-			// 503 page. Build a minimal reverse_proxy primary (no cache, no
-			// headers - maintenance is a fault state, keep it boring).
-			rp := map[string]any{
-				"handler":   "reverse_proxy",
-				"upstreams": []any{map[string]any{"dial": dial(r.UpstreamIP, r.UpstreamPort)}},
-			}
-			if r.UpstreamScheme == "https" {
-				tlsBlock := map[string]any{}
-				if r.UpstreamSkipTLSVerify {
-					tlsBlock["insecure_skip_verify"] = true
-				}
-				rp["transport"] = map[string]any{"protocol": "http", "tls": tlsBlock}
-			}
-			handlers = []any{map[string]any{
-				"handler": "subroute",
-				"routes": []any{
-					map[string]any{
-						"match": []any{map[string]any{
-							"remote_ip": map[string]any{"ranges": r.MaintenanceAllow},
-						}},
-						"handle":   []any{rp},
-						"terminal": true,
-					},
-					map[string]any{
-						"handle":   []any{maintenancePage},
-						"terminal": true,
-					},
-				},
-			}}
-		} else {
-			handlers = []any{maintenancePage}
-		}
-		if r.ForceHTTPS {
-			handlers = forceHTTPSWrap(handlers, r.Hosts)
-		}
-		return map[string]any{
-			"@id":      "route_" + r.ID,
-			"match":    []any{match},
-			"handle":   handlers,
-			"terminal": true,
-		}
-	}
 	switch r.Kind {
 	case "redirect":
 		code := r.RedirectCode
@@ -914,7 +855,7 @@ func buildRoute(r Route) map[string]any {
 	// disables WS for this route, prepend a matcher on the Upgrade
 	// header that short-circuits to 426 Upgrade Required so the
 	// request never reaches the upstream. Skip for non-proxy kinds.
-	if !r.WebSocket && r.Kind != "redirect" && !r.MaintenanceMode {
+	if !r.WebSocket && r.Kind != "redirect" {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -1197,7 +1138,7 @@ func buildRoute(r Route) map[string]any {
 	// Location rules match the client's path; only the fallback to the
 	// external origin gets the rewrite.
 	rewrites := pathRewriteHandlers(r)
-	if len(r.LocationRules) > 0 && r.Kind != "redirect" && !r.MaintenanceMode {
+	if len(r.LocationRules) > 0 && r.Kind != "redirect" {
 		primary = buildLocationSubroute(r, primary, rewrites)
 		rewrites = nil
 	}
@@ -1253,6 +1194,10 @@ func buildRoute(r Route) map[string]any {
 			"handler": "subroute",
 			"routes":  append(acl, map[string]any{"handle": inner, "terminal": true}),
 		}}
+	}
+
+	if r.MaintenanceMode {
+		handlers = maintenanceWrap(r, handlers)
 	}
 
 	// Force HTTPS: redirect cleartext traffic on the same host.
@@ -1480,6 +1425,43 @@ func quarantineDenyHandler(kind string) map[string]any {
 	}
 }
 
+// maintenanceWrap serves the maintenance page to everyone outside
+// MaintenanceAllow. Allow-listed clients run the route's regular chain, so the
+// exemption skips only the 503 page: auth gates, ACLs, geo and the screened
+// backend dial all still apply, and a redirect route still only redirects.
+func maintenanceWrap(r Route, inner []any) []any {
+	msg := r.MaintenanceMessage
+	if msg == "" {
+		msg = "We are performing scheduled maintenance. Please check back shortly."
+	}
+	page := map[string]any{
+		"handler":     "static_response",
+		"status_code": 503,
+		"headers": map[string]any{
+			"Content-Type":  []string{"text/html; charset=utf-8"},
+			"Retry-After":   []string{"60"},
+			"Cache-Control": []string{"no-store"},
+		},
+		"body": routeMaintenanceBody(r, msg),
+	}
+	if len(r.MaintenanceAllow) == 0 {
+		return []any{page}
+	}
+	return []any{map[string]any{
+		"handler": "subroute",
+		"routes": []any{
+			map[string]any{
+				"match": []any{map[string]any{
+					"remote_ip": map[string]any{"ranges": r.MaintenanceAllow},
+				}},
+				"handle":   inner,
+				"terminal": true,
+			},
+			map[string]any{"handle": []any{page}, "terminal": true},
+		},
+	}}
+}
+
 // forceHTTPSWrap returns a single-element subroute that 308s cleartext
 // requests to https:// and otherwise delegates to the supplied handler
 // chain. Shared between proxy/redirect/maintenance paths so the upgrade
@@ -1647,7 +1629,7 @@ func isHTTPSProvider(raw string) bool {
 }
 
 func buildEarlyLocationSubroute(r Route) map[string]any {
-	if r.Kind == "redirect" || r.MaintenanceMode {
+	if r.Kind == "redirect" {
 		return nil
 	}
 	routes := make([]any, 0, len(r.LocationRules))
