@@ -113,3 +113,37 @@ func TestNodesPSKClearSucceeds(t *testing.T) {
 		t.Error("clear left PSK state behind")
 	}
 }
+
+// Decommission and rekey commit before re-rendering the manager mesh. A
+// failed render cannot undo them, but it must not be reported as success:
+// the operator has to know the mesh still has the old peer and retry.
+func TestNodeChangeSurfacesWGRenderFailure(t *testing.T) {
+	for name, call := range map[string]func(*AdminHandlers, http.ResponseWriter, *http.Request){
+		"decommission": (*AdminHandlers).NodesDecommission,
+		"rekey":        (*AdminHandlers).NodesRekey,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := mtlsTLSEditDB(t)
+			if _, err := db.Exec(`DELETE FROM routes WHERE caddy_node_id = 1`); err != nil {
+				t.Fatal(err)
+			}
+			h := &AdminHandlers{
+				DB:            func() *sql.DB { return db },
+				Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+				State:         pskTestEnc(t),
+				WriteWGConfig: func(context.Context) error { return errors.New("disk on fire") },
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"force": {"1"}}.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "1")
+			rec := httptest.NewRecorder()
+			call(h, rec, req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+
+			loc, _ := url.QueryUnescape(rec.Header().Get("Location"))
+			if !strings.Contains(loc, "NOT rewritten") || !strings.Contains(loc, "disk on fire") {
+				t.Fatalf("render failure not surfaced: %s", loc)
+			}
+		})
+	}
+}

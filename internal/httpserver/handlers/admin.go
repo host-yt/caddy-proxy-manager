@@ -1484,19 +1484,32 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 		return
 	}
 	routes.DropPushMarker(ctx, db, id)
-	if h.WriteWGConfig != nil {
-		_ = h.WriteWGConfig(ctx)
-	}
+	wgWarn := h.rewriteWGConfig(ctx, "node.decommission", id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.decommission", Entity: "node", EntityID: fmt.Sprintf("%d", id),
-		Meta: map[string]any{"moved_routes": moved, "dest_node_ids": dests, "forced": force, "cleared": cerr == nil},
+		Meta: map[string]any{"moved_routes": moved, "dest_node_ids": dests, "forced": force, "cleared": cerr == nil,
+			"wg_config_written": wgWarn == ""},
 	})
 	msg := fmt.Sprintf("Decommissioned. Moved %d route(s) to node(s) %v.", moved, dests)
 	if cerr != nil {
 		msg += " Node config was NOT cleared - stop Caddy on that server by hand."
 	}
-	redirectWithFlash(w, r, "/admin/nodes", msg, "")
+	redirectWithFlash(w, r, "/admin/nodes", msg+wgWarn, "")
+}
+
+// rewriteWGConfig re-renders the manager mesh after a node change that is
+// already committed. A failure cannot undo that change, so it is logged and
+// returned as a flash suffix telling the operator to retry; "" means done.
+func (h *AdminHandlers) rewriteWGConfig(ctx context.Context, action string, nodeID int64) string {
+	if h.WriteWGConfig == nil {
+		return ""
+	}
+	if err := h.WriteWGConfig(ctx); err != nil {
+		h.Logger.Error("wg config rewrite failed", "action", action, "node_id", nodeID, "err", err)
+		return " WireGuard mesh config was NOT rewritten (" + sanitizeErr(err) + ") - press Apply WG config to retry."
+	}
+	return ""
 }
 
 // NodesRekey generates a fresh WireGuard keypair for a node, stores the
@@ -1537,16 +1550,14 @@ func (h *AdminHandlers) NodesRekey(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("wireguard.pending_privkey.node_%d", id)
 	_, _ = db.ExecContext(ctx, store.UpsertSettingSQL(), key, enc, 1)
-	if h.WriteWGConfig != nil {
-		_ = h.WriteWGConfig(ctx)
-	}
+	wgWarn := h.rewriteWGConfig(ctx, "node.rekey", id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.rekey", Entity: "node", EntityID: fmt.Sprintf("%d", id),
-		Meta: map[string]any{"new_fingerprint": fingerprint},
+		Meta: map[string]any{"new_fingerprint": fingerprint, "wg_config_written": wgWarn == ""},
 	})
 	redirectWithFlash(w, r, "/admin/nodes",
-		fmt.Sprintf("Rekey done (fingerprint %s). New private key stashed in settings - fetch it once via DB, paste into /etc/wireguard/wg0.conf on the node, then `wg-quick down/up wg0`.", fingerprint),
+		fmt.Sprintf("Rekey done (fingerprint %s). New private key stashed in settings - fetch it once via DB, paste into /etc/wireguard/wg0.conf on the node, then `wg-quick down/up wg0`.", fingerprint)+wgWarn,
 		"")
 }
 
