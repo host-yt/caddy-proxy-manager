@@ -127,10 +127,31 @@ func (m *Mailer) sendWith(ctx context.Context, cfg Config, to, subject, template
 	return nil
 }
 
+// ErrPasswordRequired: a blank password may stand for the saved one only while
+// it would go to the server and account it was saved for.
+var ErrPasswordRequired = errors.New("re-enter the SMTP password when changing host, port, encryption or username")
+
+// SavedPasswordReusable reports whether a blank password in cfg may keep using
+// the saved one: nothing is saved, cfg sends no credentials, or cfg targets the
+// same host, port, encryption and username. Otherwise the saved secret would be
+// handed to a server the admin just typed in.
+func (m *Mailer) SavedPasswordReusable(ctx context.Context, cfg Config) bool {
+	cur, err := m.loadConfig(ctx)
+	if err != nil {
+		return false
+	}
+	return cur.Password == "" || cfg.Username == "" ||
+		(cfg.Host == cur.Host && cfg.Port == cur.Port && cfg.Encryption == cur.Encryption && cfg.Username == cur.Username)
+}
+
 // SendTestWith sends the test message through cfg without persisting it, so a
-// failed test never replaces the live SMTP settings. Blank password = stored one.
+// failed test never replaces the live SMTP settings. Blank password = stored
+// one, but only for the server and account it was stored for.
 func (m *Mailer) SendTestWith(ctx context.Context, cfg Config, to string) error {
 	if cfg.Password == "" {
+		if !m.SavedPasswordReusable(ctx, cfg) {
+			return ErrPasswordRequired
+		}
 		if cur, err := m.loadConfig(ctx); err == nil {
 			cfg.Password = cur.Password
 		}
