@@ -133,6 +133,7 @@
                 data-id="{{.ID}}"
                 data-name="{{if .EditDisplayName}}{{.EditDisplayName}}{{else}}{{.DisplayName}}{{end}}"
                 data-email="{{.Email}}"
+                data-edit-login="{{.CanEditLogin}}"
                 data-extref="{{.ExternalRef}}"
                 data-tag="{{.Tag}}"
                 data-category="{{.Category}}"
@@ -285,11 +286,13 @@
   function close() { modal.classList.add("hidden"); }
 
   var pwInput = form.elements["password"];
+  var emailInput = form.elements["email"];
 
   // open modal from both header and empty-state buttons
   function openNewModal() {
     form.reset();
     form.action = "/admin/clients";
+    emailInput.readOnly = false;
     if (title) title.textContent = "New client";
     if (submit) submit.textContent = "Create client";
     if (pwField) pwField.classList.remove("hidden");
@@ -316,6 +319,7 @@
       if (pwInput) { pwInput.required = false; pwInput.disabled = true; }
       setVal("display_name", d.name);
       setVal("email", d.email);
+      emailInput.readOnly = d.editLogin !== "true";
       setVal("external_ref", d.extref);
       setVal("tag", d.tag);
       setVal("category", d.category);

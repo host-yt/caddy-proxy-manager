@@ -2180,6 +2180,7 @@ type clientRow struct {
 	ID               int64
 	DisplayName      string // display fallback: COALESCE(display_name, full_name, email)
 	EditDisplayName  string // real stored clients.display_name (may be empty) for the edit modal
+	CanEditLogin     bool
 	Email            string
 	ExternalRef      string
 	ServiceCount     int
@@ -2279,7 +2280,7 @@ func (h *AdminHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
 	var total int
 	_ = db.QueryRowContext(ctx, "SELECT COUNT(*) "+baseFrom, args...).Scan(&total)
 
-	selectSQL := `SELECT c.id, COALESCE(c.display_name, u.full_name, u.email), COALESCE(c.display_name, ''), u.email,
+	selectSQL := `SELECT c.id, COALESCE(c.display_name, u.full_name, u.email), COALESCE(c.display_name, ''), u.role = 'client', u.email,
 	        COALESCE(c.external_ref, ''),
 	        (SELECT COUNT(*) FROM services s WHERE s.client_id = c.id),
 	        DATE_FORMAT(c.created_at, '%Y-%m-%d'),
@@ -2293,7 +2294,7 @@ func (h *AdminHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var c clientRow
-			if err := rows.Scan(&c.ID, &c.DisplayName, &c.EditDisplayName, &c.Email, &c.ExternalRef, &c.ServiceCount, &c.CreatedAt, &c.Tag, &c.Category, &c.CustomFieldsJSON); err == nil {
+			if err := rows.Scan(&c.ID, &c.DisplayName, &c.EditDisplayName, &c.CanEditLogin, &c.Email, &c.ExternalRef, &c.ServiceCount, &c.CreatedAt, &c.Tag, &c.Category, &c.CustomFieldsJSON); err == nil {
 				d.Clients = append(d.Clients, c)
 			}
 		}
@@ -2376,9 +2377,8 @@ func clientsQueryJSON(q, sort, dir, tag, category string) string {
 	return string(b)
 }
 
-// ClientsUpdate edits a client's display name, login email, and external
-// ref in place. Password is never touched here. Mirrors ClientsCreate
-// validation (name/email required).
+// ClientsUpdate edits client metadata and, for customer accounts, login
+// email and full name. Administrative self-clients only have metadata edited.
 func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -2425,8 +2425,10 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	// Self-clients can be linked to privileged users. Enforce the role at
+	// the write so client scope cannot authorize changes to their login.
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
+		"UPDATE users SET email = ?, full_name = ? WHERE id = ? AND role = 'client'", email, displayName, userID); err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
 			return
@@ -2454,6 +2456,11 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "client update failed")
 		return
 	}
+	var savedEmail string
+	if err := tx.QueryRowContext(ctx, "SELECT email FROM users WHERE id = ?", userID).Scan(&savedEmail); err != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", "user lookup failed")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "commit failed")
 		return
@@ -2461,7 +2468,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "client.update", Entity: "client", EntityID: fmt.Sprintf("%d", id),
-		Meta: map[string]any{"email": email},
+		Meta: map[string]any{"email": savedEmail},
 	})
 	redirectWithFlash(w, r, "/admin/clients", "Client updated", "")
 }
