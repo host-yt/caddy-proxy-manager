@@ -39,6 +39,30 @@ func seedCapacityFixture(t *testing.T, db *sql.DB, maxRoutes int) int64 {
 	return nodeID
 }
 
+func TestCreate_RequiresExpectedPlacementGroup(t *testing.T) {
+	db := newPushTestDB(t)
+	nodeID := seedCapacityFixture(t, db, 10)
+	svc := newMTLSCreateSvc(t, db)
+	in := CreateInput{
+		ServiceID: 1, Domain: "placement.example", UpstreamPort: 10001, ExpectedNodeGroupID: 2,
+	}
+	if _, err := svc.Create(context.Background(), 1, in); !errors.Is(err, ErrPlacementGroupMismatch) {
+		t.Fatalf("mismatched service group: got %v, want %v", err, ErrPlacementGroupMismatch)
+	}
+	in.ExpectedNodeGroupID = 1
+	id, err := svc.Create(context.Background(), 1, in)
+	if err != nil {
+		t.Fatalf("matching service group: %v", err)
+	}
+	var placed int64
+	if err := db.QueryRow("SELECT caddy_node_id FROM routes WHERE id = ?", id).Scan(&placed); err != nil {
+		t.Fatal(err)
+	}
+	if placed != nodeID {
+		t.Errorf("placed on node %d, want %d", placed, nodeID)
+	}
+}
+
 // TestCreate_ConcurrentCreatesRespectMaxRoutes is the placement race
 // regression: capacity used to be read (current_routes < max_routes) and then
 // incremented in two steps, so concurrent creates could hand out the same last

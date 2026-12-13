@@ -316,6 +316,10 @@ type CreateInput struct {
 	WildcardEnabled bool
 	WildcardZone    string
 
+	// ExpectedNodeGroupID binds placement to the group checked by the caller.
+	// Zero uses the service group without a separate placement constraint.
+	ExpectedNodeGroupID int64
+
 	// GroupID (host_groups FK, UI grouping) and CustomFields (JSON) are written
 	// in the same INSERT so host metadata persists atomically with the route.
 	GroupID      int64
@@ -350,6 +354,8 @@ var (
 	ErrNodeAtCapacity  = errors.New("selected Caddy node reached max_routes; retry")
 	ErrServiceNotYours = errors.New("service does not belong to caller")
 	ErrMaxDomains      = errors.New("plan limit reached: max domains")
+	// ErrPlacementGroupMismatch means the service group differs from the group checked by the caller.
+	ErrPlacementGroupMismatch = errors.New("service does not use the selected node group")
 	// ErrExternalHostNotAllowed: the external upstream FQDN is not in the
 	// operator's EXTERNAL_UPSTREAM_ALLOWLIST. Primary open-relay defense.
 	ErrExternalHostNotAllowed = errors.New("external upstream host not in allowlist")

@@ -86,6 +86,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	if clientID != 0 && ownerClient != clientID {
 		return 0, ErrServiceNotYours
 	}
+	// Use the same group for this check and node placement so a service
+	// moved after selection cannot redirect placement to a different group.
+	if in.ExpectedNodeGroupID != 0 && nodeGroupID != in.ExpectedNodeGroupID {
+		return 0, ErrPlacementGroupMismatch
+	}
 	// External-HTTPS-upstream setup (admin-only). Validate the FQDN against
 	// the allowlist (primary open-relay defense) and force the route shape:
 	// https proxy to the origin's :443, its own cert via On-Demand TLS.

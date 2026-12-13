@@ -106,7 +106,7 @@ func (h *AdminHandlers) HostsNew(w http.ResponseWriter, r *http.Request) {
 // HostsCreate handles /admin/hosts/new (POST). It atomically:
 //  1. Ensures the super-admin has a clients row (1:1 with their user).
 //  2. Ensures the "_admin-self" plan exists (kind=npm, uncapped).
-//  3. Finds or creates a services row for (admin client, backend_ip).
+//  3. Finds or creates a services row for (admin client, backend_ip, node group).
 //     Range is 1-65535 so the admin can map any port without re-editing
 //     the service.
 //  4. Calls Routes.Create which performs the placement, INSERT, and
@@ -397,6 +397,8 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		RedirectURL:    form.RedirectURL,
 		RedirectCode:   redirectCode,
 		Tag:            form.Tag,
+
+		ExpectedNodeGroupID: nodeGroupID,
 
 		External:           form.External,
 		ExternalHost:       form.ExternalHost,
