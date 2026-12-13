@@ -1272,6 +1272,9 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		h.Sessions.PublishEpoch(ctx, userID, newEpoch)
 	}
 	uid := apiCallerID(r)
+	if in.Email != nil {
+		h.Sessions.InvalidateUserOTPs(ctx, h.DB(), userID)
+	}
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: &uid, ActorType: audit.ActorAPI, Action: "client.update", Entity: "client",
 		EntityID: strconv.FormatInt(id, 10),

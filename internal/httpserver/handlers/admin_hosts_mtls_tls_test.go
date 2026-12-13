@@ -569,6 +569,16 @@ func TestRoutesOutsidePorts(t *testing.T) {
 	if n, err := outside(15000, 20000); err != nil || n != 1 {
 		t.Fatalf("narrowed: n=%d err=%v, want 1", n, err)
 	}
+	// Pool members and proxy location rules count too.
+	if _, err := db.Exec("INSERT INTO route_upstreams (route_id, host, port) VALUES (7, '10.0.0.9', 10400)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO route_location_rules (route_id, path_glob, action, upstream_host, upstream_port) VALUES (7, '/a/*', 'proxy', '10.0.0.9', 10450)"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := outside(10000, 10300); err != nil || n != 2 {
+		t.Fatalf("pool+location: n=%d err=%v, want 2", n, err)
+	}
 	if _, err := db.Exec("UPDATE routes SET kind = 'redirect' WHERE id = 7"); err != nil {
 		t.Fatal(err)
 	}

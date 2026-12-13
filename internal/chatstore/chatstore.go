@@ -117,6 +117,12 @@ func (s *Store) ListSessions(ctx context.Context, userID int64, limit, offset in
 // a bounded window never loads the whole transcript; 0 returns all of them.
 // Returns ErrNotFound if the session does not exist or belongs to a different user.
 func (s *Store) GetSession(ctx context.Context, userID, sessionID int64, limit int) (Session, []Message, error) {
+	return s.GetSessionBefore(ctx, userID, sessionID, limit, 0)
+}
+
+// GetSessionBefore is GetSession restricted to messages with id < beforeID
+// (0 = no bound), so a viewer can page backwards through a long transcript.
+func (s *Store) GetSessionBefore(ctx context.Context, userID, sessionID int64, limit int, beforeID int64) (Session, []Message, error) {
 	const sq = `
 		SELECT id, user_id, title, provider, created_at, updated_at
 		FROM ai_chat_sessions
@@ -140,13 +146,13 @@ func (s *Store) GetSession(ctx context.Context, userID, sessionID int64, limit i
 	const mq = `
 		SELECT m.id, m.session_id, m.role, m.content, m.created_at
 		FROM ai_chat_messages m JOIN ai_chat_sessions s ON s.id = m.session_id
-		WHERE m.session_id = ? AND s.user_id = ?
+		WHERE m.session_id = ? AND s.user_id = ? AND (? = 0 OR m.id < ?)
 		ORDER BY m.id DESC
 		LIMIT ?`
 	if limit <= 0 {
 		limit = math.MaxInt32
 	}
-	rows, err := s.db.QueryContext(ctx, mq, sessionID, userID, limit)
+	rows, err := s.db.QueryContext(ctx, mq, sessionID, userID, beforeID, beforeID, limit)
 	if err != nil {
 		return Session{}, nil, fmt.Errorf("chatstore: get session messages: %w", err)
 	}

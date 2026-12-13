@@ -119,6 +119,11 @@ func (h *AdminHandlers) AIChatCreateSession(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 
+const (
+	chatPageDefault = 200
+	chatPageMax     = 500
+)
+
 // AIChatGetSession GET /admin/ai/chat/sessions/{id} -> session + messages; 404 if not owned.
 func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request) {
 	uid := chatUserID(r)
@@ -129,7 +134,17 @@ func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	sess, msgs, err := h.ChatStore.GetSession(ctx, uid, id, 0)
+	// Paged: the newest chatPageDefault messages, or the page before ?before=<id>.
+	limit := chatPageDefault
+	if n, _ := strconv.Atoi(r.URL.Query().Get("limit")); n > 0 && n <= chatPageMax {
+		limit = n
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	sess, msgs, err := h.ChatStore.GetSessionBefore(ctx, uid, id, limit+1, before)
+	hasMore := len(msgs) > limit
+	if hasMore {
+		msgs = msgs[len(msgs)-limit:]
+	}
 	if errors.Is(err, chatstore.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
@@ -140,17 +155,18 @@ func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	type msgRow struct {
+		ID        int64  `json:"id"`
 		Role      string `json:"role"`
 		Content   string `json:"content"`
 		CreatedAt string `json:"created_at"`
 	}
 	mout := make([]msgRow, 0, len(msgs))
 	for _, m := range msgs {
-		mout = append(mout, msgRow{Role: m.Role, Content: m.Content,
+		mout = append(mout, msgRow{ID: m.ID, Role: m.Role, Content: m.Content,
 			CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": sess.ID, "title": sess.Title, "provider": sess.Provider, "messages": mout,
+		"id": sess.ID, "title": sess.Title, "provider": sess.Provider, "messages": mout, "has_more": hasMore,
 	})
 }
 

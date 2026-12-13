@@ -2537,6 +2537,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	if newEpoch != 0 && h.Sessions != nil {
 		h.Sessions.PublishEpoch(ctx, userID, newEpoch)
 	}
+	h.Sessions.InvalidateUserOTPs(ctx, db, userID)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "client.update", Entity: "client", EntityID: fmt.Sprintf("%d", id),
@@ -3621,6 +3622,7 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 			h.Logger.Error("user update: session purge", "user", id, "err", rerr)
 		}
 	}
+	h.Sessions.InvalidateUserOTPs(ctx, db, id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.update", Entity: "user",
 		EntityID: fmt.Sprintf("%d", id),
@@ -3955,6 +3957,7 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
+	h.Sessions.InvalidateUserOTPs(ctx, db, id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.reset_2fa", Entity: "user",
 		EntityID: fmt.Sprintf("%d", id), Meta: map[string]any{"email": email},
@@ -5492,6 +5495,7 @@ func (h *AdminHandlers) TwoFAConfirm(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/2fa", "", "commit failed")
 		return
 	}
+	h.Sessions.InvalidateUserOTPs(ctx, db, sess.UserID)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "2fa.enable", Entity: "user",
 		EntityID: fmt.Sprintf("%d", sess.UserID),
@@ -5521,6 +5525,7 @@ func (h *AdminHandlers) TwoFADisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = db.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", sess.UserID)
+	h.Sessions.InvalidateUserOTPs(ctx, db, sess.UserID)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "2fa.disable", Entity: "user",
 		EntityID: fmt.Sprintf("%d", sess.UserID),

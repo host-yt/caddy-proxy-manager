@@ -1357,6 +1357,7 @@ func (h *ClientHandlers) TwoFAConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.enable", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
 	})
@@ -1380,6 +1381,7 @@ func (h *ClientHandlers) TwoFADisable(w http.ResponseWriter, r *http.Request) {
 	_, _ = db.ExecContext(ctx, "UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0 WHERE id = ?", sess.UserID)
 	_, _ = db.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", sess.UserID)
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.disable", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
 	})
@@ -1498,6 +1500,7 @@ func (h *ClientHandlers) SMSOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.sms.enroll.complete", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
 	})
@@ -1518,6 +1521,7 @@ func (h *ClientHandlers) SMSOTPDisable(w http.ResponseWriter, r *http.Request) {
 		"UPDATE users SET sms_otp_enabled = 0, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL WHERE id = ?",
 		sess.UserID)
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.sms.disable", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
 	})

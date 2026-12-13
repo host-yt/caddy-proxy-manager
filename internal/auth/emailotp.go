@@ -28,7 +28,7 @@ func StoreEmailOTP(ctx context.Context, rdb *redis.Client, userID int64, code st
 	}
 	ticket := base64.RawURLEncoding.EncodeToString(raw)
 	key := fmt.Sprintf("hpg:emailotp:%s", ticket)
-	val := fmt.Sprintf("%d:%s", userID, EmailOTPHash(code))
+	val := otpValue(userID, EmailOTPHash(code))
 	return ticket, rdb.Set(ctx, key, val, EmailOTPTTLSeconds*time.Second).Err()
 }
 

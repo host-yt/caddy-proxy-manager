@@ -5,10 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -40,7 +44,7 @@ func StoreSMSOTP(ctx context.Context, rdb *redis.Client, userID int64, code stri
 	}
 	ticket := base64.RawURLEncoding.EncodeToString(raw)
 	key := fmt.Sprintf("hpg:smsotp:%s", ticket)
-	val := fmt.Sprintf("%d:%s", userID, SMSOTPHash(code))
+	val := otpValue(userID, SMSOTPHash(code))
 	return ticket, rdb.Set(ctx, key, val, SMSOTPTTLSeconds*time.Second).Err()
 }
 
@@ -61,16 +65,18 @@ func verifyOTP(ctx context.Context, rdb *redis.Client, kind, ticket, code string
 	if err != nil {
 		return 0, fmt.Errorf("%s: ticket not found or expired", kind)
 	}
-	var userID int64
-	var storedHash string
-	if n, _ := fmt.Sscanf(stored, "%d:", &userID); n != 1 {
+	userID, storedHash, issued, ok := parseOTPValue(stored)
+	if !ok {
 		return 0, fmt.Errorf("%s: bad store format", kind)
 	}
-	for i, c := range stored {
-		if c == ':' && i > 0 {
-			storedHash = stored[i+1:]
-			break
-		}
+	// A factor or email change since issue voids every code sent before it.
+	// An unreadable marker fails closed.
+	inv, err := rdb.Get(ctx, otpInvalidatedKey(userID)).Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return 0, fmt.Errorf("%s: invalidation check failed", kind)
+	}
+	if err == nil && issued <= inv {
+		return 0, fmt.Errorf("%s: code invalidated", kind)
 	}
 	if subtle.ConstantTimeCompare([]byte(SMSOTPHash(code)), []byte(storedHash)) != 1 {
 		return 0, fmt.Errorf("%s: invalid code", kind)
@@ -79,4 +85,47 @@ func verifyOTP(ctx context.Context, rdb *redis.Client, kind, ticket, code string
 		return 0, fmt.Errorf("%s: code already used", kind)
 	}
 	return userID, nil
+}
+
+// otpInvalidateTTL outlives the longest OTP ticket (email, 10 min).
+const otpInvalidateTTL = 15 * time.Minute
+
+func otpInvalidatedKey(userID int64) string { return fmt.Sprintf("hpg:otpinv:%d", userID) }
+
+// otpValue is "userID:hash:issuedUnixNano".
+func otpValue(userID int64, hash string) string {
+	return fmt.Sprintf("%d:%s:%d", userID, hash, time.Now().UnixNano())
+}
+
+// parseOTPValue splits a stored value; a pre-timestamp "userID:hash" entry
+// parses with issued 0, so any invalidation marker voids it.
+func parseOTPValue(v string) (userID int64, hash string, issued int64, ok bool) {
+	parts := strings.SplitN(v, ":", 3)
+	if len(parts) < 2 {
+		return 0, "", 0, false
+	}
+	userID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return 0, "", 0, false
+	}
+	if len(parts) == 3 {
+		issued, _ = strconv.ParseInt(parts[2], 10, 64)
+	}
+	return userID, parts[1], issued, true
+}
+
+// InvalidateUserOTPs voids every pending one-time code of a user: the DB
+// enrollment codes are cleared and a marker rejects any login ticket issued
+// before now. Call it when the user's email or a 2FA factor changes.
+func (m *Manager) InvalidateUserOTPs(ctx context.Context, db *sql.DB, userID int64) {
+	if m == nil || userID <= 0 {
+		return
+	}
+	if db != nil {
+		_, _ = db.ExecContext(ctx, `UPDATE users SET sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL,
+			email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?`, userID)
+	}
+	if m.rdb != nil {
+		_ = m.rdb.Set(ctx, otpInvalidatedKey(userID), strconv.FormatInt(time.Now().UnixNano(), 10), otpInvalidateTTL).Err()
+	}
 }

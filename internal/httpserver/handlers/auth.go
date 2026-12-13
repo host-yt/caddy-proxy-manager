@@ -1158,15 +1158,23 @@ func (h *AuthHandlers) tryRecoveryCode(ctx context.Context, db *sql.DB, userID i
 
 func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if db := h.DB(); db != nil {
+	db := h.DB()
+	var uid int64
+	if db != nil {
 		if sess, _ := h.Sessions.Load(ctx, r); sess != nil {
-			uid := sess.UserID
+			uid = sess.UserID
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &uid, Action: "logout", Entity: "auth", EntityID: sess.Email,
 			})
 		}
 	}
-	h.Sessions.Destroy(ctx, w, r)
+	// The session key could not be deleted: bump the durable auth epoch so it
+	// stays dead once Redis returns, at the cost of the user's other sessions.
+	if err := h.Sessions.Destroy(ctx, w, r); err != nil && uid > 0 && db != nil {
+		if _, berr := h.Sessions.BumpEpoch(ctx, db, uid); berr != nil {
+			h.Logger.Error("logout: epoch bump after failed session delete", "user", uid, "err", berr)
+		}
+	}
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
 
