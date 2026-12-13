@@ -51,26 +51,9 @@ func foreignTunnelBackend(owners map[netip.Addr]int64, backend string, clientID 
 // true when backend is another client's tunnel peer on any node that serves,
 // or may be placed to serve, the service.
 func ServiceBackendIsForeignTunnel(ctx context.Context, db *sql.DB, serviceID, clientID int64, backend string) (bool, error) {
-	rows, err := db.QueryContext(ctx,
-		`SELECT n.id FROM caddy_nodes n JOIN services sv ON sv.node_group_id = n.node_group_id WHERE sv.id = ?
-		 UNION SELECT caddy_node_id FROM routes WHERE service_id = ? AND caddy_node_id IS NOT NULL
-		 UNION SELECT rna.node_id FROM route_node_assignments rna
-		   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?`,
-		serviceID, serviceID, serviceID)
+	// Listed first and closed: SQLite has a single connection.
+	nodes, err := serviceCandidateNodes(ctx, db, serviceID)
 	if err != nil {
-		return false, err
-	}
-	var nodes []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return false, err
-		}
-		nodes = append(nodes, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return false, err
 	}
 	for _, n := range nodes {
@@ -83,4 +66,28 @@ func ServiceBackendIsForeignTunnel(ctx context.Context, db *sql.DB, serviceID, c
 		}
 	}
 	return false, nil
+}
+
+// serviceCandidateNodes lists the nodes of the service's node group plus every
+// node its routes are placed or fanned out on.
+func serviceCandidateNodes(ctx context.Context, db *sql.DB, serviceID int64) ([]int64, error) {
+	rows, err := db.QueryContext(ctx,
+		`SELECT n.id FROM caddy_nodes n JOIN services sv ON sv.node_group_id = n.node_group_id WHERE sv.id = ?
+		 UNION SELECT caddy_node_id FROM routes WHERE service_id = ? AND caddy_node_id IS NOT NULL
+		 UNION SELECT rna.node_id FROM route_node_assignments rna
+		   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?`,
+		serviceID, serviceID, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var nodes []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, id)
+	}
+	return nodes, rows.Err()
 }

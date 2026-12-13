@@ -227,6 +227,9 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 				d.AllPlans = append(d.AllPlans, p)
 			}
 		}
+		if err := prows.Err(); err != nil {
+			h.Logger.Warn("client detail plans", "err", err)
+		}
 	}
 	// Detect current plan from first service.
 	if len(d.Services) > 0 {

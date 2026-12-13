@@ -2833,6 +2833,9 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 				d.Plans = append(d.Plans, p)
 			}
 		}
+		if err := prows.Err(); err != nil {
+			h.Logger.Warn("service form plans", "err", err)
+		}
 	}
 
 	// Backend server dropdown: reseller-admins see global servers plus their own.
