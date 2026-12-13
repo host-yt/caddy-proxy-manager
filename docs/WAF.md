@@ -194,7 +194,10 @@ Relevant node-agent environment variables:
 | `HPG_FORWARD_TAIL_ONLY` | `1` = on first run skip the existing backlog and forward only new lines. Default forwards the backlog once. |
 
 The panel ingest is idempotent: a `waf_seen_events` ledger fingerprints every
-event it has stored, so a replayed line is dropped rather than duplicated.
+event it has stored, so a replayed line is dropped rather than duplicated. The
+fingerprint is the node plus Coraza's transaction id, so identical requests in
+the same second are still counted separately (node agents older than this
+release send no transaction id and fall back to a per-second field hash).
 **"Clear events" never touches that ledger**, so cleared events stay cleared even
 if a node re-ships its log; genuinely new attacks (a new fingerprint) still
 appear. The ledger is capped to its newest 100k entries and pruned automatically.

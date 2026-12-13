@@ -42,6 +42,9 @@ func TestParseCorazaLines_RealSchema(t *testing.T) {
 	if e.URI == "" {
 		t.Errorf("uri must be populated: %+v", e)
 	}
+	if e.TxID != "FtOIiOOzqTxjyCIl" {
+		t.Errorf("tx_id: got %q want the transaction.id", e.TxID)
+	}
 }
 
 // A blocked request: is_interrupted=true -> action "blocked". Also proves the

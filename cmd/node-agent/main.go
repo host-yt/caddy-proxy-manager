@@ -1277,6 +1277,7 @@ func postAccessLogBatch(ctx context.Context, c config, endpoint string, body []b
 // NANOSECONDS; is_interrupted marks a blocked request.
 type corazaAuditEntry struct {
 	Transaction struct {
+		ID            string `json:"id"`
 		Timestamp     string `json:"timestamp"`
 		UnixTimestamp int64  `json:"unix_timestamp"`
 		ClientIP      string `json:"client_ip"`
@@ -1322,6 +1323,9 @@ type wafEventPayload struct {
 	URI      string `json:"uri"`
 	Message  string `json:"message"`
 	RouteID  int64  `json:"route_id,omitempty"`
+	// TxID is Coraza's per-request transaction id: the panel's replay key, so
+	// identical requests in the same second are not collapsed into one event.
+	TxID string `json:"tx_id,omitempty"`
 }
 
 // corazaSeverity maps a Coraza severity (numeric 0-7 in JSON audit, or the
@@ -1432,6 +1436,7 @@ func parseCorazaLines(data []byte) []wafEventPayload {
 			Host:     capBytes(host, 255),
 			URI:      capBytes(e.Transaction.Request.URI, 4096),
 			Message:  capBytes(msgText, 512),
+			TxID:     capBytes(e.Transaction.ID, 128),
 		})
 	}
 	return events
