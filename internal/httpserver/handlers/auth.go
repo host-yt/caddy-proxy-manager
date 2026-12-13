@@ -1180,15 +1180,17 @@ func (h *AuthHandlers) EndImpersonation(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no db", http.StatusServiceUnavailable)
 		return
 	}
-	// Re-read the admin: a demotion or deletion during impersonation must not
-	// be restored from the session's cached identity.
+	// Reload the admin's claims without letting an old impersonation proof
+	// acquire the epoch of a revocation that landed after Sessions.Load.
 	admin, err := loadSessionClaims(ctx, db, sess.ImpersonatorUserID)
-	if err != nil {
+	if err != nil || admin.Epoch != sess.ImpersonatorEpoch {
 		h.Sessions.Destroy(ctx, w, r)
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
 	admin.ClientID = 0
+	// A revocation after the claims read must also invalidate the replacement.
+	admin.Epoch = sess.ImpersonatorEpoch
 	h.Sessions.Destroy(ctx, w, r)
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(admin)); err != nil {
 		h.Logger.Error("end impersonation: create admin session", "err", err)

@@ -158,3 +158,86 @@ func TestFinalizeLoginAtRejectsMovedEpoch(t *testing.T) {
 		}
 	}
 }
+
+func TestEndImpersonationBindsRestorationToProofEpoch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		revoke bool
+		want   string
+	}{
+		{name: "current", want: "/admin"},
+		{name: "revoked", revoke: true, want: "/auth/login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rdb := portalTestRedis(t)
+			db := openTestDBHandlers(t)
+			defer db.Close()
+			adminID, _, cleanupAdmin := insertEpochTestUser(t, db, "super_admin")
+			defer cleanupAdmin()
+			clientID, _, cleanupClient := insertEpochTestUser(t, db, "client")
+			defer cleanupClient()
+
+			ctx := context.Background()
+			admin, err := loadSessionClaims(ctx, db, adminID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := loadSessionClaims(ctx, db, clientID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const cookieName = "hpg_session"
+			h := epochTestHandlers(db)
+			h.Sessions = auth.NewSessionManager(rdb, cookieName, false, "lax", time.Minute)
+			h.Sessions.SetEpochSource(db)
+			ns := newSessionFor(client)
+			ns.ImpersonatorUserID = adminID
+			ns.ImpersonatorEpoch = admin.Epoch
+			req := httptest.NewRequest(http.MethodPost, "/auth/end-impersonation", nil)
+			start := httptest.NewRecorder()
+			if _, err := h.Sessions.Create(ctx, start, req, ns); err != nil {
+				t.Fatal(err)
+			}
+			req.AddCookie(cookieNamed(start, cookieName))
+			defer h.Sessions.Destroy(ctx, httptest.NewRecorder(), req)
+			if tc.revoke {
+				// The handler opens its claims DB only after loading and validating the session.
+				h.DB = func() *sql.DB {
+					if _, err := h.Sessions.BumpEpoch(ctx, db, adminID); err != nil {
+						t.Fatal(err)
+					}
+					return db
+				}
+			}
+
+			res := httptest.NewRecorder()
+			h.EndImpersonation(res, req)
+			if res.Code != http.StatusSeeOther || res.Header().Get("Location") != tc.want {
+				t.Fatalf("got %d to %q, want 303 to %q", res.Code, res.Header().Get("Location"), tc.want)
+			}
+			if old, err := h.Sessions.Load(ctx, req); err != nil || old != nil {
+				t.Fatalf("old impersonation session survived: present=%t, err=%v", old != nil, err)
+			}
+			cookie := cookieNamed(res, cookieName)
+			if tc.revoke {
+				if cookie != nil {
+					t.Fatal("revoked proof issued a replacement cookie")
+				}
+				return
+			}
+			if cookie == nil {
+				t.Fatal("valid proof did not issue a replacement cookie")
+			}
+			next := httptest.NewRequest(http.MethodGet, "/admin", nil)
+			next.AddCookie(cookie)
+			defer h.Sessions.Destroy(ctx, httptest.NewRecorder(), next)
+			restored, err := h.Sessions.Load(ctx, next)
+			if err != nil || restored == nil {
+				t.Fatalf("replacement session did not validate: %v", err)
+			}
+			if restored.UserID != adminID || restored.Role != "super_admin" || restored.Epoch != admin.Epoch || restored.IsImpersonating() {
+				t.Fatal("replacement did not restore the original admin at the validated epoch")
+			}
+		})
+	}
+}
