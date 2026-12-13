@@ -21,6 +21,16 @@
     return null; // drop unsafe href, keep link text
   }
 
+  // Same result as line.match(/^(#{1,3})\s+(.+)$/) without that pattern's
+  // quadratic backtracking, where \s+ and .+ compete for a whitespace run.
+  function headingMatch(line) {
+    var m = /^(#{1,3})(\s+)/.exec(line);
+    if (!m) return null;
+    var text = line.slice(m[0].length);
+    if (text === '' && m[2].length > 1) text = m[2].slice(-1);
+    return text !== '' && !/[\r\u2028\u2029]/.test(text) ? [line, m[1], text] : null;
+  }
+
   function mdlite(text) {
     if (typeof text !== 'string') return '';
 
@@ -56,7 +66,7 @@
       }
 
       // Headings (h1-h3 only)
-      var hm = line.match(/^(#{1,3})\s+(.+)$/);
+      var hm = headingMatch(line);
       if (hm) {
         var hlevel = hm[1].length;
         output.push('<h' + hlevel + '>' + inlineTransform(hm[2]) + '</h' + hlevel + '>');
@@ -120,7 +130,7 @@
       } while (
         i < lines.length &&
         lines[i].trim() !== '' &&
-        !/^(#{1,3})\s+(.+)$/.test(lines[i]) &&
+        !headingMatch(lines[i]) &&
         !/^[-*+]\s+/.test(lines[i]) &&
         !/^\d+\.\s+/.test(lines[i]) &&
         !/^\x00CODE\d+\x00$/.test(lines[i].trim())
