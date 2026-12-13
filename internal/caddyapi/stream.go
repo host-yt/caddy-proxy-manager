@@ -44,6 +44,7 @@ type StreamRoute struct {
 	ListenPort   int
 	UpstreamIP   string // legacy single-upstream; used when Upstreams is empty
 	UpstreamPort int    // legacy single-upstream
+	Revision     int64  // stream_routes.revision when rendered; quarantine compares it
 
 	// Advanced fields (migration 00061).
 	Upstreams    []StreamUpstream // overrides UpstreamIP/UpstreamPort when non-empty

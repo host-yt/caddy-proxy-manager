@@ -1200,7 +1200,7 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 	// Step 2: fetch healthy siblings in the same group.
 	trows, err := db.QueryContext(ctx,
 		`SELECT id, name, health_status FROM caddy_nodes
-		  WHERE node_group_id = ? AND id <> ? AND health_status = 'healthy' AND is_enabled = 1
+		  WHERE node_group_id = ? AND id <> ? AND health_status = 'healthy' AND `+store.NodeLive("")+`
 		  ORDER BY priority DESC, id ASC`, groupID, id)
 	if err == nil {
 		defer trows.Close()
@@ -1225,7 +1225,25 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Step 4: evaluate can_move per route.
+	// Step 4: evaluate can_move per route, using auto-failover's own query.
+	movableOnAll := map[int64]bool{}
+	for ti, t := range resp.EligibleTargets {
+		ids, err := alert.FailoverMovableRoutes(ctx, db, id, t.ID)
+		if err != nil {
+			apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+			return
+		}
+		for rid := range ids {
+			if ti == 0 {
+				movableOnAll[rid] = true
+			}
+		}
+		for rid := range movableOnAll {
+			if !ids[rid] {
+				delete(movableOnAll, rid)
+			}
+		}
+	}
 	noTargets := len(resp.EligibleTargets) == 0
 	for i := range resp.RoutesToMove {
 		if resp.Mode == "single" || resp.Mode == "" {
@@ -1240,9 +1258,14 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 			resp.BlockedCount++
 			continue
 		}
-		// Check for WG tunnel peer attached to this route's node (node-level, not route-level).
-		// customer_wg_peer links to node_id, not route_id, so WG is node-scoped.
-		// Blocked only when the route's domain is the WG gateway route (tunnel_transport check).
+		// Auto-failover picks one healthy sibling without ordering, so a
+		// route is shown movable only when every eligible target can serve it.
+		if !movableOnAll[resp.RoutesToMove[i].RouteID] {
+			resp.RoutesToMove[i].CanMove = false
+			resp.RoutesToMove[i].Reason = "sibling_cannot_serve_tunnels"
+			resp.BlockedCount++
+			continue
+		}
 		resp.RoutesToMove[i].CanMove = true
 		resp.MovableCount++
 	}

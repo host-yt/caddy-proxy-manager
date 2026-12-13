@@ -341,7 +341,7 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
 		                    WHERE rna.route_id = r.id AND rna.node_id = ?))
-		   AND r.status IN ('dns_ok','active','pending_ssl')
+		   AND r.status IN ('pending_dns','dns_ok','active','pending_ssl')
 		   AND COALESCE(r.domain_verified, 0) = 1`, nodeID, nodeID)
 	if err != nil {
 		return nil, err

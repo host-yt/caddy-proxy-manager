@@ -175,6 +175,54 @@ func (h *ClientHandlers) ClientTunnelsRevoke(w http.ResponseWriter, r *http.Requ
 	clientRedirectFlash(w, r, "/app/tunnels", "Tunnel revoked", "")
 }
 
+// ClientTunnelsReissue handles POST /app/tunnels/{id}/reissue: a fresh install
+// link for the client's own peer, keys unchanged (admin TunnelsReissue twin).
+// Needed after a key rotation, when the old link is spent.
+func (h *ClientHandlers) ClientTunnelsReissue(w http.ResponseWriter, r *http.Request) {
+	if h.WGPeers == nil {
+		clientRedirectFlash(w, r, "/app/tunnels", "", "tunnels not available")
+		return
+	}
+	id, _ := strconv.ParseInt(chiURLParamHosts(r, "id"), 10, 64)
+	sess := middleware.SessionFromContext(r.Context())
+	if id == 0 || sess == nil {
+		clientRedirectFlash(w, r, "/app/tunnels", "", "missing id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	clientID, err := clientIDFor(ctx, h.DB(), sess.UserID)
+	if err != nil {
+		clientRedirectFlash(w, r, "/app/tunnels", "", "no client account")
+		return
+	}
+	if h.ReissueRDB != nil {
+		n, err := middleware.IncrWithTTL(ctx, h.ReissueRDB, "hpg:ctun:reissue:"+itoa64(clientID), time.Minute)
+		if err == nil && n > 5 {
+			clientRedirectFlash(w, r, "/app/tunnels", "", "too many requests, try again in a minute")
+			return
+		}
+	}
+	var ownerID int64
+	var status string
+	if err := h.DB().QueryRowContext(ctx,
+		`SELECT client_id, status FROM customer_wg_peer WHERE id = ?`, id).Scan(&ownerID, &status); err != nil || ownerID != clientID || status == "revoked" {
+		clientRedirectFlash(w, r, "/app/tunnels", "", "tunnel not found")
+		return
+	}
+	token, err := h.WGPeers.ReissueBootstrap(ctx, id)
+	if err != nil {
+		clientRedirectFlash(w, r, "/app/tunnels", "", "reissue failed: "+sanitizeErr(err))
+		return
+	}
+	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+		UserID: actorUserID(sess), Action: "client.tunnel.reissue", Entity: "wg_peer",
+		EntityID: itoa64(id),
+	})
+	setOnceCookie(w, r, h.Sessions, "hpg_new_tunnel", "/app/tunnels", token)
+	http.Redirect(w, r, "/app/tunnels", http.StatusSeeOther)
+}
+
 // lookupClientNewTunnel scopes the just-created token lookup to the
 // session client so one customer can never see another's install URL.
 func (h *ClientHandlers) lookupClientNewTunnel(ctx context.Context, db *sql.DB, r *http.Request, token string, clientID int64) *newTunnelView {

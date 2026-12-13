@@ -1200,7 +1200,7 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 		     cidr_allow=?, cidr_deny=?,
 		     backend_ip_override=?, upstream_port=?, listen_port=?,
 		     quarantined_at=NULL, quarantine_reason=NULL,
-		     updated_at=`+store.Now()+`
+		     revision=revision+1, updated_at=`+store.Now()+`
 		 WHERE id=?`,
 		u.MatchMode, u.MatchValues, streamShareKey(u.MatchMode, u.ListenPort, parseCSVList(u.MatchValues)), u.LBPolicy,
 		u.ProxyProtoIn, u.ProxyProtoOut, u.ProxyProtoTrusted,

@@ -86,6 +86,10 @@
               <div id="ctun-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if ne .Status "revoked"}}
                 <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">Charts</button>
+                <form method="POST" action="/app/tunnels/{{.ID}}/reissue" class="contents" data-confirm="Get a new install link for {{.Name}}? Your keys stay the same.">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                  <button type="submit" class="hpg-act-item" role="menuitem">New install link</button>
+                </form>
                 <form method="POST" action="/app/tunnels/{{.ID}}/revoke" class="contents" data-confirm="Revoke {{.Name}}? Your tunnel will stop within about 30 seconds.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item is-danger" role="menuitem">Revoke</button>

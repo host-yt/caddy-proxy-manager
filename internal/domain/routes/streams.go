@@ -30,7 +30,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 		        COALESCE(sr.proxy_proto_out,'none'),
 		        COALESCE(sr.cidr_allow,''),
 		        COALESCE(sr.cidr_deny,''),
-		        COALESCE(sr.proxy_proto_trusted,'')
+		        COALESCE(sr.proxy_proto_trusted,''), sr.revision
 		 FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
 		 WHERE sr.caddy_node_id = ? AND sr.status = 'active' AND sr.quarantined_at IS NULL
 		   AND sv.status = 'active'
@@ -47,7 +47,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 			&r.ID, &r.Protocol, &r.ListenPort, &r.UpstreamPort, &r.UpstreamIP,
 			&r.MatchMode, &matchValuesCSV, &r.LBPolicy,
 			&r.ProxyProtoIn, &r.ProxyProtoOut,
-			&cidrAllow, &cidrDeny, &ppTrusted,
+			&cidrAllow, &cidrDeny, &ppTrusted, &r.Revision,
 		); err != nil {
 			return nil, fmt.Errorf("stream route scan: %w", err)
 		}
@@ -139,10 +139,20 @@ func (s *Service) quarantineStream(ctx context.Context, r caddyapi.StreamRoute, 
 	if len(reason) > 255 {
 		reason = reason[:255]
 	}
-	if _, err := s.DB.ExecContext(ctx,
-		`UPDATE stream_routes SET quarantined_at = `+store.Now()+`, quarantine_reason = ? WHERE id = ?`,
-		reason, r.ID); err != nil && s.Logger != nil {
-		s.Logger.Error("stream quarantine flag failed", "stream_id", r.ID, "err", err)
+	// Compare-and-set on revision: the verdict is about the config rendered
+	// earlier, so a stream edited since then is left for the next push.
+	res, err := s.DB.ExecContext(ctx,
+		`UPDATE stream_routes SET quarantined_at = `+store.Now()+`, quarantine_reason = ? WHERE id = ? AND revision = ?`,
+		reason, r.ID, r.Revision)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.Error("stream quarantine flag failed", "stream_id", r.ID, "err", err)
+		}
+	} else if n, _ := res.RowsAffected(); n == 0 {
+		if s.Logger != nil {
+			s.Logger.Info("stream quarantine skipped: edited since render", "stream_id", r.ID)
+		}
+		return
 	}
 	if s.Logger != nil {
 		s.Logger.Warn("stream quarantined: unsafe destination", "stream_id", r.ID,
