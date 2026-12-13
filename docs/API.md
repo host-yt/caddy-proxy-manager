@@ -842,7 +842,16 @@ Queue a DNS verification check.
 
 **Auth:** Bearer token. Clients may only verify routes on services they own.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4354598c612baa0fa28b5063ab6521799c9cefb4bdbf874851860379d2871eba -->
+
 Caddy issues a TLS certificate once DNS resolves to the node's IP. This call enqueues a background job.
+
+Both DNS verification and SSL retry return HTTP 409 for a disabled route. An
+operator must enable the route before retrying.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **Response `200`**
 

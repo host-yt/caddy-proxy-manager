@@ -33,8 +33,15 @@ Proof state lives in `routes.domain_verified`. Two rules follow from it:
   the result flash. `pending_ssl` is a serving status, so moving a route into it
   without proof would put an unowned hostname into the host matcher.
 
-Editing the domain of a route resets `domain_verified`, the token, the status
-and the issuance state in the same transaction as the edit.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e6f08d83a8e699d901f793f8892b34ae737c92dbbd3c04f8e569d57dd8b1a59f -->
+
+Editing the domain of a route resets `domain_verified`, the token, and the
+issuance state in the same transaction as the edit. An enabled route returns to
+`pending_dns`; a customer edit preserves an existing disable.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ---
 

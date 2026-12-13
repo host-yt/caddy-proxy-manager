@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -127,4 +129,58 @@ func cancelledCtx() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
+}
+
+func TestDisabledRouteRejectsVerification(t *testing.T) {
+	db := lifecycleDB(t)
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		clientID int64
+		want     error
+	}{{1, ErrRouteDisabled}, {2, ErrServiceNotYours}} {
+		if err := svc.VerifyDNS(ctx, tc.clientID, 11); err != tc.want {
+			t.Errorf("VerifyDNS(%d) = %v, want %v", tc.clientID, err, tc.want)
+		}
+		if _, _, err := svc.VerifyDomainToken(ctx, tc.clientID, 11); err != tc.want {
+			t.Errorf("VerifyDomainToken(%d) = %v, want %v", tc.clientID, err, tc.want)
+		}
+	}
+	svc.advanceRoute(ctx, 11) // A reconciler may have selected the route before the disable.
+	if st, rs := routeState(t, db, 11); st != "disabled" || rs != "" {
+		t.Errorf("route = %s/%s, want manually disabled", st, rs)
+	}
+}
+
+func TestAdvanceRoutePreservesDisableDuringPush(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+	}{{"success", http.StatusOK}, {"failure", http.StatusInternalServerError}} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newPushTestDB(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/load" {
+					t.Errorf("unexpected Caddy request %s", r.URL.Path)
+				}
+				if _, err := db.Exec("UPDATE routes SET status='disabled' WHERE id=1"); err != nil {
+					t.Errorf("disable during push: %v", err)
+				}
+				w.WriteHeader(tc.code)
+			}))
+			defer srv.Close()
+
+			seedNodeAndRoute(t, db, srv.URL, "192.0.2.1")
+			// The address literal makes DNS verification deterministic and local.
+			if _, err := db.Exec("UPDATE caddy_nodes SET public_ip='192.0.2.1'"); err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+			svc.advanceRoute(context.Background(), 1)
+			if st, rs := routeState(t, db, 1); st != "disabled" || rs != "" {
+				t.Errorf("route = %s/%s, want manually disabled", st, rs)
+			}
+		})
+	}
 }

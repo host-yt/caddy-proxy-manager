@@ -502,18 +502,25 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	return routeID, nil
 }
 
+// ErrRouteDisabled indicates that an operator must enable the route before retry.
+var ErrRouteDisabled = errors.New("route is disabled; enable it before retrying")
+
 // VerifyDNS re-runs the DNS check for an existing route and re-pushes
 // to Caddy if it transitions to dns_ok.
 func (s *Service) VerifyDNS(ctx context.Context, clientID, routeID int64) error {
 	var ownerClient int64
+	var status string
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT sv.client_id FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
+		`SELECT sv.client_id, r.status FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
 		routeID,
-	).Scan(&ownerClient); err != nil {
+	).Scan(&ownerClient, &status); err != nil {
 		return err
 	}
 	if clientID != 0 && ownerClient != clientID {
 		return ErrServiceNotYours
+	}
+	if status == "disabled" {
+		return ErrRouteDisabled
 	}
 	s.advanceRoute(ctx, routeID)
 	return nil
@@ -535,6 +542,7 @@ var ErrVerifyTokenMissing = errors.New("verification TXT record not found")
 func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64) (token, recordName string, err error) {
 	var (
 		ownerClient int64
+		status      string
 		domain      string
 		pathPrefix  sql.NullString
 		verified    int
@@ -542,15 +550,18 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		aliases     sql.NullString
 	)
 	if err = s.DB.QueryRowContext(ctx,
-		`SELECT sv.client_id, r.domain, r.path_prefix, r.domain_verified, r.verify_token,
+		`SELECT sv.client_id, r.status, r.domain, r.path_prefix, r.domain_verified, r.verify_token,
 		        COALESCE(r.aliases,'')
 		 FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
 		routeID,
-	).Scan(&ownerClient, &domain, &pathPrefix, &verified, &tok, &aliases); err != nil {
+	).Scan(&ownerClient, &status, &domain, &pathPrefix, &verified, &tok, &aliases); err != nil {
 		return "", "", err
 	}
 	if clientID != 0 && ownerClient != clientID {
 		return "", "", ErrServiceNotYours
+	}
+	if status == "disabled" {
+		return "", "", ErrRouteDisabled
 	}
 	token = tok.String
 	recordName = "_hpg-verify." + domain
@@ -911,13 +922,20 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		nodeHostname sql.NullString
 		nodeIP       sql.NullString
 		verified     int
+		status       string
 	)
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified
+		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified, r.status
 		 FROM routes r JOIN caddy_nodes n ON n.id = r.caddy_node_id WHERE r.id = ?`,
 		routeID,
-	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified); err != nil {
+	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified, &status); err != nil {
 		s.Logger.Error("advance: route lookup", "id", routeID, "err", err)
+		return
+	}
+
+	// A retry never reverses an operator disable. Guard each write too:
+	// DNS checks and node pushes can overlap a disable.
+	if status == "disabled" {
 		return
 	}
 
@@ -937,7 +955,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// the owner sees the "verify domain" state until the TXT proof clears it.
 	if verified == 0 {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=?",
+			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=? AND status <> 'disabled' AND domain_verified=0",
 			routeID)
 		s.Logger.Info("route: domain unverified, holding", "id", routeID, "domain", domain)
 		return
@@ -945,21 +963,44 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 
 	if err := dns.Check(ctx, domain, nodeHostname.String, nodeIP.String); err != nil {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?",
+			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=? AND status <> 'disabled'",
 			truncErr(err), routeID)
 		s.Logger.Info("route: dns pending", "id", routeID, "domain", domain, "err", err)
 		// Push anyway: Caddy serves HTTP-01 challenge on :80 once DNS catches up.
 		// For initial MVP we wait for DNS to be correct before pushing.
 		return
 	}
-	_, _ = s.DB.ExecContext(ctx,
-		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?", routeID)
+	res, err := s.DB.ExecContext(ctx,
+		`UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW()
+		  WHERE id=? AND status <> 'disabled' AND domain_verified=1`, routeID)
+	if err != nil {
+		s.Logger.Error("advance: record DNS result", "id", routeID, "err", err)
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return
+	} else if n == 0 {
+		// MySQL may report zero changed rows on a same-second retry of
+		// dns_ok. Allow that retry only if the route is still eligible.
+		var eligible int
+		if err := s.DB.QueryRowContext(ctx,
+			"SELECT 1 FROM routes WHERE id=? AND status='dns_ok' AND domain_verified=1",
+			routeID).Scan(&eligible); err != nil {
+			return
+		}
+	}
 
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
-		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='failed', last_error=? WHERE id=?", truncErr(err), routeID)
+		res, updateErr := s.DB.ExecContext(ctx,
+			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status='dns_ok'", truncErr(err), routeID)
+		if updateErr != nil {
+			return
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return
+		}
 		if s.Webhooks != nil {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{
 				"route_id": routeID, "domain": domain, "node_id": nodeID,
@@ -970,11 +1011,17 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	}
 	// On first activation set ssl_issued_at; on subsequent activations
 	// (renewal) refresh it so the certs page shows recent activity.
-	_, _ = s.DB.ExecContext(ctx,
+	res, err = s.DB.ExecContext(ctx,
 		`UPDATE routes
 		   SET status='active', last_error=NULL,
 		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END
-		 WHERE id=?`, routeID)
+		 WHERE id=? AND status='dns_ok'`, routeID)
+	if err != nil {
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return
+	}
 	// Fan-out peers (active_active/failover) got routes:0 at create time while
 	// the route was still pending; re-push them now that it is active.
 	if peers, perr := s.fanOutNodes(ctx, routeID, nodeID); perr == nil {
