@@ -54,6 +54,54 @@ func (s *Service) markPushPending(ctx context.Context, ex execer, nodeIDs ...int
 	return nil
 }
 
+// MarkRoutePushPending queues a full refresh for the anchor and every assigned
+// node. Use the route mutation's transaction so either both changes commit or
+// neither does. RefreshQueuedNodes can start the pushes after commit.
+func (s *Service) MarkRoutePushPending(ctx context.Context, tx *sql.Tx, routeID int64) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT caddy_node_id FROM routes WHERE id = ? AND caddy_node_id IS NOT NULL
+		UNION SELECT node_id FROM route_node_assignments WHERE route_id = ?`, routeID, routeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != 0 {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return ids, s.markPushPending(ctx, tx, ids...)
+}
+
+// RefreshQueuedNodes starts the fast path for committed push markers. The
+// outbox drain retries failures and recovers work if the process exits.
+func (s *Service) RefreshQueuedNodes(ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	for _, id := range ids {
+		s.bumpDesiredGen(id)
+	}
+	go func() {
+		defer recoverBg(s.Logger, "queued host refresh")
+		ctx := s.BackgroundCtx()
+		s.pushNodesConcurrent(ctx, ids, "queued host refresh")
+		if s.AfterPush != nil {
+			s.AfterPush(ctx)
+		}
+	}()
+}
+
 // pendingSeq reads the marker's seq before a snapshot is built; 0 = none.
 func (s *Service) pendingSeq(ctx context.Context, nodeID int64) int64 {
 	var seq int64

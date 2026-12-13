@@ -20,6 +20,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -92,13 +93,10 @@ func (h *AdminHandlers) HostsToggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	var (
-		status string
-		nodeID int64
-	)
+	var status string
 	if err := h.DB().QueryRowContext(ctx,
-		"SELECT status, caddy_node_id FROM routes WHERE id = ?", id,
-	).Scan(&status, &nodeID); err != nil {
+		"SELECT status FROM routes WHERE id = ?", id,
+	).Scan(&status); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "route not found")
 		return
 	}
@@ -112,22 +110,39 @@ func (h *AdminHandlers) HostsToggle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := h.DB().ExecContext(ctx,
-		"UPDATE routes SET status = ?, updated_at = NOW() WHERE id = ?", next, id); err != nil {
+	nodes, err := h.updateHostAndQueuePush(ctx, id,
+		"UPDATE routes SET status = ?, updated_at = "+store.Now()+" WHERE id = ?", next, id)
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "update failed")
 		return
 	}
-	go func() {
-		defer recoverBg(h.Logger, "resync")
-		ctx, cancel := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
-		defer cancel()
-		_ = h.Routes.Resync(ctx, nodeID)
-	}()
+	h.Routes.RefreshQueuedNodes(nodes)
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "admin.host.toggle", Entity: "route",
 		EntityID: itoa64(id), Meta: map[string]any{"from": status, "to": next},
 	})
-	redirectWithFlash(w, r, "/admin/hosts", "Host "+next, "")
+	redirectWithFlash(w, r, "/admin/hosts", "Host status saved: "+next+". Node refresh queued.", "")
+}
+
+// updateHostAndQueuePush commits the host change and every serving node's
+// push marker together. A failed enqueue must not leave an unqueued revocation.
+func (h *AdminHandlers) updateHostAndQueuePush(ctx context.Context, id int64, query string, args ...any) ([]int64, error) {
+	tx, err := h.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return nil, err
+	}
+	nodes, err := h.Routes.MarkRoutePushPending(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return nodes, nil
 }
 
 func chiURLParamHosts(r *http.Request, key string) string { return chi.URLParam(r, key) }
@@ -742,10 +757,9 @@ func (h *AdminHandlers) HostsRegenerateSecret(w http.ResponseWriter, r *http.Req
 	}
 
 	var external bool
-	var nodeID int64
 	if err := h.DB().QueryRowContext(ctx,
-		"SELECT COALESCE(upstream_external,0), caddy_node_id FROM routes WHERE id = ?", id,
-	).Scan(&external, &nodeID); err != nil {
+		"SELECT COALESCE(upstream_external,0) FROM routes WHERE id = ?", id,
+	).Scan(&external); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "route not found")
 		return
 	}
@@ -767,23 +781,18 @@ func (h *AdminHandlers) HostsRegenerateSecret(w http.ResponseWriter, r *http.Req
 		redirectWithFlash(w, r, edit, "", "secret encrypt failed")
 		return
 	}
-	if _, err := h.DB().ExecContext(ctx,
-		"UPDATE routes SET proxy_secret_enc = ?, updated_at = NOW() WHERE id = ?", enc, id); err != nil {
+	nodes, err := h.updateHostAndQueuePush(ctx, id,
+		"UPDATE routes SET proxy_secret_enc = ?, updated_at = "+store.Now()+" WHERE id = ?", enc, id)
+	if err != nil {
 		redirectWithFlash(w, r, edit, "", "secret update failed")
 		return
 	}
-	// Re-push so the node enforces the new bearer immediately.
-	go func() {
-		defer recoverBg(h.Logger, "resync")
-		c, cn := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
-		defer cn()
-		_ = h.Routes.Resync(c, nodeID)
-	}()
+	h.Routes.RefreshQueuedNodes(nodes)
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "admin.host.regenerate_secret", Entity: "route",
 		EntityID: itoa64(id), // never log the plaintext
 	})
-	redirectWithFlash(w, r, edit, "Bearer rotated. Click Reveal to copy the new inbound token.", "")
+	redirectWithFlash(w, r, edit, "New bearer saved. Node refresh queued. Click Reveal to copy the new inbound token.", "")
 }
 
 // HostsRevealSecret returns the current inbound bearer plaintext for an

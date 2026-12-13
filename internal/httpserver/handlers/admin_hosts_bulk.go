@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -37,6 +40,7 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 
 	ok, fail := 0, 0
 	touchedNodes := map[int64]struct{}{}
+	queuedNodes := map[int64]struct{}{}
 	for _, s := range ids {
 		id, err := strconv.ParseInt(s, 10, 64)
 		if err != nil || id == 0 {
@@ -58,12 +62,15 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		case "disable":
-			if _, derr := h.DB().ExecContext(ctx,
-				"UPDATE routes SET status='disabled', updated_at=NOW() WHERE id=?", id); derr != nil {
+			nodes, derr := h.updateHostAndQueuePush(ctx, id,
+				"UPDATE routes SET status='disabled', updated_at="+store.Now()+" WHERE id=?", id)
+			if derr != nil {
 				fail++
 				continue
 			}
-			touchedNodes[nodeID] = struct{}{}
+			for _, nid := range nodes {
+				queuedNodes[nid] = struct{}{}
+			}
 		case "enable":
 			if werr := h.revalidateStoredWAF(ctx, sess, id); werr != nil {
 				h.Logger.Warn("admin host bulk: enable rejected", "route_id", id, "err", werr)
@@ -151,6 +158,7 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 		}
 		ok++
 	}
+	h.Routes.RefreshQueuedNodes(slices.Collect(maps.Keys(queuedNodes)))
 	// Single resync per affected node, not per row.
 	for nodeID := range touchedNodes {
 		nid := nodeID
@@ -166,6 +174,9 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"action": action, "ok": ok, "fail": fail, "count": len(ids)},
 	})
 	msg := strconv.Itoa(ok) + " host(s) " + action + "d"
+	if action == "disable" && ok > 0 {
+		msg += "; node refresh queued"
+	}
 	if fail > 0 {
 		msg += "; " + strconv.Itoa(fail) + " failed"
 	}
