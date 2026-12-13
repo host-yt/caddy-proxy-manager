@@ -16,6 +16,7 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // recoverBg logs and swallows a panic in a fire-and-forget goroutine.
@@ -166,7 +168,7 @@ type Service struct {
 	IsLeader func() bool
 
 	nodeMu sync.Mutex
-	locks  map[int64]*sync.Mutex // per-node serialization for Caddy /load
+	locks  map[int64]*sync.Mutex // local serialization before taking the shared lock
 
 	// genMu guards desiredGen/appliedGen: the per-node config generation.
 	// Every request that changes what a node's config should contain bumps
@@ -263,6 +265,74 @@ func (s *Service) nodeLock(id int64) *sync.Mutex {
 		s.locks[id] = m
 	}
 	return m
+}
+
+// Limit how many pool connections writers can pin while builds and bookkeeping
+// use the rest of the pool. SQLite is supported as a single process.
+var nodePushLockSlots = make(chan struct{}, pushWorkers)
+
+// lockNodeConfig serializes the entire build, mutation and settlement. Taking
+// the shared lock only at /load would still let a previously built snapshot win.
+func (s *Service) lockNodeConfig(ctx context.Context, nodeID int64) (func(), error) {
+	local := s.nodeLock(nodeID)
+	local.Lock()
+	if s.DB == nil || store.Driver() == "sqlite3" {
+		return local.Unlock, nil
+	}
+	unlock, err := s.lockSharedNodeConfig(ctx, nodeID)
+	if err != nil {
+		local.Unlock()
+		return nil, err
+	}
+	return func() {
+		defer local.Unlock()
+		unlock()
+	}, nil
+}
+
+func (s *Service) lockSharedNodeConfig(ctx context.Context, nodeID int64) (func(), error) {
+	select {
+	case nodePushLockSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		<-nodePushLockSlots
+		return nil, fmt.Errorf("node config lock connection: %w", err)
+	}
+	closeConn := func() {
+		_ = conn.Close()
+		<-nodePushLockSlots
+	}
+	discard := func() {
+		// Conn.Close alone returns the session to the pool, along with any
+		// named lock it may still hold after an ambiguous query result.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	const lockName = `SHA2(CONCAT(DATABASE(), ':hpg_node_config:', ?), 256)`
+	var got sql.NullInt64
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK("+lockName+", 10)", nodeID).Scan(&got); err != nil {
+		discard()
+		closeConn()
+		return nil, fmt.Errorf("acquire node %d config lock: %w", nodeID, err)
+	}
+	if !got.Valid || got.Int64 != 1 {
+		closeConn()
+		return nil, fmt.Errorf("could not acquire node %d config lock", nodeID)
+	}
+	return func() {
+		defer closeConn()
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		var released sql.NullInt64
+		if err := conn.QueryRowContext(releaseCtx, "SELECT RELEASE_LOCK("+lockName+")", nodeID).Scan(&released); err != nil || !released.Valid || released.Int64 != 1 {
+			discard()
+			if s.Logger != nil {
+				s.Logger.Warn("node config lock release not confirmed", "node_id", nodeID, "err", err)
+			}
+		}
+	}, nil
 }
 
 // BackgroundCtx returns the app background context (cancelled after shutdown),

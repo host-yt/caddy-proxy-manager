@@ -30,8 +30,7 @@ func outboxNow() time.Time { return time.Now().UTC().Truncate(time.Second) }
 // markPushPending upserts the marker for each node. Pass the write's tx so the
 // marker commits (or rolls back) with the change itself.
 func (s *Service) markPushPending(ctx context.Context, ex execer, nodeIDs ...int64) error {
-	// Due only after the fast path had its chance: the drain is for crashes and
-	// failures, and racing another replica's debounced push could land an older /load last.
+	// Give the fast path time to finish so the drain does not duplicate work.
 	q := `INSERT INTO node_push_pending (node_id, seq, requested_at, next_attempt_at) VALUES (?, 1, ?, ?) `
 	if store.Driver() == "sqlite3" {
 		q += `ON CONFLICT(node_id) DO UPDATE SET seq=seq+1, requested_at=excluded.requested_at, next_attempt_at=excluded.next_attempt_at`

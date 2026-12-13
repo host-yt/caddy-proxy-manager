@@ -758,9 +758,11 @@ const maxPushGenerations = 3
 // converges immediately instead of waiting for the next debounce or drift
 // sweep.
 func (s *Service) pushNodeConfig(ctx context.Context, nodeID int64) error {
-	lock := s.nodeLock(nodeID)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := s.lockNodeConfig(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	for attempt := 0; attempt < maxPushGenerations; attempt++ {
 		gen := s.currentGen(nodeID)
@@ -881,16 +883,18 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 	if s.routeIsWildcard(ctx, routeID) {
 		return s.pushNodeConfig(ctx, nodeID)
 	}
+	unlock, err := s.lockNodeConfig(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	var apiURL string
 	if err := s.DB.QueryRowContext(ctx, "SELECT api_url FROM caddy_nodes WHERE id = ?", nodeID).Scan(&apiURL); err != nil {
 		return err
 	}
 	client := s.NodeClient(ctx, nodeID, apiURL)
 	caddyID := fmt.Sprintf("route_%d", routeID)
-
-	lock := s.nodeLock(nodeID)
-	lock.Lock()
-	defer lock.Unlock()
 
 	switch op {
 	case routeRemove:
@@ -1157,6 +1161,12 @@ func ensureStableHash(rs []caddyapi.Route) string {
 // ClearNode pushes an empty config to a node being removed, keeping the admin
 // bind the regular push uses (the node-agent proxy may sit on a socket).
 func (s *Service) ClearNode(ctx context.Context, nodeID int64, apiURL string) error {
+	unlock, err := s.lockNodeConfig(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	return s.nodeClient(ctx, nodeID, apiURL, false).Load(ctx, caddyapi.EmptyNodeConfig(s.adminListenFor(nodeID)))
 }
 
