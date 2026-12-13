@@ -1,6 +1,30 @@
 package metrics
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestScrapeDoesNotFollowRedirects(t *testing.T) {
+	followed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+			return
+		}
+		followed = true
+		_, _ = w.Write([]byte("caddy_http_requests_total 42\n"))
+	}))
+	defer srv.Close()
+
+	if _, err := New(nil, nil).scrape(t.Context(), 1, srv.URL); err == nil {
+		t.Error("redirected scrape succeeded")
+	}
+	if followed {
+		t.Error("scrape followed the redirect")
+	}
+}
 
 func TestSplitMetric(t *testing.T) {
 	cases := []struct {

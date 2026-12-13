@@ -60,7 +60,14 @@ func New(db func() *sql.DB, logger *slog.Logger) *Poller {
 		DB:       db,
 		Logger:   logger,
 		Interval: 60 * time.Second,
-		HC:       &http.Client{Timeout: 5 * time.Second},
+		// A node must not redirect the panel to another host/port (panel-local
+		// services, metadata); scrape treats the 3xx as a failed scrape.
+		HC: &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
