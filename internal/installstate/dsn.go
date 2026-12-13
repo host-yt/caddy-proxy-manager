@@ -39,8 +39,8 @@ func BuildDSN(db DBState, password string) string {
 // ErrPlaintextRemoteDB: the MySQL/MariaDB host is not local and the saved
 // connection has no TLS, so the password and every query would cross the
 // network in clear.
-var ErrPlaintextRemoteDB = errors.New("database host is not local and TLS is off: " +
-	"set DB_TLS=true to connect with verified TLS, or DB_ALLOW_PLAINTEXT=true to accept a plaintext connection")
+var ErrPlaintextRemoteDB = errors.New("database host is not local and TLS is off, " +
+	"and DB_REQUIRE_TLS=true refuses that: enable TLS on the connection or unset DB_REQUIRE_TLS")
 
 // IsLocalDBHost reports whether host stays on this machine or the container
 // network: localhost, a loopback IP, a unix socket path, or a single-label
@@ -58,25 +58,22 @@ func IsLocalDBHost(host string) bool {
 }
 
 // ApplyDBTLSPolicy returns the state to connect with. A local host, or one
-// already on TLS, passes unchanged. A remote host without TLS is switched to
-// TLS when DB_TLS=true, passes in plaintext with a warning when
-// DB_ALLOW_PLAINTEXT=true, and is refused otherwise.
+// already on TLS, passes unchanged. A remote host without TLS is refused when
+// DB_REQUIRE_TLS=true and passes with a warning otherwise, so an install that
+// has always run plaintext keeps starting after an upgrade.
 func ApplyDBTLSPolicy(db DBState) (DBState, error) {
-	return applyDBTLSPolicy(db, envOn("DB_TLS"), envOn("DB_ALLOW_PLAINTEXT"))
+	return applyDBTLSPolicy(db, envOn("DB_REQUIRE_TLS"))
 }
 
-func applyDBTLSPolicy(db DBState, forceTLS, allowPlaintext bool) (DBState, error) {
-	switch {
-	case db.TLS || IsLocalDBHost(db.Host):
-		return db, nil
-	case forceTLS:
-		db.TLS = true
-		return db, nil
-	case allowPlaintext:
-		slog.Warn("database connection is plaintext to a non-local host (DB_ALLOW_PLAINTEXT=true)", "host", db.Host)
+func applyDBTLSPolicy(db DBState, requireTLS bool) (DBState, error) {
+	if db.TLS || IsLocalDBHost(db.Host) {
 		return db, nil
 	}
-	return db, fmt.Errorf("%w (host %q)", ErrPlaintextRemoteDB, db.Host)
+	if requireTLS {
+		return db, fmt.Errorf("%w (host %q)", ErrPlaintextRemoteDB, db.Host)
+	}
+	slog.Warn("database connection is plaintext to a non-local host; enable TLS, and set DB_REQUIRE_TLS=true to refuse plaintext", "host", db.Host)
+	return db, nil
 }
 
 func envOn(k string) bool {

@@ -33,8 +33,8 @@ type Wizard struct {
 	Migrations embed.FS
 	MigDir     string
 	// DefaultTLS pre-ticks the DB form's TLS box (env DB_TLS). The saved
-	// choice decides the connection, except that a non-local host saved
-	// without TLS is switched to TLS by DB_TLS=true (ApplyDBTLSPolicy).
+	// choice decides the connection; DB_REQUIRE_TLS=true refuses a
+	// non-local host without TLS (ApplyDBTLSPolicy).
 	DefaultTLS bool
 
 	// ResyncNode (optional) is invoked after CaddySubmit successfully
@@ -466,7 +466,7 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 	dbState, err := installstate.ApplyDBTLSPolicy(dbState)
 	if err != nil {
 		w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form,
-			"This database host is not local: tick TLS, or set DB_ALLOW_PLAINTEXT=true to accept a plaintext connection."))
+			"This database host is not local and DB_REQUIRE_TLS=true is set: tick TLS."))
 		return
 	}
 	dsn := installstate.BuildDSN(dbState, form.Password)

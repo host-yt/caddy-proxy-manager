@@ -274,7 +274,7 @@ own streams and cannot clear a quarantine without fixing the destination.
    file would leave them undecryptable. The tool connects with verified TLS
    when the state file has `db.tls` or `--db-tls` (default: env `DB_TLS`) is set,
    and like the panel refuses a plaintext connection to a non-local database
-   host unless `DB_ALLOW_PLAINTEXT=true`.
+   host when `DB_REQUIRE_TLS=true`.
 4. Set the new `APP_SECRET` in `.env` (or the orchestrator's secret store) and
    start the panel.
 5. **Re-issue every API key.** Rotation revokes every live API key in the

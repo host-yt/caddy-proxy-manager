@@ -161,7 +161,7 @@ func doctorDB(ctx context.Context, cfg *config.Config) ([]check, *sql.DB) {
 		dsn = cfg.DB.BuildSQLiteDSN()
 		target = cfg.DB.SQLitePath
 	} else if cfg.DB.DSN == "" {
-		// Same rule as the server: no plaintext password to a remote host.
+		// Same rule as the server: DB_REQUIRE_TLS refuses plaintext to a remote host.
 		if _, err := installstate.ApplyDBTLSPolicy(installstate.DBState{Host: cfg.DB.Host, TLS: cfg.DB.TLS}); err != nil {
 			return []check{{"database: reachable", statusFail, err.Error()}}, nil
 		}
