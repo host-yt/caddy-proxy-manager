@@ -126,3 +126,54 @@ func TestDisabledTunnelServesNoPeersOrCredentials(t *testing.T) {
 		t.Fatalf("token after re-enable: %v", err)
 	}
 }
+
+// A rotation whose new install token cannot be issued must change nothing:
+// the old keys and the old, still unused install link both survive.
+func TestRotateKeyFailedIssueKeepsOldLink(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	ctx := context.Background()
+	peer, oldToken, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "p"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER no_tokens BEFORE INSERT ON customer_wg_bootstrap
+		BEGIN SELECT RAISE(ABORT, 'token insert refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RotateKey(ctx, peer.ID); err == nil {
+		t.Fatal("rotate: want error when the token cannot be issued")
+	}
+	res, err := svc.ConsumeBootstrap(ctx, oldToken)
+	if err != nil {
+		t.Fatalf("old token after failed rotation: %v", err)
+	}
+	if res.Peer.Pubkey != peer.Pubkey {
+		t.Fatalf("keys changed by a failed rotation: %q -> %q", peer.Pubkey, res.Peer.Pubkey)
+	}
+}
+
+// An HA download must not carry the leg (or PSK) of a sibling whose node
+// tunnel is disabled.
+func TestHABootstrapSkipsDisabledSibling(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	ctx := context.Background()
+	if _, err := db.Exec(`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, tunnel_enabled, tunnel_subnet,
+		        tunnel_next_octet, tunnel_endpoint, tunnel_pubkey, tunnel_listen_port)
+		 VALUES (2, 'n2', 'http://n2:2019', 1, 1, '100.97.0.0/24', 2, 'n2.example.com:51820', 'PUBNODE2', 51820)`); err != nil {
+		t.Fatal(err)
+	}
+	_, _, token, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{nodeID, 2}, Name: "ha"})
+	if err != nil {
+		t.Fatalf("create ha: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE caddy_nodes SET tunnel_enabled = 0 WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ConsumeBootstrap(ctx, token)
+	if err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	if len(res.HAPeers) != 0 {
+		t.Fatalf("download carries %d legs of a disabled node: %+v", len(res.HAPeers), res.HAPeers)
+	}
+}
