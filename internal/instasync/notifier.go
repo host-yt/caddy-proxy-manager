@@ -4,6 +4,7 @@ package instasync
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -25,13 +26,20 @@ type Notifier struct {
 
 // New creates a Notifier wired to the given DB and state manager.
 func New(db func() *sql.DB, state *installstate.Manager, logger *slog.Logger) *Notifier {
+	client := security.SafeHTTPClient(10 * time.Second)
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// Redirects can retain the bearer token, so every hop must use TLS.
+		if req.URL.Scheme != "https" {
+			return errors.New("sync redirect requires HTTPS")
+		}
+		return checkRedirect(req, via)
+	}
 	return &Notifier{
 		DB:     db,
 		State:  state,
 		Logger: logger,
-		// Slave URLs are admin-supplied; block private/loopback/metadata dials
-		// and non-http(s) redirects (defense in depth beyond SlaveAdd's save-time check).
-		client: security.SafeHTTPClient(10 * time.Second),
+		client: client,
 	}
 }
 
