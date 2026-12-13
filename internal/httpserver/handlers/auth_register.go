@@ -296,7 +296,14 @@ func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET email_verified = 1, is_active = 1 WHERE id = ?", userID); err != nil {
+	// Tokens are issued only at signup, where the account starts at epoch 0.
+	// Any later admin action (suspend, password, role) bumps the epoch, and
+	// confirming the email must not undo it: verify, but activate only an
+	// account nobody has touched since signup.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET email_verified = 1,
+		        is_active = CASE WHEN auth_epoch = 0 THEN 1 ELSE is_active END
+		  WHERE id = ?`, userID); err != nil {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
