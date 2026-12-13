@@ -2,6 +2,7 @@ package caddyapi
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -479,6 +480,83 @@ func TestBuildRoutePortalForwardAuth(t *testing.T) {
 	}
 	if !strings.Contains(s, `{"not":[{"method":["GET","HEAD"]}]}`) {
 		t.Errorf("portal must gate all non-GET/HEAD methods\nfull: %s", s)
+	}
+}
+
+func TestBuildRoutePortalCookieBoundary(t *testing.T) {
+	base := Route{ID: "55", Hosts: []string{"p.example.com"}, UpstreamIP: "10.0.0.9", UpstreamPort: 8080}
+	protected := base
+	protected.PortalProtect = true
+	protected.PortalDial = "panel:8080"
+	protected.PortalPublicPaths = []string{"/assets/*"}
+	protected.Upstreams = []Upstream{{Host: "10.0.0.10", Port: 8080}, {Host: "10.0.0.11", Port: 8080}}
+	protected.LocationRules = []LocationRule{{Path: "/assets/*", UpstreamHost: "10.0.0.12", UpstreamPort: 8080}}
+	maintenance := protected
+	maintenance.MaintenanceMode = true
+	maintenance.MaintenanceAllow = []string{"127.0.0.1"}
+	panel := base
+	panel.IsPanelSelfRoute = true
+
+	for _, tc := range []struct {
+		name       string
+		route      Route
+		app, panel int
+	}{
+		{"protected pool and public location", protected, 2, 2},
+		{"public sibling", base, 1, 0},
+		{"maintenance", maintenance, 1, 0},
+		{"panel self route", panel, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, panel := 0, 0
+			var walk func(any)
+			walk = func(v any) {
+				switch v := v.(type) {
+				case []any:
+					for _, item := range v {
+						walk(item)
+					}
+				case map[string]any:
+					if v["handler"] == "reverse_proxy" {
+						dial := v["upstreams"].([]any)[0].(map[string]any)["dial"]
+						hdr, _ := v["headers"].(map[string]any)
+						req, _ := hdr["request"].(map[string]any)
+						replace, _ := req["replace"].(map[string]any)
+						if dial == protected.PortalDial || tc.route.IsPanelSelfRoute {
+							panel++
+							if replace["Cookie"] != nil {
+								t.Error("portal proxy must keep the original session cookie")
+							}
+							return
+						}
+						app++
+						ops, _ := replace["Cookie"].([]any)
+						for input, want := range map[string]string{
+							`hpg_portal="first"; hpg_portal=duplicate; app="a b"; hpg_portal = middle; theme=dark; hpg_portal=last`: `app="a b"; theme=dark`,
+							`hpg_portal=only`: "",
+							`hpg_portal_csrf=keep; other=hpg_portal=keep`: `hpg_portal_csrf=keep; other=hpg_portal=keep`,
+						} {
+							got := input
+							for _, op := range ops {
+								pattern := op.(map[string]any)["search_regexp"].(string)
+								got = regexp.MustCompile(pattern).ReplaceAllString(got, "")
+							}
+							if got != want {
+								t.Errorf("proxy %v: Cookie %q became %q, want %q", dial, input, got, want)
+							}
+						}
+						return
+					}
+					for _, item := range v {
+						walk(item)
+					}
+				}
+			}
+			walk(BuildRoute(tc.route))
+			if app != tc.app || panel != tc.panel {
+				t.Errorf("found %d application proxies and %d panel proxies, want %d and %d", app, panel, tc.app, tc.panel)
+			}
+		})
 	}
 }
 

@@ -496,11 +496,14 @@ func buildRoute(r Route) map[string]any {
 		var handlers []any
 		if len(r.MaintenanceAllow) > 0 {
 			// Allow-listed IPs see the real backend; everyone else gets the
-			// 503 page. Build a minimal reverse_proxy primary (no cache, no
-			// headers - maintenance is a fault state, keep it boring).
+			// 503 page. Skip cache and custom headers, but still protect the
+			// portal credential on requests that reach the backend.
 			rp := map[string]any{
 				"handler":   "reverse_proxy",
 				"upstreams": []any{map[string]any{"dial": dial(r.UpstreamIP, r.UpstreamPort)}},
+			}
+			if !r.IsPanelSelfRoute {
+				rp["headers"] = map[string]any{"request": applicationProxyRequestHeaders()}
 			}
 			if r.UpstreamScheme == "https" {
 				tlsBlock := map[string]any{}
@@ -687,6 +690,9 @@ func buildRoute(r Route) map[string]any {
 			}
 		}
 		request := map[string]any{}
+		if !r.IsPanelSelfRoute {
+			request = applicationProxyRequestHeaders()
+		}
 		if len(set) > 0 {
 			request["set"] = set
 		}
@@ -1752,6 +1758,7 @@ func buildLocationRuleRoute(rule LocationRule, defaultPrimary map[string]any) (m
 			"flush_interval": -1,
 			"upstreams":      []any{map[string]any{"dial": dial(rule.UpstreamHost, rule.UpstreamPort)}},
 			"transport":      transport,
+			"headers":        map[string]any{"request": applicationProxyRequestHeaders()},
 		}}
 	}
 	entry["terminal"] = true
@@ -2135,6 +2142,21 @@ func ssoCopyHeadersHandle(hdrs []string) []any {
 			"handler": "headers",
 			"request": map[string]any{"set": set},
 		},
+	}
+}
+
+// applicationProxyRequestHeaders drops the panel's bearer cookie at the
+// application upstream boundary. The portal verifier and passthrough keep the
+// original cookie. Public sibling routes can also receive it because Path=/.
+func applicationProxyRequestHeaders() map[string]any {
+	// Caddy applies these replacements in order to each Cookie field value.
+	// Remove non-leading pairs first so adjacent duplicates are all removed.
+	const pair = `[ \t]*hpg_portal[ \t]*=[^;]*`
+	return map[string]any{
+		"replace": map[string]any{"Cookie": []any{
+			map[string]any{"search_regexp": ";" + pair},
+			map[string]any{"search_regexp": "^" + pair + `(?:;[ \t]*|$)`},
+		}},
 	}
 }
 
