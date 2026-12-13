@@ -129,7 +129,7 @@ func TestSuppressRuleAndFilteredMarking(t *testing.T) {
 	}
 
 	// Delete suppression; event must stop being marked.
-	if _, err := store.DeleteSuppression(ctx, supID, 0); err != nil {
+	if _, err := store.DeleteSuppression(ctx, supID); err != nil {
 		t.Fatalf("DeleteSuppression: %v", err)
 	}
 	events, _, err = store.FilteredWithSuppressions(ctx, Filter{RuleID: ruleID, Limit: 10})
@@ -189,7 +189,7 @@ func TestAckEvent(t *testing.T) {
 	}
 }
 
-// TestScopedSuppressBlocksGlobal proves DeleteSuppression with ownerRouteID
+// TestScopedSuppressBlocksGlobal proves DeleteRouteSuppression
 // does not delete a global (route_id IS NULL) suppression.
 func TestScopedSuppressBlocksGlobal(t *testing.T) {
 	db := openTestDB(t)
@@ -211,9 +211,10 @@ func TestScopedSuppressBlocksGlobal(t *testing.T) {
 		_, _ = db.ExecContext(ctx, "DELETE FROM waf_rule_suppressions WHERE id = ?", supID)
 	})
 
-	// Scoped delete with ownerRouteID=999 must not remove the global row.
-	if _, err := store.DeleteSuppression(ctx, supID, 999); err != nil {
-		t.Fatalf("DeleteSuppression scoped: %v", err)
+	for _, routeID := range []int64{-1, 0, 999} {
+		if deleted, err := store.DeleteRouteSuppression(ctx, supID, routeID); err != nil || deleted {
+			t.Fatalf("DeleteRouteSuppression(%d) = (%t, %v), want (false, nil)", routeID, deleted, err)
+		}
 	}
 	var count int
 	_ = db.QueryRowContext(ctx,

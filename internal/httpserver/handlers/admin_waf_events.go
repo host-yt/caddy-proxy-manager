@@ -342,27 +342,31 @@ func (h *AdminHandlers) WAFDeleteSuppression(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if id == 0 {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
 		redirectWithFlash(w, r, "/admin/waf", "", "invalid suppression id")
 		return
 	}
 
-	// Scoped admins may only delete suppressions for their own routes.
-	var ownerRouteID int64
-	isScoped := sess.Role != "super_admin" && h.AdminScope != nil
-	if isScoped {
-		routeID, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
-		if routeID == 0 || !h.scopeCheckRoute(ctx, sess, routeID) {
+	// Only super admins can delete suppressions without a route constraint.
+	var deleted bool
+	if sess.Role == "super_admin" {
+		deleted, err = h.WAFEvents.DeleteSuppression(ctx, id)
+	} else {
+		routeID, parseErr := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
+		if parseErr != nil || routeID <= 0 || h.AdminScope == nil || !h.scopeCheckRoute(ctx, sess, routeID) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		ownerRouteID = routeID
+		deleted, err = h.WAFEvents.DeleteRouteSuppression(ctx, id, routeID)
 	}
-
-	if _, err := h.WAFEvents.DeleteSuppression(ctx, id, ownerRouteID); err != nil {
+	if err != nil {
 		h.Logger.Error("waf delete suppression", "err", err)
 		redirectWithFlash(w, r, "/admin/waf", "", "delete failed")
+		return
+	}
+	if !deleted {
+		redirectWithFlash(w, r, "/admin/waf", "", "suppression not found")
 		return
 	}
 	if h.DB != nil {

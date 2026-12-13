@@ -538,11 +538,22 @@ func (s *Store) ListSuppressions(ctx context.Context, routeIDs []int64) ([]Suppr
 	return out, rows.Err()
 }
 
-// DeleteSuppression removes a suppression by ID and reports whether a row
-// was removed. ownerRouteID > 0 constrains the delete to that route (scoped
-// admin and per-route API safety): a global suppression (route_id IS NULL)
-// or another route's row then never matches.
-func (s *Store) DeleteSuppression(ctx context.Context, id int64, ownerRouteID int64) (bool, error) {
+// DeleteSuppression removes any suppression by ID, including a global one.
+// Callers must authorize deletion without a route constraint.
+func (s *Store) DeleteSuppression(ctx context.Context, id int64) (bool, error) {
+	return s.deleteSuppression(ctx, `DELETE FROM waf_rule_suppressions WHERE id = ?`, id)
+}
+
+// DeleteRouteSuppression removes a suppression only if it belongs to routeID.
+// Global suppressions never match, and invalid route IDs cannot delete any row.
+func (s *Store) DeleteRouteSuppression(ctx context.Context, id, routeID int64) (bool, error) {
+	if routeID <= 0 {
+		return false, nil
+	}
+	return s.deleteSuppression(ctx, `DELETE FROM waf_rule_suppressions WHERE id = ? AND route_id = ?`, id, routeID)
+}
+
+func (s *Store) deleteSuppression(ctx context.Context, query string, args ...any) (bool, error) {
 	if s.db == nil {
 		return false, nil
 	}
@@ -550,16 +561,7 @@ func (s *Store) DeleteSuppression(ctx context.Context, id int64, ownerRouteID in
 	if db == nil {
 		return false, nil
 	}
-	var (
-		res sql.Result
-		err error
-	)
-	if ownerRouteID > 0 {
-		res, err = db.ExecContext(ctx,
-			`DELETE FROM waf_rule_suppressions WHERE id = ? AND route_id = ?`, id, ownerRouteID)
-	} else {
-		res, err = db.ExecContext(ctx, `DELETE FROM waf_rule_suppressions WHERE id = ?`, id)
-	}
+	res, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
