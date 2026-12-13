@@ -1831,11 +1831,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		isActive      bool
 		emailVerified bool
 	)
-	var linkedUID int64
-	linkLookupErr := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = 'oidc' AND issuer = ? AND subject = ? LIMIT 1`,
-		info.Issuer, info.Subject,
-	).Scan(&linkedUID)
+	linkedUID, linkLookupErr := lookupIdentityOwner(ctx, db, "oidc", info.Issuer, info.Subject)
 	// Fail closed: a real error on the authoritative identity table (schema drift,
 	// transient DB) must NOT degrade to email-based login - that would bypass
 	// linked-provider ownership. Only a clean "no such row" may fall back to email.
@@ -1960,6 +1956,11 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// subject is already owned by a DIFFERENT user the login itself is a
 	// takeover attempt and must be denied.
 	if saveErr := SaveIdentity(ctx, db, userID, "oidc", info.Subject, info.Email, info.Issuer); saveErr != nil {
+		if errors.Is(saveErr, errIdentityKeyMismatch) {
+			h.Logger.Error("oidc login: identity key mismatch", "err", saveErr, "user_id", userID)
+			http.Redirect(w, r, "/auth/login?flash=Sign-in+temporarily+unavailable", http.StatusSeeOther)
+			return
+		}
 		if errors.Is(saveErr, ErrIdentityOwnedByOther) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &userID, Action: "oidc.login.denied", Entity: "auth", EntityID: email,
@@ -2008,11 +2009,12 @@ func (h *AuthHandlers) oidcLinkIdentity(
 	}
 
 	// Refuse if this subject+issuer pair is already linked to a DIFFERENT user.
-	var existingUID int64
-	err := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = 'oidc' AND issuer = ? AND subject = ? LIMIT 1`,
-		info.Issuer, info.Subject,
-	).Scan(&existingUID)
+	existingUID, err := lookupIdentityOwner(ctx, db, "oidc", info.Issuer, info.Subject)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		h.Logger.Error("oauth link identity lookup", "err", err)
+		http.Redirect(w, r, oidcLinkReturnURL(r, linkUID)+"?err=Link+failed", http.StatusSeeOther)
+		return
+	}
 	if err == nil && existingUID != linkUID {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &linkUID, Action: "oauth.link.denied", Entity: "user",

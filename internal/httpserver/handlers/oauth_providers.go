@@ -195,11 +195,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 
 	// Authoritative identity lookup by (provider, issuer, subject). A linked
 	// identity owns the account even if its email differs from this callback.
-	var linkedUID int64
-	linkErr := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
-		provider, issuer, info.Subject,
-	).Scan(&linkedUID)
+	linkedUID, linkErr := lookupIdentityOwner(ctx, db, provider, issuer, info.Subject)
 	// Fail closed: a real DB error must NOT degrade to email-based login (that
 	// would bypass linked-provider ownership). Only a clean ErrNoRows falls back.
 	if linkErr != nil && !errors.Is(linkErr, sql.ErrNoRows) {
@@ -292,6 +288,12 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	// already linked to a DIFFERENT user - the login itself is a takeover
 	// attempt and must be denied (NOT best-effort).
 	if saveErr := SaveIdentity(ctx, db, userID, provider, info.Subject, info.Email, issuer); saveErr != nil {
+		if errors.Is(saveErr, errIdentityKeyMismatch) {
+			clearCookie()
+			h.Logger.Error("oauth2 login: identity key mismatch", "err", saveErr, "provider", provider, "user_id", userID)
+			http.Redirect(w, r, "/auth/login?flash=Sign-in+temporarily+unavailable", http.StatusSeeOther)
+			return
+		}
 		if errors.Is(saveErr, ErrIdentityOwnedByOther) {
 			clearCookie()
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -331,11 +333,12 @@ func (h *AuthHandlers) oauth2LinkIdentity(
 		return
 	}
 	// Refuse if this subject is already linked to a DIFFERENT user.
-	var existingUID int64
-	err := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
-		provider, issuer, info.Subject,
-	).Scan(&existingUID)
+	existingUID, err := lookupIdentityOwner(ctx, db, provider, issuer, info.Subject)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		h.Logger.Error("oauth link identity lookup", "err", err)
+		http.Redirect(w, r, oauth2LinkReturnURL(r)+"?err=Link+failed", http.StatusSeeOther)
+		return
+	}
 	if err == nil && existingUID != linkUID {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &linkUID, Action: "oauth.link.denied", Entity: "user",

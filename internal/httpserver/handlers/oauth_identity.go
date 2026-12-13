@@ -249,6 +249,27 @@ func (h *OAuthIdentityHandlers) LinkOIDC(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, "/auth/oidc/start?link=1", http.StatusSeeOther)
 }
 
+// lookupIdentityOwner verifies the opaque identifiers before trusting the row.
+// A collation match on an outdated schema is an error, not permission to
+// use the linked account or fall back to email.
+func lookupIdentityOwner(ctx context.Context, db identityDB, provider, issuer, subject string) (int64, error) {
+	var owner int64
+	var storedIssuer, storedSubject string
+	err := db.QueryRowContext(ctx,
+		`SELECT user_id, issuer, subject FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
+		provider, issuer, subject,
+	).Scan(&owner, &storedIssuer, &storedSubject)
+	if err != nil {
+		return 0, err
+	}
+	if storedIssuer != issuer || storedSubject != subject {
+		return 0, errIdentityKeyMismatch
+	}
+	return owner, nil
+}
+
+var errIdentityKeyMismatch = fmt.Errorf("stored OAuth identity does not exactly match issuer and subject")
+
 // SaveIdentity upserts an OAuth identity row. Called from OIDCCallback on
 // login and from the explicit link flow. Issuer is part of the unique key
 // because subjects are only unique within an issuer.
@@ -267,28 +288,19 @@ func SaveIdentity(ctx context.Context, db identityDB, userID int64, provider, su
 	if store.Driver() == "sqlite3" {
 		oauthIdentQ = `INSERT INTO oauth_identities (user_id, provider, subject, email, issuer) VALUES (?, ?, ?, NULLIF(?, ''), ?) ON CONFLICT(provider, issuer, subject) DO UPDATE SET email=CASE WHEN user_id=excluded.user_id THEN COALESCE(excluded.email, email) ELSE email END`
 	} else {
-		oauthIdentQ = `INSERT INTO oauth_identities (user_id, provider, subject, email, issuer) VALUES (?, ?, ?, NULLIF(?, ''), ?) ON DUPLICATE KEY UPDATE email=IF(user_id=VALUES(user_id), COALESCE(VALUES(email), email), email)`
+		oauthIdentQ = `INSERT INTO oauth_identities (user_id, provider, subject, email, issuer) VALUES (?, ?, ?, NULLIF(?, ''), ?) ON DUPLICATE KEY UPDATE email=IF(user_id=VALUES(user_id) AND CAST(issuer AS BINARY)=CAST(VALUES(issuer) AS BINARY) AND CAST(subject AS BINARY)=CAST(VALUES(subject) AS BINARY), COALESCE(VALUES(email), email), email)`
 	}
-	res, err := db.ExecContext(ctx, oauthIdentQ, userID, provider, subject, email, issuer)
+	if _, err := db.ExecContext(ctx, oauthIdentQ, userID, provider, subject, email, issuer); err != nil {
+		return err
+	}
+	// The driver can report one affected row for an unchanged duplicate when
+	// clientFoundRows is enabled, so do not infer ownership from that count.
+	owner, err := lookupIdentityOwner(ctx, db, provider, issuer, subject)
 	if err != nil {
 		return err
 	}
-	// MySQL returns rowsAffected: 1 for a fresh insert, 2 when an existing row
-	// was updated, 0 when it matched but nothing changed. On any duplicate (0/2)
-	// confirm the row belongs to this user; if not, the identity is owned by
-	// someone else and we must not pretend the link/login succeeded.
-	if n, _ := res.RowsAffected(); n != 1 {
-		var owner int64
-		qerr := db.QueryRowContext(ctx,
-			`SELECT user_id FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
-			provider, issuer, subject,
-		).Scan(&owner)
-		if qerr != nil {
-			return qerr
-		}
-		if owner != userID {
-			return ErrIdentityOwnedByOther
-		}
+	if owner != userID {
+		return ErrIdentityOwnedByOther
 	}
 	return nil
 }
