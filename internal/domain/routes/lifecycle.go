@@ -266,6 +266,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom, resellerID); err != nil {
 		return 0, err
 	}
+	if in.Kind != "redirect" && !in.External {
+		if err := checkPortQuota(ctx, tx, in.ServiceID, in.UpstreamPort); err != nil {
+			return 0, err
+		}
+	}
 
 	kind := in.Kind
 	if kind != "redirect" {
@@ -345,13 +350,15 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// tx so the new claim can proceed (both then race to prove ownership via TXT).
 	// A VERIFIED conflicting row is never displaced - that owner proved control.
 	// A verified route of another tenant on this host (any path, primary or
-	// alias) is never shadowed, matching the panel edit check. Unverified rows
-	// are not served and stay subject to the anti-squat eviction below.
+	// PROVEN alias) is never shadowed. Unverified rows are not served and stay
+	// subject to the anti-squat eviction below; an alias that was never proven
+	// is not served either, so it must not reserve the hostname against the
+	// tenant that can actually prove it.
 	var foreign int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
 		  WHERE r.status <> 'deleted' AND r.domain_verified = 1 AND s.client_id <> ?
-		    AND (r.domain = ? OR FIND_IN_SET(?, r.aliases) > 0)`,
+		    AND (r.domain = ? OR FIND_IN_SET(?, REPLACE(COALESCE(r.aliases_verified,''), ' ', '')) > 0)`,
 		ownerClient, domain, domain).Scan(&foreign); err != nil {
 		return 0, fmt.Errorf("domain collision check: %w", err)
 	}
@@ -530,6 +537,9 @@ func (s *Service) VerifyDNS(ctx context.Context, clientID, routeID int64) error 
 	return nil
 }
 
+// txtContains is the DNS TXT proof lookup. Var so tests can stub DNS.
+var txtContains = dns.TXTContains
+
 // ErrAlreadyVerified: the route's domain is already proven; nothing to do.
 var ErrAlreadyVerified = errors.New("domain already verified")
 
@@ -576,7 +586,21 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		// rather than silently verifying.
 		return token, recordName, ErrVerifyTokenMissing
 	}
-	if !dns.TXTContains(ctx, recordName, token) {
+	if !txtContains(ctx, recordName, token) {
+		return token, recordName, ErrVerifyTokenMissing
+	}
+	// Commit the proof only against the hostname, path and token that were
+	// actually checked: a concurrent edit re-arms proof with a fresh token, and
+	// a stale success must not verify the replacement hostname.
+	res, err := s.DB.ExecContext(ctx,
+		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
+		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
+		    AND verify_token = ? AND domain_verified = 0`,
+		routeID, domain, pathPrefix, token)
+	if err != nil {
+		return token, recordName, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
 		return token, recordName, ErrVerifyTokenMissing
 	}
 
@@ -617,11 +641,6 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		}
 	}
 
-	if _, err = s.DB.ExecContext(ctx,
-		"UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW() WHERE id = ?",
-		routeID); err != nil {
-		return token, recordName, err
-	}
 	s.advanceRoute(ctx, routeID)
 	return token, recordName, nil
 }
@@ -922,13 +941,21 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		nodeHostname sql.NullString
 		nodeIP       sql.NullString
 		verified     int
+		status       string
 	)
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified
+		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified, r.status
 		 FROM routes r JOIN caddy_nodes n ON n.id = r.caddy_node_id WHERE r.id = ?`,
 		routeID,
-	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified); err != nil {
+	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified, &status); err != nil {
 		s.Logger.Error("advance: route lookup", "id", routeID, "err", err)
+		return
+	}
+	// A disabled route stays disabled until an operator re-enables it (which
+	// resets it to pending_dns). Owner-triggered re-checks and Reconcile must
+	// not walk it back into a serving status. Every write below also carries
+	// "status <> 'disabled'" so a disable landing mid-advance is not undone.
+	if status == "disabled" {
 		return
 	}
 
@@ -948,7 +975,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// the owner sees the "verify domain" state until the TXT proof clears it.
 	if verified == 0 {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=?",
+			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=? AND status <> 'disabled'",
 			routeID)
 		s.Logger.Info("route: domain unverified, holding", "id", routeID, "domain", domain)
 		return
@@ -956,7 +983,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 
 	if err := dns.Check(ctx, domain, nodeHostname.String, nodeIP.String); err != nil {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?",
+			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=? AND status <> 'disabled'",
 			truncErr(err), routeID)
 		s.Logger.Info("route: dns pending", "id", routeID, "domain", domain, "err", err)
 		// Push anyway: Caddy serves HTTP-01 challenge on :80 once DNS catches up.
@@ -964,13 +991,13 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		return
 	}
 	_, _ = s.DB.ExecContext(ctx,
-		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?", routeID)
+		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW() WHERE id=? AND status <> 'disabled'", routeID)
 
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='failed', last_error=? WHERE id=?", truncErr(err), routeID)
+			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", truncErr(err), routeID)
 		if s.Webhooks != nil {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{
 				"route_id": routeID, "domain": domain, "node_id": nodeID,
@@ -985,7 +1012,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		`UPDATE routes
 		   SET status='active', last_error=NULL,
 		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END
-		 WHERE id=?`, routeID)
+		 WHERE id=? AND status <> 'disabled'`, routeID)
 	// Fan-out peers (active_active/failover) got routes:0 at create time while
 	// the route was still pending; re-push them now that it is active.
 	if peers, perr := s.fanOutNodes(ctx, routeID, nodeID); perr == nil {
@@ -1121,6 +1148,31 @@ func (s *Service) DeleteExpired(ctx context.Context) {
 //
 // Lookup errors log and allow, as before: a business limit must not brick
 // creates on a transient. The quota errors themselves are returned.
+// checkPortQuota enforces the plan's max_ports: distinct upstream ports the
+// service's dialing routes use. The new route's port is excluded from the count,
+// so only a port the service does not use yet can hit the cap. Runs under the
+// service lock CheckLockedPort took; max_ports <= 0 means unlimited.
+func checkPortQuota(ctx context.Context, tx *sql.Tx, serviceID int64, port int) error {
+	var maxPorts, used int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(p.max_ports,0) FROM services s JOIN plans p ON p.id = s.plan_id WHERE s.id = ?`,
+		serviceID).Scan(&maxPorts); err != nil {
+		return fmt.Errorf("port quota: %w", err)
+	}
+	if maxPorts <= 0 {
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT upstream_port) FROM routes WHERE service_id = ? AND COALESCE(kind,'') <> 'redirect'
+		    AND COALESCE(upstream_external,0) = 0 AND upstream_port <> ?`, serviceID, port).Scan(&used); err != nil {
+		return fmt.Errorf("port quota: %w", err)
+	}
+	if used >= maxPorts {
+		return ErrMaxPorts
+	}
+	return nil
+}
+
 func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int, resellerID int64) error {
 	checkReseller := s.Quota != nil && resellerID != 0
 	var locked int64

@@ -784,6 +784,8 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusConflict, "node reached max_routes while creating; retry")
 		case errors.Is(err, routes.ErrMaxDomains):
 			apiErr(w, http.StatusConflict, "plan domain limit reached")
+		case errors.Is(err, routes.ErrMaxPorts):
+			apiErr(w, http.StatusConflict, "plan port limit reached")
 		default:
 			apiErr(w, http.StatusInternalServerError, "create failed")
 		}

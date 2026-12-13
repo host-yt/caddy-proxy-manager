@@ -1196,16 +1196,20 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) []c
 	return out
 }
 
-// routeIsWildcard reports whether routeID has wildcard DNS-01 enabled. Used to
-// force a full /load (policy set lives outside the incremental @id surface).
+// routeNeedsFullLoad reports whether routeID carries config that lives outside
+// the incremental @id surface: wildcard DNS-01 (tls.automation.policies) or a
+// per-SNI TLS connection policy (mTLS client auth, PQ-only), which also drives
+// strict_sni_host. Publishing such a route as a bare HTTP route object would
+// serve it before its TLS policy exists, so the caller forces a full /load.
 // Best-effort: any error returns false (caller proceeds with the normal path).
-func (s *Service) routeIsWildcard(ctx context.Context, routeID int64) bool {
-	var enabled bool
+func (s *Service) routeNeedsFullLoad(ctx context.Context, routeID int64) bool {
+	var wildcard, clientCert, pqOnly bool
 	if err := s.DB.QueryRowContext(ctx,
-		"SELECT wildcard_enabled FROM routes WHERE id = ?", routeID).Scan(&enabled); err != nil {
+		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0)
+		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly); err != nil {
 		return false
 	}
-	return enabled
+	return wildcard || clientCert || pqOnly
 }
 
 // Compile outcome recorded per route so an operator sees why a host that reads

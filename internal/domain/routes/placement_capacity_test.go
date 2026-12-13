@@ -26,9 +26,9 @@ func seedCapacityFixture(t *testing.T, db *sql.DB, maxRoutes int) int64 {
 	exec(`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@b.c', 'x', 'client')`)
 	exec(`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'acme')`)
 	exec(`INSERT INTO node_groups (id, name, mode) VALUES (1, 'default', 'single')`)
-	// max_domains 0 = unlimited, so the plan limit is not what caps this test.
-	exec(`INSERT INTO plans (id, name, node_group_id, max_domains, ssl_enabled, websocket_enabled)
-	      VALUES (1, 'basic', 1, 0, 1, 1)`)
+	// max_domains/max_ports 0 = unlimited, so no plan limit caps this test.
+	exec(`INSERT INTO plans (id, name, node_group_id, max_domains, max_ports, ssl_enabled, websocket_enabled)
+	      VALUES (1, 'basic', 1, 0, 0, 1, 1)`)
 	exec(`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
 	      VALUES (1, 1, 'svc', '10.9.9.9', 10000, 20000, 1, 1)`)
 	res := exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, max_routes, current_routes,
@@ -127,7 +127,7 @@ func TestCreate_ConcurrentWritesAllReachTheNodeConfig(t *testing.T) {
 	exec(`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@b.c', 'x', 'client')`)
 	exec(`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'acme')`)
 	exec(`INSERT INTO node_groups (id, name, mode) VALUES (1, 'default', 'single')`)
-	exec(`INSERT INTO plans (id, name, node_group_id, max_domains) VALUES (1, 'basic', 1, 0)`)
+	exec(`INSERT INTO plans (id, name, node_group_id, max_domains, max_ports) VALUES (1, 'basic', 1, 0, 0)`)
 	exec(`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
 	      VALUES (1, 1, 'svc', '10.9.9.9', 10000, 20000, 1, 1)`)
 	exec(`INSERT INTO caddy_nodes (id, name, api_url, public_hostname, node_group_id, max_routes, current_routes,

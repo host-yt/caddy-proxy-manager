@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"testing"
+	"time"
 )
 
 // lifecycleDB seeds one service with three routes: serving, manually disabled,
@@ -127,4 +128,18 @@ func cancelledCtx() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
+}
+
+// An operator-disabled route must not be re-enabled by an owner's DNS re-check
+// or by Reconcile: advanceRoute leaves it disabled.
+func TestAdvanceRouteKeepsOperatorDisabledRoute(t *testing.T) {
+	db := lifecycleDB(t)
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc.advanceRoute(ctx, 11) // verified, disabled by hand, service active
+	if st, _ := routeState(t, db, 11); st != "disabled" {
+		t.Errorf("route = %s, want it still disabled", st)
+	}
 }

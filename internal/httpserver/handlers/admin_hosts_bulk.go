@@ -312,8 +312,10 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 }
 
 // ensureAdminService finds or creates a services row keyed on
-// (client_id, backend_ip) whose port range contains port (port <= 0 matches
-// any range). A new service's port range is the full 1..65535 so a
+// (client_id, backend_ip, node_group_id) whose port range contains port
+// (port <= 0 matches any range). The group is part of the key because route
+// placement follows the service's group: reusing a service from another group
+// would place the route outside the group the caller was authorized for. A new service's port range is the full 1..65535 so a
 // single service can carry many admin-added routes. New backends get
 // new services on demand; deleting the last route does not GC the
 // service (cheap, lets the admin reuse it later). A new service counts against
@@ -321,10 +323,10 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
 	var id int64
 	err := db.QueryRowContext(ctx,
-		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ?
+		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ? AND node_group_id = ?
 		   AND (? <= 0 OR (allowed_port_start <= ? AND allowed_port_end >= ?))
 		 ORDER BY id LIMIT 1`,
-		clientID, backendIP, port, port, port).Scan(&id)
+		clientID, backendIP, nodeGroupID, port, port, port).Scan(&id)
 	if err == nil {
 		return id, nil
 	}

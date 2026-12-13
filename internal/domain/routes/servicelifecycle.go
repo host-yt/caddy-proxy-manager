@@ -127,14 +127,17 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 }
 
 // serviceNodes returns every node holding a copy of any route of this service:
-// the primary placement plus fan-out assignments.
+// the primary placement plus fan-out assignments, and every node carrying one
+// of its L4 streams.
 func (s *Service) serviceNodes(ctx context.Context, serviceID int64) ([]int64, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT caddy_node_id FROM routes WHERE service_id = ? AND caddy_node_id IS NOT NULL
 		 UNION
 		 SELECT rna.node_id FROM route_node_assignments rna
-		   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?`,
-		serviceID, serviceID)
+		   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?
+		 UNION
+		 SELECT caddy_node_id FROM stream_routes WHERE service_id = ? AND caddy_node_id IS NOT NULL`,
+		serviceID, serviceID, serviceID)
 	if err != nil {
 		return nil, fmt.Errorf("affected nodes: %w", err)
 	}
