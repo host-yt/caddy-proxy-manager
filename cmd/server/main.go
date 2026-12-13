@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -74,6 +75,20 @@ const (
 // errWGDisabled marks "WireGuard mode is off", which is a normal state the
 // periodic mesh reconcile must not log about.
 var errWGDisabled = errors.New("wireguard mode disabled in Settings")
+
+// writeMeshConfig renders wg0.conf for the sidecar. Turning mesh mode off
+// does not take the sidecar's interface down, so once a config exists it
+// keeps being written while disabled: otherwise deleting, disabling or
+// rekeying a node would leave its old key live on the mesh. Only a mesh that
+// was never set up stays untouched.
+func writeMeshConfig(ctx context.Context, db *sql.DB, cp wireguard.ControlPlane, cw *wireguard.ConfigWriter) error {
+	if !cp.Enabled {
+		if _, err := os.Stat(filepath.Join(cw.Dir, "wg0.conf")); err != nil {
+			return errWGDisabled
+		}
+	}
+	return cw.Write(ctx, db, cp)
+}
 
 func main() {
 	// "server doctor" (subcommand) and "server -doctor" (flag) both run the
@@ -348,10 +363,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		if !cp.Enabled {
-			return errWGDisabled
-		}
-		return wgCW.Write(ctx, db, cp)
+		return writeMeshConfig(ctx, db, cp, wgCW)
 	}
 	joinSvc := &nodejoin.Service{DB: wizard.DB, WG: wgSvc, Enc: wgEnc, WriteWGConfig: writeWG}
 
