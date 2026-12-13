@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,8 +36,9 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 	if cp.ListenPort == 0 {
 		cp.ListenPort = 51820
 	}
-	if cp.ControlIP == "" || cp.Subnet == "" {
-		return "", errors.New("wireguard.control_ip / subnet not configured")
+	ip, subnet, err := ParseControlPlaneAddresses(cp.ControlIP, cp.Subnet)
+	if err != nil {
+		return "", err
 	}
 
 	var b strings.Builder
@@ -44,7 +46,7 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 	b.WriteString("# Do NOT edit by hand. The control plane re-renders this file\n")
 	b.WriteString("# every time a node joins, leaves, or changes.\n\n")
 	b.WriteString("[Interface]\n")
-	fmt.Fprintf(&b, "Address    = %s/%s\n", cp.ControlIP, prefixLen(cp.Subnet))
+	fmt.Fprintf(&b, "Address    = %s/%d\n", ip, subnet.Bits())
 	fmt.Fprintf(&b, "ListenPort = %d\n", cp.ListenPort)
 	fmt.Fprintf(&b, "PrivateKey = %s\n", cp.PrivateKey)
 	// Docker sets the kernel FORWARD policy to DROP. Node->master packets that
@@ -168,10 +170,16 @@ func dropHeader(s string) string {
 	return s
 }
 
-// prefixLen extracts "24" from "10.66.0.0/24".
-func prefixLen(cidr string) string {
-	if i := strings.IndexByte(cidr, '/'); i >= 0 && i+1 < len(cidr) {
-		return cidr[i+1:]
+// ParseControlPlaneAddresses validates settings before saving or rendering them.
+func ParseControlPlaneAddresses(controlIP, subnet string) (netip.Addr, netip.Prefix, error) {
+	ip, err := netip.ParseAddr(controlIP)
+	// ParseAddr accepts IPv6 zone strings, which are not safe to interpolate.
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, netip.Prefix{}, errors.New("WireGuard control plane IP must be an IP address without a zone")
 	}
-	return "24"
+	prefix, err := netip.ParsePrefix(subnet)
+	if err != nil {
+		return netip.Addr{}, netip.Prefix{}, errors.New("WireGuard overlay subnet must be a valid CIDR prefix")
+	}
+	return ip, prefix, nil
 }

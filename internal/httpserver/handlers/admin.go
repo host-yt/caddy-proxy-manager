@@ -5789,6 +5789,12 @@ func (h *AdminHandlers) SettingsWireguard(w http.ResponseWriter, r *http.Request
 	if controlIP == "" {
 		controlIP = "10.66.0.1"
 	}
+	ip, prefix, err := wireguard.ParseControlPlaneAddresses(controlIP, subnet)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/settings", "", err.Error())
+		return
+	}
+	controlIP, subnet = ip.String(), prefix.String()
 	if port == 0 {
 		port = 51820
 	}

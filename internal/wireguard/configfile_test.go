@@ -8,34 +8,32 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/go-sql-driver/mysql"
+	_ "modernc.org/sqlite"
 )
 
-// TestRenderShape verifies the generated wg0.conf is valid wg-quick syntax:
-// Interface block + Peer blocks with the expected keys and AllowedIPs /32.
-// Pure-Go; no kernel module needed (we never call `wg` directly here).
 func TestRenderShape(t *testing.T) {
 	cw := &ConfigWriter{Dir: t.TempDir()}
 	cp := ControlPlane{
-		Enabled:    true,
-		Endpoint:   "panel.example.com:51820",
-		ListenPort: 51820,
-		Subnet:     "10.66.0.0/24",
-		ControlIP:  "10.66.0.1",
-		PrivateKey: "iCorrectClampedBase64KeyPlaceholder000000000=",
-		PublicKey:  "PublicKeyBase64Placeholder0000000000000000=",
+		Subnet: "2001:0DB8::/64", ControlIP: "2001:0DB8:0::1",
+		PrivateKey: "KEY", PublicKey: "PUB",
 	}
-	// We can't easily make a real *sql.DB without a server; render() takes
-	// the DB to fetch peers, so we use a closed sentinel DB and assert the
-	// "no peers" path renders a clean interface-only config.
-	closedDB, err := sql.Open("mysql", "user:pass@tcp(127.0.0.1:1)/x")
+	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closedDB.Close()
-	_, err = cw.Render(context.Background(), closedDB, cp)
-	if err == nil {
-		t.Fatal("expected db error against unreachable mysql")
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE caddy_nodes (
+		id INTEGER, name TEXT, wg_public_key TEXT, wg_ip TEXT, wg_psk_enc TEXT,
+		approved_at TEXT, is_enabled INTEGER
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	config, err := cw.Render(context.Background(), db, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(config, "Address    = 2001:db8::1/64\n") {
+		t.Fatal("render did not write the canonical interface address")
 	}
 }
 
@@ -77,16 +75,35 @@ func TestWriteAtomic(t *testing.T) {
 	}
 }
 
-func TestPrefixLen(t *testing.T) {
-	cases := map[string]string{
-		"10.66.0.0/24":  "24",
-		"10.0.0.0/16":   "16",
-		"172.16.0.0/12": "12",
-		"badinput":      "24",
+func TestWriteRejectsMalformedAddresses(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for in, want := range cases {
-		if got := prefixLen(in); got != want {
-			t.Errorf("prefixLen(%q) = %q, want %q", in, got, want)
-		}
+	defer db.Close()
+	for _, tc := range []struct {
+		name, ip, subnet string
+	}{
+		{"multiline IP", "10.66.0.1\ninvalid", "10.66.0.0/24"},
+		{"IPv6 zone", "fe80::1%eth0\ninvalid", "fe80::/64"},
+		{"multiline CIDR", "10.66.0.1", "10.66.0.0/24\ninvalid"},
+		{"missing length", "10.66.0.1", "10.66.0.0"},
+		{"out of range length", "10.66.0.1", "10.66.0.0/33"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cw := &ConfigWriter{Dir: t.TempDir()}
+			target := filepath.Join(cw.Dir, "wg0.conf")
+			const old = "# existing configuration\n"
+			if err := os.WriteFile(target, []byte(old), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cp := ControlPlane{ControlIP: tc.ip, Subnet: tc.subnet, PrivateKey: "KEY", PublicKey: "PUB"}
+			if err := cw.Write(context.Background(), db, cp); err == nil || !strings.HasPrefix(err.Error(), "WireGuard ") {
+				t.Fatalf("expected address validation error, got %v", err)
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != old {
+				t.Fatalf("existing config was not preserved: %v", err)
+			}
+		})
 	}
 }
