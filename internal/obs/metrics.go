@@ -255,13 +255,14 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		dur := time.Since(start).Seconds()
 		m.inflight.Dec()
-		m.requestDur.WithLabelValues(r.Method).Observe(dur)
-		m.requestCount.WithLabelValues(r.Method, statusClass(rec.status)).Inc()
+		method := requestMethodLabel(r.Method)
+		m.requestDur.WithLabelValues(method).Observe(dur)
+		m.requestCount.WithLabelValues(method, statusClass(rec.status)).Inc()
 		if r.ContentLength > 0 {
-			m.requestSize.WithLabelValues(r.Method).Observe(float64(r.ContentLength))
+			m.requestSize.WithLabelValues(method).Observe(float64(r.ContentLength))
 		}
 		if rec.bytes > 0 {
-			m.respSize.WithLabelValues(r.Method).Observe(float64(rec.bytes))
+			m.respSize.WithLabelValues(method).Observe(float64(rec.bytes))
 		}
 	})
 }
@@ -549,6 +550,18 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 // the underlying Flusher/Hijacker - SSE streams (live tail) need Flush.
 func (s *statusRecorder) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
+}
+
+// requestMethodLabel bounds the number of series a client can create.
+func requestMethodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodConnect, http.MethodOptions,
+		http.MethodTrace, "QUERY": // QUERY is also recognized by chi.
+		return method
+	default:
+		return "OTHER"
+	}
 }
 
 func statusClass(code int) string {
