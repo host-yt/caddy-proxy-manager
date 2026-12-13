@@ -23,6 +23,62 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Added
+
+- Customers can issue a fresh install link for their own tunnel from
+  `/app/tunnels` ("New install link"), for example after a WireGuard key
+  rotation spent the old one. Keys are unchanged; the action is rate limited.
+
+### Fixed
+
+- Tunnel byte counters and last-handshake times were never recorded on
+  SQLite installs.
+- Purging the cache of a node behind the node-agent admin proxy was refused
+  by the agent. Needs the updated node-agent on that node.
+
+- A service plan's rate limit (`rate_limit_rpm`) was stored but never
+  enforced. It now caps every route of the plan's services, in requests per
+  minute per visitor IP: a route without its own rate limit gets the plan
+  limit, and saving a route limit above it is rejected. Needs the
+  caddy-ratelimit module on the node, like any route rate limit.
+- The route mover that shifts routes off a node down for more than 5 minutes
+  ran even with automatic failover switched off. It now obeys
+  `failover.auto_enabled` (and `ENABLE_AUTO_FAILOVER` until that is saved),
+  like the alert-driven failover already did.
+- The node module preflight and the stats module-mismatch list read a
+  `rate_limit_rpm` column that routes do not have; they now check the
+  route's rate limit switch.
+
+- A stream that was fixed while a push was rendering its old config is no
+  longer parked by that stale verdict; the quarantine only applies when the
+  stream is unchanged since the config was rendered.
+- Access-log and WAF events are attributed to routes that are in
+  `pending_dns` (domain verified), instead of being stored without a route.
+- The admin failover preview now uses the same route selection as
+  auto-failover, so it no longer shows routes as movable that a sibling cannot
+  serve (missing SSO/DNS/backend tunnel peer).
+- A route whose SSO or DNS tunnel peer is not on a node is no longer pushed to
+  that node, where it fell back to public DNS for the IdP or backend name.
+
+- `sso-jump-gen` no longer echoes the shared secret typed at its prompt.
+- Deleting a service now removes its routes and the service row in a single
+  transaction; a failure leaves the service whole instead of half-deleted.
+- Deleting a route unlinks its WAF event history, so a reused route id (SQLite)
+  can no longer inherit another route's events.
+- Upgrading a node agent to one that sends WAF transaction ids no longer
+  re-ingests events the previous version already shipped.
+- One-time codes sent before an email change or a 2FA factor change (TOTP,
+  SMS, email, passkey add/remove, admin 2FA reset) no longer work: pending
+  enrollment codes are cleared and login codes issued earlier are rejected.
+- Logout now logs a failed session delete and, when Redis cannot delete the
+  session, bumps the account's auth epoch so the session stays dead once Redis
+  returns. The cookie is cleared either way.
+
+- Narrowing a service's port range now also counts pool members and proxy
+  location rules, not only each route's main port.
+- The admin AI chat loads the newest 200 messages of a session with a "Load
+  older messages" link instead of the whole transcript.
+
 ### Security
 
 - SMS gateway settings (save and "Send test SMS") and the OIDC "Test
@@ -33,13 +89,6 @@ is deliberately left as published.
 - The remaining login, 2FA, portal and node rate-limit counters set their
   expiry atomically, so a Redis hiccup can no longer leave a counter without
   a TTL and lock its caller out for good.
-
-### Fixed
-
-- Tunnel byte counters and last-handshake times were never recorded on
-  SQLite installs.
-- Purging the cache of a node behind the node-agent admin proxy was refused
-  by the agent. Needs the updated node-agent on that node.
 
 ### Upgrade notes
 
@@ -59,8 +108,6 @@ is deliberately left as published.
 - Host allow lists, the maintenance allow list and geo-block allow CIDRs
   match the visitor's IP behind Cloudflare, like deny lists already did,
   instead of the Cloudflare edge.
-
-### Upgrade notes
 
 - SMS: if Settings -> SMS holds an `http://` SMSAPI base URL or webhook URL,
   SMS stops sending (the log says why) and the form will not save, even with
@@ -85,23 +132,6 @@ is deliberately left as published.
   Cloudflare Worker on any account unless the origin sits behind Cloudflare
   Tunnel or Authenticated Origin Pulls. Warning only; nothing changes.
 
-### Fixed
-
-- A service plan's rate limit (`rate_limit_rpm`) was stored but never
-  enforced. It now caps every route of the plan's services, in requests per
-  minute per visitor IP: a route without its own rate limit gets the plan
-  limit, and saving a route limit above it is rejected. Needs the
-  caddy-ratelimit module on the node, like any route rate limit.
-- The route mover that shifts routes off a node down for more than 5 minutes
-  ran even with automatic failover switched off. It now obeys
-  `failover.auto_enabled` (and `ENABLE_AUTO_FAILOVER` until that is saved),
-  like the alert-driven failover already did.
-- The node module preflight and the stats module-mismatch list read a
-  `rate_limit_rpm` column that routes do not have; they now check the
-  route's rate limit switch.
-
-### Upgrade notes
-
 - Plans with a rate limit set now actually limit traffic. Routes on such a
   plan whose own limit is higher are clamped to the plan limit (as a 1-minute
   window) on the next config push; routes with no limit of their own get the
@@ -113,28 +143,6 @@ is deliberately left as published.
   failover disabled, routes are no longer moved automatically. To keep that
   behaviour, enable Admin -> Settings -> Failover (or set
   `ENABLE_AUTO_FAILOVER=1` if the setting was never saved).
-## [Unreleased]
-
-### Added
-
-- Customers can issue a fresh install link for their own tunnel from
-  `/app/tunnels` ("New install link"), for example after a WireGuard key
-  rotation spent the old one. Keys are unchanged; the action is rate limited.
-
-### Fixed
-
-- A stream that was fixed while a push was rendering its old config is no
-  longer parked by that stale verdict; the quarantine only applies when the
-  stream is unchanged since the config was rendered.
-- Access-log and WAF events are attributed to routes that are in
-  `pending_dns` (domain verified), instead of being stored without a route.
-- The admin failover preview now uses the same route selection as
-  auto-failover, so it no longer shows routes as movable that a sibling cannot
-  serve (missing SSO/DNS/backend tunnel peer).
-- A route whose SSO or DNS tunnel peer is not on a node is no longer pushed to
-  that node, where it fell back to public DNS for the IdP or backend name.
-
-### Upgrade notes
 
 - Routes that use an SSO or DNS-resolver tunnel peer and fan out to nodes
   that hold no peer of that tunnel are now skipped on those nodes (the same
@@ -146,36 +154,9 @@ is deliberately left as published.
   authorization epoch, so a verification link sent to the old address can no
   longer activate the account and the client's sessions end.
 
-### Upgrade notes
-
 - Changing a client's email, from the admin panel or the REST API, signs the
   client out everywhere and invalidates any pending verification link sent to
   the old address. Tell clients to expect a fresh login after an email change.
-
-### Fixed
-
-- `sso-jump-gen` no longer echoes the shared secret typed at its prompt.
-- Deleting a service now removes its routes and the service row in a single
-  transaction; a failure leaves the service whole instead of half-deleted.
-- Deleting a route unlinks its WAF event history, so a reused route id (SQLite)
-  can no longer inherit another route's events.
-- Upgrading a node agent to one that sends WAF transaction ids no longer
-  re-ingests events the previous version already shipped.
-- One-time codes sent before an email change or a 2FA factor change (TOTP,
-  SMS, email, passkey add/remove, admin 2FA reset) no longer work: pending
-  enrollment codes are cleared and login codes issued earlier are rejected.
-- Logout now logs a failed session delete and, when Redis cannot delete the
-  session, bumps the account's auth epoch so the session stays dead once Redis
-  returns. The cookie is cleared either way.
-
-### Fixed
-
-- Narrowing a service's port range now also counts pool members and proxy
-  location rules, not only each route's main port.
-- The admin AI chat loads the newest 200 messages of a session with a "Load
-  older messages" link instead of the whole transcript.
-
-### Upgrade notes
 
 - Logging out while Redis is failing signs the user out of all their sessions
   (auth epoch bump), not only the current one.
