@@ -94,3 +94,52 @@ func TestInstallGuardRejectsBadToken(t *testing.T) {
 		t.Fatalf("bad token: want 403, got %d", w.Code)
 	}
 }
+
+// Token-free loopback mode authorises by network position, which a
+// cross-site form in the operator's browser inherits: refuse it.
+func TestInstallGuardRejectsCrossOriginLoopbackWrite(t *testing.T) {
+	srv := InstallGuard(func() bool { return false }, "")(http.HandlerFunc(dummyOK))
+	for name, set := range map[string]func(*http.Request){
+		"sec-fetch-site": func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		"origin":         func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },
+	} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8080/install/admin", strings.NewReader(""))
+		r.RemoteAddr = "127.0.0.1:12345"
+		set(r)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: cross-origin loopback POST: want 403, got %d", name, w.Code)
+		}
+	}
+	r := httptest.NewRequest("POST", "http://127.0.0.1:8080/install/admin", strings.NewReader(""))
+	r.RemoteAddr = "127.0.0.1:12345"
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Set("Origin", "http://127.0.0.1:8080")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatalf("same-origin loopback POST: want 204, got %d", w.Code)
+	}
+}
+
+// Later wizard steps render saved state (admin email, DB and SMTP hosts):
+// an unauthorised reader must only reach the welcome step.
+func TestInstallGuardPinsUnauthorisedReadsToWelcome(t *testing.T) {
+	var gotStep string
+	srv := InstallGuard(func() bool { return false }, "expected-token")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotStep = r.URL.Query().Get("step")
+		w.WriteHeader(204)
+	}))
+	r := httptest.NewRequest("GET", "/install?step=admin", nil)
+	srv.ServeHTTP(httptest.NewRecorder(), r)
+	if gotStep != "welcome" {
+		t.Fatalf("anonymous read: step=%q, want welcome", gotStep)
+	}
+	r = httptest.NewRequest("GET", "/install?step=admin", nil)
+	r.AddCookie(&http.Cookie{Name: "hpg_install_token", Value: "expected-token"})
+	srv.ServeHTTP(httptest.NewRecorder(), r)
+	if gotStep != "admin" {
+		t.Fatalf("authorised read: step=%q, want admin", gotStep)
+	}
+}

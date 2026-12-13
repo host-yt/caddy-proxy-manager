@@ -16,6 +16,8 @@ import (
 //   - If INSTALL_TOKEN is empty *and* the request RemoteAddr is loopback,
 //     the request is allowed (operator did `ssh + port-forward + 127.0.0.1`).
 //   - Otherwise (no token, request not loopback) → 403 with instructions.
+//   - Cross-origin state-changing requests → 403 (installer CSRF).
+//   - Unauthorised reads are served the welcome step only.
 //
 // Once the wizard locks itself (`installed=true`), `installRedirectMiddleware`
 // in server.go redirects /install/* to /auth/login, so this guard is moot.
@@ -37,28 +39,32 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 				}
 				return
 			}
-			// Only gate state-changing methods. GET /install (wizard pages)
-			// are inert and rendered by the wizard handler itself.
+			// Later steps render saved setup state (admin email, DB/SMTP/Caddy
+			// endpoints): an unauthorised reader only gets the welcome page,
+			// which is where the install token is entered.
 			switch r.Method {
 			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				if !installAuthorized(r, expectedToken) {
+					r = r.Clone(r.Context())
+					r.URL.RawQuery = "step=welcome" // installstate.StepWelcome
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			// Installer writes skip the session CSRF check (no session yet),
+			// and token-free loopback mode authorises by network position
+			// alone - which a cross-site form in the operator's browser
+			// inherits. Refuse cross-origin writes before any side effect.
+			if err := installCrossOrigin.Check(r); err != nil {
+				http.Error(w, "cross-origin install request refused", http.StatusForbidden)
+				return
+			}
+			if installAuthorized(r, expectedToken) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			if expectedToken != "" {
-				if installTokenOK(r, expectedToken) {
-					next.ServeHTTP(w, r)
-					return
-				}
 				http.Error(w, "install token required (set INSTALL_TOKEN env, then submit it in the form)", http.StatusForbidden)
-				return
-			}
-			// Loopback RemoteAddr only means "local operator" when the request did
-			// NOT arrive through a proxy. If the panel co-resides with the fronting
-			// proxy and APP_TRUSTED_PROXIES is unset, every proxied request also
-			// presents RemoteAddr=127.0.0.1 - so a bare loopback check would let
-			// external POSTs to /install/* through. Forwarded headers betray that.
-			if isLoopback(r.RemoteAddr) && !viaProxy(r) {
-				next.ServeHTTP(w, r)
 				return
 			}
 			http.Error(w,
@@ -68,6 +74,20 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 				http.StatusForbidden)
 		})
 	}
+}
+
+var installCrossOrigin = http.NewCrossOriginProtection()
+
+// installAuthorized: the INSTALL_TOKEN when one is set, otherwise a direct
+// loopback client. Loopback RemoteAddr only means "local operator" when the
+// request did NOT arrive through a proxy: if the panel co-resides with the
+// fronting proxy and APP_TRUSTED_PROXIES is unset, every proxied request also
+// presents RemoteAddr=127.0.0.1. Forwarded headers betray that.
+func installAuthorized(r *http.Request, expectedToken string) bool {
+	if expectedToken != "" {
+		return installTokenOK(r, expectedToken)
+	}
+	return isLoopback(r.RemoteAddr) && !viaProxy(r)
 }
 
 func installTokenOK(r *http.Request, expected string) bool {
