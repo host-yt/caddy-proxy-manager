@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -10,8 +11,9 @@ type nopResyncer struct{}
 func (nopResyncer) Resync(context.Context, int64) error { return nil }
 
 // A tunnel-backed route may only fail over to a sibling that holds the same
-// client's peer; anything else would dial a peer address that, on the
-// sibling, can belong to another tenant.
+// client's peer for every tunnel it uses (backend, SSO, DNS resolver) and has
+// its tunnel enabled; anything else would dial a peer address that, on the
+// sibling, can belong to another tenant, or no tunnel at all.
 func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 	db := openAlertDB(t)
 	for _, q := range []string{
@@ -36,6 +38,15 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 		         (3, 1, 1, 'ha.example', 80, 'active', 2),
 		         (4, 1, 1, 'revoked.example', 80, 'active', 4),
 		         (5, 1, 1, 'foreign.example', 80, 'active', 6)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status,
+		                    sso_provider_url, sso_via_wg_peer_id, dns_resolver_ip, dns_resolver_via_wg_peer_id, backend_resolve_node_side)
+		  VALUES (6, 1, 1, 'sso-standalone.example', 80, 'active', 'https://idp.internal', 1, NULL, NULL, 0),
+		         (7, 1, 1, 'sso-unused.example', 80, 'active', '', 1, NULL, NULL, 0),
+		         (8, 1, 1, 'sso-ha.example', 80, 'active', 'https://idp.internal', 2, NULL, NULL, 0),
+		         (9, 1, 1, 'dns-standalone.example', 80, 'active', '', NULL, NULL, 1, 1),
+		         (10, 1, 1, 'dns-explicit.example', 80, 'active', '', NULL, '192.0.2.53', 1, 1),
+		         (11, 1, 1, 'dns-unused.example', 80, 'active', '', NULL, NULL, 1, 0),
+		         (12, 1, 1, 'dns-ha.example', 80, 'active', '', NULL, NULL, 2, 1)`,
 		`INSERT INTO settings (` + "`key`" + `, value) VALUES ('failover.auto_enabled', '1')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
@@ -43,14 +54,31 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 		}
 	}
 	e := &Evaluator{RouteSvc: nopResyncer{}}
-	e.tryAutoFailover(context.Background(), db, 1)
-	for id, want := range map[int]int{1: 2, 2: 1, 3: 2, 4: 1, 5: 1} {
-		var got int
-		if err := db.QueryRow(`SELECT caddy_node_id FROM routes WHERE id = ?`, id).Scan(&got); err != nil {
-			t.Fatal(err)
+	// Destination node per route: with the sibling's tunnel off, then on.
+	// Routes that need no tunnel there move either way.
+	want := map[int][2]int{
+		1: {2, 2}, 7: {2, 2}, 10: {2, 2}, 11: {2, 2},
+		2: {1, 1}, 4: {1, 1}, 5: {1, 1}, 6: {1, 1}, 9: {1, 1},
+		3: {1, 2}, 8: {1, 2}, 12: {1, 2},
+	}
+	for tunnel := range 2 {
+		for _, q := range []string{
+			`UPDATE routes SET caddy_node_id = 1`,
+			fmt.Sprintf(`UPDATE caddy_nodes SET tunnel_enabled = %d WHERE id = 2`, tunnel),
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if got != want {
-			t.Errorf("route %d on node %d, want %d", id, got, want)
+		e.tryAutoFailover(context.Background(), db, 1)
+		for id, w := range want {
+			var got int
+			if err := db.QueryRow(`SELECT caddy_node_id FROM routes WHERE id = ?`, id).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != w[tunnel] {
+				t.Errorf("tunnel_enabled=%d: route %d on node %d, want %d", tunnel, id, got, w[tunnel])
+			}
 		}
 	}
 }

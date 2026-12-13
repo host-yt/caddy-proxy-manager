@@ -52,20 +52,22 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 		return
 	}
 
-	// Collect active routes on the dead node. A tunnel-backed route moves only
-	// when the sibling has the same client's peer (the bound one or its HA
-	// group member): the build would skip it there anyway, and moving it would
-	// strand it on the sibling after the dead node recovers.
+	// Collect active routes on the dead node. A route moves only when the
+	// sibling can serve every tunnel it depends on: the backend peer, an SSO
+	// peer for a configured provider, and a DNS resolver peer where the node
+	// resolves the backend name and no explicit resolver IP overrides it, each as the same client's peer (the
+	// bound one or its HA group member) on a node whose tunnel is enabled.
+	// The build would skip or bypass it there, and moving it would strand it
+	// on the sibling after the dead node recovers.
 	rows, err := db.QueryContext(ctx,
 		`SELECT r.id FROM routes r
 		  WHERE r.caddy_node_id = ? AND r.status = 'active'
-		    AND (r.via_wg_peer_id IS NULL OR EXISTS (
-		         SELECT 1 FROM services sv
-		           JOIN customer_wg_peer pb ON pb.id = r.via_wg_peer_id AND pb.client_id = sv.client_id
-		           JOIN customer_wg_peer pu ON pu.node_id = ? AND pu.status <> 'revoked'
-		                AND pu.client_id = pb.client_id
-		                AND (pu.id = pb.id OR pu.peer_group_id = pb.peer_group_id)
-		          WHERE sv.id = r.service_id))`, nodeID, siblingID)
+		    AND `+siblingHasPeer("r.via_wg_peer_id")+`
+		    AND (COALESCE(r.sso_provider_url, '') = '' OR `+siblingHasPeer("r.sso_via_wg_peer_id")+`)
+		    AND (COALESCE(r.dns_resolver_ip, '') <> ''
+		         OR (COALESCE(r.backend_resolve_node_side, 0) = 0 AND COALESCE(r.upstream_external, 0) = 0)
+		         OR `+siblingHasPeer("r.dns_resolver_via_wg_peer_id")+`)`,
+		nodeID, siblingID, siblingID, siblingID)
 	if err != nil {
 		if e.Logger != nil {
 			e.Logger.Warn("auto_failover: route query failed", "node_id", nodeID, "err", err)
@@ -112,4 +114,17 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 	if err := e.RouteSvc.Resync(ctx, siblingID); err != nil && e.Logger != nil {
 		e.Logger.Warn("auto_failover: resync failed", "sibling_id", siblingID, "err", err)
 	}
+}
+
+// siblingHasPeer is true when the route references no peer through col, or
+// the sibling (the next placeholder) holds an eligible member of it.
+func siblingHasPeer(col string) string {
+	return `(` + col + ` IS NULL OR EXISTS (
+	         SELECT 1 FROM services sv
+	           JOIN customer_wg_peer pb ON pb.id = ` + col + ` AND pb.client_id = sv.client_id
+	           JOIN customer_wg_peer pu ON pu.node_id = ? AND pu.status <> 'revoked'
+	                AND pu.client_id = pb.client_id
+	                AND (pu.id = pb.id OR pu.peer_group_id = pb.peer_group_id)
+	           JOIN caddy_nodes dn ON dn.id = pu.node_id AND dn.tunnel_enabled = 1
+	          WHERE sv.id = r.service_id))`
 }
