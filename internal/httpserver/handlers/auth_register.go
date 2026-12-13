@@ -8,12 +8,17 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
@@ -137,15 +142,12 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		registerRateMu.Unlock()
 	}
 
-	// Check email uniqueness.
-	var existing int64
-	_ = db.QueryRowContext(ctx, "SELECT id FROM users WHERE email = ? LIMIT 1", email).Scan(&existing)
-	if existing != 0 {
-		renderErr("An account with that email already exists.")
-		return
+	redirectAccepted := func() {
+		http.Redirect(w, r, "/auth/login?flash=If+you+can+register+with+that+address,+check+your+email+for+a+verification+link.", http.StatusSeeOther)
 	}
 
-	// Hash password using the project-standard Argon2id hasher.
+	// Hash before the insert for both new and existing addresses. The unique
+	// email constraint also handles registrations racing for the same address.
 	hash, err := auth.HashPassword(password)
 	if err != nil {
 		h.Logger.Error("register hash password", "err", err)
@@ -174,6 +176,10 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		email, hash, email,
 	)
 	if err != nil {
+		if isRegistrationEmailConflict(err) {
+			redirectAccepted()
+			return
+		}
 		internalErr("register insert user", err)
 		return
 	}
@@ -214,19 +220,32 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"ip": ip, "actor": actor, "default_plan_id": defaultPlanID},
 	})
 
-	// Double opt-in: mint a one-time verify token and email the link. The
-	// account stays email_verified=0/is_active=0 until the link is followed.
+	// SMTP latency is observable if the handler waits for delivery only for
+	// new addresses. Send after commit with a separate, bounded context.
 	if h.Mailer != nil {
 		verifyURL := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
-		if serr := h.Mailer.Send(ctx, email, "Verify your Hostyt Proxy email", "notice", map[string]any{
-			"Subject": "Verify your email",
-			"Body":    "Confirm your email to activate your account:\n\n" + verifyURL + "\n\nThis link expires in 30 minutes.",
-		}); serr != nil {
-			h.Logger.Warn("register verify email send", "err", serr, "user_id", userID)
-		}
+		go func() {
+			sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := h.Mailer.Send(sendCtx, email, "Verify your Hostyt Proxy email", "notice", map[string]any{
+				"Subject": "Verify your email",
+				"Body":    "Confirm your email to activate your account:\n\n" + verifyURL + "\n\nThis link expires in 30 minutes.",
+			}); err != nil {
+				h.Logger.Warn("register verify email send", "err", err, "user_id", userID)
+			}
+		}()
 	}
 
-	http.Redirect(w, r, "/auth/login?flash=Check+your+email+to+verify+your+account+before+signing+in", http.StatusSeeOther)
+	redirectAccepted()
+}
+
+// The user insert supplies no primary key, and email is the only other
+// unique column in the users schema. Other constraint errors remain failures.
+func isRegistrationEmailConflict(err error) bool {
+	var myErr *mysql.MySQLError
+	var sqliteErr *sqlite.Error
+	return (errors.As(err, &myErr) && myErr.Number == 1062) ||
+		(errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE)
 }
 
 // emailVerifyTokenTTL matches the password-reset link lifetime.
