@@ -1419,18 +1419,53 @@ func parseCorazaLines(data []byte) []wafEventPayload {
 		if host == "" {
 			host = firstHeader(e.Transaction.Request.Headers, "host")
 		}
+		// Cap attacker-influenced fields so every event fits the panel's 1 MiB
+		// body limit (wafChunks). The panel stores at most 128/64/255/512 bytes
+		// of these anyway; the URI keeps more so the panel can still redact it
+		// before its own 512-byte cut.
 		events = append(events, wafEventPayload{
 			TS:       corazaTS(e.Transaction.UnixTimestamp, e.Transaction.Timestamp),
 			Severity: corazaSeverity(sev),
-			RuleID:   ruleID,
+			RuleID:   capBytes(ruleID, 128),
 			Action:   action,
-			RemoteIP: ip,
-			Host:     host,
-			URI:      e.Transaction.Request.URI,
-			Message:  msgText,
+			RemoteIP: capBytes(ip, 64),
+			Host:     capBytes(host, 255),
+			URI:      capBytes(e.Transaction.Request.URI, 4096),
+			Message:  capBytes(msgText, 512),
 		})
 	}
 	return events
+}
+
+// capBytes cuts s to at most n bytes without leaving a split rune behind.
+func capBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
+// wafChunks splits events into batches the panel accepts: at most 500 events
+// and an encoded body under its 1 MiB cap. Escaping (<, >, & become <...)
+// can grow an event 6x, so sizes are measured on the encoded form.
+func wafChunks(events []wafEventPayload) [][]wafEventPayload {
+	const maxEvents = 500
+	const maxBody = 1<<20 - 64 // room for the {"events":[...]} wrapper
+	var out [][]wafEventPayload
+	start, size := 0, 0
+	for i, e := range events {
+		b, _ := json.Marshal(e)
+		n := len(b) + 1 // + separator
+		if i > start && (i-start == maxEvents || size+n > maxBody) {
+			out = append(out, events[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	if start < len(events) {
+		out = append(out, events[start:])
+	}
+	return out
 }
 
 // postWAFBatch ships one batch of WAF events to /api/node/waf/events; returns true on 2xx.
@@ -1475,9 +1510,8 @@ func wafBatchBounds(buf []byte, atCap bool) (batchLen int, skip bool) {
 }
 
 // forwardWAFEvents tails the Coraza audit log and POSTs parsed events to the panel.
-// Same poll pattern as forwardAccessLogs; batches at most 500 events per flush.
+// Same poll pattern as forwardAccessLogs; posts in panel-sized chunks (wafChunks).
 func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
-	const maxBatch = 500
 	// 8MB: must exceed the largest single audit line (body-logging configs can be
 	// MBs) or wafBatchBounds skips it as oversized and drops the event. The panel
 	// now keeps up per batch, so a big window drains a backlog fast.
@@ -1546,13 +1580,10 @@ func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
 		batch := buf[:batchLen]
 		events := parseCorazaLines(batch)
 		ok := true
-		// Ship in chunks of maxBatch so the panel's 500-event limit is respected.
-		for len(events) > 0 {
-			chunk := events
-			if len(chunk) > maxBatch {
-				chunk = events[:maxBatch]
-			}
-			events = events[len(chunk):]
+		// Ship in chunks the panel accepts (event count and body size). A
+		// retry after a partial failure re-sends earlier chunks; the panel
+		// drops those as duplicates.
+		for _, chunk := range wafChunks(events) {
 			if !postWAFBatch(ctx, c, chunk) {
 				ok = false
 				break
