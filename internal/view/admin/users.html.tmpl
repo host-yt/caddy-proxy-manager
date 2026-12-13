@@ -132,7 +132,7 @@
                 </form>
                 {{end}}
                 {{if and $.CanManageScopes .TOTPEnabled .CanToggle}}
-                <form class="contents" method="POST" action="/admin/users/{{.ID}}/reset-2fa" data-confirm="Reset 2FA for {{.Email}}? This clears TOTP, SMS, and email OTP.">
+                <form class="contents" method="POST" action="/admin/users/{{.ID}}/reset-2fa" data-confirm="Reset 2FA for {{.Email}}? This clears TOTP, SMS, and email OTP, signs the user out, and invalidates their API keys.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button class="hpg-act-item" role="menuitem">Reset 2FA</button>
                 </form>

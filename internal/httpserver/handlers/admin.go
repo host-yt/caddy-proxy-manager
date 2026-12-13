@@ -3813,13 +3813,16 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "user not found")
 		return
 	}
+	// Invalidate proofs in the same write that clears enrollment. The database
+	// epoch is authoritative even when Redis cleanup is unavailable.
 	if _, err := db.ExecContext(ctx,
 		`UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
-		                  sms_otp_enabled = 0, email_otp_enabled = 0
+		                  sms_otp_enabled = 0, email_otp_enabled = 0, auth_epoch = auth_epoch + 1
 		 WHERE id = ?`, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return
 	}
+	middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.reset_2fa", Entity: "user",
 		EntityID: fmt.Sprintf("%d", id), Meta: map[string]any{"email": email},

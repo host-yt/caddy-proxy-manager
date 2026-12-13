@@ -2355,6 +2355,12 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	_, enrolled, _, _, _ := h.twoFAOptions(ctx, pend.UserID)
+	if !enrolled {
+		http.Redirect(w, r, "/auth/2fa", http.StatusSeeOther)
+		return
+	}
+
 	// Per-user 2FA lock: independent of the ticket, blocks the fresh-ticket loop.
 	if h.twoFALocked(ctx, pend.UserID) {
 		h.consumePending2FA(r)
@@ -2395,14 +2401,14 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Sessions.ClearCookie(w, r, "hpg_smsotp")
 
-	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
-		UserID: &pend.UserID, Action: "2fa.sms.success", Entity: "auth", EntityID: pend.Email,
-	})
-	h.Metrics.OTPAttempt("sms", "success")
 	claims, ok2 := h.claimsForPending(ctx, w, r, pend)
 	if !ok2 {
 		return
 	}
+	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+		UserID: &pend.UserID, Action: "2fa.sms.success", Entity: "auth", EntityID: pend.Email,
+	})
+	h.Metrics.OTPAttempt("sms", "success")
 	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "sms")
 }
 
@@ -2499,6 +2505,12 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+
+	_, _, enrolled, _, _ := h.twoFAOptions(ctx, pend.UserID)
+	if !enrolled {
+		http.Redirect(w, r, "/auth/2fa", http.StatusSeeOther)
+		return
+	}
 	// Per-user 2FA lock: independent of the ticket, blocks the fresh-ticket loop.
 	if h.twoFALocked(ctx, pend.UserID) {
 		h.consumePending2FA(r)
@@ -2535,14 +2547,14 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Sessions.ClearCookie(w, r, "hpg_emailotp")
-	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
-		UserID: &pend.UserID, Action: "2fa.email.success", Entity: "auth", EntityID: pend.Email,
-	})
-	h.Metrics.OTPAttempt("email", "success")
 	claims, ok2 := h.claimsForPending(ctx, w, r, pend)
 	if !ok2 {
 		return
 	}
+	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+		UserID: &pend.UserID, Action: "2fa.email.success", Entity: "auth", EntityID: pend.Email,
+	})
+	h.Metrics.OTPAttempt("email", "success")
 	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "email")
 }
 
