@@ -42,10 +42,10 @@ func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route,
 			s.Logger.Warn("unsafe HTTP target dropped from config",
 				"part", d.part, "route_id", d.route.ID, "reason", d.cause.Error())
 		}
-		if d.part != "primary backend" && d.part != "sso provider" {
+		if d.part != "primary backend" && d.part != "sso provider" && d.part != "upstream pool" {
 			continue
 		}
-		// A dropped primary or SSO gate means the host stops being served: audit it.
+		// These drops stop the host from being served: audit them.
 		audit.Write(ctx, s.DB, s.Logger, nil, audit.Entry{
 			ActorType: audit.ActorSystem,
 			Action:    "route.blocked_target",
@@ -62,7 +62,6 @@ type screenMode int
 
 const (
 	modePin     screenMode = iota // dialed and pinnable: resolve, screen, emit the address
-	modeScreen                    // dialed but not pinnable: resolve and screen, emit the name
 	modeLiteral                   // not dialed here, or resolved on the node: deny set only
 )
 
@@ -159,6 +158,12 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		// is deny-set screened only: nothing dials it, and a name nobody
 		// dials must not be able to drop the route.
 		poolActive := !r.External && len(r.Upstreams) > 0
+		if poolActive {
+			if err := ValidatePoolTLSNames(r.UpstreamScheme, r.ResolveNodeSide, r.Upstreams); err != nil {
+				drops = append(drops, httpDrop{r, "upstream pool", err})
+				continue
+			}
+		}
 		primaryMode := modePin
 		if poolActive {
 			primaryMode = modeLiteral
@@ -171,16 +176,13 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		r.UpstreamIP, r.PinnedSNI = addr, sni
 		// The panel picked the address, so a stored resolver decides nothing:
 		// drop it rather than emit a dynamic upstream that is ignored.
-		if !nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil {
+		if !nodeResolves(r) && (poolActive || net.ParseIP(r.UpstreamIP) != nil) {
 			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
 		}
 		ups := r.Upstreams[:0:0]
-		poolSNI, poolMode := "", modePin
-		if !poolPinnable(r) {
-			poolMode = modeScreen
-		}
+		poolSNI := ""
 		for _, u := range r.Upstreams {
-			addr, sni, err := screen(u.Host, u.Port, poolMode)
+			addr, sni, err := screen(u.Host, u.Port, modePin)
 			if err != nil {
 				drops = append(drops, httpDrop{r, "upstream", err})
 				continue
@@ -190,6 +192,12 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 				poolSNI = sni
 			}
 			ups = append(ups, u)
+		}
+		if poolActive && len(ups) == 0 {
+			// The renderer would fall back to the primary, which was only
+			// deny-set screened because the pool overrides it.
+			drops = append(drops, httpDrop{r, "upstream pool", errors.New("no pool members passed backend screening")})
+			continue
 		}
 		r.Upstreams = ups
 		if poolActive && poolSNI != "" {
@@ -237,7 +245,7 @@ func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc)
 			// The deny set allows RFC1918; a wildcard origin must stay public.
 			err = security.ValidateOutboundHost(context.Background(), addr)
 		}
-		if err != nil || mode == modeScreen || addr == host {
+		if err != nil || addr == host {
 			return host, "", err
 		}
 		return addr, host, nil
@@ -286,25 +294,25 @@ func tunnelBackendDial(external, resolveNodeSide bool, backend, peerIP string) s
 	return peerIP
 }
 
-// poolPinnable reports whether the members of a multi-backend pool may be
-// pinned. One transport carries one server_name, so an https pool spread over
-// several hostnames keeps its names - each dial then derives its own SNI.
-func poolPinnable(r caddyapi.Route) bool {
-	if r.UpstreamScheme != "https" {
-		return true
+// ValidatePoolTLSNames rejects HTTPS pools whose names cannot share the pool's
+// TLS transport. Keeping the names as dial targets is only safe to emit under
+// the explicit node-side resolution waiver.
+func ValidatePoolTLSNames(scheme string, resolveNodeSide bool, upstreams []caddyapi.Upstream) error {
+	if scheme != "https" || resolveNodeSide {
+		return nil
 	}
 	name := ""
-	for _, u := range r.Upstreams {
+	for _, u := range upstreams {
 		h := strings.TrimSpace(u.Host)
 		if h == "" || net.ParseIP(h) != nil {
 			continue
 		}
 		if name != "" && !strings.EqualFold(name, h) {
-			return false
+			return errors.New("HTTPS pools with different backend hostnames require node-side resolution (super_admin only)")
 		}
 		name = h
 	}
-	return true
+	return nil
 }
 
 // screenEmitted applies the deny set without resolving.

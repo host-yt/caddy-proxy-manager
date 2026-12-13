@@ -357,16 +357,23 @@ spread load.
 **A changed address is picked up on the next push:** immediately when the
 route itself is saved, otherwise within the drift sweep (every 5 minutes).
 
-**What gets pinned.** A backend name is resolved and pinned only when the
-panel is the one dialing it and a single address will do. It is screened
-against the deny set but kept as a name - not resolved or pinned - when:
+<!-- coderabbit-ai-generated:v1 -->
 
-- the route has the "backend is resolved on the node" switch set (below),
-- the route is bound to a tunnel peer,
-- it's an operator-allowlisted External origin,
-- the route uses a custom backend resolver,
-- it's an HTTPS pool whose upstreams span more than one hostname - one TLS
-  connection carries one SNI, so pinning any of them would break the rest.
+<!-- coderabbit-ai-generated-section:v1:de631d5b6c41ba8d0f953f37a3883fbfd4abb4f37ddd5d2988df1436de1a73b1 -->
+
+**What gets pinned.** The panel pins backend names by default. A route can
+keep the names if a super admin enables node-side resolution (see below), or
+if an External origin is explicitly allowlisted by name.
+
+An HTTPS pool with distinct backend hostnames requires the explicit node-side
+resolution switch. The pool uses one TLS transport, so the panel cannot pin
+those names and preserve a separate TLS identity for every member. Without
+the switch, the panel rejects edits that set up such a pool and omits
+existing affected routes from the next config push. Use a common backend
+hostname or split the pool into routes with separate TLS identities to keep
+panel-side pinning.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **Pins live in panel memory, not the database.** After a panel restart the
 pinned-address cache starts empty. If a route's backend name still cannot be

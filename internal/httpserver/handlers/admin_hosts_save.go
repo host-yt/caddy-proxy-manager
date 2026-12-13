@@ -728,6 +728,18 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, editPath, "", err.Error())
 		return
 	}
+	if kind == "proxy" && !external && upstreamScheme == "https" {
+		var enabled []caddyapi.Upstream
+		for _, u := range newUpstreams {
+			if u.Enabled {
+				enabled = append(enabled, caddyapi.Upstream{Host: u.Host})
+			}
+		}
+		if err := routes.ValidatePoolTLSNames(upstreamScheme, resolveNodeSide, enabled); err != nil {
+			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", err.Error())
+			return
+		}
+	}
 	if external {
 		editPath := "/admin/hosts/" + strconv.FormatInt(id, 10) + "/edit"
 		// MUTUAL EXCLUSION: an external route must NOT be bound to a WG peer -

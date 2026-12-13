@@ -72,6 +72,29 @@ func TestHostsUpdateGatesSubmittedResolver(t *testing.T) {
 	}
 }
 
+func TestHostsUpdateRejectsMixedHTTPSPoolWithoutWaiver(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	form := baseEditForm()
+	form.Set("upstream_scheme", "https")
+	form["upstream_host[]"] = []string{"a.example", "b.example"}
+	form["upstream_port[]"] = []string{"443", "443"}
+
+	if loc := postHostEditAs(t, db, "admin", form); !strings.Contains(loc, "HTTPS+pools") {
+		t.Fatalf("Location = %q, want a mixed HTTPS pool refusal", loc)
+	}
+	form.Set("backend_resolve_node_side", "1")
+	if loc := postHostEditAs(t, db, "admin", form); !strings.Contains(loc, "requires+super_admin") {
+		t.Fatalf("Location = %q, want a waiver role refusal", loc)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM route_upstreams WHERE route_id = 7").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("refused save still wrote %d pool members", count)
+	}
+}
+
 // The SSO screen has to run on the save, or the route is only refused later,
 // at push, with the host already dark.
 func TestHostsUpdateScreensSSOProvider(t *testing.T) {

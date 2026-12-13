@@ -174,9 +174,8 @@ func TestScreenHTTPSetKeepsNamesTheNodeResolves(t *testing.T) {
 	built := []caddyapi.Route{
 		{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443, ResolveNodeSide: true},
 		{ID: "2", UpstreamIP: "app.tenant.example", UpstreamPort: 443, External: true},
-		// https pool over two different origins: one transport carries one
-		// server_name, so these keep their names.
-		{ID: "5", UpstreamIP: "app.tenant.example", UpstreamPort: 443, UpstreamScheme: "https",
+		// An explicit waiver keeps each pool member's name for TLS.
+		{ID: "5", UpstreamIP: "app.tenant.example", UpstreamPort: 443, UpstreamScheme: "https", ResolveNodeSide: true,
 			Upstreams: []caddyapi.Upstream{
 				{Host: "pool-a.tenant.example", Port: 8443},
 				{Host: "pool-b.tenant.example", Port: 8443},
@@ -200,6 +199,58 @@ func TestScreenHTTPSetKeepsNamesTheNodeResolves(t *testing.T) {
 	blocked := []caddyapi.Route{{ID: "9", UpstreamIP: "node1.example.com", UpstreamPort: 443, ResolveNodeSide: true}}
 	if _, _, d := screenHTTPSet(named, blocked, []int64{9}, fakePin); len(d) != 1 {
 		t.Errorf("a control-plane hostname must drop even when the node resolves it, got %d drops", len(d))
+	}
+}
+
+// The pool cannot opt itself out of pinning by adding another TLS name.
+func TestScreenHTTPSetRejectsMixedHTTPSPoolWithoutWaiver(t *testing.T) {
+	infra := screenTestInfra(t)
+	r := caddyapi.Route{
+		ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443, UpstreamScheme: "https",
+		Upstreams: []caddyapi.Upstream{
+			{Host: "pool-a.tenant.example", Port: 8443},
+			{Host: "pool-b.tenant.example", Port: 8443},
+		},
+	}
+	out, ids, drops := screenHTTPSet(infra, []caddyapi.Route{r}, []int64{1}, fakePin)
+	if len(out) != 0 || len(ids) != 0 || len(drops) != 1 || drops[0].part != "upstream pool" {
+		t.Fatalf("mixed pool must not be emitted without the waiver: ids=%v drops=%+v", ids, drops)
+	}
+}
+
+func TestScreenHTTPSetPoolCannotDialUnusedPrimary(t *testing.T) {
+	infra := screenTestInfra(t)
+	r := caddyapi.Route{
+		ID: "1", UpstreamIP: "gone.tenant.example", UpstreamPort: 443, UpstreamScheme: "https",
+		DNSResolverIP: "10.0.0.53",
+		Upstreams: []caddyapi.Upstream{
+			{Host: "pool-a.tenant.example", Port: 8443},
+			{Host: "POOL-A.tenant.example", Port: 9443},
+		},
+	}
+	pin := func(host string, port int) (string, error) { return fakePin(strings.ToLower(host), port) }
+	out, _, drops := screenHTTPSet(infra, []caddyapi.Route{r}, []int64{1}, pin)
+	if len(out) != 1 || len(drops) != 0 {
+		t.Fatalf("same-name pool should survive: %d out, %+v drops", len(out), drops)
+	}
+	raw, err := json.Marshal(caddyapi.BuildRoute(out[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(raw)
+	for _, want := range []string{`"dial":"198.51.100.20:8443"`, `"dial":"198.51.100.20:9443"`, `"server_name":"POOL-A.tenant.example"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("emitted config missing %s: %s", want, js)
+		}
+	}
+	if strings.Contains(js, "dynamic_upstreams") || strings.Contains(js, r.UpstreamIP) {
+		t.Errorf("emitted the unused primary or its resolver: %s", js)
+	}
+
+	r.Upstreams = []caddyapi.Upstream{{Host: "rebound.tenant.example", Port: 8443}}
+	out, ids, drops := screenHTTPSet(infra, []caddyapi.Route{r}, []int64{1}, pin)
+	if len(out) != 0 || len(ids) != 0 || len(drops) != 2 || drops[1].part != "upstream pool" {
+		t.Fatalf("empty screened pool must not fall back to an unscreened primary: ids=%v drops=%+v", ids, drops)
 	}
 }
 
