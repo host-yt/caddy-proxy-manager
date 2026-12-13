@@ -421,11 +421,6 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if msg := streamPortClash(ctx, db, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); msg != "" {
-		redirectWithFlash(w, r, "/admin/streams", "", msg)
-		return
-	}
-
 	var tagVal sql.NullString
 	if form.Tag != "" {
 		if len(form.Tag) > 64 {
@@ -441,7 +436,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if msg, err := lockedRDPPrefixClash(ctx, tx, nodeID, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
+	if msg, err := lockedStreamPortClash(ctx, tx, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
 			msg = "could not save the stream: " + sanitizeErr(err)
 		}
@@ -625,56 +620,52 @@ func rdpLoginPrefixes(in []string) ([]string, error) {
 	return out, nil
 }
 
-// streamPortClash checks that the stream can take its listener. An RDP stream
-// on 80/443 shares the port with other RDP streams told apart by login
-// prefix; everything else needs the port to itself (checked only when
-// portChanged, since a stored stream already owns its port).
-func streamPortClash(ctx context.Context, db *sql.DB, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64, portChanged bool) string {
-	shared := matchMode == "rdp" && (port == 80 || port == 443)
-	if matchMode == "rdp" && !shared && len(prefixes) > 0 {
-		return "login prefixes are only used on the shared ports 80/443"
+// lockedStreamPortClash must run before any consistent reads in the write
+// transaction so MySQL's snapshot includes the preceding reservation's commit.
+// SQLite serializes these transactions with its single-connection pool.
+func lockedStreamPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
+	var lockedID int64
+	if streamShareKey(matchMode, port, prefixes) != "" {
+		// Prefixes can overlap across nodes, so shared RDP uses a global lock.
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM stream_rdp_lock WHERE id = 1`+store.ForUpdate()).Scan(&lockedID); err != nil {
+			return "", err
+		}
+		return rdpPrefixClash(ctx, tx, nodeID, port, prefixes, excludeID), nil
 	}
-	if shared {
-		return rdpPrefixClash(ctx, db, nodeID, port, prefixes, excludeID)
+	if matchMode == "rdp" && len(prefixes) > 0 {
+		return "login prefixes are only used on the shared ports 80/443", nil
 	}
-	if portChanged {
-		return listenPortClash(ctx, db, nodeID, protocol, port, excludeID)
-	}
-	return ""
-}
 
-// rowsQuerier is *sql.DB or *sql.Tx.
-type rowsQuerier interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}
-
-// lockedRDPPrefixClash re-runs the prefix check inside the write transaction,
-// holding the stream_rdp_lock row. The check spans every node, so a row or
-// index lock on the stream itself cannot stop two concurrent saves from both
-// passing it (one taking "w", the other "ww"); the lock row serialises them.
-// SQLite needs no lock: its pool is a single connection.
-func lockedRDPPrefixClash(ctx context.Context, tx *sql.Tx, nodeID int64, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
-	if streamShareKey(matchMode, port, prefixes) == "" {
-		return "", nil
-	}
-	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM stream_rdp_lock WHERE id = 1`+store.ForUpdate()).Scan(&one); err != nil {
+	// Lock an existing row even when no stream has yet claimed this port.
+	// Other listener reservations on this node wait until commit or rollback.
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM caddy_nodes WHERE id = ?`+store.ForUpdate(), nodeID).Scan(&lockedID); err != nil {
 		return "", err
 	}
-	return rdpPrefixClash(ctx, tx, nodeID, port, prefixes, excludeID), nil
+	if excludeID != 0 {
+		var currentPort int
+		if err := tx.QueryRowContext(ctx, `SELECT protocol, listen_port FROM stream_routes WHERE id = ? AND caddy_node_id = ?`,
+			excludeID, nodeID).Scan(&protocol, &currentPort); err != nil {
+			return "", err
+		}
+		if port == currentPort {
+			// Keep edits to an existing reservation possible, even for legacy rows.
+			return "", nil
+		}
+	}
+	return listenPortClash(ctx, tx, nodeID, protocol, port, excludeID)
 }
 
 // rdpPrefixClash keeps login routing unambiguous. Each node+port has at most
 // one RDP stream without a prefix (the default), and a prefix may not equal
 // or overlap ("w" vs "ww") a prefix used by any RDP stream on any node, so a
 // login always names exactly one stream across the whole proxy.
-func rdpPrefixClash(ctx context.Context, db rowsQuerier, nodeID int64, port int, prefixes []string, excludeID int64) string {
+func rdpPrefixClash(ctx context.Context, tx *sql.Tx, nodeID int64, port int, prefixes []string, excludeID int64) string {
 	type rdpRow struct {
 		id, node int64
 		port     int
 		prefixes []string
 	}
-	rows, err := db.QueryContext(ctx,
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, caddy_node_id, listen_port, COALESCE(match_values,'') FROM stream_routes
 		  WHERE match_mode = 'rdp' AND id <> ?`, excludeID)
 	if err != nil {
@@ -736,15 +727,18 @@ func freeLoginPrefix(want string, taken []string) string {
 // listenPortClash returns a flash message when another stream on the node
 // already binds the port. "both" overlaps tcp and udp, so the unique key alone
 // is not enough. excludeID skips the stream being edited.
-func listenPortClash(ctx context.Context, db *sql.DB, nodeID int64, protocol string, port int, excludeID int64) string {
+func listenPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol string, port int, excludeID int64) (string, error) {
 	var clash int
-	if err := db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM stream_routes
 		  WHERE caddy_node_id = ? AND listen_port = ? AND id <> ? AND (protocol = ? OR protocol = 'both' OR ? = 'both')`,
-		nodeID, port, excludeID, protocol, protocol).Scan(&clash); err != nil || clash > 0 {
-		return fmt.Sprintf("port %d/%s already mapped on this node", port, protocol)
+		nodeID, port, excludeID, protocol, protocol).Scan(&clash); err != nil {
+		return "", err
 	}
-	return ""
+	if clash > 0 {
+		return fmt.Sprintf("port %d/%s already mapped on this node", port, protocol), nil
+	}
+	return "", nil
 }
 
 // StreamsUpdate handles POST /admin/streams/{id}/edit.
@@ -858,11 +852,7 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 	// 80/443 is re-checked on every save: switching an RDP stream on a shared
 	// port to another mode must not keep the port.
 	if listenPort != cur.listenPort || listenPort == 80 || listenPort == 443 || matchMode == "rdp" {
-		msg := reservedListenPortMsg(listenPort, matchMode, cur.protocol, ppIn)
-		if msg == "" {
-			msg = streamPortClash(ctx, db, cur.nodeID, cur.protocol, listenPort, matchMode, matchValues, id, listenPort != cur.listenPort)
-		}
-		if msg != "" {
+		if msg := reservedListenPortMsg(listenPort, matchMode, cur.protocol, ppIn); msg != "" {
 			redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", msg)
 			return
 		}
@@ -1138,7 +1128,7 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 		return fmt.Errorf("begin tx: %s", sanitizeErr(err))
 	}
 	defer func() { _ = tx.Rollback() }()
-	if msg, err := lockedRDPPrefixClash(ctx, tx, u.NodeID, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
+	if msg, err := lockedStreamPortClash(ctx, tx, u.NodeID, "", u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
 		return fmt.Errorf("update failed: %s", sanitizeErr(err))
 	} else if msg != "" {
 		return errors.New(msg)

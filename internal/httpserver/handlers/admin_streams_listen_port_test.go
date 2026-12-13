@@ -20,7 +20,9 @@ func TestStreamsUpdateListenPort(t *testing.T) {
 		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port)
 		   VALUES (5, 1, 1, 'tcp', 15000, 15001)`,
 		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port)
-		   VALUES (6, 1, 1, 'tcp', 15002, 15003)`,
+		   VALUES (6, 1, 1, 'both', 15002, 15003)`,
+		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port)
+		   VALUES (7, 1, 1, 'udp', 15010, 15011)`,
 	} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatalf("seed: %v", err)

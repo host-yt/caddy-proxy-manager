@@ -73,7 +73,7 @@ func testStreamUpdate(dest streamDestination) streamUpdate {
 	return streamUpdate{
 		MatchMode: "any", LBPolicy: "round_robin",
 		ProxyProtoIn: "none", ProxyProtoOut: "none",
-		Dest: dest, ServiceBackendIP: "10.0.0.5",
+		Dest: dest, ServiceBackendIP: "10.0.0.5", NodeID: 1, ListenPort: 5000,
 	}
 }
 
