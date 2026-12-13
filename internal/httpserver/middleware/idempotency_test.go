@@ -33,6 +33,7 @@ func newIdemTestDB(t *testing.T) *sql.DB {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		idem_key TEXT NOT NULL,
 		user_id INTEGER NOT NULL,
+		api_key_id INTEGER NULL,
 		method TEXT NOT NULL DEFAULT 'POST',
 		path TEXT NOT NULL,
 		body_hash TEXT NOT NULL DEFAULT '',
@@ -86,6 +87,48 @@ func TestIdempotency_ReplaysStoredResponse(t *testing.T) {
 	if second.Body.String() != `{"ok":true}` {
 		t.Errorf("replayed body = %q", second.Body.String())
 	}
+}
+
+func TestIdempotency_DoesNotReplayAcrossAPIKeysOrFromLegacyRows(t *testing.T) {
+	db := newIdemTestDB(t)
+	calls := 0
+	h := Idempotency(func() *sql.DB { return db })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Location", "/private/resource")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"private":"cached response"}`))
+	}))
+	request := func(apiKeyID int64) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/clients", strings.NewReader(`{}`))
+		req.Header.Set("Idempotency-Key", "shared")
+		req = req.WithContext(ContextWithAPICaller(req.Context(), &APICaller{UserID: 1, KeyID: apiKeyID}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	assertBlocked := func(apiKeyID int64) {
+		t.Helper()
+		rec := request(apiKeyID)
+		if rec.Code != http.StatusConflict || calls != 1 {
+			t.Fatalf("status=%d, handler calls=%d; want 409 and one call", rec.Code, calls)
+		}
+		if strings.Contains(rec.Body.String(), "cached response") || rec.Header().Get("Location") != "" ||
+			rec.Header().Get("X-Idempotency-Replayed") != "" || rec.Header().Get("X-Operation-Id") != "" {
+			t.Fatalf("blocked response leaked cached data: %s %v", rec.Body.String(), rec.Header())
+		}
+	}
+
+	if rec := request(1); rec.Code != http.StatusCreated {
+		t.Fatalf("initial request: %d %s", rec.Code, rec.Body.String())
+	}
+	assertBlocked(2)
+	if rec := request(1); rec.Code != http.StatusCreated || rec.Header().Get("X-Idempotency-Replayed") != "true" || calls != 1 {
+		t.Fatalf("original key could not replay: %d %v, handler calls=%d", rec.Code, rec.Header(), calls)
+	}
+	if _, err := db.Exec(`UPDATE idempotency_keys SET api_key_id = NULL`); err != nil {
+		t.Fatalf("simulate pre-upgrade row: %v", err)
+	}
+	assertBlocked(1)
 }
 
 // The reservation is what makes the dedupe real. If it cannot be written, the

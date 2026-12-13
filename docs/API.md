@@ -109,6 +109,10 @@ never silently truncated into a smaller-but-successful response.
 
 ---
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8dbbd09fde0dff942ca356d0878ed75a06345a4d96bde37255f467bf613675a4 -->
+
 ## Idempotency
 
 Any mutating call (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/v1` may carry
@@ -119,9 +123,9 @@ an `Idempotency-Key` header (max 128 chars) to make retries safe:
 - First use of a key: the call executes normally.
 - A second request with the same key while the first is still running gets
   `409`: `{"error":"request with this idempotency_key is already in progress"}`.
-- A second request with the same key, method, path and body, sent after the
-  first completed: the original response is replayed verbatim, with
-  `X-Idempotency-Replayed: true` added.
+- If the request passes the current route access checks and uses the same API
+  credential, idempotency key, method, path and body after the first request
+  completed, the original response is replayed with `X-Idempotency-Replayed: true`.
 - The same key reused for a different method, path or body gets `409`:
   `{"error":"idempotency_key reused for a different request"}`.
 - If the server cannot confirm whether the call actually ran, a retry gets
@@ -137,8 +141,13 @@ an `Idempotency-Key` header (max 128 chars) to make retries safe:
   happened (e.g. did the route get created?) before repeating the call, using
   `operation_id` to correlate with support/logs if needed.
 
-Keys are scoped to the caller (one user cannot replay another user's key) and
-expire after 24 hours.
+Reservations are scoped to the user and expire after 24 hours. If a retry
+uses a different API credential, or a completed entry predates credential
+binding, the server returns `409` without replaying the response or executing the
+operation again. Check whether the original operation took effect before
+sending it with a new idempotency key.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ---
 

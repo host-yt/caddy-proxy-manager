@@ -85,8 +85,10 @@ func mutatingMethod(m string) bool {
 }
 
 // Idempotency returns stored responses for repeated mutating requests that
-// carry an Idempotency-Key header. Keyed by (header_value, user_id) so one user
-// cannot replay another user's key. The cached entry is bound to the request
+// carry an Idempotency-Key header. Install after route access checks.
+// Reservations are keyed by (header_value, user_id) to prevent duplicate
+// execution across credentials, but only the originating API key can replay a
+// completed response. The cached entry is bound to the request
 // method, path and body hash; reusing a key for a different request yields 409.
 // The key is reserved before the handler runs so concurrent same-key requests
 // do not both execute. TTL is 24 h.
@@ -150,10 +152,10 @@ func Idempotency(db func() *sql.DB) func(http.Handler) http.Handler {
 			// 'expires_at > NOW()' lookup below: the panel's timezone need not
 			// match the DB server's.
 			_, err = d.ExecContext(resCtx,
-				`INSERT INTO idempotency_keys (idem_key, user_id, method, path, body_hash, state, operation_id, lease_until, response_body, expires_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, `+store.DateAddSecondsParam()+`, NULL, `+store.DateAddSecondsParam()+`)`,
+				`INSERT INTO idempotency_keys (idem_key, user_id, method, path, body_hash, state, operation_id, lease_until, response_body, expires_at, api_key_id)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, `+store.DateAddSecondsParam()+`, NULL, `+store.DateAddSecondsParam()+`, ?)`,
 				keyHash, c.UserID, r.Method, r.URL.Path, bodyHash, idemStatePending, opID,
-				int(idemLease/time.Second), int(idempotencyTTL/time.Second),
+				int(idemLease/time.Second), int(idempotencyTTL/time.Second), c.KeyID,
 			)
 			if err != nil {
 				// Only a unique-key collision means "an entry already exists".
@@ -177,15 +179,16 @@ func Idempotency(db func() *sql.DB) func(http.Handler) http.Handler {
 					status   sql.NullInt64
 					body     sql.NullString
 					hdrs     sql.NullString
+					apiKeyID sql.NullInt64
 				)
 				selErr := d.QueryRowContext(resCtx,
 					`SELECT state, method, path, body_hash, operation_id,
 					        CASE WHEN lease_until IS NOT NULL AND lease_until > NOW() THEN 1 ELSE 0 END,
-					        response_status, response_body, response_headers
+					        response_status, response_body, response_headers, api_key_id
 					 FROM idempotency_keys
 					 WHERE idem_key=? AND user_id=? AND expires_at > NOW()`,
 					keyHash, c.UserID,
-				).Scan(&state, &method, &path, &oldHash, &oldOpID, &inFlight, &status, &body, &hdrs)
+				).Scan(&state, &method, &path, &oldHash, &oldOpID, &inFlight, &status, &body, &hdrs, &apiKeyID)
 				switch {
 				case errors.Is(selErr, sql.ErrNoRows):
 					// The colliding row is expired. Reclaim it for this request
@@ -193,12 +196,12 @@ func Idempotency(db func() *sql.DB) func(http.Handler) http.Handler {
 					// on it still being expired, so only one racing request wins.
 					res, rerr := d.ExecContext(resCtx,
 						`UPDATE idempotency_keys
-						    SET method=?, path=?, body_hash=?, state=?, operation_id=?,
+						    SET method=?, path=?, body_hash=?, state=?, operation_id=?, api_key_id=?,
 						        lease_until=`+store.DateAddSecondsParam()+`,
 						        response_status=NULL, response_body=NULL, response_headers=NULL,
 						        expires_at=`+store.DateAddSecondsParam()+`
 						  WHERE idem_key=? AND user_id=? AND expires_at <= NOW()`,
-						r.Method, r.URL.Path, bodyHash, idemStatePending, opID,
+						r.Method, r.URL.Path, bodyHash, idemStatePending, opID, c.KeyID,
 						int(idemLease/time.Second), int(idempotencyTTL/time.Second), keyHash, c.UserID)
 					if rerr != nil {
 						writeJSONErr(w, http.StatusServiceUnavailable, "idempotency store unavailable; retry")
@@ -229,6 +232,12 @@ func Idempotency(db func() *sql.DB) func(http.Handler) http.Handler {
 					// back the operation id so it can be reconciled.
 					if state != idemStateDone {
 						writeIdemUnresolved(w, oldOpID.String)
+						return
+					}
+					// Legacy rows have no credential binding. Keep those
+					// reservations, but never disclose their cached responses.
+					if !apiKeyID.Valid || apiKeyID.Int64 != c.KeyID {
+						writeJSONErr(w, http.StatusConflict, "stored response unavailable for this API key; reconcile before retrying")
 						return
 					}
 					// Completed: replay the stored response verbatim.
