@@ -75,6 +75,11 @@ log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mERR\033[0m %s\n' "$*" >&2; exit 1; }
 
+# Plain HTTP stays possible for a panel served that way, but the join token,
+# this node's WireGuard key and its whole config then cross the network
+# readable and replaceable.
+[[ "$MANAGER" == https://* ]] || warn "--manager is not https:// - the join token and node keys travel unencrypted"
+
 # 1. Dependencies --------------------------------------------------------
 log "Checking prerequisites"
 need_apt=0
@@ -137,6 +142,17 @@ admin_listen=$(echo "$resp" | jq -r '.caddy.admin_listen')
 ask_url=$(echo "$resp" | jq -r '.caddy.ask_endpoint_url')
 acme_email=$(echo "$resp" | jq -r '.caddy.acme_email')
 manager_note=$(echo "$resp" | jq -r '.manager_note // ""')
+# These values are written into wg0.conf, docker-compose.yml and the
+# Caddyfile, all applied as root. A newline, quote, brace or '$' in one of
+# them would add directives (a wg-quick PostUp hook, a privileged service), so
+# refuse anything that could change the structure of those files.
+bad_chars='[[:cntrl:]"`$\{}]'
+for v in "$node_id" "$node_name" "$wg_addr" "$wg_priv" "$peer_pub" "$peer_ep" "$peer_allowed" \
+         "$peer_keepalive" "$admin_listen" "$ask_url" "$acme_email"; do
+  if [[ "$v" =~ $bad_chars ]]; then
+    die "manager returned a value that would alter the generated config - refusing to join"
+  fi
+done
 
 log "Registered as ${node_name} (id=${node_id}) on WG ${wg_addr}"
 
