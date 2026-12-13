@@ -8,11 +8,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -55,7 +57,7 @@ func runDoctor() int {
 	checks = append(checks, doctorGeoIP())
 	checks = append(checks, doctorPanelReachable(ctx)...)
 
-	printDoctorChecks(checks)
+	printDoctorChecks(os.Stdout, checks)
 	return summarizeDoctor(checks)
 }
 
@@ -187,13 +189,22 @@ func doctorPanelReachable(ctx context.Context) []check {
 	return []check{{"panel: outbound reachability", statusPass, fmt.Sprintf("%s -> HTTP %d", url, resp.StatusCode)}}
 }
 
-func printDoctorChecks(checks []check) {
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+func printDoctorChecks(out io.Writer, checks []check) {
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "STATUS\tCHECK\tDETAIL")
 	for _, c := range checks {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", c.status, c.name, c.detail)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", c.status, c.name, doctorDisplayDetail(c.detail))
 	}
 	w.Flush()
+}
+
+func doctorDisplayDetail(detail string) string {
+	// Errors can contain peer-provided text. Keep it out of both the
+	// tabwriter's table syntax and the terminal's control syntax.
+	if strings.IndexFunc(detail, func(r rune) bool { return r < ' ' || r > '~' }) >= 0 {
+		return strconv.QuoteToASCII(detail)
+	}
+	return detail
 }
 
 // summarizeDoctor prints pass/warn/fail totals and returns the process exit code.

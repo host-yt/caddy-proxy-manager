@@ -1,10 +1,26 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestPrintDoctorChecksEscapesDetail(t *testing.T) {
+	var out bytes.Buffer
+	printDoctorChecks(&out, []check{
+		{"probe", statusFail, "diagnostic\n\r\t\x1b\v\f\x7f\u009b\u2028\u202e\xff"},
+		{"next", statusPass, `GET "https://example.test" reachable`},
+	})
+
+	want := "STATUS  CHECK  DETAIL\n" +
+		"FAIL    probe  " + `"diagnostic\n\r\t\x1b\v\f\x7f\u009b\u2028\u202e\xff"` + "\n" +
+		"PASS    next   " + `GET "https://example.test" reachable` + "\n"
+	if got := out.String(); got != want {
+		t.Fatalf("doctor table = %q, want %q", got, want)
+	}
+}
 
 // TestDoctorGeoIPAt covers the three states OPS-005 cares about: mount
 // missing entirely, mount present but file not synced yet, and healthy.
