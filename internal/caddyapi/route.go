@@ -2258,20 +2258,9 @@ func forwardAuthGate(fwd map[string]any, checkURI string, match []any) map[strin
 	return map[string]any{"handler": "subroute", "routes": []any{route}}
 }
 
-// itoa avoids strconv dep in this hot path; ports are 1..65535.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [6]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
-}
+// itoa formats ports, TTLs and counters. Not just ports: a fixed-size buffer
+// here once panicked the whole node build on a seven-digit cache TTL.
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // authHeaders builds the header set the forward_auth subrequest carries to the
 // panel: the client-cert identity (serial + fingerprint; subject is display only) plus, when the control plane issued one, the
