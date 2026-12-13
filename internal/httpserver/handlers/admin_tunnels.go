@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -818,13 +819,20 @@ func (h *AdminHandlers) requireGlobalAdmin(w http.ResponseWriter, r *http.Reques
 
 // planScope decides how a caller may manage plans:
 //   - all=true: platform admin - manages every plan, creates global (NULL) plans.
-//   - resellerID>0: reseller-admin - manages only own-reseller plans, creates them.
-//   - ok=false: not permitted (client-scoped admin without a reseller).
+//   - resellerID>0: active reseller-admin - manages only own-reseller plans, creates them.
+//   - ok=false: not permitted to manage plans.
 func (h *AdminHandlers) planScope(ctx context.Context, sess *auth.Session) (resellerID int64, all, ok bool) {
 	if sess == nil {
 		return 0, false, false
 	}
 	if sess.ResellerID > 0 {
+		if h.Resellers == nil {
+			return 0, false, false
+		}
+		owner, err := h.Resellers.Get(ctx, sess.ResellerID)
+		if err != nil || owner.Status != reseller.StatusActive {
+			return 0, false, false
+		}
 		return sess.ResellerID, false, true
 	}
 	if _, sAll, sOk := h.adminClientScope(ctx, sess); sOk && sAll {

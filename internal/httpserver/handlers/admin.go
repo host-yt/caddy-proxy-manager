@@ -1879,7 +1879,12 @@ func (h *AdminHandlers) PlansList(w http.ResponseWriter, r *http.Request) {
 
 	// Plan visibility: platform admins see every plan; a reseller-admin sees
 	// global plans (reseller_id NULL) plus its own reseller's plans.
-	rid, all, ok := h.planScope(ctx, middleware.SessionFromContext(r.Context()))
+	sess := middleware.SessionFromContext(r.Context())
+	rid, all, ok := h.planScope(ctx, sess)
+	if !ok && sess != nil && (sess.ResellerID > 0 || sess.Role == "reseller") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	d.CanManage = ok
 	d.ResellerScoped = ok && !all
 	planWhere := ""
@@ -2054,7 +2059,7 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 	planReseller, planAll, planOK := h.planScope(pctx, middleware.SessionFromContext(r.Context()))
 	pcancel()
 	if !planOK {
-		http.Error(w, "forbidden: platform admins only", http.StatusForbidden)
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	db := h.DB()
@@ -2799,9 +2804,12 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	// Plan dropdown: reseller-admins see global plans plus their own reseller's.
 	planQ := "SELECT id, name, max_ports FROM plans"
 	var planArgs []any
-	if prid, pall, pok := h.planScope(ctx, middleware.SessionFromContext(r.Context())); pok && !pall {
+	prid, pall, pok := h.planScope(ctx, sess)
+	if pok && !pall {
 		planQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
 		planArgs = append(planArgs, prid)
+	} else if !pok && sess != nil && (sess.ResellerID > 0 || sess.Role == "reseller") {
+		planQ += " WHERE 1=0"
 	}
 	planQ += " ORDER BY id DESC"
 	prows, err := db.QueryContext(ctx, planQ, planArgs...)
