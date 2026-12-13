@@ -21,6 +21,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -89,12 +90,9 @@ func (h *WGBootstrapHandler) rateLimited(r *http.Request) bool {
 	key := "hpg:wgboot:rl:" + ip
 	ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 	defer cancel()
-	n, err := h.RDB.Incr(ctx, key).Result()
+	n, err := middleware.IncrWithTTL(ctx, h.RDB, key, time.Minute)
 	if err != nil {
 		return false
-	}
-	if n == 1 {
-		_ = h.RDB.Expire(ctx, key, time.Minute).Err()
 	}
 	return int(n) > h.PerIPPerMin
 }
@@ -412,7 +410,8 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 }
 
 // PeerStatus serves GET /api/wg/status (bearer token) used by the create-tunnel
-// wizard to live-poll whether the customer has finished install. Returns
+// wizard to live-poll whether the customer has finished install. Works after
+// the config download consumed the token, but only until it expires. Returns
 // minimal JSON: { "status": "pending|active", "last_handshake": "RFC3339|null" }
 func (h *WGBootstrapHandler) PeerStatus(w http.ResponseWriter, r *http.Request) {
 	if h.rateLimited(r) {
@@ -433,11 +432,13 @@ func (h *WGBootstrapHandler) PeerStatus(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	var status string
 	var hs sql.NullTime
+	// NOW(), not a Go timestamp: expires_at is written on the DB clock (see
+	// issueBootstrap), and the SQLite driver rewrites NOW() itself.
 	err := db.QueryRowContext(ctx,
 		`SELECT p.status, p.last_handshake_at
 		   FROM customer_wg_bootstrap b
 		   JOIN customer_wg_peer p ON p.id = b.peer_id
-		  WHERE b.token=?`, token).Scan(&status, &hs)
+		  WHERE b.token = ? AND b.expires_at > NOW()`, token).Scan(&status, &hs)
 	if err != nil {
 		http.Error(w, "unknown token", http.StatusNotFound)
 		return
@@ -565,16 +566,16 @@ func bandwidthCeiling(nodeID int64, pubkey string, now time.Time) int64 {
 	key := strconv.FormatInt(nodeID, 10) + "|" + pubkey
 	elapsed := bandwidthFirstReportWindow
 	if v, ok := lastStatsReport.Load(key); ok {
-		if last, ok := v.(time.Time); ok && now.After(last) {
-			elapsed = now.Sub(last)
+		last, _ := v.(time.Time)
+		if !now.After(last) {
+			// No time has passed since the last report, so there is no new
+			// allowance - and the newer timestamp stays.
+			return 0
 		}
+		elapsed = now.Sub(last)
 	}
 	lastStatsReport.Store(key, now)
-	secs := elapsed.Seconds()
-	if secs < 1 {
-		secs = 1 // floor so back-to-back reports still get a non-zero ceiling
-	}
-	return int64(secs * maxLinkBytesPerSec)
+	return int64(elapsed.Seconds() * maxLinkBytesPerSec)
 }
 
 // NodePeerStatsReport receives POST /api/node/wg/stats from the node-agent with
@@ -728,7 +729,14 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 		rows.Close()
 	}
 
+	// One accounting pass per peer: a repeated key would reuse the same
+	// counter baseline and add its delta again.
+	seen := make(map[string]bool, len(body.Stats))
 	for _, s := range body.Stats {
+		if seen[s.Pubkey] {
+			continue
+		}
+		seen[s.Pubkey] = true
 		// pubkey is base64 of a 32-byte key (44 chars). The agent now reports
 		// EVERY configured peer including never-handshook ones (epoch 0) so the
 		// panel can show "provisioned but never connected"; we still must NOT
@@ -1152,21 +1160,26 @@ DNSCONF
 set -u
 WG_IP="$1"
 OUT=/etc/hostyt-dns/hosts
-TMP=$(mktemp)
+# Work files live in a private directory beside OUT: root-only, and the final
+# mv is a same-filesystem rename. A guessable name in the shared /tmp let any
+# local user plant the file that became the hosts list.
+WORK=$(mktemp -d "${OUT%/*}/.sync.XXXXXX") || exit 1
+trap 'rm -rf -- "$WORK"' EXIT
+: > "$WORK/hosts"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   for id in $(docker ps -q); do
     names=$(docker inspect --format '{{slice .Name 1}} {{range .NetworkSettings.Networks}}{{range .Aliases}}{{.}} {{end}}{{end}}' "$id" 2>/dev/null) || continue
     for n in $names; do
-      echo "$WG_IP $n" >> "$TMP"
+      echo "$WG_IP $n" >> "$WORK/hosts"
     done
   done
 fi
-sort -u "$TMP" > "${TMP}.s"
-if ! cmp -s "${TMP}.s" "$OUT" 2>/dev/null; then
-  mv "${TMP}.s" "$OUT"
+sort -u "$WORK/hosts" > "$WORK/sorted" || exit 1
+chmod 644 "$WORK/sorted"
+if [ -L "$OUT" ] || ! cmp -s "$WORK/sorted" "$OUT" 2>/dev/null; then
+  mv -f "$WORK/sorted" "$OUT" || exit 1
   pkill -HUP dnsmasq 2>/dev/null || true
 fi
-rm -f "$TMP" "${TMP}.s" 2>/dev/null
 exit 0
 SYNCEOF
   chmod 755 /usr/local/bin/hostyt-dns-sync

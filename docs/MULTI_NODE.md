@@ -1152,7 +1152,7 @@ The node list shows a green `PSK` pill once the key is active, and
 ### 13.2 If it goes wrong
 
 - **Re-running the exact same command is always safe.** Confirm is idempotent
-  for the lifetime of the token, so the script retries on `5xx`/timeouts and
+  (a committed key keeps answering `204` even after the token expires), so the script retries on `5xx`/timeouts and
   only rolls back on a definite `4xx`. If it reports an unknown outcome it
   keeps the new key on the node and asks you to re-run.
 - **Nothing happens for two minutes, then the node goes offline.** WireGuard

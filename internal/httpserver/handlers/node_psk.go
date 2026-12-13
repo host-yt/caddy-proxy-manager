@@ -204,8 +204,8 @@ func (h *NodePSKHandler) Fetch(w http.ResponseWriter, r *http.Request) {
 // only then does the panel start using it, so the two sides are never more
 // than one handshake apart.
 //
-// The token is NOT cleared on success - it stays valid for the rest of its
-// TTL and a repeat confirm answers 204 again. A lost or timed-out RESPONSE
+// The token is NOT cleared on success - a repeat confirm answers 204 again,
+// even after the token expired, until a new key is staged. A lost or timed-out RESPONSE
 // would otherwise make the retry 404, the script roll the node back, and the
 // mesh end up split across two keys with no way to retry.
 //
@@ -236,12 +236,20 @@ func (h *NodePSKHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 
 	var nodeID int64
 	var prevActive, pending, tokenEnc sql.NullString
+	// Expiry only guards a key still waiting for its confirm. Once committed
+	// (pending cleared) the same token keeps answering 204: a retry whose
+	// first response was lost may land after expiry, and a 404 then would
+	// roll the node back while this side keeps the new key.
 	err = tx.QueryRowContext(ctx,
 		`SELECT id, wg_psk_enc, wg_psk_pending_enc, wg_psk_token_enc
 		 FROM caddy_nodes
-		 WHERE wg_psk_token_hash = ? AND wg_psk_token_expires > `+store.Now()+store.ForUpdate(), hash,
+		 WHERE wg_psk_token_hash = ?
+		   AND (wg_psk_token_expires > `+store.Now()+` OR wg_psk_pending_enc IS NULL)`+store.ForUpdate(), hash,
 	).Scan(&nodeID, &prevActive, &pending, &tokenEnc)
 	if err != nil {
+		// Release the row lock before the audit write; on SQLite's single
+		// connection that write would otherwise wait out the whole timeout.
+		_ = tx.Rollback()
 		h.pskDeny(w, r, "node.psk.confirm.denied", "no staged key")
 		return
 	}

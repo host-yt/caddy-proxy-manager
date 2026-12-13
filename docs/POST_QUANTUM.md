@@ -109,8 +109,9 @@ are never more than one handshake apart.
 
 ### Idempotence and retries
 
-Confirm is **idempotent for the lifetime of the token**: the token columns are
-not cleared on promotion, and a repeated confirm returns `204` again. That is
+Confirm is **idempotent**: the token columns are not cleared on promotion, and
+a repeated confirm returns `204` again - even after the token expired, until a
+new key is staged (expiry only refuses a key that was never confirmed). That is
 deliberate. If the response to the first confirm were lost, a one-shot token
 would make the retry fail, the script would roll the node back, and the mesh
 would end up split across two keys with no way to recover.

@@ -56,6 +56,9 @@ fi
 [[ -n "$PANEL" && -n "$TOKEN" ]] || die "missing --panel or token (usage: $0 --panel https://panel [--token-file FILE])"
 # The token is spliced into a curl config line below; refuse anything that could break out of it.
 [[ "$TOKEN" =~ ^[A-Za-z0-9_-]+$ ]] || die "malformed token"
+# Plain HTTP stays possible for a panel served that way, but the rekey token
+# and the new key then cross the network readable.
+[[ "$PANEL" == https://* ]] || warn "--panel is not https:// - the rekey token and preshared key travel unencrypted"
 [[ "$(id -u)" -eq 0 ]] || die "must run as root (re-run with sudo)"
 [[ "$IFACE" =~ ^[a-zA-Z0-9_-]{1,15}$ ]] || die "invalid --interface"
 PANEL="${PANEL%/}"
@@ -150,12 +153,14 @@ chmod 600 "$tmp"
 # anything is emitted. Inside the manager's block: drop any existing
 # PresharedKey (idempotent re-run) and emit a fresh one after PublicKey.
 # The key is compared as a literal string - base64 '+' would be a regex quantifier.
-if ! awk -v psk="$psk" -v pub="$peer_pub" '
+# The PSK goes in via the environment, not -v: awk's argv is readable by every
+# local user under /proc, its environment only by root.
+if ! HPG_PSK="$psk" awk -v pub="$peer_pub" '
   function flush(   i) {
     for (i = 1; i <= n; i++) {
       if (mine && buf[i] ~ /^[[:space:]]*PresharedKey[[:space:]]*=/) continue
       print buf[i]
-      if (mine && buf[i] ~ /^[[:space:]]*PublicKey[[:space:]]*=/) { print "PresharedKey = " psk; done = 1 }
+      if (mine && buf[i] ~ /^[[:space:]]*PublicKey[[:space:]]*=/) { print "PresharedKey = " ENVIRON["HPG_PSK"]; done = 1 }
     }
     n = 0; mine = 0
   }
@@ -197,8 +202,8 @@ fi
 
 # 3. Tell the panel to switch its own side. Until this returns the panel is
 #    still on the old key, so the mesh is only consistent again afterwards.
-#    Confirm is idempotent on the panel for the lifetime of the token, so a
-#    lost response is retried rather than rolled back: rolling back after the
+#    Confirm is idempotent on the panel (a committed key keeps answering 204
+#    even after the token expires), so a lost response is retried rather than rolled back: rolling back after the
 #    panel committed would split the mesh with no way to recover.
 log "Confirming with the panel"
 ok=0
