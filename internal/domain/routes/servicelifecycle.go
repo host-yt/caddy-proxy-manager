@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Why a route sits in status 'disabled'. NULL/"" means an operator turned it
@@ -60,14 +62,6 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 	if s == nil || s.DB == nil {
 		return errors.New("route service not ready")
 	}
-	// Nodes are collected before the transaction and cover every route of the
-	// service (any status, primary node plus fan-out peers): after a suspend the
-	// node must be rebuilt even for a route that was not serving.
-	nodes, err := s.serviceNodes(ctx, serviceID)
-	if err != nil {
-		return err
-	}
-
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -75,7 +69,7 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 	defer tx.Rollback() //nolint:errcheck
 
 	var cur string
-	switch err := tx.QueryRowContext(ctx, "SELECT status FROM services WHERE id = ?", serviceID).Scan(&cur); {
+	switch err := tx.QueryRowContext(ctx, "SELECT status FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&cur); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrServiceNotFound
 	case err != nil:
@@ -114,6 +108,12 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 		}
 	}
 
+	// Collect placements while holding the service lock used by stream creation.
+	// Stream status stays untouched so resume preserves operator disables.
+	nodes, err := serviceNodes(ctx, tx, serviceID)
+	if err != nil {
+		return err
+	}
 	if err := s.markPushPending(ctx, tx, nodes...); err != nil {
 		return fmt.Errorf("push marker: %w", err)
 	}
@@ -127,14 +127,16 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 }
 
 // serviceNodes returns every node holding a copy of any route of this service:
-// the primary placement plus fan-out assignments.
-func (s *Service) serviceNodes(ctx context.Context, serviceID int64) ([]int64, error) {
-	rows, err := s.DB.QueryContext(ctx,
+// primary HTTP placements, fan-out assignments, and stream placements.
+func serviceNodes(ctx context.Context, tx *sql.Tx, serviceID int64) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx,
 		`SELECT caddy_node_id FROM routes WHERE service_id = ? AND caddy_node_id IS NOT NULL
 		 UNION
 		 SELECT rna.node_id FROM route_node_assignments rna
-		   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?`,
-		serviceID, serviceID)
+		   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?
+		 UNION
+		 SELECT caddy_node_id FROM stream_routes WHERE service_id = ?`,
+		serviceID, serviceID, serviceID)
 	if err != nil {
 		return nil, fmt.Errorf("affected nodes: %w", err)
 	}

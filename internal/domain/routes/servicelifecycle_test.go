@@ -128,3 +128,56 @@ func cancelledCtx() context.Context {
 	cancel()
 	return ctx
 }
+
+// Stream placements can live on a node with no HTTP routes for the service.
+func TestServiceLifecycleRebuildsStreamOnlyNode(t *testing.T) {
+	db := lifecycleDB(t)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id, name, api_url, is_enabled, node_group_id)
+		   VALUES (2, 'stream-edge', 'http://127.0.0.1:2', 1, 1)`,
+		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port, status, quarantined_at)
+		   VALUES (1, 1, 2, 'tcp', 15001, 10001, 'active', NULL),
+		          (2, 1, 2, 'tcp', 15002, 10002, 'disabled', NULL),
+		          (3, 1, 2, 'tcp', 15003, 10003, 'active', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx(), Layer4ModuleAvailable: true}
+	ctx := context.Background()
+	assertConfig := func(wantStream bool) {
+		t.Helper()
+		push, err := svc.buildNodePush(ctx, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, hasLayer4 := push.cfg["apps"].(map[string]any)["layer4"]
+		streams := push.settings.StreamRoutes
+		if wantStream {
+			if !hasLayer4 || len(streams) != 1 || streams[0].ID != 1 {
+				t.Fatalf("want only the eligible stream, got layer4=%t streams=%v", hasLayer4, streams)
+			}
+		} else if hasLayer4 || len(streams) != 0 {
+			t.Fatalf("inactive service reached full node config: layer4=%t streams=%v", hasLayer4, streams)
+		}
+	}
+
+	assertConfig(true)
+	for i, step := range []struct {
+		change func(context.Context, int64) error
+		serves bool
+	}{
+		{svc.SuspendService, false},
+		{svc.ResumeService, true},
+		{svc.TerminateService, false},
+	} {
+		if err := step.change(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if seq := svc.pendingSeq(ctx, 2); seq != int64(i+1) {
+			t.Fatalf("stream-only node push marker after transition %d: got %d, want %d", i+1, seq, i+1)
+		}
+		assertConfig(step.serves)
+	}
+}

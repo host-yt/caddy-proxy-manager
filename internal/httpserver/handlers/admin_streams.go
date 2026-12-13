@@ -441,6 +441,18 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Serialize with lifecycle changes through commit so suspension either sees
+	// this stream's placement or prevents the stream from being inserted.
+	var serviceStatus string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT status FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&serviceStatus); err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "could not check service status")
+		return
+	}
+	if serviceStatus != "active" {
+		redirectWithFlash(w, r, "/admin/streams", "", "service must be active to create a stream")
+		return
+	}
 	if msg, err := lockedRDPPrefixClash(ctx, tx, nodeID, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
 			msg = "could not save the stream: " + sanitizeErr(err)

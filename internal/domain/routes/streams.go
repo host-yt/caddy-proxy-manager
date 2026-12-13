@@ -32,6 +32,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 		        COALESCE(sr.proxy_proto_trusted,'')
 		 FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
 		 WHERE sr.caddy_node_id = ? AND sr.status = 'active' AND sr.quarantined_at IS NULL
+		   AND sv.status = 'active'
 		 ORDER BY sr.listen_port ASC, sr.id ASC`, nodeID)
 	if err != nil {
 		return nil, err

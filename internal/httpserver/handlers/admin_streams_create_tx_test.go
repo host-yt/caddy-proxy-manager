@@ -48,3 +48,36 @@ func TestStreamsCreateRollsBackOnUpstreamFailure(t *testing.T) {
 		t.Errorf("reported success after upstream failure: %s", loc)
 	}
 }
+
+func TestStreamsCreateRejectsInactiveService(t *testing.T) {
+	for _, status := range []string{"suspended", "terminated"} {
+		t.Run(status, func(t *testing.T) {
+			db := mtlsTLSEditDB(t)
+			if _, err := db.Exec("UPDATE services SET status = ? WHERE id = 1", status); err != nil {
+				t.Fatal(err)
+			}
+			h := editFormHandlers(t, db)
+			h.Routes.Layer4ModuleAvailable = true
+
+			// Match the fixture service by client, backend, and upstream port.
+			form := url.Values{
+				"protocol": {"tcp"}, "listen_port": {"15500"}, "upstream_port": {"10001"},
+				"backend_ip": {"10.9.9.9"}, "node_id": {"1"}, "lb_policy": {"round_robin"},
+			}
+			req := httptest.NewRequest(http.MethodPost, "/admin/streams/new", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			ctx := middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"})
+			rec := httptest.NewRecorder()
+			h.StreamsCreate(rec, req.WithContext(ctx))
+
+			loc, err := url.Parse(rec.Header().Get("Location"))
+			if err != nil || loc.Query().Get("err") != "service must be active to create a stream" {
+				t.Fatalf("want service status rejection, got %q", rec.Header().Get("Location"))
+			}
+			var count int
+			if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("stream count = %d, want 0 (err %v)", count, err)
+			}
+		})
+	}
+}
