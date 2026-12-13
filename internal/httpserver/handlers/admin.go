@@ -1997,7 +1997,7 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The internal admin plan name is platform-owned (see ensureAdminPlan).
-	if name == internalAdminPlanName {
+	if strings.EqualFold(name, internalAdminPlanName) { // MySQL compares names case-insensitively
 		if _, all, _ := h.planScope(r.Context(), middleware.SessionFromContext(r.Context())); !all {
 			redirectWithFlash(w, r, "/admin/plans", "", "plan name is reserved")
 			return
@@ -2092,7 +2092,7 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The internal admin plan name is platform-owned (see ensureAdminPlan).
-	if name == internalAdminPlanName && !planAll {
+	if strings.EqualFold(name, internalAdminPlanName) && !planAll {
 		redirectWithFlash(w, r, "/admin/plans", "", "plan name is reserved")
 		return
 	}
