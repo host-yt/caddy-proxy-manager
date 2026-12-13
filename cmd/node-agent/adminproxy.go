@@ -18,14 +18,19 @@ package main
 // until the operator migrates it.
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,8 +49,7 @@ type adminProxyConfig struct {
 	// (HPG_CADDY_ADMIN_SOCKET, e.g. "/opt/hostyt-node/admin/caddy-admin.sock",
 	// shared with the Caddy container through a bind mount). Optional: when
 	// set it is used whenever something is actually listening on it, and
-	// AdminURL stays the fallback. Both directions of the switch are a config
-	// push, so the agent must follow Caddy rather than be cut over with it.
+	// AdminURL stays the fallback. The agent follows the listener when an operator moves it.
 	AdminSocket string
 }
 
@@ -105,43 +109,171 @@ func unixHTTPClient(path string, timeout time.Duration) *http.Client {
 // socketBase is the placeholder origin used for socket-dialed admin requests.
 const socketBase = "http://caddy-admin.invalid"
 
-// adminProxyAllowed reports whether a method+path pair is one the panel
-// legitimately uses. Everything the control plane does goes through these:
-//
-//	POST   /load                     full config replace
-//	GET    /config/...               read config (drift probe, presence check)
-//	POST   /config/.../routes        append one route
-//	PATCH  /config/...               partial update (cache app re-provision)
-//	PATCH  /id/route_<n>             replace one route in place
-//	DELETE /id/route_<n>             remove one route
-//	POST   /souin-api/souin/...      cache purge
-//
-// Anything else - /stop, /adapt, arbitrary PUTs - is refused here even with a
-// valid key, so a leaked key cannot stop the node or rewrite its admin config.
+const (
+	adminConfigPath = "/config/"
+	adminRoutesPath = "/config/apps/http/servers/srv0/routes"
+	adminCachePath  = "/config/apps/cache"
+)
+
 func adminProxyAllowed(method, path string) bool {
 	if strings.Contains(path, "..") {
 		return false
 	}
 	switch method {
 	case http.MethodGet:
-		return path == "/config" || strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
+		return path == "/config" || strings.HasPrefix(path, adminConfigPath)
 	case http.MethodPost:
-		return path == "/load" ||
-			strings.HasPrefix(path, "/config/") ||
-			strings.HasPrefix(path, "/souin-api/")
-	case http.MethodPatch:
-		return strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
-	case http.MethodDelete:
-		return strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
+		return path == "/load" || path == adminRoutesPath || strings.HasPrefix(path, "/souin-api/")
+	case http.MethodPatch, http.MethodDelete:
+		if method == http.MethodPatch && path == adminCachePath {
+			return true
+		}
+		id, ok := strings.CutPrefix(path, "/id/route_")
+		n, err := strconv.ParseInt(id, 10, 64)
+		return ok && err == nil && n > 0 && strconv.FormatInt(n, 10) == id
 	}
 	return false
+}
+
+// readAdminConfig obtains a Caddy config snapshot and its path-scoped ETag.
+// If-Match makes the later write conditional on that snapshot inside Caddy.
+func readAdminConfig(ctx context.Context, up *http.Client, base, path string, dst any) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := up.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	etag := resp.Header.Get("ETag")
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(etag, `"`+path+" ") {
+		return "", fmt.Errorf("cannot read Caddy config snapshot (status %d)", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAdminBody+1))
+	if err != nil {
+		return "", err
+	}
+	if len(body) > maxAdminBody {
+		return "", errors.New("config snapshot exceeds the proxy limit")
+	}
+	return etag, json.Unmarshal(body, dst)
+}
+
+// adminUpstreamRequest translates panel operations that need node-local context.
+// /load cannot take If-Match, so use Caddy's equivalent conditional root PATCH.
+// ID mutations are sent to a concrete route index, never to Caddy's global
+// alias table, which can refer to objects outside the managed route array.
+func adminUpstreamRequest(w http.ResponseWriter, r *http.Request, ctx context.Context, up *http.Client, base string) (*http.Request, bool) {
+	path, method := r.URL.Path, r.Method
+	body, ct := io.Reader(r.Body), r.Header.Get("Content-Type")
+	var etag string
+	switch {
+	case path == "/config":
+		// Caddy redirects this spelling to /config/. Keep supporting it
+		// without following upstream redirects.
+		path = adminConfigPath
+	case path == "/load":
+		if mediaType, _, err := mime.ParseMediaType(ct); ct != "" && (err != nil || mediaType != "application/json") {
+			http.Error(w, "expected a JSON configuration", http.StatusUnsupportedMediaType)
+			return nil, false
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = http.NewResponseController(w).SetReadDeadline(deadline)
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			status := http.StatusBadRequest
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			http.Error(w, "could not read configuration", status)
+			return nil, false
+		}
+		var next map[string]json.RawMessage
+		if err := json.Unmarshal(data, &next); err != nil || next == nil {
+			http.Error(w, "expected a JSON configuration object", http.StatusBadRequest)
+			return nil, false
+		}
+		var current map[string]json.RawMessage
+		etag, err = readAdminConfig(ctx, up, base, adminConfigPath, &current)
+		if err != nil {
+			http.Error(w, "could not read Caddy admin settings", http.StatusBadGateway)
+			return nil, false
+		}
+		// Caddy unmarshals its Config struct with case-insensitive field
+		// matching. Strip all spellings from the caller before restoring the
+		// live settings, including when the live config omits admin entirely.
+		for key := range next {
+			if strings.EqualFold(key, "admin") {
+				delete(next, key)
+			}
+		}
+		for key, value := range current {
+			if strings.EqualFold(key, "admin") {
+				next[key] = value
+			}
+		}
+		data, err = json.Marshal(next)
+		if err != nil {
+			http.Error(w, "could not encode configuration", http.StatusInternalServerError)
+			return nil, false
+		}
+		path, method, body, ct = adminConfigPath, http.MethodPatch, bytes.NewReader(data), "application/json"
+
+	case strings.HasPrefix(path, "/id/"):
+		var routes []map[string]json.RawMessage
+		var err error
+		etag, err = readAdminConfig(ctx, up, base, adminRoutesPath, &routes)
+		if err != nil {
+			http.Error(w, "could not read Caddy routes", http.StatusBadGateway)
+			return nil, false
+		}
+		id := strings.TrimPrefix(path, "/id/")
+		index := -1
+		for i, route := range routes {
+			var tag string
+			if json.Unmarshal(route["@id"], &tag) != nil || tag != id {
+				continue
+			}
+			if index >= 0 {
+				http.Error(w, "ambiguous route ID", http.StatusConflict)
+				return nil, false
+			}
+			index = i
+		}
+		if index < 0 {
+			http.Error(w, "route ID not found", http.StatusNotFound)
+			return nil, false
+		}
+		path = adminRoutesPath + "/" + strconv.Itoa(index)
+	}
+
+	// Encode the validated path as a path, never as query or fragment syntax.
+	target := base + (&url.URL{Path: path, RawQuery: r.URL.RawQuery}).String()
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return nil, false
+	}
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	if etag != "" {
+		req.Header.Set("If-Match", etag)
+	}
+	return req, true
 }
 
 // adminProxyHandler authenticates the caller and forwards the request to the
 // node-local Caddy admin API.
 func adminProxyHandler(cfg adminProxyConfig, log *slog.Logger) http.Handler {
-	client := &http.Client{Timeout: 30 * time.Second}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 	sockClient := unixHTTPClient(cfg.AdminSocket, 30*time.Second)
+	sockClient.CheckRedirect = noRedirect
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		// Constant-time: the key is a bearer secret, so a comparison whose
@@ -158,26 +290,16 @@ func adminProxyHandler(cfg adminProxyConfig, log *slog.Logger) http.Handler {
 		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
-		// Follow Caddy: the socket wins while it is live, TCP is the fallback,
-		// so neither end of the migration depends on the other being restarted
-		// first.
+		// Follow node-local listener changes: prefer a live socket, otherwise use TCP.
 		base, up := strings.TrimSuffix(cfg.AdminURL, "/"), client
 		if cfg.AdminSocket != "" && socketLive(cfg.AdminSocket) {
 			base, up = socketBase, sockClient
 		}
-		target := base + r.URL.Path
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, r.Method, target, r.Body)
-		if err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+		req, ok := adminUpstreamRequest(w, r, ctx, up, base)
+		if !ok {
 			return
-		}
-		if ct := r.Header.Get("Content-Type"); ct != "" {
-			req.Header.Set("Content-Type", ct)
 		}
 		resp, err := up.Do(req)
 		if err != nil {

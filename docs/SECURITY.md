@@ -498,11 +498,19 @@ panel ──(bearer key, over the WG mesh)──▶ node-agent ──(127.0.0.1)
   `caddy_nodes.admin_proxy_key_enc`, and shown once with the other agent
   credentials. The panel sends it as a bearer token on every admin call; the
   agent compares it in constant time.
-- The agent also enforces a method+path allow-list covering exactly what the
-  control plane does - `POST /load`, `GET /config/...`, `POST /config/.../routes`,
-  `PATCH`/`DELETE` on `/config/...` and `/id/route_<n>`, `POST /souin-api/...`.
-  A leaked key therefore still cannot `POST /stop`, `/adapt`, or rewrite the
-  node's own admin configuration.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:12cffa80f48f8e7c1c50c02fb95559e1048c14b7623511d090256a5214112e7f -->
+
+- The agent allows full JSON config pushes, config reads, route appends,
+  managed route replacements and deletions, and the existing cache operations.
+  Full pushes keep Caddy's current `admin` settings. Route IDs are resolved only
+  within the managed route array. On a node behind the proxy, change the admin
+  listener on the node itself; see the
+  [migration steps](MULTI_NODE.md#moving-a-node-off-the-tcp-admin-port).
+  A proxy key still grants control of the node's Caddy apps and routes.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - It refuses to start bound to `0.0.0.0`, and refuses a key shorter than 32
   characters, rather than serving something that only looks authenticated.
 

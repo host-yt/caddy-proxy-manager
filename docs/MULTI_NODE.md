@@ -902,9 +902,16 @@ The node-agent goes **in front of the admin API**:
 panel ──(bearer key, over the WG mesh)──▶ node-agent :2021 ──(127.0.0.1)──▶ Caddy admin :2019
 ```
 
-The agent checks a per-node key issued by the panel, and refuses anything
-outside the small set of admin calls the control plane actually makes - so even
-a leaked key cannot `POST /stop` or rewrite the node's own admin config.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9257ade16ba5c1a40de3368837765b1cb968e68715221459e0eb5ca001d0d328 -->
+
+The agent checks a per-node key issued by the panel. It blocks direct writes to
+Caddy's admin settings and retains the node's live admin settings during full
+config pushes. The key can still change the Caddy apps and routes managed by
+the panel, so treat it as a privileged credential.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Migrating a node
 
@@ -974,8 +981,16 @@ admin unix//sockets/caddy-admin.sock|0666
 The `|0666` suffix is the socket's file mode. The panel (or the node-agent)
 reaches the socket over a volume shared with the Caddy container.
 
-**Opt in per node.** The panel pushes `HPG_CADDY_ADMIN_LISTEN` to every node
-unless `HPG_CADDY_ADMIN_LISTEN_NODES` names the node IDs it applies to:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:28a023320dd6b746a36fca0a2309037c975e4820c62e1e09e0c0252d6b16973f -->
+
+**Opt in per node.** For Caddy endpoints the panel reaches directly,
+`HPG_CADDY_ADMIN_LISTEN_NODES` scopes the panel's `HPG_CADDY_ADMIN_LISTEN`
+setting to the listed node IDs. Nodes behind an agent proxy retain their
+live admin settings; use the remote node procedure below for those nodes.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ```dotenv
 HPG_CADDY_ADMIN_LISTEN=unix//sockets/caddy-admin.sock|0666
@@ -987,31 +1002,30 @@ HPG_CADDY_ADMIN_LISTEN_NODES=3          # empty = every node
 The panel's API URL for the node does not change: it keeps talking to the agent
 over the mesh, and only the agent's own hop to Caddy moves onto the socket.
 
-1. **Share a directory.** `mkdir -p /opt/hostyt-node/admin` and mount it into
-   both containers at the same path - the `caddy` service in
-   `deploy/remote-node/docker-compose.yml` already has the line, the agent has
-   it commented out. Restart both. Nothing has changed yet.
-2. **Point the agent at the socket.** Set
-   `HPG_CADDY_ADMIN_SOCKET=/opt/hostyt-node/admin/caddy-admin.sock` and restart
-   the agent. It keeps using `HPG_CADDY_ADMIN_URL` until something is actually
-   listening on that socket, so this step is safe in either order.
-3. **Push the socket bind.** On the panel, set `HPG_CADDY_ADMIN_LISTEN` and add
-   the node's ID to `HPG_CADDY_ADMIN_LISTEN_NODES`, restart the panel, then
-   **Resync** that node. The bind changes with that push; Caddy closes the TCP
-   listener and the agent follows it onto the socket.
-4. **Verify before removing anything.** Both of these must pass:
-   - `hpg-node-agent doctor` on the node - the `caddy: admin socket` row must
-     say *live*. A warn here means the agent is still on TCP.
-   - `docker compose exec app /app/server doctor` on the panel - the node's
-     `admin endpoint` row must read *filesystem socket*, and its `admin API`
-     row must still be green. That row is read back from the node, so it is
-     proof the whole path works.
-5. **Remove the port.** Delete the `"127.0.0.1:2019:2019"` line from the node's
-   compose and set the same socket value in the `caddy` service's
-   `HPG_CADDY_ADMIN_LISTEN` (that is the bootstrap bind a restart falls back
-   to). `docker compose up -d caddy`, then re-run both doctors.
+<!-- coderabbit-ai-generated:v1 -->
 
-Use `|0660` on a remote node: the agent container runs as root, like Caddy.
+<!-- coderabbit-ai-generated-section:v1:0c86d1ded39d3538cfd367257c9ffce12c2da92eefa2d5ac77ac311ae228b632 -->
+
+1. **Prepare the agent.** Create `/opt/hostyt-node/admin`, mount it into both
+   containers at the same path, and set
+   `HPG_CADDY_ADMIN_SOCKET=/opt/hostyt-node/admin/caddy-admin.sock` on the agent.
+   Restart the agent. It continues using its TCP URL until the socket is live.
+2. **Change the listener on the node.** In the Caddy service's environment,
+   set `HPG_CADDY_ADMIN_LISTEN=unix//opt/hostyt-node/admin/caddy-admin.sock|0660`.
+   This is a node-local change: a panel Resync through the proxy preserves the
+   existing listener. For a Compose bootstrap change, schedule the restart and
+   resync together: run `docker compose up -d caddy` and then **Resync** the
+   node to restore its routes. Caddy starts with the bootstrap config until
+   the panel's push completes.
+3. **Verify before removing the TCP mapping.** Run `hpg-node-agent doctor` on
+   the node; its `caddy: admin socket` row must say *live*. Run the panel's
+   `server doctor`; its `admin endpoint` row must read *filesystem socket*
+   and its `admin API` row must be green.
+4. **Remove the TCP mapping.** Delete the `"127.0.0.1:2019:2019"` line from
+   the node's Compose file. When applying this change recreates Caddy, resync
+   the node again and repeat both doctor checks.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 #### Central / colocated stack
 
@@ -1048,22 +1062,19 @@ into those two services only.
 
 #### Rollback
 
-The two ends are independent, and neither depends on the other being restarted
-first, so rolling back is the reverse of step 3 alone:
+<!-- coderabbit-ai-generated:v1 -->
 
-- Remove the node's ID from `HPG_CADDY_ADMIN_LISTEN_NODES` (or clear
-  `HPG_CADDY_ADMIN_LISTEN`), restart the panel, **Resync** the node. Caddy
-  reopens the TCP listener, and the agent falls back to it on the next request
-  - the socket file is left behind on disk, which is why the agent tests the
-  socket rather than trusting the file.
-- Central stack: set the node's Admin API URL back to `http://caddy:2019` in
-  `/admin/nodes` first, or the panel has no way to reach the node to push the
-  revert. If you have already removed a remote node's published port, put the
-  line back and `docker compose up -d caddy`.
-- Last resort on a node you cannot reach at all: restore the port mapping and
-  restart Caddy. It comes up on the bootstrap Caddyfile's bind
-  (`HPG_CADDY_ADMIN_LISTEN` in the node's compose, default `0.0.0.0:2019`) with
-  no routes, and the next push from the panel restores them.
+<!-- coderabbit-ai-generated-section:v1:d020a96d79e264b7a8c3461134043cf36d88c530ffa8b6a3ba2e3fe0252e5eaf -->
+
+- Remote node: restore the loopback port mapping and the TCP value of
+  `HPG_CADDY_ADMIN_LISTEN` in the node's Caddy service. Recreate Caddy on the
+  node, then **Resync** it to restore its routes. The agent falls back to
+  its configured TCP URL when the socket is no longer live.
+- Central stack: set the node's Admin API URL back to `http://caddy:2019` and
+  restore the TCP listener in the panel and Caddy configuration. Restart
+  Caddy if needed to make that endpoint reachable, then resync the node.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 #### What this does and does not fix
 

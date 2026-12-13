@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -39,38 +41,114 @@ func TestAdminProxy_RequiresTheKey(t *testing.T) {
 	}
 }
 
-// TestAdminProxy_ForwardsAllowedRequests covers the happy path end to end:
-// method, path, body and status all survive the hop.
-func TestAdminProxy_ForwardsAllowedRequests(t *testing.T) {
-	var gotMethod, gotPath, gotBody string
+func TestAdminProxyFullLoadPreservesNodeAdmin(t *testing.T) {
+	for _, tc := range []struct {
+		name, current string
+	}{
+		{"TCP", `{"admin":{"listen":"0.0.0.0:2019","enforce_origin":true,"origins":["localhost"],"config":{"persist":false}}}`},
+		{"socket", `{"admin":{"listen":"unix//sockets/caddy-admin.sock|0660"}}`},
+		{"defaults", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			etag := `"/config/ 0123456789abcdef"`
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/config/":
+					w.Header().Set("ETag", etag)
+					_, _ = io.WriteString(w, tc.current)
+				case r.Method == http.MethodPatch && r.URL.Path == "/config/":
+					if got := r.Header.Get("If-Match"); got != etag {
+						t.Errorf("If-Match = %q, want %q", got, etag)
+					}
+					want := make(map[string]any)
+					_ = json.Unmarshal([]byte(tc.current), &want)
+					want["apps"] = map[string]any{}
+					var got map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, want) {
+						t.Errorf("config sent to Caddy = %v (decode error %v), want %v", got, err, want)
+					}
+					w.WriteHeader(http.StatusPreconditionFailed)
+				default:
+					t.Errorf("unexpected upstream request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer upstream.Close()
+
+			h := adminProxyHandler(adminProxyConfig{Key: testProxyKey, AdminURL: upstream.URL}, slog.Default())
+			rec := callAdminProxy(h, http.MethodPost, "/load", "application/json", `{"admin":null,"admiN":{"disabled":true},"apps":{}}`)
+			if rec.Code != http.StatusPreconditionFailed {
+				t.Fatalf("status = %d, want Caddy's 412", rec.Code)
+			}
+		})
+	}
+}
+
+func TestAdminProxyRejectsUnvalidatedLoads(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		gotMethod, gotPath, gotBody = r.Method, r.URL.Path, string(body)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected upstream mutation %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"admin":{"listen":"localhost:2019"}}`)
 	}))
 	defer upstream.Close()
 
 	h := adminProxyHandler(adminProxyConfig{Key: testProxyKey, AdminURL: upstream.URL}, slog.Default())
-	req := httptest.NewRequest(http.MethodPost, "/load", strings.NewReader(`{"apps":{}}`))
+	for _, tc := range []struct {
+		contentType, body string
+		status            int
+	}{
+		{"text/caddyfile", "{}", http.StatusUnsupportedMediaType},
+		{"application/json", "null", http.StatusBadRequest},
+		{"application/json", "{} {}", http.StatusBadRequest},
+		{"application/json", "{}", http.StatusBadGateway}, // No upstream ETag.
+	} {
+		if got := callAdminProxy(h, http.MethodPost, "/load", tc.contentType, tc.body).Code; got != tc.status {
+			t.Errorf("load %q (%s): status %d, want %d", tc.body, tc.contentType, got, tc.status)
+		}
+	}
+}
+
+func TestAdminProxyResolvesIDsOnlyInManagedRoutes(t *testing.T) {
+	const etag = `"/config/apps/http/servers/srv0/routes 0123456789abcdef"`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == adminRoutesPath:
+			w.Header().Set("ETag", etag)
+			_, _ = io.WriteString(w, `[{"@id":"route_1"},{"@id":"route_2"},{"@id":"route_2"}]`)
+		case r.Method == http.MethodPatch && r.URL.Path == adminRoutesPath+"/0":
+			if got := r.Header.Get("If-Match"); got != etag {
+				t.Errorf("If-Match = %q, want %q", got, etag)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected upstream request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer upstream.Close()
+	h := adminProxyHandler(adminProxyConfig{Key: testProxyKey, AdminURL: upstream.URL}, slog.Default())
+	for _, tc := range []struct {
+		id, method string
+		status     int
+	}{
+		{"route_1", http.MethodPatch, http.StatusNoContent},
+		{"route_2", http.MethodDelete, http.StatusConflict},
+		{"route_3", http.MethodDelete, http.StatusNotFound},
+	} {
+		if got := callAdminProxy(h, tc.method, "/id/"+tc.id, "application/json", "{}").Code; got != tc.status {
+			t.Errorf("%s %s: status %d, want %d", tc.method, tc.id, got, tc.status)
+		}
+	}
+}
+
+func callAdminProxy(h http.Handler, method, path, contentType, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+testProxyKey)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201", rec.Code)
-	}
-	if gotMethod != http.MethodPost || gotPath != "/load" || gotBody != `{"apps":{}}` {
-		t.Errorf("upstream saw %s %s body=%q", gotMethod, gotPath, gotBody)
-	}
-	if rec.Body.String() != `{"ok":true}` {
-		t.Errorf("response body = %q", rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("content-type = %q", ct)
-	}
+	return rec
 }
 
 // TestAdminProxyAllowed pins the allow-list: a leaked key must not be able to
@@ -92,6 +170,11 @@ func TestAdminProxyAllowed(t *testing.T) {
 	}
 	refused := []struct{ method, path string }{
 		{http.MethodPost, "/stop"},
+		{http.MethodPost, "/config/"},
+		{http.MethodPatch, "/config/admin/listen"},
+		{http.MethodDelete, "/config/admin"},
+		{http.MethodPatch, "/id/admin"},
+		{http.MethodDelete, "/id/route_42/admin"},
 		{http.MethodPost, "/adapt"},
 		{http.MethodPut, "/config/apps"},
 		{http.MethodGet, "/pki/ca/local"},

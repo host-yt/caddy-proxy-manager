@@ -10,8 +10,8 @@
 	#
 	# Set HPG_CADDY_ADMIN_LISTEN to "unix//sockets/caddy-admin.sock|0666" to
 	# drop the TCP port entirely; the node-agent then reaches the endpoint over
-	# the bind mount it shares with this container. BOOTSTRAP value only - the
-	# panel owns it from the first push on, so keep the two identical.
+	# the bind mount it shares with this container. The node-agent preserves
+	# the running admin settings when forwarding a panel config push.
 	admin {$HPG_CADDY_ADMIN_LISTEN:0.0.0.0:2019}
 
 	email {$ACME_EMAIL}

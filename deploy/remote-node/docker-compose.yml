@@ -80,8 +80,7 @@ services:
       ACME_EMAIL:       ${ACME_EMAIL:-ops@example.com}
       # Bootstrap bind for Caddy's admin endpoint. Default keeps the TCP port.
       # Socket form: "unix//opt/hostyt-node/admin/caddy-admin.sock|0660".
-      # Must match what the panel pushes (HPG_CADDY_ADMIN_LISTEN there), else a
-      # Caddy restart puts the endpoint back on TCP until the next push.
+      # The node-agent preserves the running settings on each panel push.
       HPG_CADDY_ADMIN_LISTEN: ${HPG_CADDY_ADMIN_LISTEN:-0.0.0.0:2019}
 
 volumes:
