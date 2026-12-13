@@ -72,14 +72,18 @@ func TestBackupRestoreRoundTripSQLite(t *testing.T) {
 	if err := dst.QueryRowContext(ctx, "SELECT COUNT(*) FROM routes").Scan(&routeCount); err != nil {
 		t.Fatalf("count routes after restore: %v", err)
 	}
-	if routeCount != 3 {
-		t.Fatalf("restored %d routes, want 3", routeCount)
+	if routeCount != len(roundTripRows)+1 {
+		t.Fatalf("restored %d routes, want %d", routeCount, len(roundTripRows)+1)
 	}
 	for _, want := range roundTripRows {
 		var notes sql.NullString
+		var typ string
 		if err := dst.QueryRowContext(ctx,
-			"SELECT notes FROM routes WHERE domain = ?", want.domain).Scan(&notes); err != nil {
+			"SELECT notes, typeof(notes) FROM routes WHERE domain = ?", want.domain).Scan(&notes, &typ); err != nil {
 			t.Fatalf("route %s missing after restore: %v", want.domain, err)
+		}
+		if typ != "text" {
+			t.Errorf("route %s notes restored as %s, want text", want.domain, typ)
 		}
 		if notes.String != want.notes {
 			t.Errorf("route %s notes = %q, want %q", want.domain, notes.String, want.notes)
@@ -115,6 +119,8 @@ var roundTripRows = []roundTripRow{
 	{"a.example", "plain"},
 	// The escaping cases a naive dump gets wrong.
 	{"quote.example", `it's a "test"; DROP TABLE routes; --`},
+	// An embedded NUL cannot appear inside a SQL string literal.
+	{"nul.example", "a\x00it's; b\nc\x00"},
 }
 
 func openRoundTripDB(t *testing.T, ctx context.Context, path string) *sql.DB {
@@ -144,7 +150,7 @@ func seedRoundTripData(t *testing.T, db *sql.DB) {
 			t.Fatalf("seed row %s: %v", r.domain, err)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO routes (id, domain, notes) VALUES (3, 'null.example', NULL)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO routes (id, domain, notes) VALUES (100, 'null.example', NULL)`); err != nil {
 		t.Fatalf("seed null row: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO route_secrets (id, secret) VALUES (1, ?)`,
