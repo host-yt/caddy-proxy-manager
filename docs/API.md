@@ -931,7 +931,7 @@ Register a Caddy node manually.
 
 **Auth:** Bearer token - admin only.
 
-Alternative to the automatic node-join flow. The node starts enabled and approved (eligible for route placement immediately) with `health: unknown`.
+Alternative to the automatic node-join flow. The node starts approved with `health: unknown`, and enabled (eligible for route placement immediately) unless `is_enabled` is `false`.
 
 **Request body**
 
@@ -944,6 +944,7 @@ Alternative to the automatic node-join flow. The node starts enabled and approve
 | `node_group_id` | integer | yes | Node group this node belongs to |
 | `max_routes` | integer | yes | Maximum number of routes this node can serve |
 | `priority` | integer | no | Higher value = preferred for new route placement (default `0`) |
+| `is_enabled` | boolean | no | Default `true`. `false` registers the node disabled, so placement never selects it until it is enabled |
 
 ```json
 {
@@ -960,7 +961,7 @@ Alternative to the automatic node-join flow. The node starts enabled and approve
 **Response `201`**
 
 ```json
-{ "id": 1 }
+{ "id": 1, "is_enabled": true }
 ```
 
 **Errors**

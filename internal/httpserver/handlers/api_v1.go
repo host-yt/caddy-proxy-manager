@@ -963,11 +963,15 @@ func (h *APIHandlers) NodeCreate(w http.ResponseWriter, r *http.Request) {
 		NodeGroupID    int64  `json:"node_group_id"`
 		MaxRoutes      int    `json:"max_routes"`
 		Priority       int    `json:"priority"`
+		// Optional; omitted keeps the historical default (enabled). Set at
+		// insert so a node meant to stay out of placement never enters it.
+		IsEnabled *bool `json:"is_enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		apiErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	enabled := in.IsEnabled == nil || *in.IsEnabled
 	if in.Name == "" || in.APIURL == "" || in.NodeGroupID == 0 || in.MaxRoutes <= 0 {
 		apiErr(w, http.StatusBadRequest, "required fields missing")
 		return
@@ -1007,8 +1011,8 @@ func (h *APIHandlers) NodeCreate(w http.ResponseWriter, r *http.Request) {
 	res, err := h.DB().ExecContext(ctx,
 		`INSERT INTO caddy_nodes (name, api_url, public_hostname, public_ip,
 		   node_group_id, max_routes, priority, is_enabled, health_status, approved_at, approved_by)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'unknown', NOW(), ?)`,
-		in.Name, in.APIURL, in.PublicHostname, pubIP, in.NodeGroupID, in.MaxRoutes, in.Priority, sql.NullInt64{Int64: uid, Valid: uid > 0})
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unknown', NOW(), ?)`,
+		in.Name, in.APIURL, in.PublicHostname, pubIP, in.NodeGroupID, in.MaxRoutes, in.Priority, enabled, sql.NullInt64{Int64: uid, Valid: uid > 0})
 	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "insert failed")
 		return
@@ -1019,7 +1023,7 @@ func (h *APIHandlers) NodeCreate(w http.ResponseWriter, r *http.Request) {
 		EntityID: strconv.FormatInt(id, 10),
 		Meta:     map[string]any{"name": in.Name},
 	})
-	apiJSON(w, http.StatusCreated, map[string]any{"id": id})
+	apiJSON(w, http.StatusCreated, map[string]any{"id": id, "is_enabled": enabled})
 }
 
 func (h *APIHandlers) NodeResync(w http.ResponseWriter, r *http.Request) {

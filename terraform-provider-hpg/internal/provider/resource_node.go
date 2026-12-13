@@ -96,8 +96,15 @@ func (r *nodeResource) Create(ctx context.Context, req resource.CreateRequest, r
 		"max_routes":      plan.MaxRoutes.ValueInt64(),
 		"priority":        plan.Priority.ValueInt64(),
 	}
+	// Send is_enabled with the registration so a disabled node is never
+	// placeable. Unknown here means not configured: keep the panel default.
+	disabled := !plan.Enabled.IsUnknown() && !plan.Enabled.IsNull() && !plan.Enabled.ValueBool()
+	if !plan.Enabled.IsUnknown() && !plan.Enabled.IsNull() {
+		body["is_enabled"] = plan.Enabled.ValueBool()
+	}
 	var created struct {
-		ID int64 `json:"id"`
+		ID      int64 `json:"id"`
+		Enabled *bool `json:"is_enabled"`
 	}
 	if err := r.client.Post(ctx, "/nodes", body, &created); err != nil {
 		resp.Diagnostics.AddError("Create node failed", err.Error())
@@ -105,6 +112,17 @@ func (r *nodeResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 	// Persist the id first so a failed read leaves the created object tracked.
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, pathRoot("id"), created.ID)...)
+	// A panel that predates is_enabled on create does not echo it and
+	// registers the node enabled: disable it straight away.
+	if disabled && (created.Enabled == nil || *created.Enabled) {
+		resp.Diagnostics.AddWarning("Node registered enabled",
+			"The panel ignores is_enabled on create, so the node was briefly enabled before being disabled. Upgrade the panel.")
+		if err := r.client.Patch(ctx, "/nodes/"+strconv.FormatInt(created.ID, 10),
+			map[string]any{"name": plan.Name.ValueString(), "is_enabled": false}, nil); err != nil {
+			resp.Diagnostics.AddError("Disable node failed", err.Error())
+			return
+		}
+	}
 	if r.read(ctx, created.ID, &plan, &resp.Diagnostics) {
 		resp.Diagnostics.AddError("Create node failed", "node vanished immediately after create")
 		return
