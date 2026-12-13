@@ -414,6 +414,9 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, fmt.Errorf("route insert: %w", err)
 	}
 	routeID, _ := res.LastInsertId()
+	if err := DetachRetiredRouteID(ctx, tx, routeID); err != nil {
+		return 0, err
+	}
 	// Claim the slot conditionally, in the same transaction as the insert.
 	// Placement read current_routes < max_routes outside any lock, so two
 	// concurrent creates could both see the same last free slot and both bump

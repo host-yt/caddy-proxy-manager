@@ -15,7 +15,8 @@ package handlers
 //	      "host":      "example.com",              // capped 255 chars
 //	      "uri":       "/path?q=1",               // capped 512 chars
 //	      "message":   "SQL injection attempt",   // capped 512 chars
-//	      "route_id":  42                          // optional; must be a route served by THIS node, else dropped
+//	      "route_id":  42,                         // optional; must be a route served by THIS node, else dropped
+//	      "tx_id":     "FtOIiOOzqTxjyCIl"          // optional Coraza transaction id; replay-dedup key
 //	    }
 //	  ]
 //	}
@@ -127,6 +128,7 @@ type wafIngestItem struct {
 	URI      string `json:"uri"`
 	Message  string `json:"message"`
 	RouteID  int64  `json:"route_id"`
+	TxID     string `json:"tx_id"` // Coraza transaction id; absent from older agents
 }
 
 // Ingest handles POST /api/node/waf/events.
@@ -192,7 +194,7 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 			e.RouteID = sql.NullInt64{}
 		}
 		evs = append(evs, e)
-		keys = append(keys, wafEventKey(nodeID, e))
+		keys = append(keys, wafEventKey(nodeID, e, item.TxID))
 	}
 
 	// Idempotent batch insert in ONE transaction: replays of already-ingested
@@ -256,12 +258,20 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 // deterministic across re-deliveries of the same Coraza audit line so the panel
 // can drop replays. route_id is excluded on purpose: it is resolved server-side
 // and may change over time, but the same line is still the same event.
-func wafEventKey(nodeID int64, e wafevents.Event) string {
+//
+// With a Coraza transaction id the key is node + txID + rule id: identical
+// requests in the same second stay separate events, so WAF surge alerts count
+// each one. Agents that send no txID keep the legacy whole-second field hash,
+// byte-identical so ledger entries recorded before the upgrade still match.
+func wafEventKey(nodeID int64, e wafevents.Event, txID string) string {
 	const sep = "\x1f" // unit separator: cannot appear in the parsed fields
 	parts := []string{
 		strconv.FormatInt(nodeID, 10),
 		e.TS.UTC().Format(time.RFC3339),
 		e.RuleID, e.Action, e.RemoteIP, e.Host, e.URI, e.Message,
+	}
+	if txID != "" {
+		parts = []string{strconv.FormatInt(nodeID, 10), "tx", txID, e.RuleID}
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, sep)))
 	return hex.EncodeToString(sum[:])

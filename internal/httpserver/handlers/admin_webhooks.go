@@ -121,7 +121,7 @@ func (h *AdminHandlers) WebhooksCreate(w http.ResponseWriter, r *http.Request) {
 		secret, generated = hex.EncodeToString(raw), true
 	}
 	events := strings.TrimSpace(r.FormValue("events"))
-	enabled := r.FormValue("enabled") != "0"
+	enabled := r.FormValue("enabled") == "1" // unchecked checkbox sends nothing
 	if events == "" {
 		events = "*"
 	}

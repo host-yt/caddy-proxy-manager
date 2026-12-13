@@ -427,12 +427,19 @@ func (s *Store) CountFiltered(ctx context.Context, f Filter) (int, error) {
 	return n, err
 }
 
+// errNegativeRouteID: only an explicit 0 may select an unconstrained delete.
+var errNegativeRouteID = errors.New("wafevents: negative route id")
+
 // DeleteAll purges WAF events. routeID > 0 constrains the delete to one route
-// (scoped-admin safety); routeID <= 0 clears every event. Returns rows removed.
+// (scoped-admin safety); routeID == 0 clears every event; a negative ID is an
+// error. Returns rows removed.
 func (s *Store) DeleteAll(ctx context.Context, routeID int64) (int64, error) {
 	db := s.db()
 	if db == nil {
 		return 0, nil
+	}
+	if routeID < 0 {
+		return 0, errNegativeRouteID
 	}
 	var (
 		res sql.Result
@@ -549,6 +556,9 @@ func (s *Store) DeleteSuppression(ctx context.Context, id int64, ownerRouteID in
 	db := s.db()
 	if db == nil {
 		return false, nil
+	}
+	if ownerRouteID < 0 {
+		return false, errNegativeRouteID
 	}
 	var (
 		res sql.Result

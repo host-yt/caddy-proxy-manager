@@ -32,6 +32,15 @@ func (h *AdminHandlers) wafScopeOK(ctx context.Context, sess *auth.Session, rout
 	return routeID <= 0 || h.scopeCheckRoute(ctx, sess, routeID)
 }
 
+// wafFormRouteID reads the route_id form field. A negative ID is rejected: it
+// would pass the per-route scope check (unrestricted admins can access every
+// route) yet land in the global, all-routes branch downstream, sidestepping the
+// super_admin gate on global suppressions and purges.
+func wafFormRouteID(r *http.Request) (int64, bool) {
+	id, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
+	return id, id >= 0
+}
+
 // wafEventsData drives the waf_events template.
 type wafEventsData struct {
 	baseAdminData
@@ -273,7 +282,11 @@ func (h *AdminHandlers) WAFSuppressRule(w http.ResponseWriter, r *http.Request) 
 		reason = reason[:255]
 	}
 
-	routeID, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
+	routeID, ok := wafFormRouteID(r)
+	if !ok {
+		redirectWithFlash(w, r, "/admin/waf", "", "invalid route_id")
+		return
+	}
 
 	// Scoped admins must target a route they can access; they cannot create global suppressions.
 	isScoped := sess.Role != "super_admin" && h.AdminScope != nil
@@ -352,8 +365,8 @@ func (h *AdminHandlers) WAFDeleteSuppression(w http.ResponseWriter, r *http.Requ
 	var ownerRouteID int64
 	isScoped := sess.Role != "super_admin" && h.AdminScope != nil
 	if isScoped {
-		routeID, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
-		if routeID == 0 || !h.scopeCheckRoute(ctx, sess, routeID) {
+		routeID, _ := wafFormRouteID(r)
+		if routeID <= 0 || !h.scopeCheckRoute(ctx, sess, routeID) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -436,7 +449,11 @@ func (h *AdminHandlers) WAFClearEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = r.ParseForm()
-	routeID, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
+	routeID, ok := wafFormRouteID(r)
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 
 	// Global purge (routeID==0) requires super_admin regardless of AdminScope.
 	// Route-scoped purge requires a valid route the caller can access.

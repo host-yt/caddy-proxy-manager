@@ -1,11 +1,15 @@
 package handlers
 
 import (
+	"database/sql"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
@@ -80,5 +84,50 @@ func TestWAFSuppressRule_SuperAdminCanCreateGlobal(t *testing.T) {
 	// Must not be forbidden - authz passed (even if DB nil causes redirect).
 	if rr.Code == http.StatusForbidden {
 		t.Errorf("super_admin should not be forbidden; got 403")
+	}
+}
+
+// TestWAFNegativeRouteIDCannotReachGlobal: an unrestricted (non-super) admin
+// passes every per-route scope check, so route_id=-1 must not slip through to
+// the store's global branches (global suppression, global delete, full purge).
+func TestWAFNegativeRouteIDCannotReachGlobal(t *testing.T) {
+	db := wafAPIDB(t)
+	if _, err := db.Exec(`INSERT INTO users (id, email, password_hash, role, is_restricted)
+		VALUES (3, 'admin@b.c', 'x', 'admin', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	dbf := func() *sql.DB { return db }
+	h := &AdminHandlers{AdminScope: adminscope.New(dbf), WAFEvents: wafevents.New(dbf), Logger: slog.Default()}
+	router := chi.NewRouter()
+	router.Post("/admin/waf/suppress", h.WAFSuppressRule)
+	router.Post("/admin/waf/suppressions/{id}/delete", h.WAFDeleteSuppression)
+	router.Post("/admin/waf/events/clear", h.WAFClearEvents)
+
+	for _, path := range []string{"/admin/waf/suppress", "/admin/waf/suppressions/10/delete", "/admin/waf/events/clear"} {
+		form := url.Values{"route_id": {"-1"}, "rule_id": {"942100"}}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 3, Role: "admin"}))
+		router.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	var events, created, kept int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM waf_events`).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM waf_rule_suppressions WHERE id <> 10`).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM waf_rule_suppressions WHERE id = 10`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if events != 3 {
+		t.Errorf("waf_events = %d after route_id=-1 purge; want 3 (untouched)", events)
+	}
+	if created != 0 {
+		t.Errorf("route_id=-1 created %d suppressions; want 0", created)
+	}
+	if kept != 1 {
+		t.Errorf("route_id=-1 deleted global suppression 10")
 	}
 }
