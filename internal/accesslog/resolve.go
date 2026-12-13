@@ -23,8 +23,17 @@ type routeEntry struct {
 // poison another node's - or another tenant's - traffic history (LOG-01).
 type NodeRouteIndex map[string][]routeEntry
 
-// LoadNodeRouteIndex loads every non-disabled route served by nodeID: the
-// anchor placement (routes.caddy_node_id) plus every active-active fan-out peer
+// ServedRouteFilter restricts a routes query (alias r) to the rows the node's
+// Caddy config actually emits: a serving status and a proven domain, the same
+// predicate buildRoutesForNode applies. Attribution must use it too, or a
+// pending, unverified claim on a hostname (a tenant's host under someone's
+// wildcard, the panel host, a longer path prefix) would receive - and expose
+// to its owner - log lines for traffic another route really served.
+const ServedRouteFilter = ` AND r.status IN ('dns_ok','active','pending_ssl')
+		   AND COALESCE(r.domain_verified, 0) = 1`
+
+// LoadNodeRouteIndex loads every served route on nodeID: the anchor placement
+// (routes.caddy_node_id) plus every active-active fan-out peer
 // (route_node_assignments). A route the node does not serve is never indexed,
 // so it can never be the target of that node's log lines.
 func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRouteIndex, error) {
@@ -35,10 +44,9 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRout
 	rows, err := db.QueryContext(ctx, `
 		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,'')
 		  FROM routes r
-		 WHERE r.status <> 'disabled'
-		   AND (r.caddy_node_id = ?
+		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
-		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`, nodeID, nodeID)
+		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`+ServedRouteFilter, nodeID, nodeID)
 	if err != nil {
 		return nil, err
 	}

@@ -38,8 +38,8 @@ func insertWAFAttrFixture(t *testing.T, db *sql.DB) (nodeID int64, token, domain
 
 	mkRoute := func(prefix string) int64 {
 		r, e := db.ExecContext(ctx,
-			`INSERT INTO routes (service_id, caddy_node_id, domain, path_prefix, upstream_port, status)
-			 VALUES (9999, ?, ?, ?, 8080, 'active')`, nodeID, domain, prefix)
+			`INSERT INTO routes (service_id, caddy_node_id, domain, path_prefix, upstream_port, status, domain_verified)
+			 VALUES (9999, ?, ?, ?, 8080, 'active', 1)`, nodeID, domain, prefix)
 		if e != nil {
 			t.Fatalf("insert route %q: %v", prefix, e)
 		}

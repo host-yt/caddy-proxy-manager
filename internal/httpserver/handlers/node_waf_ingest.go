@@ -313,7 +313,7 @@ func splitVerifiedAliases(s string) []string {
 	})
 }
 
-// loadRouteIndex loads every non-disabled route served by nodeID in one query:
+// loadRouteIndex loads every served route (accesslog.ServedRouteFilter) on nodeID in one query:
 // the anchor placement plus every active-active fan-out peer. nodeID-scoped so
 // a node can never attribute events to another node's routes, and fan-out aware
 // so a peer serving the route does not lose attribution (events would otherwise
@@ -327,10 +327,9 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''),
 		       COALESCE(r.upstream_external,0) <> 0 AND COALESCE(r.strip_path_prefix,0) <> 0
 		  FROM routes r
-		 WHERE r.status <> 'disabled'
-		   AND (r.caddy_node_id = ?
+		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
-		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`, nodeID, nodeID)
+		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`+accesslog.ServedRouteFilter, nodeID, nodeID)
 	if err != nil {
 		return nil, err
 	}
