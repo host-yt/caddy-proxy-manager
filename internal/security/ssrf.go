@@ -19,7 +19,7 @@ var ErrSSRFBlocked = errors.New("ssrf: address blocked")
 // SafeHTTPClient returns an *http.Client whose Transport refuses to dial
 // any host that resolves to a private / loopback / link-local / CGNAT
 // address, refuses non-HTTP(S) schemes, and re-validates every redirect
-// hop. Use this for outbound calls driven by admin-configurable URLs
+// hop (refusing any https -> http downgrade). Use this for outbound calls driven by admin-configurable URLs
 // (webhook endpoints, OIDC discovery, generic outbound HTTP).
 //
 // The safety layer is the DialContext - that's the last point at which a
@@ -58,6 +58,11 @@ func SafeHTTPClient(timeout time.Duration) *http.Client {
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("too many redirects (%d)", len(via))
+			}
+			// Never downgrade https -> http: Go keeps Authorization on
+			// same-host redirects and 307/308 replay the body.
+			if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("%w: redirect downgrades https to %s", ErrSSRFBlocked, req.URL.Scheme)
 			}
 			if err := ValidateOutboundURL(req.URL); err != nil {
 				return err
