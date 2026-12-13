@@ -170,27 +170,35 @@ usable signal. `internal/streamguard` adds a second, independent screen for
 
 ### Deny set
 
-Built fresh from the database on every screen (no cache):
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f5289c00214cf2a4e34a8f2528508f2055ff24e3177c4b1cb2315f2645fdc96b -->
+
+Built fresh from the database and panel configuration on every screen (no cache):
 
 | Source | Denied |
 |---|---|
-| `caddy_nodes.public_ip`, `wg_ip`, `public_hostname` | exact address / hostname |
-| `caddy_nodes.api_url` | the host part of the URL |
+| `caddy_nodes.public_ip`, `wg_ip` | exact address |
+| `caddy_nodes.public_hostname` | exact hostname, plus every resolved address for approved nodes |
+| `APP_INTERNAL_HOST` | hostname and every resolved address |
+| `caddy_nodes.api_url`, `CADDY_ADMIN_URL` | URL hostname and every resolved address, on all ports; Unix sockets have no network destination |
 | `caddy_nodes.tunnel_subnet` | the subnet's network base and the `.1` bridge - the node's own address inside a customer tunnel. Tenant peer addresses in that subnet stay allowed. |
 | `settings.wireguard.control_ip` | exact address |
 | `settings.wireguard.subnet` | the **whole** control-plane prefix, because node admin APIs bind their `wg_ip` inside it |
-| any host | port **2019** - this repo publishes Caddy's unauthenticated admin API there |
+| any host | port **2019** - this repo publishes Caddy's unauthenticated admin API there, and the TCP port set by `HPG_CADDY_ADMIN_LISTEN` (reserved fleet-wide even for a per-node bind) |
+| `HPG_CADDY_ADMIN_LISTEN` | Explicit bind host and resolved addresses, if any |
 
-Ordinary private-network backends and customer tunnel peers are unaffected.
+Ordinary private-network backends and customer tunnel peers remain allowed outside these addresses and ports. Ensure configured infrastructure names resolve from the panel, including before resyncing existing streams.
 
 ### Fail-closed
 
 - On write (stream create, stream update, extra upstreams): if the deny set
-  cannot be loaded the write is refused with `backend screening unavailable, try
-  again` / `upstream screening unavailable, try again`.
+  cannot be loaded the write is refused with `destination screening unavailable, try again`. Quarantine rechecks also refuse to release a stream when screening is unavailable.
 - At emission: if it cannot be loaded, `buildStreamsForNode` returns an error and
-  the **whole config push aborts**. A node is never pushed a config built without
+  the **whole config push aborts when it contains active streams**. A node is never pushed a config built without
   the screen.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Resolve once, pin the literal
 

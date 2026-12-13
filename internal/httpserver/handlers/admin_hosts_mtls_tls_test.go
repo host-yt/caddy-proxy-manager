@@ -54,7 +54,7 @@ func mtlsTLSEditDB(t *testing.T) *sql.DB {
 		   VALUES (1, 1, 'svc', '10.9.9.9', 10000, 20000, 1, 1)`,
 		`INSERT INTO caddy_nodes (id, name, api_url, public_hostname, node_group_id, max_routes, current_routes,
 		   is_enabled, health_status, approved_at)
-		   VALUES (1, 'edge1', 'http://127.0.0.1:1', 'edge1.example', 1, 10, 1, 1, 'healthy', CURRENT_TIMESTAMP)`,
+		   VALUES (1, 'edge1', 'http://127.0.0.1:1', '', 1, 10, 1, 1, 'healthy', CURRENT_TIMESTAMP)`,
 		`INSERT INTO mtls_cas (id, name, common_name, cert_pem, key_pem_enc, not_before, not_after, status)
 		   VALUES (1, 'anchor', 'edit-test-ca', '-----BEGIN CERTIFICATE-----x-----END CERTIFICATE-----', '',
 		           '2020-01-01 00:00:00', '2090-01-01 00:00:00', 'active')`,

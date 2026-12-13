@@ -72,7 +72,10 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 // quarantines rows that now point at node or control-plane addresses. A deny
 // set that cannot be loaded fails the whole push closed.
 func (s *Service) screenStreams(ctx context.Context, in []caddyapi.StreamRoute) ([]caddyapi.StreamRoute, error) {
-	infra, err := streamguard.LoadInfraTargets(ctx, s.DB)
+	if len(in) == 0 {
+		return nil, nil
+	}
+	infra, err := streamguard.LoadStreamInfraTargets(ctx, s.DB, s.CaddyAdminListen)
 	if err != nil {
 		return nil, fmt.Errorf("stream target screening unavailable: %w", err)
 	}

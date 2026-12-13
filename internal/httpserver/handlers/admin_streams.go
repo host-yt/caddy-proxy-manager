@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -377,22 +378,18 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 
 	// Infra deny list is independent of the permissive RFC1918 policy: a node's
 	// own WG/private address hosts an unauthenticated Caddy admin API.
-	infra, infraErr := streamguard.LoadInfraTargets(ctx, db)
-	if infraErr != nil {
-		h.Logger.Warn("stream create: infra deny list unavailable", "err", infraErr)
-		redirectWithFlash(w, r, "/admin/streams", "", "backend screening unavailable, try again")
-		return
-	}
-	if err := infra.ScreenTarget(upstreamPort, form.BackendIP); err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "backend "+err.Error())
-		return
-	}
-	screened, err := screenStreamUpstreamsWith(ctx, infra, h.Logger, extraUpstreams)
+	infra, err := loadStreamInfraOrFail(ctx, db, h.Logger)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
-	extraUpstreams = screened
+	extraUpstreams, err = screenStreamDestination(ctx, infra, h.Logger, streamDestination{
+		BackendIP: form.BackendIP, UpstreamPort: upstreamPort, Upstreams: extraUpstreams,
+	})
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
+		return
+	}
 
 	var nodeGroupID int64
 	if err := db.QueryRowContext(ctx,
@@ -1047,7 +1044,7 @@ type streamCurrent struct {
 	dest             streamDestination
 }
 
-// loadInfraOrFail builds the deny set for stream and HTTP target screening,
+// loadInfraOrFail builds the deny set for HTTP target screening,
 // turning a lookup failure into a user-facing error: screening must fail
 // closed, never be skipped.
 func loadInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*streamguard.InfraTargets, error) {
@@ -1055,6 +1052,17 @@ func loadInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*str
 	if err != nil {
 		if logger != nil {
 			logger.Warn("target screen: infra deny list unavailable", "err", err)
+		}
+		return nil, errors.New("destination screening unavailable, try again")
+	}
+	return infra, nil
+}
+
+func loadStreamInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*streamguard.InfraTargets, error) {
+	infra, err := streamguard.LoadStreamInfraTargets(ctx, db, os.Getenv("HPG_CADDY_ADMIN_LISTEN"))
+	if err != nil {
+		if logger != nil {
+			logger.Warn("stream target screen: infra deny list unavailable", "err", err)
 		}
 		return nil, errors.New("destination screening unavailable, try again")
 	}
@@ -1121,7 +1129,7 @@ func loadStreamDestination(ctx context.Context, db *sql.DB, id int64) (streamCur
 // transaction. The quarantine columns clear only here, so an operator (or a
 // tenant) cannot release a stream without a destination that passes screening.
 func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id int64, u streamUpdate) error {
-	infra, err := loadInfraOrFail(ctx, db, logger)
+	infra, err := loadStreamInfraOrFail(ctx, db, logger)
 	if err != nil {
 		return err
 	}
@@ -1178,7 +1186,7 @@ func recheckStreamQuarantine(ctx context.Context, db *sql.DB, logger *slog.Logge
 	if err != nil {
 		return false, "", errors.New("stream not found")
 	}
-	infra, err := loadInfraOrFail(ctx, db, logger)
+	infra, err := loadStreamInfraOrFail(ctx, db, logger)
 	if err != nil {
 		return false, "", err
 	}

@@ -48,7 +48,10 @@ func TestExpectedNodeHash_DetectsBrandingDrift(t *testing.T) {
 func TestExpectedNodeHash_DetectsLayer4Drift(t *testing.T) {
 	db := newPushTestDB(t)
 	ctx := context.Background()
-	nodeID := seedNodeAndRoute(t, db, "http://node.invalid:2019", "l4.example")
+	nodeID := seedNodeAndRoute(t, db, "http://192.0.2.8:2019", "l4.example")
+	if _, err := db.Exec("UPDATE caddy_nodes SET public_hostname = '' WHERE id = ?", nodeID); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := db.Exec(
 		`INSERT INTO stream_routes (service_id, caddy_node_id, protocol, listen_port, upstream_port, status)
@@ -99,5 +102,28 @@ func TestNodeSnapshotManifest_StripsVirtualRoutesWithoutMutatingInput(t *testing
 	obj, _ := filtered[0].(map[string]any)
 	if obj["@id"] != "route_42" {
 		t.Fatalf("unexpected surviving route: %v", obj["@id"])
+	}
+}
+
+func TestBuildStreamsQuarantinesConfiguredAdminPort(t *testing.T) {
+	db := newPushTestDB(t)
+	ctx := context.Background()
+	nodeID := seedNodeAndRoute(t, db, "http://192.0.2.8:2019", "stream.example")
+	if _, err := db.Exec("UPDATE caddy_nodes SET public_hostname = '' WHERE id = ?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO stream_routes (service_id, caddy_node_id, protocol, listen_port, upstream_port, status)
+		 VALUES (1, ?, 'tcp', 5000, 2020, 'active')`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), CaddyAdminListen: ":2020"}
+	streams, err := svc.buildStreamsForNode(ctx, nodeID)
+	if err != nil || len(streams) != 0 {
+		t.Fatalf("streams to emit: %v, error: %v", streams, err)
+	}
+	var reason string
+	if err := db.QueryRow("SELECT quarantine_reason FROM stream_routes WHERE caddy_node_id = ? AND quarantined_at IS NOT NULL", nodeID).Scan(&reason); err != nil || reason == "" {
+		t.Fatalf("stream wasn't quarantined with a reason: %q, %v", reason, err)
 	}
 }

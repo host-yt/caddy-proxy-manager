@@ -29,7 +29,7 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 
 	stmts := []string{
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, public_ip TEXT, wg_ip TEXT,
-		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
+		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, approved_at TIMESTAMP)`,
 		`CREATE TABLE settings ("key" TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, backend_ip TEXT)`,
 		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
@@ -41,7 +41,7 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 		`CREATE TABLE stream_upstreams (id INTEGER PRIMARY KEY, stream_route_id INTEGER,
 		   address TEXT, weight INTEGER, sort_order INTEGER)`,
 		`INSERT INTO caddy_nodes (id, public_ip, wg_ip, api_url, public_hostname, tunnel_subnet)
-		 VALUES (1, '203.0.113.7', '10.66.0.5', 'http://10.66.0.5:2019', 'node1.example.com', '')`,
+		 VALUES (1, '203.0.113.7', '10.66.0.5', 'http://10.66.0.5:2019', '', '')`,
 		`INSERT INTO services (id, backend_ip) VALUES (1, '10.0.0.5')`,
 		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port,
 		   upstream_port, status, quarantined_at, quarantine_reason)
@@ -168,5 +168,21 @@ func TestRecheckStreamQuarantine(t *testing.T) {
 	}
 	if q, _ := quarantineState(t, db, 1); q {
 		t.Error("quarantine flag still set after a passing re-check")
+	}
+}
+
+func TestConfiguredStreamAdminPortKeepsQuarantine(t *testing.T) {
+	t.Setenv("HPG_CADDY_ADMIN_LISTEN", ":2020")
+	db := quarantineTestDB(t)
+	ctx := context.Background()
+	dest := streamDestination{BackendIP: "10.0.0.5", UpstreamPort: 2020}
+	if err := saveStreamUpdate(ctx, db, nil, 1, testStreamUpdate(dest)); err == nil {
+		t.Fatal("save accepted configured admin port")
+	}
+	if _, err := db.Exec("UPDATE stream_routes SET upstream_port = 2020 WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, reason, err := recheckStreamQuarantine(ctx, db, nil, 1); err != nil || cleared || reason == "" {
+		t.Fatalf("recheck did not keep the route quarantined: %v, %q, %v", cleared, reason, err)
 	}
 }

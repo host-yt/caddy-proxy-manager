@@ -59,7 +59,7 @@ func (t *InfraTargets) screenHTTP(ctx context.Context, host string, port int, re
 		if port < 0 || port > 65535 {
 			return "", fmt.Errorf("invalid port %d", port)
 		}
-		if _, bad := streamDeniedPorts[port]; bad {
+		if port == defaultAdminPort {
 			return "", fmt.Errorf("port %d is reserved for the node admin API", port)
 		}
 	}

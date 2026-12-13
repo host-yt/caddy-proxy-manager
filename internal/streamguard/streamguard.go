@@ -18,17 +18,17 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
-// streamDeniedPorts are ports a tenant stream may never dial anywhere: this
-// repo publishes Caddy's UNAUTHENTICATED admin API on 2019.
-var streamDeniedPorts = map[int]struct{}{2019: {}}
+// The default Caddy admin port is reserved even on unregistered addresses.
+const defaultAdminPort = 2019
 
 // InfraTargets is the fail-closed deny set of control-plane and managed-node
 // addresses. It is independent of the RFC1918 backend policy, which stays
 // permissive because tenants legitimately proxy to private backends.
 type InfraTargets struct {
-	addrs map[netip.Addr]struct{}
-	nets  []netip.Prefix
-	hosts map[string]struct{}
+	addrs     map[netip.Addr]struct{}
+	nets      []netip.Prefix
+	hosts     map[string]struct{}
+	adminPort int // optional custom Caddy admin listener port
 }
 
 // New returns an empty deny set.
@@ -42,14 +42,22 @@ func New() *InfraTargets {
 // LoadInfraTargets builds the deny set from the node table and the WireGuard
 // control-plane settings. Any lookup error must abort the caller (fail closed).
 func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
+	return loadInfraTargets(ctx, db, nil)
+}
+
+func loadInfraTargets(ctx context.Context, db *sql.DB, admin *streamAdminTargets) (*InfraTargets, error) {
 	if db == nil {
 		return nil, errors.New("no db")
 	}
 	t := New()
 	t.addEnvInfra()
+	approved := "0"
+	if admin != nil {
+		approved = "CASE WHEN approved_at IS NOT NULL THEN 1 ELSE 0 END"
+	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT COALESCE(public_ip,''), COALESCE(wg_ip,''), COALESCE(api_url,''),
-		        COALESCE(public_hostname,''), COALESCE(tunnel_subnet,'')
+		        COALESCE(public_hostname,''), COALESCE(tunnel_subnet,''), `+approved+`
 		   FROM caddy_nodes`)
 	if err != nil {
 		return nil, err
@@ -57,13 +65,24 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var publicIP, wgIP, apiURL, publicHost, tunnelSubnet string
-		if err := rows.Scan(&publicIP, &wgIP, &apiURL, &publicHost, &tunnelSubnet); err != nil {
+		var approvedNode int
+		if err := rows.Scan(&publicIP, &wgIP, &apiURL, &publicHost, &tunnelSubnet, &approvedNode); err != nil {
 			return nil, err
 		}
 		t.Add(publicIP)
 		t.Add(wgIP)
 		t.Add(publicHost)
 		t.AddURLHost(apiURL)
+		if admin != nil {
+			// A join token holder can supply a public hostname, but until
+			// approval it must not control the fleet's DNS requirement.
+			if approvedNode != 0 {
+				admin.addHost(publicHost)
+			}
+			if err := admin.addURL(apiURL); err != nil {
+				return nil, err
+			}
+		}
 		t.AddTunnelGateway(tunnelSubnet)
 	}
 	if err := rows.Err(); err != nil {
@@ -92,7 +111,15 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 			}
 		}
 	}
-	return t, srows.Err()
+	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	if admin != nil {
+		if err := admin.apply(ctx, t); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
 }
 
 // Add records an IP literal or a hostname.
@@ -102,7 +129,7 @@ func (t *InfraTargets) Add(v string) {
 		return
 	}
 	if a, err := netip.ParseAddr(v); err == nil {
-		t.addrs[a.Unmap()] = struct{}{}
+		t.addrs[a.WithZone("").Unmap()] = struct{}{}
 		return
 	}
 	t.hosts[strings.ToLower(strings.TrimSuffix(v, "."))] = struct{}{}
@@ -157,7 +184,7 @@ func (t *InfraTargets) Blocked(host string) bool {
 	if err != nil {
 		return false
 	}
-	a = a.Unmap()
+	a = a.WithZone("").Unmap()
 	if _, ok := t.addrs[a]; ok {
 		return true
 	}
@@ -173,7 +200,7 @@ func (t *InfraTargets) Blocked(host string) bool {
 // destination. hosts must already carry every address the target resolves to,
 // so a hostname cannot smuggle a node address past the check.
 func (t *InfraTargets) ScreenTarget(port int, hosts ...string) error {
-	if _, bad := streamDeniedPorts[port]; bad {
+	if port == defaultAdminPort || (t.adminPort != 0 && port == t.adminPort) {
 		return fmt.Errorf("port %d is reserved for the node admin API", port)
 	}
 	for _, h := range hosts {
@@ -201,11 +228,8 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 	if port <= 0 || port > 65535 {
 		return "", fmt.Errorf("invalid port %d", port)
 	}
-	if _, bad := streamDeniedPorts[port]; bad {
-		return "", fmt.Errorf("port %d is reserved for the node admin API", port)
-	}
-	if t.Blocked(host) {
-		return "", fmt.Errorf("%s is a managed node or control-plane address", host)
+	if err := t.ScreenTarget(port, host); err != nil {
+		return "", err
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if security.IsDangerousProxyBackend(ip) {
