@@ -255,13 +255,14 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		dur := time.Since(start).Seconds()
 		m.inflight.Dec()
-		m.requestDur.WithLabelValues(r.Method).Observe(dur)
-		m.requestCount.WithLabelValues(r.Method, statusClass(rec.status)).Inc()
+		method := methodLabel(r.Method)
+		m.requestDur.WithLabelValues(method).Observe(dur)
+		m.requestCount.WithLabelValues(method, statusClass(rec.status)).Inc()
 		if r.ContentLength > 0 {
-			m.requestSize.WithLabelValues(r.Method).Observe(float64(r.ContentLength))
+			m.requestSize.WithLabelValues(method).Observe(float64(r.ContentLength))
 		}
 		if rec.bytes > 0 {
-			m.respSize.WithLabelValues(r.Method).Observe(float64(rec.bytes))
+			m.respSize.WithLabelValues(method).Observe(float64(rec.bytes))
 		}
 	})
 }
@@ -549,6 +550,17 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 // the underlying Flusher/Hijacker - SSE streams (live tail) need Flush.
 func (s *statusRecorder) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
+}
+
+// methodLabel maps the client-chosen request method onto a fixed set, so
+// arbitrary method tokens cannot mint new metric series.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	}
+	return "OTHER"
 }
 
 func statusClass(code int) string {
