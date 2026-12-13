@@ -20,6 +20,9 @@ func TestBuildRoutesDNSResolverIsNodeScoped(t *testing.T) {
 
 	primaryID, peerNodeID, cleanupNodes := insertTestNodes(t, db, ctx)
 	defer cleanupNodes()
+	if _, err := db.ExecContext(ctx, "UPDATE caddy_nodes SET tunnel_enabled = 1 WHERE id IN (?, ?)", primaryID, peerNodeID); err != nil {
+		t.Fatal(err)
+	}
 
 	_, _ = db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
 	groupID := time.Now().UnixNano() % 1000000
@@ -95,5 +98,21 @@ func TestBuildRoutesDNSResolverIsNodeScoped(t *testing.T) {
 	}
 	if got, up := resolverFor(peerNodeID); got != "" || up != "100.96.1.7" {
 		t.Errorf("fan-out node: resolver=%q upstream=%q, want no resolver / 100.96.1.7 (node-scoped peer)", got, up)
+	}
+
+	if _, err := db.ExecContext(ctx, "UPDATE caddy_nodes SET tunnel_enabled = 0 WHERE id = ?", primaryID); err != nil {
+		t.Fatal(err)
+	}
+	_, ids, err := svc.buildRoutesForNode(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if id == routeID {
+			t.Fatalf("disabled node still emits tunnel route %d", id)
+		}
+	}
+	if got, up := resolverFor(peerNodeID); got != "" || up != "100.96.1.7" {
+		t.Errorf("enabled fan-out node after disabling primary: resolver=%q upstream=%q", got, up)
 	}
 }

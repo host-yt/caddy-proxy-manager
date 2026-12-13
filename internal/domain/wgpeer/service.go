@@ -595,6 +595,24 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		return BootstrapResult{}, ErrTokenInvalid
 	}
 
+	var (
+		endpoint, tunPub, subnet sql.NullString
+		listenPort               sql.NullInt64
+		transport                sql.NullString
+		wstunnelPort             sql.NullInt64
+		enabled                  bool
+	)
+	if err := tx.QueryRowContext(ctx,
+		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port, tunnel_enabled FROM caddy_nodes WHERE id=?`+store.ForUpdate(),
+		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort, &enabled); err != nil {
+		return BootstrapResult{}, err
+	}
+	if !enabled {
+		return BootstrapResult{}, ErrTokenInvalid
+	}
+	if !endpoint.Valid || !tunPub.Valid || !subnet.Valid {
+		return BootstrapResult{}, errors.New("wgpeer: node tunnel not configured")
+	}
 	priv, err := s.Enc.Decrypt(string(encPriv))
 	if err != nil {
 		return BootstrapResult{}, fmt.Errorf("decrypt priv: %w", err)
@@ -606,20 +624,6 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		return BootstrapResult{}, err
 	}
 
-	var (
-		endpoint, tunPub, subnet sql.NullString
-		listenPort               sql.NullInt64
-		transport                sql.NullString
-		wstunnelPort             sql.NullInt64
-	)
-	if err := tx.QueryRowContext(ctx,
-		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port FROM caddy_nodes WHERE id=?`,
-		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort); err != nil {
-		return BootstrapResult{}, err
-	}
-	if !endpoint.Valid || !tunPub.Valid || !subnet.Valid {
-		return BootstrapResult{}, errors.New("wgpeer: node tunnel not configured")
-	}
 	// Repair endpoint missing the :port (older rows saved before validation).
 	// wg-quick rejects bare hostnames with 'Unable to find port of endpoint'.
 	endpoint.String = ensureEndpointPort(endpoint.String, listenPort.Int64)
@@ -641,14 +645,14 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		return BootstrapResult{}, err
 	}
 
-	// If this peer is part of an HA group, surface every sibling so
+	// If this peer is part of an HA group, surface the enabled siblings so
 	// RenderConfig can emit multi-[Peer] failover.
 	var haPeers []HAPeerInfo
 	if peerGroup.Valid && peerGroup.String != "" {
 		rows, err := tx.QueryContext(ctx,
 			`SELECT p.assigned_ip, n.tunnel_endpoint, n.tunnel_pubkey, n.tunnel_subnet, n.tunnel_listen_port, p.psk_enc
 			   FROM customer_wg_peer p JOIN caddy_nodes n ON n.id = p.node_id
-			  WHERE p.peer_group_id = ? AND p.id <> ? AND p.status <> 'revoked'`,
+			  WHERE p.peer_group_id = ? AND p.id <> ? AND p.status <> 'revoked' AND n.tunnel_enabled = 1`+store.ForUpdate(),
 			peerGroup.String, peerID)
 		// The token survives a failure now, so an incomplete failover set
 		// fails the download instead of shipping a degraded .conf.
@@ -676,11 +680,11 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		if err := rows.Err(); err != nil {
 			return BootstrapResult{}, fmt.Errorf("ha peers: %w", err)
 		}
-		// Bonus: flip ALL peers in the group to active on first consume
-		// (they're equivalent from the customer's perspective).
+		// Activate the enabled members whose configurations can be issued.
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE customer_wg_peer SET status='active', activated_at=COALESCE(activated_at, NOW())
-			 WHERE peer_group_id=? AND status<>'revoked'`, peerGroup.String); err != nil {
+			 WHERE peer_group_id=? AND status<>'revoked'
+			   AND node_id IN (SELECT id FROM caddy_nodes WHERE tunnel_enabled = 1)`, peerGroup.String); err != nil {
 			return BootstrapResult{}, err
 		}
 	}
@@ -750,8 +754,8 @@ type NodePeerSnapshot struct {
 func (s *Service) PeersForNode(ctx context.Context, nodeID int64, withPSK bool) ([]NodePeerSnapshot, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT p.pubkey, p.assigned_ip, p.status, p.psk_enc
-		   FROM customer_wg_peer p
-		  WHERE p.node_id=? AND p.pubkey IS NOT NULL`, nodeID)
+		   FROM customer_wg_peer p JOIN caddy_nodes n ON n.id = p.node_id
+		  WHERE p.node_id=? AND n.tunnel_enabled = 1 AND p.pubkey IS NOT NULL`, nodeID)
 	if err != nil {
 		return nil, err
 	}

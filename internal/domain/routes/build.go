@@ -301,6 +301,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	        COALESCE(cl.geo_block_logo_url,''), COALESCE(cl.geo_block_bg_color,'')
 		 FROM routes r
 		 JOIN services sv ON sv.id = r.service_id
+		 JOIN caddy_nodes target ON target.id = ?
 		 LEFT JOIN clients cl ON cl.id = sv.client_id
 		 LEFT JOIN plans pl ON pl.id = sv.plan_id
 		 LEFT JOIN mtls_cas mca ON mca.id = r.mtls_ca_id AND mca.status = 'active'
@@ -336,6 +337,10 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
 		                    WHERE rna.route_id = r.id AND rna.node_id = ?))
+		   -- Keep tunnel-bound routes off a disabled target, with no fallback
+		   -- to a direct upstream, DNS resolver, or authentication provider.
+		   AND (target.tunnel_enabled = 1 OR (r.via_wg_peer_id IS NULL
+		        AND r.dns_resolver_via_wg_peer_id IS NULL AND r.sso_via_wg_peer_id IS NULL))
 		   AND r.status IN ('dns_ok','active','pending_ssl')
 		   -- Defence in depth: only advanceRoute should be able to put a route
 		   -- in a serving status, and it refuses unverified ones. A status set
@@ -343,7 +348,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		   AND COALESCE(r.domain_verified, 0) = 1
 		   -- An expired ephemeral route never re-emits, even before the sweep.
 		   AND (r.expires_at IS NULL OR r.expires_at > `+store.Now()+`)`+serviceActiveSQL+`
-		 ORDER BY r.id ASC`, nodeID, nodeID, nodeID, nodeID)
+		 ORDER BY r.id ASC`, nodeID, nodeID, nodeID, nodeID, nodeID)
 	if err != nil {
 		return nil, nil, err
 	}

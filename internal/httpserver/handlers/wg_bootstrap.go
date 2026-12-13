@@ -320,9 +320,10 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	var nodeID int64
+	var tunnelEnabled bool
 	if err := db.QueryRowContext(ctx,
-		`SELECT id FROM caddy_nodes WHERE agent_token_hash IS NOT NULL AND agent_token_hash = SHA2(?, 256) LIMIT 1`,
-		token).Scan(&nodeID); err != nil {
+		`SELECT id, tunnel_enabled FROM caddy_nodes WHERE agent_token_hash IS NOT NULL AND agent_token_hash = SHA2(?, 256) LIMIT 1`,
+		token).Scan(&nodeID, &tunnelEnabled); err != nil {
 		// Log every miss so misconfigured agents are visible instead of
 		// silently looping 403 every 30s with no signal.
 		h.Logger.Warn("node-agent token mismatch", "ip", security.ClientIP(r), "token_fp", tokenFingerprint(token))
@@ -335,19 +336,14 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 	// silently drop every one of those tunnels on the next syncconf. Its
 	// current config still works, so refusing is what keeps it working.
 	capable := r.Header.Get("X-HPG-Agent-PSK") == "1"
-	// Record what THIS request declared before the peer lookup reads it back:
-	// PeersForNode gates PSK delivery on the stored flag, and nothing else on
-	// the pull path ever raises it. An agent upgraded after a rollback would
-	// otherwise be served a keyless peer set and read that as "the panel
-	// dropped every key". Fail closed - a peer set built on a capability we
-	// failed to record is exactly how that goes wrong.
+	// Persist the declaration for provisioning and rotation decisions.
 	if err := h.setPSKCapability(ctx, db, r, nodeID, capable); err != nil {
 		h.Logger.Error("could not record the node-agent preshared-key capability",
 			"node_id", nodeID, "err", err)
 		http.Error(w, "capability write failed", http.StatusInternalServerError)
 		return
 	}
-	if !capable {
+	if tunnelEnabled && !capable {
 		var withPSK int
 		// A failed count must not read as "no PSK peers": that is the one
 		// case where serving this agent drops tunnels.
@@ -369,10 +365,16 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 	// keys are included exactly when psk_managed is stated. The stored flag
 	// is never read back here, so nothing that writes it (a stats report from
 	// an older agent, a rollback) can produce a keyless "authoritative" set.
-	peers, err := h.Peers.PeersForNode(ctx, nodeID, capable)
-	if err != nil {
-		http.Error(w, "lookup failed", http.StatusInternalServerError)
-		return
+	var peers []wgpeer.NodePeerSnapshot
+	// A successful empty snapshot removes live peers, including for older
+	// agents that would otherwise be refused because the stored peers use PSKs.
+	if tunnelEnabled {
+		var err error
+		peers, err = h.Peers.PeersForNode(ctx, nodeID, capable)
+		if err != nil {
+			http.Error(w, "lookup failed", http.StatusInternalServerError)
+			return
+		}
 	}
 	// JSON: { "psk_managed": true, "peers": [ { "pubkey": "...", "allowed_ip": "100.96.5.42/32", "status": "active" } ] }
 	var b strings.Builder

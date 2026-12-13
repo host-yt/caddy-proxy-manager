@@ -59,3 +59,67 @@ func TestConsumeBootstrapKeepsTokenOnFailure(t *testing.T) {
 		t.Fatalf("second consume: want ErrTokenInvalid, got %v", err)
 	}
 }
+
+func TestDisabledTunnelBlocksBootstrapAndPeerSnapshot(t *testing.T) {
+	db := openTestDB(t)
+	defer db.Close()
+	ctx := context.Background()
+	clientID := insertTestClient(t, db, ctx)
+	nodeID := insertTunnelNode(t, db, ctx, "100.96.46.0/24", 1)
+	svc := newTestSvc(db)
+	peer, token, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=0 WHERE id=?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if peers, err := svc.PeersForNode(ctx, nodeID, true); err != nil || len(peers) != 0 {
+		t.Fatalf("disabled peer snapshot: %d peers, err %v", len(peers), err)
+	}
+	res, err := svc.ConsumeBootstrap(ctx, token)
+	if !errors.Is(err, ErrTokenInvalid) || res.ServerPrivkey != "" || res.PresharedKey != "" {
+		t.Fatalf("disabled bootstrap should refuse to issue credentials: %v", err)
+	}
+	var status string
+	if err := db.QueryRow("SELECT status FROM customer_wg_peer WHERE id=?", peer.ID).Scan(&status); err != nil || status != "pending" {
+		t.Fatalf("disabled peer status = %q, err %v; want pending", status, err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=1 WHERE id=?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ConsumeBootstrap(ctx, token); err != nil {
+		t.Fatalf("unused token after re-enable: %v", err)
+	}
+}
+
+func TestBootstrapOmitsDisabledHASibling(t *testing.T) {
+	db := openTestDB(t)
+	defer db.Close()
+	ctx := context.Background()
+	clientID := insertTestClient(t, db, ctx)
+	primary := insertTunnelNode(t, db, ctx, "100.96.47.0/24", 1)
+	sibling := insertTunnelNode(t, db, ctx, "100.96.48.0/24", 1)
+	distinctTunnelIdentity(t, db, ctx, primary, "enabled")
+	distinctTunnelIdentity(t, db, ctx, sibling, "disabled")
+	svc := newTestSvc(db)
+	_, _, token, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{primary, sibling}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=0 WHERE id=?", sibling); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ConsumeBootstrap(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.HAPeers) != 0 {
+		t.Fatalf("bootstrap returned %d HA siblings; disabled sibling must be omitted", len(res.HAPeers))
+	}
+	var status string
+	if err := db.QueryRow("SELECT status FROM customer_wg_peer WHERE node_id=?", sibling).Scan(&status); err != nil || status != "pending" {
+		t.Fatalf("disabled HA peer status = %q, err %v; want pending", status, err)
+	}
+}
