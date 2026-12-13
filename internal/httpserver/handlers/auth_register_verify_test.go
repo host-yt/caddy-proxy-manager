@@ -17,12 +17,13 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
 
-// The sign-up form must answer a taken address exactly like a free one.
-func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
+// registerTestHandlers opens a migrated SQLite copy and auth handlers on it.
+func registerTestHandlers(t *testing.T, name string) (*AuthHandlers, *sql.DB) {
+	t.Helper()
 	prev := store.Driver()
 	store.SetDriver("sqlite3")
 	t.Cleanup(func() { store.SetDriver(prev) })
-	db, err := sql.Open("sqlite", sqlitetest.MigratedCopy(t, "register.db"))
+	db, err := sql.Open("sqlite", sqlitetest.MigratedCopy(t, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +32,12 @@ func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return &AuthHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Templates: tpls}, db
+}
+
+// The sign-up form must answer a taken address exactly like a free one.
+func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
+	h, db := registerTestHandlers(t, "register.db")
 	for _, q := range []string{
 		"INSERT INTO settings (`key`, value) VALUES ('auth.allow_self_registration', '1')",
 		"INSERT INTO users (email, password_hash, role) VALUES ('taken@example.com', 'x', 'client')",
@@ -39,7 +46,6 @@ func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	h := &AuthHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Templates: tpls}
 	submit := func(email, ip string) *httptest.ResponseRecorder {
 		form := url.Values{"email": {email}, "password": {"long enough pw"}, "confirm_password": {"long enough pw"}}
 		r := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(form.Encode()))
@@ -62,15 +68,7 @@ func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 // A signup link followed after an admin suspended the pending account must
 // confirm the email but leave the suspension in place.
 func TestVerifyEmailKeepsSuspension(t *testing.T) {
-	prev := store.Driver()
-	store.SetDriver("sqlite3")
-	t.Cleanup(func() { store.SetDriver(prev) })
-	db, err := sql.Open("sqlite", sqlitetest.MigratedCopy(t, "verify-email.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	h := &AuthHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h, db := registerTestHandlers(t, "verify-email.db")
 	ctx := context.Background()
 
 	for _, suspend := range []bool{false, true} {
