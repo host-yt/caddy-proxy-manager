@@ -82,31 +82,31 @@ type AuthHandlers struct {
 }
 
 // readTOTPSecret returns the plaintext TOTP secret for a user, preferring
-// the encrypted column. Returns ("", false) when no secret is provisioned.
-func readTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64) (string, bool, bool) {
-	// last bool: needs migration (read from legacy column).
+// the encrypted column. A non-nil third result captures the encrypted
+// column as read, when the legacy secret is eligible for migration.
+func readTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64) (string, bool, *sql.NullString) {
 	var enc sql.NullString
 	var plain sql.NullString
 	if err := db.QueryRowContext(ctx,
 		"SELECT totp_secret_enc, totp_secret FROM users WHERE id = ?", userID,
 	).Scan(&enc, &plain); err != nil {
-		return "", false, false
+		return "", false, nil
 	}
 	if enc.Valid && enc.String != "" && st != nil {
 		pt, err := st.Decrypt(enc.String)
 		if err == nil {
-			return pt, true, false
+			return pt, true, nil
 		}
 	}
 	if plain.Valid && plain.String != "" {
-		return plain.String, true, true
+		return plain.String, true, &enc
 	}
-	return "", false, false
+	return "", false, nil
 }
 
 // upgradeTOTPSecret re-encrypts a legacy plaintext TOTP secret into the new
-// column and clears the old one. Idempotent.
-func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64, plain string) {
+// column and clears the old one only if neither column has changed.
+func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64, plain string, previousEnc sql.NullString) {
 	if st == nil {
 		return
 	}
@@ -114,8 +114,14 @@ func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager
 	if err != nil {
 		return
 	}
-	_, _ = db.ExecContext(ctx,
-		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL WHERE id = ?", enc, userID)
+	// Compare bytes regardless of collation or SQLite storage class, and
+	// distinguish NULL from empty ciphertext. No match means another write won.
+	_, _ = db.ExecContext(ctx, `
+		UPDATE users SET totp_secret_enc = ?, totp_secret = NULL
+		WHERE id = ? AND HEX(totp_secret) = HEX(?)
+		  AND (totp_secret_enc IS NULL) = ?
+		  AND COALESCE(HEX(totp_secret_enc), '') = HEX(?)`,
+		enc, userID, plain, !previousEnc.Valid, previousEnc.String)
 }
 
 // writeTOTPSecret stores a TOTP secret encrypted at rest. Returns error
@@ -770,7 +776,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 
 	switch method {
 	case "totp":
-		secret, ok, needsMigrate := readTOTPSecret(ctx, db, h.State, pend.UserID)
+		secret, ok, previousEnc := readTOTPSecret(ctx, db, h.State, pend.UserID)
 		if !ok {
 			h.renderTOTPRetry(w, r, http.StatusInternalServerError, "Server error.")
 			return
@@ -779,8 +785,8 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 		// treat it exactly like an invalid code.
 		if ctr, err := auth.MatchTOTP(secret, code, time.Now()); err == nil && h.markTOTPConsumed(ctx, pend.UserID, ctr) {
 			success = true
-			if needsMigrate {
-				upgradeTOTPSecret(ctx, db, h.State, pend.UserID, secret)
+			if previousEnc != nil {
+				upgradeTOTPSecret(ctx, db, h.State, pend.UserID, secret, *previousEnc)
 			}
 		} else if h.tryRecoveryCode(ctx, db, pend.UserID, code) {
 			success = true
