@@ -438,6 +438,7 @@ func (h *AdminHandlers) checkChildPorts(ctx context.Context, sess *auth.Session,
 	if err != nil {
 		return errors.New("child target lookup failed")
 	}
+	defer rows.Close() // no further queries below: safe on SQLite's single connection
 	stored := map[target]bool{}
 	for rows.Next() {
 		var t target
@@ -445,7 +446,9 @@ func (h *AdminHandlers) checkChildPorts(ctx context.Context, sess *auth.Session,
 			stored[t] = true
 		}
 	}
-	rows.Close()
+	if rows.Err() != nil {
+		return errors.New("child target lookup failed")
+	}
 	for _, t := range want {
 		if (t.port < start || t.port > end) && !stored[t] {
 			return fmt.Errorf("backend %s:%d: %w (%d-%d)", t.host, t.port, routes.ErrPortOutOfRange, start, end)
