@@ -95,12 +95,15 @@ func TestPrefixLen(t *testing.T) {
 }
 
 // control_ip and subnet land in the [Interface] section a root wg-quick reads;
-// a newline in either must not become a PostUp hook.
+// a newline in either must not become a PostUp hook, and neither may an
+// address wg-quick cannot parse.
 func TestRenderRejectsDirectiveInjection(t *testing.T) {
 	cw := &ConfigWriter{Dir: t.TempDir()}
 	for _, cp := range []ControlPlane{
 		{ControlIP: "10.66.0.1\nPostUp = id", Subnet: "10.66.0.0/24"},
 		{ControlIP: "10.66.0.1", Subnet: "10.66.0.0/24\nPostUp = id"},
+		// Mapped IPv4 prints as 10.66.0.1; with /120 that is not an address.
+		{ControlIP: "::ffff:10.66.0.1", Subnet: "::ffff:10.66.0.0/120"},
 	} {
 		cp.PrivateKey, cp.PublicKey = "KEY", "PUB"
 		// Validation precedes the peer query, so no DB is needed.
