@@ -110,6 +110,10 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 		if cerr != nil {
 			return nil, cerr
 		}
+		conn, cerr = bindConnContext(ctx, conn)
+		if cerr != nil {
+			return nil, cerr
+		}
 		isControl := controlDialed.CompareAndSwap(false, true)
 		if d.tlsMode == "implicit" || (!isControl && d.tlsMode == "explicit") {
 			return tls.Client(conn, tlsCfg), nil

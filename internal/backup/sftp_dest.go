@@ -180,6 +180,10 @@ func (d *sftpDest) dial(ctx context.Context) (*ssh.Client, *sftp.Client, error) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("sftp: dial: %w", err)
 	}
+	conn, err = bindConnContext(ctx, conn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sftp: bind connection to context: %w", err)
+	}
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, d.addr, cfg)
 	if err != nil {
 		_ = conn.Close()
