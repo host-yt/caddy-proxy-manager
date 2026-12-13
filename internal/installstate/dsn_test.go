@@ -44,12 +44,24 @@ func TestBuildDSNHonoursSavedTLS(t *testing.T) {
 	}
 }
 
-// SQLite opens the DSN as a URI: a validated relative name with %2F or '?'
-// must open that literal file, not a decoded path elsewhere.
-func TestBuildSQLiteDSNOpensLiteralPath(t *testing.T) {
+// SQLite opens the DSN as a URI, so '%', '?' and '#' would select a different
+// file than the validated path. New paths with them are refused; the DSN
+// itself is never rewritten, so an existing install keeps its database file.
+func TestBuildSQLiteDSNRefusesURISyntax(t *testing.T) {
+	for _, p := range []string{"a%2F..%2Fx.db", "hpg.db?mode=memory", "hpg#.db"} {
+		if err := CheckSQLitePath(p); err == nil {
+			t.Errorf("%q: want error", p)
+		}
+	}
+	if got, want := BuildSQLiteDSN("data/panel%20db.db"), "file:data/panel%20db.db?"; !strings.HasPrefix(got, want) {
+		t.Errorf("saved path rewritten: %q, want prefix %q", got, want)
+	}
 	dir := t.TempDir()
-	name := "a%2F..%2F..%2Fx?mode=memory#.db"
-	db, err := sql.Open("sqlite", BuildSQLiteDSN(filepath.Join(dir, name)))
+	path := filepath.Join(dir, "hpg.db")
+	if err := CheckSQLitePath(path); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", BuildSQLiteDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +69,7 @@ func TestBuildSQLiteDSNOpensLiteralPath(t *testing.T) {
 	if _, err := db.ExecContext(context.Background(), "CREATE TABLE t (x INT)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-		t.Fatalf("literal file not created: %v", err)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("file not created at the given path: %v", err)
 	}
 }
