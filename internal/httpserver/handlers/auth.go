@@ -205,15 +205,60 @@ func (h *AuthHandlers) stampReset(r *http.Request, d resetViewData) resetViewDat
 	return d
 }
 
-// loginCSRFCookie double-submits a pre-session token on the login form so a
-// cross-site form cannot sign the victim into an attacker's account.
-const loginCSRFCookie = "hpg_login_csrf"
+const (
+	loginCSRFCookie       = "hpg_login_csrf"
+	secureLoginCSRFCookie = "__Host-hpg_login_csrf"
+)
+
+// loginOrigin extracts the browser origin (scheme, host and port) from
+// APP_URL or a Referer, omitting the default port.
+func loginOrigin(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	switch u.Scheme {
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	default:
+		return ""
+	}
+	return u.Scheme + "://" + host
+}
+
+func (h *AuthHandlers) verifyLoginOrigin(r *http.Request) bool {
+	want := loginOrigin(h.AppURL)
+	if want == "" {
+		return false
+	}
+	// A present Origin must match exactly. Fall back to Referer only if
+	// Origin is absent; missing or opaque source origins fail closed.
+	if origins := r.Header.Values("Origin"); len(origins) != 0 {
+		return len(origins) == 1 && origins[0] == want
+	}
+	refs := r.Header.Values("Referer")
+	return len(refs) == 1 && loginOrigin(refs[0]) == want
+}
+
+func (h *AuthHandlers) loginCSRFCookieName(r *http.Request) string {
+	// APP_URL also covers proxies that terminate TLS without reporting it.
+	if strings.HasPrefix(loginOrigin(h.AppURL), "https://") || r.TLS != nil ||
+		strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") ||
+		(h.Sessions != nil && h.Sessions.SecureForRequest(r)) {
+		return secureLoginCSRFCookie
+	}
+	return loginCSRFCookie
+}
 
 // loginCSRFToken reuses the visitor's login token (keeps other open tabs valid)
 // or mints and sets a new one.
 func (h *AuthHandlers) loginCSRFToken(w http.ResponseWriter, r *http.Request) string {
+	name := h.loginCSRFCookieName(r)
 	key := h.loginCSRFKey()
-	if c, err := r.Cookie(loginCSRFCookie); err == nil && validLoginCSRF(key, c.Value) {
+	if c, err := r.Cookie(name); err == nil && validLoginCSRF(key, c.Value) {
 		return c.Value
 	}
 	if key == nil {
@@ -226,15 +271,16 @@ func (h *AuthHandlers) loginCSRFToken(w http.ResponseWriter, r *http.Request) st
 	mac := hmac.New(sha256.New, key)
 	mac.Write(b)
 	tok := base64.RawURLEncoding.EncodeToString(mac.Sum(b))
-	http.SetCookie(w, &http.Cookie{
-		Name: loginCSRFCookie, Value: tok, Path: "/auth/login", HttpOnly: true,
-		Secure: h.Sessions != nil && h.Sessions.SecureForRequest(r), SameSite: http.SameSiteLaxMode,
-	})
+	c := &http.Cookie{Name: name, Value: tok, Path: "/auth/login", HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if name == secureLoginCSRFCookie {
+		// Browsers require Secure, Path=/ and no Domain for __Host-.
+		c.Secure, c.Path = true, "/"
+	}
+	http.SetCookie(w, c)
 	return tok
 }
 
-// loginCSRFKey signs login tokens so a cookie tossed from a sibling subdomain
-// cannot be forged; nil (no state manager) fails closed.
+// loginCSRFKey signs login tokens; nil (no state manager) fails closed.
 func (h *AuthHandlers) loginCSRFKey() []byte {
 	if h.State == nil {
 		return nil
@@ -259,7 +305,7 @@ func validLoginCSRF(key []byte, tok string) bool {
 
 // verifyLoginCSRF fails closed unless the form token matches a server-signed login cookie.
 func (h *AuthHandlers) verifyLoginCSRF(r *http.Request) bool {
-	c, err := r.Cookie(loginCSRFCookie)
+	c, err := r.Cookie(h.loginCSRFCookieName(r))
 	if err != nil || !validLoginCSRF(h.loginCSRFKey(), c.Value) {
 		return false
 	}
@@ -318,6 +364,10 @@ func (h *AuthHandlers) LoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
+	if !h.verifyLoginOrigin(r) {
+		http.Error(w, "Invalid login origin.", http.StatusForbidden)
+		return
+	}
 	_ = r.ParseForm()
 	if !h.verifyLoginCSRF(r) {
 		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Error: "Your login form expired. Please try again."}))
