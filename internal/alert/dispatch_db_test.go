@@ -3,7 +3,11 @@ package alert
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"io"
 	"log/slog"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +35,37 @@ func countAlertLog(t *testing.T, db *sql.DB, rule string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+type telegramTestTransport func(*http.Request) (*http.Response, error)
+
+func (f telegramTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestDispatchEscapesTelegramHTML(t *testing.T) {
+	db := openAlertDB(t)
+	var body map[string]string
+	previous := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = previous })
+	http.DefaultClient = &http.Client{Transport: telegramTestTransport(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+
+	e := &Evaluator{}
+	e.dispatch(context.Background(), db, Config{TelegramBotToken: "test", TelegramChatID: "1", CooldownSeconds: 1800}, Alert{
+		RuleID: "wg_tunnel_stale", Severity: SeverityWarning,
+		Title: "WG tunnel stale: <office> & &lt;", Detail: `"primary" & 'backup' > standby`,
+	})
+
+	want := "⚠️ <b>[HPG Alert]</b> WG tunnel stale: &lt;office&gt; &amp; &amp;lt;\n&#34;primary&#34; &amp; &#39;backup&#39; &gt; standby"
+	if body["parse_mode"] != "HTML" || body["text"] != want {
+		t.Fatalf("Telegram body = %v, want HTML with text %q", body, want)
+	}
 }
 
 // The rotation marker may advance only after the alert is recorded, so a failed

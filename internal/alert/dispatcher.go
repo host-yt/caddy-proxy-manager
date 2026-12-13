@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"sort"
@@ -95,7 +96,7 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 		case SeverityCritical:
 			sev = "🔴"
 		}
-		msg := fmt.Sprintf("%s <b>[HPG Alert]</b> %s\n%s", sev, a.Title, a.Detail)
+		msg := fmt.Sprintf("%s <b>[HPG Alert]</b> %s\n%s", sev, html.EscapeString(a.Title), html.EscapeString(a.Detail))
 		if err := sendTelegram(ctx, cfg.TelegramBotToken, cfg.TelegramChatID, msg); err != nil && e.Logger != nil {
 			e.Logger.Warn("telegram alert failed", "rule", a.RuleID, "err", err)
 		}
