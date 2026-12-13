@@ -9,11 +9,55 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
+	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
+
+// The sign-up form must answer a taken address exactly like a free one.
+func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := sql.Open("sqlite", sqlitetest.MigratedCopy(t, "register.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tpls, err := view.LoadAuthTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO settings (`key`, value) VALUES ('auth.allow_self_registration', '1')",
+		"INSERT INTO users (email, password_hash, role) VALUES ('taken@example.com', 'x', 'client')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	h := &AuthHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Templates: tpls}
+	submit := func(email, ip string) *httptest.ResponseRecorder {
+		form := url.Values{"email": {email}, "password": {"long enough pw"}, "confirm_password": {"long enough pw"}}
+		r := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.RemoteAddr = ip + ":1234"
+		rec := httptest.NewRecorder()
+		h.RegisterSubmit(rec, r)
+		return rec
+	}
+	taken := submit("taken@example.com", "192.0.2.10")
+	fresh := submit("fresh@example.com", "192.0.2.11")
+	if taken.Code != fresh.Code || taken.Header().Get("Location") != fresh.Header().Get("Location") || taken.Body.String() != fresh.Body.String() {
+		t.Fatalf("taken: %d %q, fresh: %d %q", taken.Code, taken.Header().Get("Location"), fresh.Code, fresh.Header().Get("Location"))
+	}
+	if fresh.Code != http.StatusSeeOther {
+		t.Fatalf("fresh registration: status %d", fresh.Code)
+	}
+}
 
 // A signup link followed after an admin suspended the pending account must
 // confirm the email but leave the suspension in place.
