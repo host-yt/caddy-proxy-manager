@@ -28,7 +28,8 @@ type NodeRouteIndex map[string][]routeEntry
 // (route_node_assignments). A route the node does not serve is never indexed,
 // so it can never be the target of that node's log lines.
 //
-// "Served" is the predicate buildRoutesForNode applies: a serving status and a
+// "Served" is the predicate buildRoutesForNode applies (plus pending_dns, so logs
+// are not lost while a live route is re-verifying): a serving status and a
 // verified domain (keep the WAF loadRouteIndex query in sync). Otherwise a
 // pending, unverified claim on a hostname (a tenant's host under someone's
 // wildcard, the panel host, a longer path prefix) would receive - and expose to
@@ -44,7 +45,7 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRout
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
 		                    WHERE rna.route_id = r.id AND rna.node_id = ?))
-		   AND r.status IN ('dns_ok','active','pending_ssl')
+		   AND r.status IN ('pending_dns','dns_ok','active','pending_ssl')
 		   AND COALESCE(r.domain_verified, 0) = 1`, nodeID, nodeID)
 	if err != nil {
 		return nil, err

@@ -826,6 +826,7 @@ func (s *Server) routes() {
 			r.Get("/", s.deps.Client.ClientTunnelsList)
 			r.Post("/", s.deps.Client.ClientTunnelsCreate)
 			r.Post("/{id}/revoke", s.deps.Client.ClientTunnelsRevoke)
+			r.Post("/{id}/reissue", s.deps.Client.ClientTunnelsReissue)
 			r.Get("/{id}/bandwidth.json", s.deps.Client.ClientTunnelsBandwidthJSON)
 		})
 		r.Get("/account", s.deps.Client.AccountPage)

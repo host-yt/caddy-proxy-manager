@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/accesslog"
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
@@ -46,6 +47,8 @@ type ClientHandlers struct {
 	State     *installstate.Manager // for TOTP secret encryption at rest
 	// WGPeers (optional) drives /app/tunnels self-service flow.
 	WGPeers *wgpeer.Service
+	// ReissueRDB (optional) backs the install-link reissue rate limit.
+	ReissueRDB *redis.Client
 	// SMS (optional) used for SMS OTP enrollment flow.
 	SMS interface {
 		Send(ctx context.Context, to, body string) error

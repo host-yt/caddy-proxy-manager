@@ -625,6 +625,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 	adminH.WGPeers = wgPeerSvc
 	clientH.SetWGPeers(wgPeerSvc)
+	clientH.ReissueRDB = rdb
 
 	// Panel observability: route/WG gauges wired now that DB-backed funcs exist.
 	mtr.SetRouteGauges(

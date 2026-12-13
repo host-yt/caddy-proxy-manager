@@ -275,7 +275,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		        COALESCE(r.sso_provider_url,''), COALESCE(r.sso_copy_headers,''), COALESCE(r.sso_trusted_proxies,''),
 		        COALESCE(r.sso_paths,''), COALESCE(r.sso_hosts,''),
 		        COALESCE(r.sso_strict_mode,0),
-		        COALESCE(sso_peer.assigned_ip, ''),
+		        COALESCE(sso_peer.assigned_ip, ''), r.sso_via_wg_peer_id,
 	        -- Built-in portal. Protection INTENT and the grant set are separate
 	        -- facts: removing the last grant must deny, not republish the route
 	        -- to the public (HPG-003). The verifier re-checks membership anyway.
@@ -301,7 +301,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	        COALESCE(r.outbound_ip_mode,'default'), COALESCE(r.outbound_ip,''),
 	        COALESCE(pl.allow_egress_ip, 0), COALESCE(pl.rate_limit_rpm, 0),
 	        COALESCE(r.dns_resolver_ip,''), COALESCE(dns_peer.assigned_ip,''),
-	        COALESCE(r.dns_address_family,'any'),
+	        COALESCE(r.dns_address_family,'any'), r.dns_resolver_via_wg_peer_id,
 	        COALESCE(r.require_client_cert,0), COALESCE(mca.cert_pem,''),
 	        COALESCE(r.tls_pq_only,0),
 	        COALESCE(r.dial_timeout_ms,0), COALESCE(r.response_header_timeout_ms,0),
@@ -399,6 +399,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		var ssoPathsRaw, ssoHostsRaw string
 		var ssoStrictMode bool
 		var ssoResolverIP string
+		var ssoViaPeerID, dnsViaPeerID sql.NullInt64
 		var portalProtect, portalHasGrants bool
 		var portalPublicPathsRaw string
 		var upstreamExternal bool
@@ -444,7 +445,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			&ssoProviderURL, &ssoCopyHeadersRaw, &ssoTrustedProxies,
 			&ssoPathsRaw, &ssoHostsRaw,
 			&ssoStrictMode,
-			&ssoResolverIP,
+			&ssoResolverIP, &ssoViaPeerID,
 			&portalProtect, &portalHasGrants, &portalPublicPathsRaw,
 			&upstreamExternal, &upstreamHostHeader, &proxySecretEnc,
 			&stripPathPrefix, &upstreamPath,
@@ -461,7 +462,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			&geoContinents, &geoBlockCIDRs,
 			&errOverride, &errHTML, &errLogo, &errBrand, &errBg,
 			&outboundIPMode, &outboundIP, &planAllowEgress, &planRateRPM,
-			&dnsResolverIP, &dnsResolverPeerIP, &dnsAddressFamily,
+			&dnsResolverIP, &dnsResolverPeerIP, &dnsAddressFamily, &dnsViaPeerID,
 			&requireClientCert, &mtlsCACertPEM, &tlsPQOnly,
 			&dialTimeoutMs, &responseHeaderTimeoutMs,
 			&clGeoAction, &clGeoRedirect, &clGeoTitle, &clGeoMessage, &clGeoLogo, &clGeoBg); err != nil {
@@ -504,6 +505,19 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		if viaPeerID.Valid && (!peerStatus.Valid || peerStatus.String == "revoked") {
 			s.Logger.Warn("skipping route without a usable tunnel on this node",
 				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64, "node_id", nodeID)
+			continue
+		}
+		// The same rule for the SSO and DNS tunnel peers: a fan-out copy on a
+		// node that holds no peer of that tunnel would resolve the IdP / backend
+		// name through public DNS. Skip the copy (as for a missing backend peer)
+		// instead; copies on nodes with the peer are unaffected. The DNS peer
+		// only matters where the node itself resolves a name (failoverRoutesSQL
+		// applies the same conditions).
+		if (ssoProviderURL != "" && ssoViaPeerID.Valid && ssoResolverIP == "") ||
+			(dnsViaPeerID.Valid && dnsResolverIP == "" && dnsResolverPeerIP == "" && (resolveNodeSide || upstreamExternal)) {
+			s.Logger.Warn("skipping route: its SSO/DNS tunnel peer is not on this node",
+				"route_id", id, "domain", domain, "node_id", nodeID)
+			notes[id] = compileNote{compileNotEmitted, "SSO or DNS tunnel peer is not on this node"}
 			continue
 		}
 		// A client-edited backend_ip must not be another client's tunnel peer

@@ -113,6 +113,34 @@ is deliberately left as published.
   failover disabled, routes are no longer moved automatically. To keep that
   behaviour, enable Admin -> Settings -> Failover (or set
   `ENABLE_AUTO_FAILOVER=1` if the setting was never saved).
+## [Unreleased]
+
+### Added
+
+- Customers can issue a fresh install link for their own tunnel from
+  `/app/tunnels` ("New install link"), for example after a WireGuard key
+  rotation spent the old one. Keys are unchanged; the action is rate limited.
+
+### Fixed
+
+- A stream that was fixed while a push was rendering its old config is no
+  longer parked by that stale verdict; the quarantine only applies when the
+  stream is unchanged since the config was rendered.
+- Access-log and WAF events are attributed to routes that are in
+  `pending_dns` (domain verified), instead of being stored without a route.
+- The admin failover preview now uses the same route selection as
+  auto-failover, so it no longer shows routes as movable that a sibling cannot
+  serve (missing SSO/DNS/backend tunnel peer).
+- A route whose SSO or DNS tunnel peer is not on a node is no longer pushed to
+  that node, where it fell back to public DNS for the IdP or backend name.
+
+### Upgrade notes
+
+- Routes that use an SSO or DNS-resolver tunnel peer and fan out to nodes
+  that hold no peer of that tunnel are now skipped on those nodes (the same
+  rule backend tunnel peers already followed). If such a copy was serving,
+  give that node a peer in the same HA group or bind the route to a node that
+  has one. Migration 00175 adds `stream_routes.revision`.
 
 ## [1.17.0] - 2026-12-13
 
