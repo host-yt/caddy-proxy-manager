@@ -32,6 +32,15 @@ func BuildDSN(db DBState, password string) string {
 	cfg.Params = map[string]string{"charset": "utf8mb4", "time_zone": "'+00:00'"}
 	if db.TLS {
 		cfg.TLSConfig = "true"
+		if db.TLSCAPEM != "" {
+			// An unusable pin keeps "true": system-root verification then
+			// fails closed instead of connecting unverified.
+			if name, err := registerPinnedCA(db.TLSCAPEM); err == nil {
+				cfg.TLSConfig = name
+			} else {
+				slog.Error("database TLS: pinned CA unusable", "err", err)
+			}
+		}
 	}
 	return cfg.FormatDSN()
 }
@@ -61,7 +70,14 @@ func IsLocalDBHost(host string) bool {
 // already on TLS, passes unchanged. A remote host without TLS is refused when
 // DB_REQUIRE_TLS=true and passes with a warning otherwise, so an install that
 // has always run plaintext keeps starting after an upgrade.
+//
+// DB_TLS_OFF=true drops a saved TLS setting first: the way back when the
+// server's certificate changed and the panel no longer connects.
 func ApplyDBTLSPolicy(db DBState) (DBState, error) {
+	if envOn("DB_TLS_OFF") && db.TLS {
+		slog.Warn("DB_TLS_OFF=true: ignoring the saved database TLS setting", "host", db.Host)
+		db.TLS, db.TLSCAPEM = false, ""
+	}
 	return applyDBTLSPolicy(db, envOn("DB_REQUIRE_TLS"))
 }
 
@@ -75,6 +91,9 @@ func applyDBTLSPolicy(db DBState, requireTLS bool) (DBState, error) {
 	slog.Warn("database connection is plaintext to a non-local host; enable TLS, and set DB_REQUIRE_TLS=true to refuse plaintext", "host", db.Host)
 	return db, nil
 }
+
+// EnvOn reports whether a boolean env flag (1/true/yes/on) is set.
+func EnvOn(k string) bool { return envOn(k) }
 
 func envOn(k string) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(k))) {

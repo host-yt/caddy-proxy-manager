@@ -23,6 +23,21 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Added
+
+- Admin -> Settings -> Database (super_admin): switch the panel's MySQL /
+  MariaDB connection to TLS without reinstalling. The panel fetches the CA
+  the database server presents (or takes a pasted PEM) and shows its SHA-256
+  fingerprint to compare; after you confirm with your password it tests a
+  TLS connection pinned to that CA and saves it only if the test works. The
+  pin also works for servers with a self-signed or auto-generated
+  certificate (MySQL 5.7, shared hosting), whose name does not match the
+  host. Takes effect when the panel restarts. The backup drill and
+  `hpg-rotate-secret` use the pinned CA too.
+- `DB_TLS_OFF=true` starts the panel without the saved database TLS setting,
+  the way back if the database certificate changes and the panel cannot
+  connect.
+
 ## [1.18.0] - 2026-12-13
 
 ### Added

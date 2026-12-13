@@ -54,7 +54,11 @@ type DBState struct {
 	User           string `json:"user"`
 	PasswordCipher string `json:"password_cipher"` // AES-GCM encrypted
 	TLS            bool   `json:"tls"`
-	SQLitePath     string `json:"sqlite_path,omitempty"`
+	// TLSCAPEM pins the CA the server's certificate must chain to (PEM). Set
+	// for servers with a private or self-signed CA; the host name is then not
+	// checked. Empty means verify against the system roots.
+	TLSCAPEM   string `json:"tls_ca_pem,omitempty"`
+	SQLitePath string `json:"sqlite_path,omitempty"`
 }
 
 type AdminState struct {

@@ -514,12 +514,12 @@ func TestSavedDBTLS(t *testing.T) {
 		{map[string]any{"db": map[string]any{"tls": false}}, false},
 		{map[string]any{}, false},
 	} {
-		got, err := savedDBTLS(writeStateFile(t, t.TempDir(), tc.state))
+		got, _, err := savedDBTLS(writeStateFile(t, t.TempDir(), tc.state))
 		if err != nil || got != tc.want {
 			t.Errorf("state %v: got (%t, %v), want %t", tc.state, got, err, tc.want)
 		}
 	}
-	if _, err := savedDBTLS(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+	if _, _, err := savedDBTLS(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Error("missing state file: want error")
 	}
 }
