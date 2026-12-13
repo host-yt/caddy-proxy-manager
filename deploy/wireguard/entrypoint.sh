@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hostyt Proxy Gateway - WG sidecar.
 #   - Brings wg0 up from /config/wg0.conf on first run.
-#   - Watches the file mtime and applies peer changes via `wg syncconf`
+#   - Watches for file replacement and applies peer changes via `wg syncconf`
 #     when the app re-renders the config (e.g. after a new node joins).
 #
 # Requires NET_ADMIN + (on most kernels) host network namespace.
@@ -12,6 +12,10 @@ CONF=/config/wg0.conf
 IFACE=wg0
 
 log() { printf '[wg-sidecar] %s\n' "$*"; }
+# Include inode and subsecond mtime: an atomic rewrite can land in the
+# same second as the config the sidecar just applied.
+config_revision() { stat -c '%i:%y' "$CONF" 2>/dev/null || echo missing; }
+
 die() { printf '[wg-sidecar] ERR %s\n' "$*" >&2; exit 1; }
 
 # Older wireguard-tools' `wg syncconf` cannot REMOVE a preshared key: a peer
@@ -61,29 +65,28 @@ log "config present, bringing up $IFACE"
 # Always-clean start: if a stale interface exists from a previous run,
 # tear it down so wg-quick up can claim the name.
 ip link show "$IFACE" >/dev/null 2>&1 && wg-quick down "$CONF" || true
+last=$(config_revision)
 wg-quick up "$CONF"
 log "$IFACE up; entering watch loop"
-
-last=$(stat -c %Y "$CONF" 2>/dev/null || echo 0)
 
 trap 'log "SIGTERM, taking $IFACE down"; wg-quick down "$CONF" || true; exit 0' TERM INT
 
 while true; do
-  cur=$(stat -c %Y "$CONF" 2>/dev/null || echo 0)
+  cur=$(config_revision)
   if [ "$cur" != "$last" ]; then
-    log "config changed (mtime $last -> $cur), wg syncconf"
+    log "config changed (revision $last -> $cur), wg syncconf"
     # syncconf adds/removes peers and updates AllowedIPs without resetting
     # the interface. Setting or changing a PresharedKey is applied too;
     # removing one is not, hence clear_removed_psks below.
     strip=$(mktemp)
     # `last` only moves once syncconf AND every key removal succeeded. An
-    # unchanged render keeps the same mtime forever, so advancing it on a
+    # unchanged render keeps the same revision forever, so advancing it on a
     # partial failure would mean the retry never happens and a key that was
     # supposed to be gone stays live for good.
     if wg-quick strip "$CONF" > "$strip" && wg syncconf "$IFACE" "$strip" && clear_removed_psks "$strip"; then
       last="$cur"
     else
-      log "ERR reload of mtime $cur failed, keeping the applied marker at $last - retrying next tick"
+      log "ERR reload of revision $cur failed, keeping the applied marker at $last - retrying next tick"
     fi
     rm -f "$strip"
   fi

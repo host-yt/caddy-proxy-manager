@@ -27,12 +27,12 @@ type ConfigWriter struct {
 }
 
 // Render builds the textual config from control-plane state + peers
-// (caddy_nodes with wg_public_key + wg_ip populated).
+// (caddy_nodes with wg_public_key + wg_ip populated) when mesh mode is enabled.
 func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane) (string, error) {
-	if cp.PrivateKey == "" || cp.PublicKey == "" {
+	if cp.Enabled && (cp.PrivateKey == "" || cp.PublicKey == "") {
 		return "", errors.New("wg keypair not generated yet — save WireGuard settings first")
 	}
-	if cp.ListenPort == 0 {
+	if cp.ListenPort == 0 || (!cp.Enabled && (cp.ListenPort < 0 || cp.ListenPort > 65535)) {
 		cp.ListenPort = 51820
 	}
 	if cp.ControlIP == "" || cp.Subnet == "" {
@@ -46,7 +46,9 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 	b.WriteString("[Interface]\n")
 	fmt.Fprintf(&b, "Address    = %s/%s\n", cp.ControlIP, prefixLen(cp.Subnet))
 	fmt.Fprintf(&b, "ListenPort = %d\n", cp.ListenPort)
-	fmt.Fprintf(&b, "PrivateKey = %s\n", cp.PrivateKey)
+	if cp.PrivateKey != "" {
+		fmt.Fprintf(&b, "PrivateKey = %s\n", cp.PrivateKey)
+	}
 	// Docker sets the kernel FORWARD policy to DROP. Node->master packets that
 	// DNAT into a published container port become forwarded traffic and get
 	// silently dropped (0 bit/s, endless retransmits). Explicitly accept wg0
@@ -55,6 +57,12 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 	b.WriteString("PostUp   = iptables -I FORWARD -i wg0 -j ACCEPT; iptables -I FORWARD -o wg0 -j ACCEPT\n")
 	b.WriteString("PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT\n")
 	b.WriteString("\n")
+
+	if !cp.Enabled {
+		// syncconf replaces the live peer list with an empty one. Do not
+		// depend on the peer query or on decrypting any stored peer keys.
+		return b.String(), nil
+	}
 
 	// Only approved + enabled nodes join the mesh - unapproved nodes must not
 	// be added as peers just because they generated a keypair at join time.
@@ -105,6 +113,9 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 			peers = append(peers, p)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("read peers: %w", err)
+	}
 	sort.Slice(peers, func(i, j int) bool { return peers[i].id < peers[j].id })
 
 	for _, p := range peers {
@@ -126,6 +137,16 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 func (cw *ConfigWriter) Write(ctx context.Context, db *sql.DB, cp ControlPlane) error {
 	cw.mu.Lock()
 	defer cw.mu.Unlock()
+	target := filepath.Join(cw.Dir, "wg0.conf")
+	if !cp.Enabled {
+		// Leave unused mesh volumes empty so the sidecar still waits for
+		// the first enable. An existing config must be replaced in place.
+		if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("stat mesh config: %w", err)
+		}
+	}
 	content, err := cw.Render(ctx, db, cp)
 	if err != nil {
 		return err
@@ -133,8 +154,7 @@ func (cw *ConfigWriter) Write(ctx context.Context, db *sql.DB, cp ControlPlane) 
 	if err := os.MkdirAll(cw.Dir, 0o700); err != nil {
 		return fmt.Errorf("mkdir %s: %w", cw.Dir, err)
 	}
-	target := filepath.Join(cw.Dir, "wg0.conf")
-	// The sidecar polls mtime and runs `wg syncconf` on every change, so an
+	// The sidecar detects file replacement and runs `wg syncconf` on every change, so an
 	// unchanged rewrite is not free. The generated-at header differs on every
 	// render, so compare what actually configures the interface.
 	if old, err := os.ReadFile(target); err == nil && sameConfig(string(old), content) {

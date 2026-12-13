@@ -104,7 +104,7 @@ func (s *Service) load(ctx context.Context) (ControlPlane, error) {
 		var k, v string
 		var enc bool
 		if err := rows.Scan(&k, &v, &enc); err != nil {
-			continue
+			return ControlPlane{}, err
 		}
 		if enc && s.State != nil {
 			if dec, derr := s.State.Decrypt(v); derr == nil {
@@ -138,6 +138,9 @@ func (s *Service) load(ctx context.Context) (ControlPlane, error) {
 		case "wireguard.public_key":
 			c.PublicKey = v
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return ControlPlane{}, err
 	}
 	s.mu.Lock()
 	s.cfg = c

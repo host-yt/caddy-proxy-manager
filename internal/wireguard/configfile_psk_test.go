@@ -30,6 +30,7 @@ func renderWithPeer(t *testing.T, cw *ConfigWriter, active, pending sql.NullStri
 		_, _ = db.ExecContext(context.Background(), "DELETE FROM node_groups WHERE id = ?", grp)
 	})
 	return cw.Render(ctx, db, ControlPlane{
+		Enabled:    true,
 		ListenPort: 51820, Subnet: "10.66.0.0/24", ControlIP: "10.66.0.1",
 		PrivateKey: "priv", PublicKey: "pub",
 	})

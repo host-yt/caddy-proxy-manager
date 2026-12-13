@@ -1329,6 +1329,18 @@ func (h *AdminHandlers) NodePreflight(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// publishNodeMesh reports publication separately from the saved node state.
+func (h *AdminHandlers) publishNodeMesh(ctx context.Context) string {
+	if h.WriteWGConfig == nil {
+		return ""
+	}
+	if err := h.WriteWGConfig(ctx); err != nil {
+		h.Logger.Error("node membership: WireGuard config write failed", "err", err)
+		return "Node changes were saved, but the WireGuard config could not be written. Mesh access may still be active. Check the panel logs and retry with Apply WG config."
+	}
+	return ""
+}
+
 func (h *AdminHandlers) NodesToggle(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -1353,7 +1365,7 @@ func (h *AdminHandlers) NodesToggle(w http.ResponseWriter, r *http.Request) {
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.toggle", Entity: "node", EntityID: fmt.Sprintf("%d", id),
 	})
-	redirectWithFlash(w, r, "/admin/nodes", "Node toggled", "")
+	redirectWithFlash(w, r, "/admin/nodes", "Node toggled", h.publishNodeMesh(ctx))
 }
 
 func (h *AdminHandlers) NodesDelete(w http.ResponseWriter, r *http.Request) {
@@ -1378,10 +1390,7 @@ func (h *AdminHandlers) NodesDelete(w http.ResponseWriter, r *http.Request) {
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.delete", Entity: "node", EntityID: fmt.Sprintf("%d", id),
 	})
-	if h.WriteWGConfig != nil {
-		_ = h.WriteWGConfig(ctx) // best-effort; sidecar will pick up
-	}
-	redirectWithFlash(w, r, "/admin/nodes", "Node deleted", "")
+	redirectWithFlash(w, r, "/admin/nodes", "Node deleted", h.publishNodeMesh(ctx))
 }
 
 // NodesDrain migrates every route off a node onto healthy peers in
@@ -1424,7 +1433,7 @@ func (h *AdminHandlers) NodesDrain(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"moved_routes": moved, "dest_node_ids": dests},
 	})
 	redirectWithFlash(w, r, "/admin/nodes",
-		fmt.Sprintf("Drained node. %d route(s) moved to node(s) %v. Re-enable from this page when maintenance is done.", moved, dests), "")
+		fmt.Sprintf("Drained node. %d route(s) moved to node(s) %v. Re-enable from this page when maintenance is done.", moved, dests), h.publishNodeMesh(ctx))
 }
 
 // NodesDecommission migrates every route off a node onto peers in the same
@@ -1476,9 +1485,7 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 		return
 	}
 	routes.DropPushMarker(ctx, db, id)
-	if h.WriteWGConfig != nil {
-		_ = h.WriteWGConfig(ctx)
-	}
+	meshWarning := h.publishNodeMesh(ctx)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.decommission", Entity: "node", EntityID: fmt.Sprintf("%d", id),
@@ -1488,7 +1495,7 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 	if cerr != nil {
 		msg += " Node config was NOT cleared - stop Caddy on that server by hand."
 	}
-	redirectWithFlash(w, r, "/admin/nodes", msg, "")
+	redirectWithFlash(w, r, "/admin/nodes", msg, meshWarning)
 }
 
 // NodesRekey generates a fresh WireGuard keypair for a node, stores the
@@ -1529,17 +1536,14 @@ func (h *AdminHandlers) NodesRekey(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("wireguard.pending_privkey.node_%d", id)
 	_, _ = db.ExecContext(ctx, store.UpsertSettingSQL(), key, enc, 1)
-	if h.WriteWGConfig != nil {
-		_ = h.WriteWGConfig(ctx)
-	}
+	meshWarning := h.publishNodeMesh(ctx)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.rekey", Entity: "node", EntityID: fmt.Sprintf("%d", id),
 		Meta: map[string]any{"new_fingerprint": fingerprint},
 	})
 	redirectWithFlash(w, r, "/admin/nodes",
-		fmt.Sprintf("Rekey done (fingerprint %s). New private key stashed in settings - fetch it once via DB, paste into /etc/wireguard/wg0.conf on the node, then `wg-quick down/up wg0`.", fingerprint),
-		"")
+		fmt.Sprintf("Rekey done (fingerprint %s). New private key stashed in settings - fetch it once via DB, paste into /etc/wireguard/wg0.conf on the node, then `wg-quick down/up wg0`.", fingerprint), meshWarning)
 }
 
 // NodesApprove flips an auto-joined node from "pending approval" to active.
@@ -1713,8 +1717,9 @@ func (h *AdminHandlers) NodesBulk(w http.ResponseWriter, r *http.Request) {
 		ok++
 	}
 	// Mesh membership changed for approve/disable - re-render so peers match DB.
-	if ok > 0 && (action == "approve" || action == "disable") && h.WriteWGConfig != nil {
-		_ = h.WriteWGConfig(ctx)
+	var meshWarning string
+	if ok > 0 && (action == "approve" || action == "disable") {
+		meshWarning = h.publishNodeMesh(ctx)
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "admin.node.bulk", Entity: "node",
@@ -1727,7 +1732,7 @@ func (h *AdminHandlers) NodesBulk(w http.ResponseWriter, r *http.Request) {
 	if pending > 0 {
 		msg += "; " + strconv.Itoa(pending) + " skipped (not approved - approve first)"
 	}
-	redirectWithFlash(w, r, "/admin/nodes", msg, "")
+	redirectWithFlash(w, r, "/admin/nodes", msg, meshWarning)
 }
 
 // ---- Plans --------------------------------------------------------------
@@ -5820,15 +5825,19 @@ func (h *AdminHandlers) SettingsWireguard(w http.ResponseWriter, r *http.Request
 		EntityID: "wireguard",
 		Meta:     map[string]any{"endpoint": endpoint, "subnet": subnet, "enabled": enabled},
 	})
-	flash := "WireGuard settings saved. Keypair generated."
-	if enabled && h.WriteWGConfig != nil {
+	flash := "WireGuard settings saved."
+	var meshWarning string
+	if h.WriteWGConfig != nil {
 		if err := h.WriteWGConfig(ctx); err != nil {
-			flash += " (sidecar reload pending: " + sanitizeErr(err) + ")"
+			h.Logger.Error("WireGuard settings: config write failed", "err", err)
+			meshWarning = "The WireGuard config could not be written. Live mesh access may not reflect these settings. Check the panel logs and retry with Apply WG config."
+		} else if enabled {
+			flash += " Config written for the WireGuard sidecar to apply."
 		} else {
-			flash += " Sidecar config written; wg0 will come up within ~10 s."
+			flash += " The WireGuard sidecar removes existing peers on its next successful reload."
 		}
 	}
-	redirectWithFlash(w, r, "/admin/settings", flash, "")
+	redirectWithFlash(w, r, "/admin/settings", flash, meshWarning)
 }
 
 // NodesApplyWG forces a re-render of /app/wg/wg0.conf from DB. Used

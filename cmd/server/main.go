@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // TZ=Europe/Warsaw works on images without zoneinfo
@@ -70,10 +71,6 @@ const (
 	stateDir   = "data"
 	sessionTTL = 12 * time.Hour
 )
-
-// errWGDisabled marks "WireGuard mode is off", which is a normal state the
-// periodic mesh reconcile must not log about.
-var errWGDisabled = errors.New("wireguard mode disabled in Settings")
 
 func main() {
 	// "server doctor" (subcommand) and "server -doctor" (flag) both run the
@@ -338,21 +335,30 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// mesh PSKs here, customer tunnel keys in wgpeer below.
 	wgEnc := state.Scoped("wg")
 	wgCW := &wireguard.ConfigWriter{Dir: "/app/wg", Enc: wgEnc}
-	writeWG := func(ctx context.Context) error {
+	// Serialize the settings read with publication so a reconcile that read
+	// enabled settings cannot overwrite a later disable.
+	var wgReconcileMu sync.Mutex
+	reconcileWG := func(ctx context.Context, requireEnabled bool) error {
+		wgReconcileMu.Lock()
+		defer wgReconcileMu.Unlock()
 		db := wizard.DB()
 		if db == nil {
 			return errors.New("db not ready")
 		}
-		cp, err := wgSvc.Get(ctx)
+		// The settings cache is local to each replica.
+		cp, err := wgSvc.Reload(ctx)
 		if err != nil {
 			return err
 		}
-		if !cp.Enabled {
-			return errWGDisabled
+		if requireEnabled && !cp.Enabled {
+			return errors.New("wireguard mode disabled in Settings")
 		}
 		return wgCW.Write(ctx, db, cp)
 	}
-	joinSvc := &nodejoin.Service{DB: wizard.DB, WG: wgSvc, Enc: wgEnc, WriteWGConfig: writeWG}
+	writeWG := func(ctx context.Context) error { return reconcileWG(ctx, false) }
+	// Joining or confirming a staged key requires publishing active peers.
+	writeEnabledWG := func(ctx context.Context) error { return reconcileWG(ctx, true) }
+	joinSvc := &nodejoin.Service{DB: wizard.DB, WG: wgSvc, Enc: wgEnc, WriteWGConfig: writeEnabledWG}
 
 	cfSvc := cloudflare.New(wizard.DB, state)
 	// Seed refresh so middleware has correct trust flag on first request.
@@ -502,7 +508,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		RDB:           rdb,
 		PerIPPerMin:   30,
 		ScriptBody:    pskScript,
-		WriteWGConfig: writeWG,
+		WriteWGConfig: writeEnabledWG,
 		PeerPublicKey: func(ctx context.Context) (string, error) {
 			cp, err := wgSvc.Get(ctx)
 			return cp.PublicKey, err
@@ -777,7 +783,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 				return
 			case <-t.C:
 				ctx, cancel := context.WithTimeout(rootCtx, 30*time.Second)
-				if err := writeWG(ctx); err != nil && !errors.Is(err, errWGDisabled) {
+				if err := writeWG(ctx); err != nil {
 					logger.Warn("mesh wg config reconcile failed", "err", err)
 				}
 				cancel()

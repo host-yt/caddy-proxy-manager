@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -170,5 +171,34 @@ func TestAPINodeResyncRequiresApproval(t *testing.T) {
 		if rr.Code != c.code {
 			t.Fatalf("node %s: status %d, want %d: %s", c.id, rr.Code, c.code, rr.Body.String())
 		}
+	}
+}
+
+func TestNodesBulkDisableReportsMeshWriteFailure(t *testing.T) {
+	db := openNodeApprovalDB(t)
+	called := 0
+	h := &AdminHandlers{
+		DB: func() *sql.DB { return db }, Logger: slog.Default(),
+		WriteWGConfig: func(context.Context) error {
+			called++
+			if _, enabled := approvalNodeRow(t, db, 3); enabled {
+				t.Fatal("config publication ran before the database revocation")
+			}
+			return errors.New("disk unavailable")
+		},
+	}
+	form := url.Values{"action": {"disable"}, "ids": {"3"}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/nodes/bulk", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr := httptest.NewRecorder()
+	h.NodesBulk(rr, req)
+
+	loc, err := url.Parse(rr.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 || !strings.Contains(loc.Query().Get("flash"), "1 node(s) disabled") ||
+		!strings.Contains(loc.Query().Get("err"), "WireGuard config could not be written") {
+		t.Fatalf("expected one publication and separate database/mesh results, got %d calls and %q", called, loc)
 	}
 }

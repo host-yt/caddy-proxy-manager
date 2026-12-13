@@ -2,8 +2,10 @@ package wireguard
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +35,7 @@ func TestWriteSkipsUnchangedContent(t *testing.T) {
 	dir := t.TempDir()
 	cw := &ConfigWriter{Dir: dir}
 	cp := ControlPlane{
+		Enabled:    true,
 		ListenPort: 51820, Subnet: "10.66.0.0/24", ControlIP: "10.66.0.1",
 		PrivateKey: "priv", PublicKey: "pub",
 	}
@@ -74,5 +77,36 @@ func TestWriteSkipsUnchangedContent(t *testing.T) {
 	}
 	if third.ModTime().Equal(first.ModTime()) {
 		t.Error("changed config was not written")
+	}
+}
+
+// Disabling must retire existing peers even when their rows or keys cannot be read.
+func TestWriteDisabledReplacesExistingPeers(t *testing.T) {
+	ctx := context.Background()
+	cw := &ConfigWriter{Dir: t.TempDir()}
+	cp := ControlPlane{ControlIP: "10.66.0.1", Subnet: "10.66.0.0/24"}
+	target := filepath.Join(cw.Dir, "wg0.conf")
+	if err := cw.Write(ctx, nil, cp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("disabled mesh with no previous config: stat error = %v, want not exist", err)
+	}
+
+	old := "[Interface]\nPrivateKey = stale-key\n\n[Peer]\nPublicKey = old-peer\nPresharedKey = old-psk\n"
+	if err := os.WriteFile(target, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cw.Write(ctx, nil, cp); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(data)
+	if !strings.Contains(conf, "[Interface]") || strings.Contains(conf, "[Peer]") ||
+		strings.Contains(conf, "old-peer") || strings.Contains(conf, "old-psk") {
+		t.Fatal("disabled config did not replace the existing peer list with an empty interface")
 	}
 }
