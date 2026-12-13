@@ -265,7 +265,7 @@ func runRotation(statePath, oldSecret, newSecret string, oldKey, newKey []byte, 
 		// A db_done journal written by an older version of this tool only
 		// nulled key_hmac, which left those keys valid through the Argon2id
 		// compat verifier. Revoking again is a no-op after a current run.
-		res, err := db.Exec(revokeAPIKeysSQL)
+		res, err := db.Exec(revokeLiveKeysSQL)
 		if err != nil {
 			return fmt.Errorf("revoke API keys on resume: %w", err)
 		}
@@ -516,10 +516,10 @@ func rotateStateFile(path string, oldKey, newKey []byte, apply bool) error {
 	return writeFileDurable(path, out)
 }
 
-// revokeAPIKeysSQL revokes every live API key. Rotation must invalidate them
+// revokeLiveKeysSQL revokes every live API key. Rotation must invalidate them
 // all: the Argon2id compat verifier would otherwise accept an old token and
 // re-mint its HMAC under the new secret.
-const revokeAPIKeysSQL = "UPDATE api_keys SET revoked_at = NOW() WHERE revoked_at IS NULL"
+const revokeLiveKeysSQL = "UPDATE api_keys SET revoked_at = NOW() WHERE revoked_at IS NULL"
 
 type dbStats struct{ settings, totp, enc, pending, apikeys int }
 
@@ -782,7 +782,7 @@ func rotateDB(db *sql.DB, oldKey, newKey []byte, apply bool) (dbStats, error) {
 	// so the compat verifier accepted the old token and re-minted its HMAC
 	// under the new secret - the keys silently survived the rotation.
 	if apply {
-		res, err := execTX(revokeAPIKeysSQL)
+		res, err := execTX(revokeLiveKeysSQL)
 		if err != nil {
 			return s, err
 		}
