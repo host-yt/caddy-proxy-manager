@@ -72,18 +72,22 @@ func (h *AdminHandlers) serverManageable(ctx context.Context, sess *auth.Session
 }
 
 func (h *AdminHandlers) ServersList(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
+	defer cancel()
+
+	rid, all, ok := h.serverScope(ctx, middleware.SessionFromContext(r.Context()))
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	d := backendServersData{baseAdminData: h.base(r, "Backend servers")}
 	db := h.DB()
 	if db == nil {
 		h.render(w, "servers", d)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
-	defer cancel()
-
-	rid, all, ok := h.serverScope(ctx, middleware.SessionFromContext(r.Context()))
-	d.CanManage = ok
-	d.ResellerScoped = ok && !all
+	d.CanManage = true
+	d.ResellerScoped = !all
 	where := ""
 	var args []any
 	if d.ResellerScoped {

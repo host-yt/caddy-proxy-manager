@@ -1868,20 +1868,24 @@ type plansData struct {
 }
 
 func (h *AdminHandlers) PlansList(w http.ResponseWriter, r *http.Request) {
-	d := plansData{baseAdminData: h.base(r, "Plans")}
-	db := h.DB()
-	if db == nil {
-		h.render(w, "plans", d)
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
 	defer cancel()
 
 	// Plan visibility: platform admins see every plan; a reseller-admin sees
 	// global plans (reseller_id NULL) plus its own reseller's plans.
 	rid, all, ok := h.planScope(ctx, middleware.SessionFromContext(r.Context()))
-	d.CanManage = ok
-	d.ResellerScoped = ok && !all
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	d := plansData{baseAdminData: h.base(r, "Plans")}
+	db := h.DB()
+	if db == nil {
+		h.render(w, "plans", d)
+		return
+	}
+	d.CanManage = true
+	d.ResellerScoped = !all
 	planWhere := ""
 	var planArgs []any
 	if d.ResellerScoped {
@@ -2796,12 +2800,17 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Plan dropdown: reseller-admins see global plans plus their own reseller's.
+	// Offer global plans and plans owned by a reseller of a selectable client.
 	planQ := "SELECT id, name, max_ports FROM plans"
 	var planArgs []any
-	if prid, pall, pok := h.planScope(ctx, middleware.SessionFromContext(r.Context())); pok && !pall {
-		planQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
-		planArgs = append(planArgs, prid)
+	if scoped {
+		if len(scopeArgs) == 0 {
+			planQ += " WHERE 1=0"
+		} else {
+			planQ += " WHERE (reseller_id IS NULL OR reseller_id IN (" +
+				"SELECT reseller_id FROM clients WHERE id IN (" + placeholders(len(scopeArgs)) + ")))"
+			planArgs = scopeArgs
+		}
 	}
 	planQ += " ORDER BY id DESC"
 	prows, err := db.QueryContext(ctx, planQ, planArgs...)
@@ -2818,7 +2827,9 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	// Backend server dropdown: reseller-admins see global servers plus their own.
 	serverQ := "SELECT id, name, ip, external_ref FROM backend_servers"
 	var serverArgs []any
-	if srid, sall, sok := h.serverScope(ctx, middleware.SessionFromContext(r.Context())); sok && !sall {
+	if srid, sall, sok := h.serverScope(ctx, sess); !sok {
+		serverQ += " WHERE 1=0"
+	} else if !sall {
 		serverQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
 		serverArgs = append(serverArgs, srid)
 	}

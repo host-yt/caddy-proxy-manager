@@ -110,7 +110,8 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	// Scoped admins may only view clients they are assigned to.
-	if !h.scopeCheckClient(ctx, middleware.SessionFromContext(r.Context()), id) {
+	sess := middleware.SessionFromContext(r.Context())
+	if !h.scopeCheckClient(ctx, sess, id) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -212,14 +213,22 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 		d.CustomFields = customfields.Merge(cfDefs, customfields.Decode(cfRaw.String))
 	}
 
-	// Load all plans for plan-change select.
-	prows, perr := db.QueryContext(ctx, "SELECT id, name FROM plans ORDER BY name")
-	if perr == nil {
-		defer prows.Close()
-		for prows.Next() {
-			var p planRow
-			if scanErr := prows.Scan(&p.ID, &p.Name); scanErr == nil {
-				d.AllPlans = append(d.AllPlans, p)
+	// Only offer plans that the caller may assign to this client.
+	if owner, all, ok := h.clientPlanScope(ctx, sess, id); ok {
+		query := "SELECT id, name FROM plans"
+		var args []any
+		if !all {
+			query += " WHERE (reseller_id IS NULL OR reseller_id = NULLIF(?, 0))"
+			args = append(args, owner)
+		}
+		prows, perr := db.QueryContext(ctx, query+" ORDER BY name", args...)
+		if perr == nil {
+			defer prows.Close()
+			for prows.Next() {
+				var p planRow
+				if scanErr := prows.Scan(&p.ID, &p.Name); scanErr == nil {
+					d.AllPlans = append(d.AllPlans, p)
+				}
 			}
 		}
 	}

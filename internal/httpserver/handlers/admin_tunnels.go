@@ -866,25 +866,27 @@ func (h *AdminHandlers) authorizePlanForClient(ctx context.Context, sess *auth.S
 	if err := db.QueryRowContext(ctx, "SELECT reseller_id FROM plans WHERE id=?", planID).Scan(&planReseller); err != nil {
 		return false
 	}
+	owner, all, ok := h.clientPlanScope(ctx, sess, clientID)
+	return ok && (all || !planReseller.Valid || (owner != 0 && planReseller.Int64 == owner))
+}
+
+// clientPlanScope supplies the same ownership boundary for listing and assigning
+// plans for an already authorized client.
+func (h *AdminHandlers) clientPlanScope(ctx context.Context, sess *auth.Session, clientID int64) (owner int64, all, ok bool) {
+	if sess == nil {
+		return 0, false, false
+	}
 	if _, all, ok := h.adminClientScope(ctx, sess); ok && all {
-		return true
+		return 0, true, true
 	}
-	// A limited admin inherits the tenant's owner: its own reseller, or (for a
-	// client-scoped admin) the reseller owning the target client.
-	owner := sess.ResellerID
-	if owner == 0 {
-		var rid sql.NullInt64
-		if err := db.QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id=?", clientID).Scan(&rid); err != nil {
-			return false
-		}
-		if rid.Valid {
-			owner = rid.Int64
-		}
+	if sess.ResellerID != 0 {
+		return sess.ResellerID, false, true
 	}
-	if !planReseller.Valid {
-		return true // global plan
+	var rid sql.NullInt64
+	if err := h.DB().QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id=?", clientID).Scan(&rid); err != nil {
+		return 0, false, false
 	}
-	return owner != 0 && planReseller.Int64 == owner
+	return rid.Int64, false, true
 }
 
 // selfProvisionScope classifies a self-service create (host / stream / own
