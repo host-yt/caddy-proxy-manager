@@ -432,11 +432,13 @@ func (h *WGBootstrapHandler) PeerStatus(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	var status string
 	var hs sql.NullTime
+	// NOW(), not a Go timestamp: expires_at is written on the DB clock (see
+	// issueBootstrap), and the SQLite driver rewrites NOW() itself.
 	err := db.QueryRowContext(ctx,
 		`SELECT p.status, p.last_handshake_at
 		   FROM customer_wg_bootstrap b
 		   JOIN customer_wg_peer p ON p.id = b.peer_id
-		  WHERE b.token = ? AND b.expires_at > `+store.Now(), token).Scan(&status, &hs)
+		  WHERE b.token = ? AND b.expires_at > NOW()`, token).Scan(&status, &hs)
 	if err != nil {
 		http.Error(w, "unknown token", http.StatusNotFound)
 		return
