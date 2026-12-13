@@ -46,4 +46,19 @@ func TestVerifyDomainTokenRejectsStaleProof(t *testing.T) {
 	if err := db.QueryRow("SELECT domain_verified FROM routes WHERE id = 13").Scan(&verified); err != nil || verified != 1 {
 		t.Fatalf("domain_verified = %d (err %v), want 1", verified, err)
 	}
+
+	// A concurrent check that committed the same proof first is not a
+	// missing record.
+	if _, err := db.Exec(`UPDATE routes SET domain_verified=0 WHERE id=13`); err != nil {
+		t.Fatal(err)
+	}
+	txtContains = func(context.Context, string, string) bool {
+		if _, err := db.Exec(`UPDATE routes SET domain_verified=1 WHERE id=13`); err != nil {
+			t.Error(err)
+		}
+		return true
+	}
+	if _, _, err := svc.VerifyDomainToken(ctx, 1, 13); err != ErrAlreadyVerified {
+		t.Errorf("concurrent proof: err = %v, want ErrAlreadyVerified", err)
+	}
 }

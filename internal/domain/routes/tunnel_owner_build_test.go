@@ -60,30 +60,45 @@ func TestBuildRoutesBindsTunnelPeerToOwnerAndNode(t *testing.T) {
 }
 
 // The SSO tunnel peer follows the same owner and node rule: another client's
-// peer is never used as the IdP address. (The DNS peer join has the same shape
-// as the upstream one covered above.)
+// peer is never used as the IdP address, and an HA peer resolves to the
+// member on the node being built. (The DNS peer join has the same shape as the
+// upstream one covered above.)
 func TestBuildRoutesIgnoresForeignSSOPeer(t *testing.T) {
 	db := migratedSQLite(t)
 	id := seedWP1(t, db, "", "")
 	for _, q := range []string{
-		`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, status)
-		  VALUES (1, 1, 1, 'own', '100.96.0.2', 'active'), (2, 2, 1, 'foreign', '100.96.0.3', 'active')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, is_enabled, node_group_id) VALUES (2, 'edge2', 'http://n2:2019', 1, 1)`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (10, 2)`,
+		`INSERT INTO customer_wg_peer (id, client_id, node_id, peer_group_id, name, assigned_ip, status) VALUES
+		  (1, 1, 1, NULL, 'own',          '100.96.0.2', 'active'),
+		  (2, 2, 1, NULL, 'foreign',      '100.96.0.3', 'active'),
+		  (3, 1, 1, 'g',  'own ha 1',     '100.96.0.4', 'active'),
+		  (4, 1, 2, 'g',  'own ha 2',     '100.96.0.5', 'active'),
+		  (5, 2, 2, 'g',  'foreign in g', '100.96.0.6', 'active')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
 	svc := &Service{DB: db, Logger: slog.Default()}
-	for peer, want := range map[int]string{1: "100.96.0.2", 2: ""} {
-		if _, err := db.Exec(`UPDATE routes SET sso_via_wg_peer_id = ? WHERE id = ?`, peer, id); err != nil {
+	for _, tc := range []struct {
+		peer, node int64
+		want       string
+	}{
+		{1, 1, "100.96.0.2"}, // own peer on its node
+		{2, 1, ""},           // another client's peer
+		{3, 1, "100.96.0.4"}, // HA: this node's member
+		{3, 2, "100.96.0.5"}, // HA: fan-out node's own member, never peer 5
+	} {
+		if _, err := db.Exec(`UPDATE routes SET sso_via_wg_peer_id = ? WHERE id = ?`, tc.peer, id); err != nil {
 			t.Fatal(err)
 		}
-		built, ids, err := svc.buildRoutesForNode(context.Background(), 1)
+		built, ids, err := svc.buildRoutesForNode(context.Background(), tc.node)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := pickWP1(t, built, ids, id).SSOResolver; got != want {
-			t.Errorf("peer %d: SSO resolver %q, want %q", peer, got, want)
+		if got := pickWP1(t, built, ids, id).SSOResolver; got != tc.want {
+			t.Errorf("peer %d on node %d: SSO resolver %q, want %q", tc.peer, tc.node, got, tc.want)
 		}
 	}
 }

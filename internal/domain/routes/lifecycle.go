@@ -160,15 +160,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 	// Domain quotas (plan max_domains, reseller aggregate) are enforced inside
-	// the insert transaction below; only the owning reseller is resolved here.
-	var resellerID int64
-	if s.Quota != nil {
-		rid, qerr := s.Quota.ResellerOfClient(ctx, ownerClient)
-		if qerr != nil {
-			s.Logger.Warn("reseller quota check skipped", "client", ownerClient, "err", qerr)
-		}
-		resellerID = rid
-	}
+	// the insert transaction below.
 
 	// Wildcard DNS-01: plan-gated for customers (admin clientID==0 bypasses,
 	// like External). Require an enabled dns_providers row for the zone (else
@@ -263,7 +255,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}); err != nil {
 		return 0, err
 	}
-	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom, resellerID); err != nil {
+	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom); err != nil {
 		return 0, err
 	}
 	if in.Kind != "redirect" && !in.External {
@@ -354,15 +346,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// subject to the anti-squat eviction below; an alias that was never proven
 	// is not served either, so it must not reserve the hostname against the
 	// tenant that can actually prove it.
-	var foreign int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
-		  WHERE r.status <> 'deleted' AND r.domain_verified = 1 AND s.client_id <> ?
-		    AND (r.domain = ? OR FIND_IN_SET(?, REPLACE(COALESCE(r.aliases_verified,''), ' ', '')) > 0)`,
-		ownerClient, domain, domain).Scan(&foreign); err != nil {
+	foreign, err := HostHeldByOtherTenant(ctx, tx, ownerClient, domain)
+	if err != nil {
 		return 0, fmt.Errorf("domain collision check: %w", err)
 	}
-	if foreign > 0 {
+	if foreign {
 		return 0, ErrDomainTaken
 	}
 	var conflictID, conflictVerified int64
@@ -604,6 +592,16 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		return token, recordName, err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
+		// A concurrent check may have verified this same hostname, path and
+		// token first; that is success, not a missing record. A changed proof
+		// identity still fails.
+		var done int
+		if e := s.DB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM routes WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
+			    AND verify_token = ? AND domain_verified = 1`,
+			routeID, domain, pathPrefix, token).Scan(&done); e == nil && done > 0 {
+			return token, recordName, ErrAlreadyVerified
+		}
 		return token, recordName, ErrVerifyTokenMissing
 	}
 
@@ -648,6 +646,20 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 	return token, recordName, nil
 }
 
+// HostHeldByOtherTenant reports whether a verified route of a tenant other than
+// ownerClient serves host, as its primary domain or as a proven alias. Every
+// path that marks a hostname as served (create, alias proof, legacy alias
+// approval) refuses it then, so two tenants never share a served hostname.
+func HostHeldByOtherTenant(ctx context.Context, q quota.Querier, ownerClient int64, host string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
+		  WHERE r.status <> 'deleted' AND r.domain_verified = 1 AND s.client_id <> ?
+		    AND (r.domain = ? OR FIND_IN_SET(?, REPLACE(COALESCE(r.aliases_verified,''), ' ', '')) > 0)`,
+		ownerClient, host, host).Scan(&n)
+	return n > 0, err
+}
+
 // verifyAliases proves each alias with the same TXT nonce at _hpg-verify.<alias>
 // and records the proven subset in routes.aliases_verified. An alias that is not
 // proven is never emitted as a host matcher and never gets a certificate, so an
@@ -659,8 +671,10 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 		return nil
 	}
 	var prev sql.NullString
+	var owner int64
 	if err := s.DB.QueryRowContext(ctx,
-		"SELECT COALESCE(aliases_verified,'') FROM routes WHERE id = ?", routeID).Scan(&prev); err != nil {
+		`SELECT COALESCE(r.aliases_verified,''), sv.client_id
+		   FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`, routeID).Scan(&prev, &owner); err != nil {
 		return nil
 	}
 	proven := map[string]bool{}
@@ -678,6 +692,11 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 			continue
 		}
 		if !proven[a] {
+			// A hostname another tenant already serves stays unproven: a TXT
+			// record alone must not put it on a second tenant's route.
+			if held, err := HostHeldByOtherTenant(ctx, s.DB, owner, a); err != nil || held {
+				continue
+			}
 			if !aliasTXTContains(ctx, "_hpg-verify."+a, token) {
 				continue
 			}
@@ -690,9 +709,15 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 	if !changed && joined == strings.Join(splitHostList(prev.String), ",") {
 		return out
 	}
-	if _, err := s.DB.ExecContext(ctx,
-		"UPDATE routes SET aliases_verified = ? WHERE id = ?", joined, routeID); err != nil {
+	// Only against the alias list that was swept: an edit that removed an alias
+	// meanwhile must not get its proof back from this stale result.
+	res, err := s.DB.ExecContext(ctx,
+		"UPDATE routes SET aliases_verified = ? WHERE id = ? AND COALESCE(aliases,'') = ?", joined, routeID, aliases)
+	if err != nil {
 		s.Logger.Warn("alias verification: persist", "route_id", routeID, "err", err)
+		return splitHostList(prev.String)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return splitHostList(prev.String)
 	}
 	s.SchedulePushForRoute(ctx, routeID)
@@ -807,8 +832,13 @@ func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if _, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ?", routeID); err != nil {
+	res, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ?", routeID)
+	if err != nil {
 		return err
+	}
+	// A concurrent delete got there first and already released the counters.
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
 	}
 	// Decrement primary node.
 	if _, err := tx.ExecContext(ctx,
@@ -999,9 +1029,10 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
-		_, _ = s.DB.ExecContext(ctx,
+		res, uerr := s.DB.ExecContext(ctx,
 			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", truncErr(err), routeID)
-		if s.Webhooks != nil {
+		// A disable that landed meanwhile wins: no lifecycle event for it.
+		if s.Webhooks != nil && rowChanged(res, uerr) {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{
 				"route_id": routeID, "domain": domain, "node_id": nodeID,
 				"error": truncErr(err),
@@ -1011,7 +1042,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	}
 	// On first activation set ssl_issued_at; on subsequent activations
 	// (renewal) refresh it so the certs page shows recent activity.
-	_, _ = s.DB.ExecContext(ctx,
+	res, uerr := s.DB.ExecContext(ctx,
 		`UPDATE routes
 		   SET status='active', last_error=NULL,
 		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END
@@ -1023,11 +1054,20 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 			s.schedulePush(pid)
 		}
 	}
-	if s.Webhooks != nil {
+	if s.Webhooks != nil && rowChanged(res, uerr) {
 		s.Webhooks.Emit(ctx, "route.active", map[string]any{
 			"route_id": routeID, "domain": domain, "node_id": nodeID,
 		})
 	}
+}
+
+// rowChanged reports whether a guarded UPDATE matched a row.
+func rowChanged(res sql.Result, err error) bool {
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
 }
 
 // Reconcile picks up routes stuck in non-terminal states beyond a grace
@@ -1176,8 +1216,28 @@ func checkPortQuota(ctx context.Context, tx *sql.Tx, serviceID int64, port int) 
 	return nil
 }
 
-func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int, resellerID int64) error {
-	checkReseller := s.Quota != nil && resellerID != 0
+const (
+	serviceResellerSQL     = `SELECT c.reseller_id FROM services sv JOIN clients c ON c.id = sv.client_id WHERE sv.id = ?`
+	serviceResellerLockSQL = serviceResellerSQL + ` FOR UPDATE`
+)
+
+func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int) error {
+	// The owning reseller is read here, with the client row locked, so a client
+	// transfer cannot land between this lookup and the reseller's count.
+	var resellerID int64
+	if s.Quota != nil {
+		var rid sql.NullInt64
+		q := serviceResellerSQL
+		if store.ForUpdate() != "" {
+			q = serviceResellerLockSQL
+		}
+		if err := tx.QueryRowContext(ctx, q,
+			serviceID).Scan(&rid); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.Logger.Warn("reseller quota check skipped", "service", serviceID, "err", err)
+		}
+		resellerID = rid.Int64
+	}
+	checkReseller := resellerID != 0
 	var locked int64
 	if planMaxDom > 0 {
 		if err := tx.QueryRowContext(ctx,

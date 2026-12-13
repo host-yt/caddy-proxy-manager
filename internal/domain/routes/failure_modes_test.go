@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 )
 
 // driftNode is a fake Caddy that serves a configurable node config on the
@@ -228,14 +231,30 @@ func TestCheckDomainQuotas_CountsInsideTheTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if err := svc.checkDomainQuotas(ctx, tx, 1, 1, 0); err != nil {
+	if err := svc.checkDomainQuotas(ctx, tx, 1, 1); err != nil {
 		t.Fatalf("empty service refused: %v", err)
 	}
 	if _, err := tx.Exec(`INSERT INTO routes (service_id, caddy_node_id, domain, path_prefix, upstream_port, ssl_enabled, status)
 	      VALUES (1, 1, 'a.example', '', 8080, 0, 'pending_dns')`); err != nil {
 		t.Fatalf("insert route: %v", err)
 	}
-	if err := svc.checkDomainQuotas(ctx, tx, 1, 1, 0); !errors.Is(err, ErrMaxDomains) {
+	if err := svc.checkDomainQuotas(ctx, tx, 1, 1); !errors.Is(err, ErrMaxDomains) {
 		t.Fatalf("second domain on a 1-domain plan: want ErrMaxDomains, got %v", err)
+	}
+
+	// The owning reseller is read in the same transaction: a client moved under
+	// a full reseller after the create began is held to that reseller's cap.
+	for _, q := range []string{
+		`INSERT INTO reseller_plans (id, name, max_domains_total) VALUES (91, 'pkg', 1)`,
+		`INSERT INTO resellers (id, name, slug, status, reseller_plan_id) VALUES (1, 'r', 'r', 'active', 91)`,
+		`UPDATE clients SET reseller_id = 1 WHERE id = 1`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	svc.Quota = &quota.Service{DB: func() *sql.DB { return db }}
+	if err := svc.checkDomainQuotas(ctx, tx, 1, 0); !errors.Is(err, quota.ErrDomainQuota) {
+		t.Fatalf("full reseller: want ErrDomainQuota, got %v", err)
 	}
 }
