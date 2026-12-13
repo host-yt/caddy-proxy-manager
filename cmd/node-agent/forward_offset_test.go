@@ -1,10 +1,77 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestForwardAccessLogsSkipsOversizedRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "access.log")
+	pos := forwardPosPath(dir, path)
+	const before = "{\"event\":1}\n"
+	const after = "{\"event\":2}\n"
+	// Span more than two read windows, with the next line in the same window
+	// as the oversized record's terminator.
+	record := append([]byte(before), bytes.Repeat([]byte{'x'}, (16<<20)+1)...)
+	record = append(record, '\n')
+	skipTo := int64(len(record))
+	if err := os.WriteFile(path, append(record, after...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	type delivery struct {
+		body string
+		pos  int64
+	}
+	deliveries := make(chan delivery, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case deliveries <- delivery{string(body), readForwardPos(pos)}:
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+	}))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		forwardAccessLogs(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), config{
+			PanelURL: srv.URL, AccessLogPath: path, StateDir: dir,
+		})
+	}()
+	defer func() {
+		cancel()
+		<-done
+		srv.Close()
+	}()
+
+	for _, want := range []delivery{{before, -1}, {after, skipTo}} {
+		select {
+		case got := <-deliveries:
+			if got.body != want.body || got.pos != want.pos {
+				t.Fatalf("delivery: got %d bytes at offset %d, want %q at offset %d",
+					len(got.body), got.pos, want.body, want.pos)
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %q at offset %d", want.body, want.pos)
+		}
+	}
+}
 
 // initForwardOffset must never silently skip an existing backlog on a fresh
 // start: with no (or a corrupt) sidecar it returns 0 so the backlog is

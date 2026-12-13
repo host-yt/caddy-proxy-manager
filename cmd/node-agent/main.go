@@ -1098,9 +1098,9 @@ type peerStat struct {
 // lines to the panel's authenticated /internal/access-log. Caddy can't POST
 // logs itself (stock has no HTTP writer), so the agent bridges file -> panel,
 // authenticating with the node token. Poll-based tail survives log rotation:
-// if the file shrinks (roll) the offset resets to 0. The offset only advances
-// past COMPLETE lines (last '\n'), so a half-written line Caddy is mid-flushing
-// is left unconsumed and re-read once complete - no truncated-JSON data loss.
+// if the file shrinks (roll) the offset resets to 0. A partial line that could
+// still fit is left unconsumed until complete. Oversized lines are skipped
+// through their newline; only complete line boundaries are saved.
 func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 	endpoint := strings.TrimRight(c.PanelURL, "/") + "/internal/access-log"
 	const maxBatch = 8 << 20 // matches the panel ingest body cap
@@ -1109,6 +1109,7 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 	const softBatch = 1 << 20
 	posPath := forwardPosPath(c.StateDir, c.AccessLogPath)
 	var offset int64
+	var discarding os.FileInfo // non-nil while offset is inside an oversized line
 	inited := false
 	warnedMissing := false
 	warnedPos := false
@@ -1140,8 +1141,9 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 			log.Info("access-log forwarder start", "path", c.AccessLogPath,
 				"start_offset", offset, "size", fi.Size(), "tail_only", c.ForwardTailOnly)
 		}
-		if fi.Size() < offset {
+		if fi.Size() < offset || (discarding != nil && !os.SameFile(discarding, fi)) {
 			offset = 0 // rotated/truncated: re-read from start
+			discarding = nil
 		}
 		if fi.Size() == offset {
 			f.Close()
@@ -1156,28 +1158,41 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 		if err != nil || len(buf) == 0 {
 			continue
 		}
-		// Forward only through the last complete line. A trailing partial line
-		// (Caddy mid-write) stays unconsumed: offset advances by exactly the
-		// bytes we shipped, so the remainder is re-read next tick.
-		nl := bytes.LastIndexByte(buf, '\n')
-		if nl < 0 {
-			continue // no complete line yet
-		}
-		batch := buf[:nl+1]
-		if len(batch) > softBatch {
-			if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
-				batch = batch[:i+1]
+		if discarding != nil {
+			nl := bytes.IndexByte(buf, '\n')
+			if nl < 0 {
+				offset += int64(len(buf)) // keep progress in memory until the record ends
+				continue
 			}
-		}
-		if postAccessLogBatch(ctx, c, endpoint, batch) {
-			offset += int64(len(batch)) // advance only on successful delivery
-			if err := writeForwardPos(posPath, offset); err != nil && !warnedPos {
-				log.Warn("cannot persist forward offset; a restart will replay the log. "+
-					"Set HPG_AGENT_STATE_DIR to a writable volume", "path", posPath, "err", err)
-				warnedPos = true
-			}
+			offset += int64(nl + 1)
+			discarding = nil
 		} else {
-			log.Warn("access-log forward failed, will retry", "bytes", len(batch))
+			nl := bytes.LastIndexByte(buf, '\n')
+			if nl < 0 {
+				if len(buf) == maxBatch {
+					// Even its newline would put this line over the panel limit.
+					log.Warn("discarding oversized access-log record", "offset", offset, "limit_bytes", maxBatch)
+					discarding = fi
+					offset += int64(len(buf))
+				}
+				continue
+			}
+			batch := buf[:nl+1]
+			if len(batch) > softBatch {
+				if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
+					batch = batch[:i+1]
+				}
+			}
+			if !postAccessLogBatch(ctx, c, endpoint, batch) {
+				log.Warn("access-log forward failed, will retry", "bytes", len(batch))
+				continue
+			}
+			offset += int64(len(batch)) // advance only on successful delivery
+		}
+		if err := writeForwardPos(posPath, offset); err != nil && !warnedPos {
+			log.Warn("cannot persist forward offset; a restart will replay the log. "+
+				"Set HPG_AGENT_STATE_DIR to a writable volume", "path", posPath, "err", err)
+			warnedPos = true
 		}
 	}
 }
