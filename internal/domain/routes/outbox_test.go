@@ -126,13 +126,16 @@ func TestOutbox_DuplicateRequestsCoalesce(t *testing.T) {
 }
 
 // A request that lands while a push is in flight is newer than its snapshot,
-// so the push's delete must leave it.
+// so the push must not settle it on that snapshot: either the marker stays
+// pending, or the push saw the newer seq and loaded a fresh snapshot.
 func TestOutbox_NewerRequestSurvivesInflightPush(t *testing.T) {
 	db := newPushTestDB(t)
 	ctx := context.Background()
 	hit, release := make(chan struct{}), make(chan struct{})
+	var loadCount atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/load" {
+			loadCount.Add(1)
 			select {
 			case hit <- struct{}{}:
 				<-release
@@ -155,8 +158,8 @@ func TestOutbox_NewerRequestSurvivesInflightPush(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := readPending(t, db, nodeID); !ok {
-		t.Fatal("newer request deleted by the older push")
+	if _, ok := readPending(t, db, nodeID); !ok && loadCount.Load() < 2 {
+		t.Fatal("newer request settled by the older push")
 	}
 }
 

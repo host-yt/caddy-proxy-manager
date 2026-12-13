@@ -382,6 +382,13 @@ func (s *Service) ReconcileDrift(ctx context.Context) {
 // Resync rebuilds the node's Caddy config from DB and POSTs /load.
 // Public wrapper around pushNodeConfig for admin use.
 func (s *Service) Resync(ctx context.Context, nodeID int64) error {
+	// Bump the shared marker so a push already in flight on another replica
+	// sees a newer change and rebuilds instead of finishing on its snapshot.
+	if s.DB != nil {
+		if merr := s.markPushPending(ctx, s.DB, nodeID); merr != nil && s.Logger != nil {
+			s.Logger.Warn("push marker not written; relying on drift reconcile", "node_id", nodeID, "err", merr)
+		}
+	}
 	err := s.pushNodeConfig(ctx, nodeID)
 	if err == nil && s.AfterPush != nil {
 		s.AfterPush(ctx)
@@ -775,7 +782,13 @@ func (s *Service) pushNodeConfig(ctx context.Context, nodeID int64) error {
 			return err
 		}
 		s.recordApplied(nodeID, gen)
-		if s.currentGen(nodeID) == gen {
+		// The generation is replica-local; the durable marker seq is shared. A
+		// change committed on another replica after this snapshot was built
+		// bumps seq, and that replica's push may already have landed - so our
+		// older /load just replaced it. Rebuild in either case.
+		// ponytail: closes the cross-replica stale-load window to one rebuild;
+		// a shared per-node lock (Redis) if that window ever matters.
+		if s.currentGen(nodeID) == gen && s.pendingSeq(ctx, nodeID) == seq {
 			return nil
 		}
 		// A change landed while we were pushing: rebuild rather than leave the
