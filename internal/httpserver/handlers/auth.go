@@ -1189,7 +1189,13 @@ func (h *AuthHandlers) EndImpersonation(w http.ResponseWriter, r *http.Request) 
 	}
 	// Re-read the admin: a demotion or deletion during impersonation must not
 	// be restored from the session's cached identity.
+	// The restored session must carry the epoch that authorized it: a
+	// revocation landing between Load and this reload must not be laundered
+	// into a fresh session stamped with the new epoch.
 	admin, err := loadSessionClaims(ctx, db, sess.ImpersonatorUserID)
+	if err == nil && admin.Epoch != sess.ImpersonatorEpoch {
+		err = auth.ErrUserGone
+	}
 	if err != nil {
 		h.Sessions.Destroy(ctx, w, r)
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)

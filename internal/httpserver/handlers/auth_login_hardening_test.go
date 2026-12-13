@@ -2,9 +2,14 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 )
 
@@ -46,5 +51,53 @@ func TestUpgradeTOTPSecretKeepsNewerEnrollment(t *testing.T) {
 	upgradeTOTPSecret(ctx, db, st, id2, "LEGACYLEGACYLEGAC")
 	if got, ok, migrate := readTOTPSecret(ctx, db, st, id2); !ok || migrate || got != "LEGACYLEGACYLEGAC" {
 		t.Fatalf("migration: got %q ok=%v migrate=%v", got, ok, migrate)
+	}
+}
+
+// loaded must not be laundered into a fresh admin session at the new epoch.
+func TestEndImpersonationRejectsRevokedImpersonator(t *testing.T) {
+	db := openTestDBHandlers(t)
+	rdb := portalTestRedis(t)
+	ctx := context.Background()
+	adminID, _, cleanupAdmin := insertEpochTestUser(t, db, "super_admin")
+	defer cleanupAdmin()
+	clientID, _, cleanupClient := insertEpochTestUser(t, db, "client")
+	defer cleanupClient()
+	admin, err := loadSessionClaims(ctx, db, adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := loadSessionClaims(ctx, db, clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := epochTestHandlers(db)
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", false, "lax", time.Minute)
+	h.Sessions.SetEpochSource(db)
+	ns := newSessionFor(client)
+	ns.ImpersonatorUserID, ns.ImpersonatorEpoch = adminID, admin.Epoch
+	req := httptest.NewRequest(http.MethodPost, "/auth/end-impersonation", nil)
+	start := httptest.NewRecorder()
+	if _, err := h.Sessions.Create(ctx, start, req, ns); err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookieNamed(start, "hpg_session"))
+	// The handler asks for its DB only after Load validated the session: bump
+	// the admin's epoch there to land the revocation inside that window.
+	h.DB = func() *sql.DB {
+		if _, err := h.Sessions.BumpEpoch(ctx, db, adminID); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+
+	rec := httptest.NewRecorder()
+	h.EndImpersonation(rec, req)
+	if loc := rec.Header().Get("Location"); loc != "/auth/login" {
+		t.Fatalf("revoked impersonator restored: Location %q", loc)
+	}
+	if c := cookieNamed(rec, "hpg_session"); c != nil && c.Value != "" {
+		t.Fatal("revoked impersonator got a replacement session cookie")
 	}
 }
