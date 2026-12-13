@@ -16,6 +16,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
 type checkStatus string
@@ -191,7 +193,9 @@ func printDoctorChecks(checks []check) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "STATUS\tCHECK\tDETAIL")
 	for _, c := range checks {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", c.status, c.name, c.detail)
+		// Error details can quote peer-supplied text (e.g. certificate names):
+		// escape it so it can neither forge table rows nor drive the terminal.
+		fmt.Fprintf(w, "%s\t%s\t%s\n", c.status, security.TerminalSafe(c.name), security.TerminalSafe(c.detail))
 	}
 	w.Flush()
 }
