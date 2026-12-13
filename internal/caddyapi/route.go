@@ -1984,8 +1984,8 @@ func buildGeoBlock(r Route) map[string]any {
 	}
 }
 
-// buildCIDRBlock returns a subroute that always blocks requests from specific
-// IPs/CIDRs, regardless of geo mode. Fires before geo country/continent check.
+// buildCIDRBlock bans visitor IPs/CIDRs before the geo check, regardless of geo
+// mode. Caddy resolves the visitor through trusted proxies or uses the peer IP.
 func buildCIDRBlock(r Route) map[string]any {
 	ranges := splitCIDRList(r.GeoBlockCIDRs, false)
 	if len(ranges) == 0 {
@@ -1995,7 +1995,7 @@ func buildCIDRBlock(r Route) map[string]any {
 		"handler": "subroute",
 		"routes": []any{map[string]any{
 			"match": []any{map[string]any{
-				"remote_ip": map[string]any{"ranges": ranges},
+				"client_ip": map[string]any{"ranges": ranges},
 			}},
 			"handle":   []any{geoBlockResponse(r)},
 			"terminal": true,

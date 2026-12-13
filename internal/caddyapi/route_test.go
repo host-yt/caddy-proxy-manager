@@ -824,6 +824,20 @@ func TestDialIPv6BracketedMultiUpstream(t *testing.T) {
 	}
 }
 
+func TestBuildRouteVisitorBanWithGeoOff(t *testing.T) {
+	s := mustJSON(Route{
+		ID: "1", Hosts: []string{"app.example.com"},
+		UpstreamIP: "10.0.0.1", UpstreamPort: 8080,
+		GeoMode: "off", GeoBlockCIDRs: "192.0.2.0/24, 2001:db8::1",
+	})
+	const deny = `{"handle":[{"body":"Forbidden\n","handler":"static_response","status_code":403}],"match":[{"client_ip":{"ranges":["192.0.2.0/24","2001:db8::1"]}}],"terminal":true}`
+	block := strings.Index(s, deny)
+	proxy := strings.Index(s, `"handler":"reverse_proxy"`)
+	if block < 0 || proxy < 0 || block >= proxy {
+		t.Fatalf("expected a terminal visitor IP ban before proxying with geo off: %s", s)
+	}
+}
+
 // geoJSON marshals a geo block to a string for substring assertions.
 func geoJSON(t *testing.T, r Route) string {
 	t.Helper()
