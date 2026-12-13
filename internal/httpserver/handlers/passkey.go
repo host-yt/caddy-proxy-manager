@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -304,7 +305,20 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Sessions.ClearCookie(w, r, "hpg_wa_login")
 
-	parsed, err := protocol.ParseCredentialRequestResponseBody(r.Body)
+	// Assertions contain client data, authenticator data and a signature, but
+	// no registration attestation chain. Cap the body before JSON decoding.
+	const maxAssertionBytes = 64 << 10
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAssertionBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "bad payload", http.StatusBadRequest)
+		return
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
 	if err != nil {
 		http.Error(w, "bad payload", http.StatusBadRequest)
 		return
