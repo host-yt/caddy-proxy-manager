@@ -12,3 +12,17 @@ func TestCSVSafeRow(t *testing.T) {
 		t.Errorf("benign cells changed: %q", got)
 	}
 }
+
+// A ';'-dialect import splits unquoted fields on ';', so each segment must be
+// neutralized; ordinary semicolons (User-Agent strings) stay untouched.
+func TestCSVSafeSemicolonSegments(t *testing.T) {
+	for in, want := range map[string]string{
+		"tunnel;=HYPERLINK(1)":            "tunnel;'=HYPERLINK(1)",
+		"=1;@2":                           "'=1;'@2",
+		"Mozilla/5.0 (X11; Linux x86_64)": "Mozilla/5.0 (X11; Linux x86_64)",
+	} {
+		if got := csvSafe(in); got != want {
+			t.Errorf("csvSafe(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
