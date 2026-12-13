@@ -104,11 +104,11 @@ func ValidateOutboundHost(ctx context.Context, host string) error {
 // ValidateOutboundHostLAN is ValidateOutboundHost for a destination the admin
 // explicitly marked as living on a private network (a NAS on the LAN, a box
 // on the WireGuard mesh). RFC1918, CGNAT and IPv6 ULA are allowed; loopback,
-// link-local (cloud metadata at 169.254.169.254), multicast and unspecified
-// stay blocked - the same line IsDangerousProxyBackend draws for backends.
+// link-local, cloud metadata, multicast and unspecified stay blocked - the
+// same line IsDangerousProxyBackend draws for backends.
 func ValidateOutboundHostLAN(ctx context.Context, host string) error {
 	return validateHost(ctx, host, func(ip net.IP) bool {
-		return !IsDangerousProxyBackend(ip) && !isCloudMetadataIP(ip)
+		return !IsDangerousProxyBackend(ip)
 	})
 }
 
@@ -161,8 +161,9 @@ func validateHost(ctx context.Context, host string, allowed func(net.IP) bool) e
 // IsDangerousProxyBackend reports whether ip is unsafe to use as a
 // reverse-proxy backend even in self-service (npm) plans. It blocks
 // loopback (reach node-local services), link-local / cloud-metadata
-// (169.254.169.254 → node credential theft), unspecified and multicast.
-// RFC1918 / CGNAT are intentionally ALLOWED: legitimate customer backends
+// (169.254.169.254 → node credential theft, plus the cloudMetadataIPs that
+// sit inside ULA / CGNAT), unspecified and multicast.
+// Other RFC1918 / CGNAT are intentionally ALLOWED: legitimate customer backends
 // live on the private WireGuard mesh, so blocking them would break the
 // product. backend_ip remains admin-only for restricted plans (hard rule #1).
 func IsDangerousProxyBackend(ip net.IP) bool {
@@ -170,7 +171,8 @@ func IsDangerousProxyBackend(ip net.IP) bool {
 		return true
 	}
 	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() ||
+		isCloudMetadataIP(ip)
 }
 
 // isAllowedIP returns true when the address is publicly routable. Blocks
