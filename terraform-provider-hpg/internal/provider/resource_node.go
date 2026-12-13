@@ -118,7 +118,7 @@ func (r *nodeResource) Create(ctx context.Context, req resource.CreateRequest, r
 		resp.Diagnostics.AddWarning("Node registered enabled",
 			"The panel ignores is_enabled on create, so the node was briefly enabled before being disabled. Upgrade the panel.")
 		if err := r.client.Patch(ctx, "/nodes/"+strconv.FormatInt(created.ID, 10),
-			map[string]any{"name": plan.Name.ValueString(), "is_enabled": false}, nil); err != nil {
+			map[string]any{"is_enabled": false}, nil); err != nil {
 			resp.Diagnostics.AddError("Disable node failed", err.Error())
 			return
 		}
