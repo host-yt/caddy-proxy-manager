@@ -273,10 +273,8 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 	defer streamCancel()
 
 	var reply string
-	var toolsUsed []string
 	if toolsAvailable {
-		answer, used, err := h.runToolLoop(streamCtx, client, msgs, scope)
-		toolsUsed = used
+		answer, err := h.runToolLoop(streamCtx, r, id, client, msgs, scope)
 		if err != nil && !errors.Is(err, aichat.ErrToolsUnsupported) {
 			h.Logger.Warn("ai chat tool loop", "err", err)
 			sseError(w, rc, "stream error")
@@ -326,20 +324,6 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 			_ = h.ChatStore.UpdateTitle(tctx, uid, id, title)
 			tcancel()
 		}
-	}
-
-	// AI-02: audit every AI tool query (the actions that read tenant data) so a
-	// cross-tenant fetch via the assistant leaves a trail. Background ctx: record
-	// even if the client already disconnected.
-	if len(toolsUsed) > 0 {
-		actor := uid
-		auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		audit.Write(auditCtx, h.DB(), h.Logger, r, audit.Entry{
-			UserID: &actor, ActorType: audit.ActorUser,
-			Action: "ai.tool_query", Entity: "ai_chat", EntityID: strconv.FormatInt(id, 10),
-			Meta: map[string]any{"tools": toolsUsed, "scope": scopeSummary(scope)},
-		})
-		auditCancel()
 	}
 
 	donePayload, _ := json.Marshal(map[string]any{"id": assistantID})
@@ -469,25 +453,40 @@ func providerSupportsTools(provider string) bool {
 // results, and call again until the model returns a final text answer or the
 // iteration cap is hit. Returns ErrToolsUnsupported when the provider has no
 // tool path so the caller can fall back to plain streaming.
-func (h *AdminHandlers) runToolLoop(ctx context.Context, client aichat.Client, msgs []aichat.Message, scope aitools.Scope) (string, []string, error) {
+func (h *AdminHandlers) runToolLoop(ctx context.Context, r *http.Request, sessionID int64, client aichat.Client, msgs []aichat.Message, scope aitools.Scope) (string, error) {
 	specs := h.AITools.SpecsFor(scope)
-	var used []string // AI-02: tool names actually executed, for the audit trail
+	actor := chatUserID(r)
+	entityID := strconv.FormatInt(sessionID, 10)
 	for i := 0; i < aiToolLoopCap; i++ {
 		turn, err := client.ChatWithTools(ctx, msgs, aichat.Options{Temperature: -1}, specs)
 		if err != nil {
-			return "", used, err
+			return "", err
 		}
 		if len(turn.ToolCalls) == 0 {
-			return turn.Text, used, nil // final answer
+			return turn.Text, nil // final answer
 		}
 		// Record the assistant tool-call turn, then run each tool and feed the
 		// results back as RoleTool messages.
 		msgs = append(msgs, aichat.Message{Role: aichat.RoleAssistant, Content: turn.Text, ToolCalls: turn.ToolCalls})
 		for _, call := range turn.ToolCalls {
-			used = append(used, call.Name)
 			callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			result, cerr := h.AITools.CallScoped(callCtx, scope, call.Name, call.Arguments)
 			cancel()
+
+			// AI-02: audit the attempt before sending its result to the provider.
+			// Keep request values for impersonation, but ignore cancellation so
+			// disconnects and transcript failures cannot skip the audit write.
+			auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			audit.Write(auditCtx, h.DB(), h.Logger, r, audit.Entry{
+				UserID: &actor, ActorType: audit.ActorUser,
+				Action: "ai.tool_query", Entity: "ai_chat", EntityID: entityID,
+				Meta: map[string]any{
+					"tools": []string{call.Name}, "scope": scopeSummary(scope),
+					"outcome": toolAuditOutcome(result, cerr),
+				},
+			})
+			auditCancel()
+
 			if cerr != nil {
 				h.Logger.Warn("ai tool call", "tool", call.Name, "err", cerr)
 				result = `{"error":"tool execution failed"}`
@@ -498,9 +497,26 @@ func (h *AdminHandlers) runToolLoop(ctx context.Context, client aichat.Client, m
 	// Cap hit: make one last plain call so the user still gets an answer.
 	turn, err := client.ChatWithTools(ctx, msgs, aichat.Options{Temperature: -1}, nil)
 	if err != nil {
-		return "", used, err
+		return "", err
 	}
-	return turn.Text, used, nil
+	return turn.Text, nil
+}
+
+// Some tools return an error object for the model instead of a Go error.
+func toolAuditOutcome(result string, err error) string {
+	switch {
+	case errors.Is(err, aitools.ErrToolNotInScope), errors.Is(err, aitools.ErrUnknownTool):
+		return "rejected"
+	case err != nil:
+		return "error"
+	}
+	var payload struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal([]byte(result), &payload) == nil && len(payload.Error) != 0 {
+		return "error"
+	}
+	return "success"
 }
 
 // streamReply runs a plain StreamChat and pumps deltas to the client. It returns
