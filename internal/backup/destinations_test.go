@@ -95,6 +95,10 @@ func TestS3TransportHardening(t *testing.T) {
 	if !tr.DisableCompression {
 		t.Error("S3 transport negotiates gzip")
 	}
+	// HTTP(S)_PROXY must not route backups (and their credentials) elsewhere.
+	if tr.Proxy != nil {
+		t.Error("S3 transport honours proxy env")
+	}
 }
 
 func TestPinnedAddrRejectsPrivateTargets(t *testing.T) {

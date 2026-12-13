@@ -47,6 +47,8 @@ services:
       DB_NAME: ${DB_NAME:?DB_NAME must be set}
       DB_USER: ${DB_USER:?DB_USER must be set}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_TLS: ${DB_TLS:-false}
+      DB_ALLOW_PLAINTEXT: ${DB_ALLOW_PLAINTEXT:-false}
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}

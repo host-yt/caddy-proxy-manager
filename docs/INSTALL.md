@@ -167,7 +167,8 @@ All variables live in `.env` (copied from `.env.example`). Values in the **Defau
 | `DB_NAME` | `hostyt_proxy` | no | Database name |
 | `DB_USER` | `hostyt` | no | Database user |
 | `DB_PASSWORD` | `change_me_strong` | **yes** | Database password - change before first start |
-| `DB_TLS` | `false` | no | Set `true` for managed cloud databases that require TLS. When `true` the install wizard pre-ticks its TLS box; the saved wizard choice decides the connection |
+| `DB_TLS` | `false` | no | Set `true` for managed cloud databases that require TLS. When `true` the install wizard pre-ticks its TLS box; the saved wizard choice decides the connection, except that a non-local host saved without TLS is switched to verified TLS |
+| `DB_ALLOW_PLAINTEXT` | `false` | no | A MySQL/MariaDB host that is not local (anything other than `localhost`, a loopback IP, a socket path or a dot-free name such as the compose service `mariadb`; private IPs count as remote) must use TLS, or the panel refuses to start. Set `true` to accept a plaintext connection anyway; a warning is logged on every connect |
 | `DB_DSN` | - | no | Full DSN override - takes precedence over the individual fields above |
 | `MARIADB_ROOT_PASSWORD` | `change_me_root_strong` | **yes** | Root password for the bundled MariaDB container - ignored when using an external DB |
 

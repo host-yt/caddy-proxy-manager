@@ -905,8 +905,8 @@ func TestBuildGeoBlockContinentExpands(t *testing.T) {
 // An allow-listed IP/CIDR must bypass the country block in deny mode.
 func TestBuildGeoBlockAllowCIDRBypass(t *testing.T) {
 	s := geoJSON(t, Route{GeoMode: "deny", GeoCountries: "PL", GeoAllowCIDRs: "1.2.3.4", GeoModuleAvailable: true})
-	if !strings.Contains(s, "remote_ip") || !strings.Contains(s, "1.2.3.4") {
-		t.Errorf("allow CIDR must add a remote_ip bypass\nfull: %s", s)
+	if !strings.Contains(s, "client_ip") || !strings.Contains(s, "1.2.3.4") {
+		t.Errorf("allow CIDR must add a client_ip bypass\nfull: %s", s)
 	}
 }
 

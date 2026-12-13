@@ -192,7 +192,11 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 
 	if s := state.Get(); s.DB != nil {
-		if err := wizard.Connect(rootCtx); err != nil {
+		if err := wizard.Connect(rootCtx); errors.Is(err, installstate.ErrPlaintextRemoteDB) {
+			// Not retryable: only the operator's env change fixes it.
+			logger.Error("refusing to start", "err", err)
+			return err
+		} else if err != nil {
 			logger.Warn("reconnect db failed (wizard can retry)", "err", err)
 		} else {
 			logger.Info("db reconnected from saved state", "host", s.DB.Host, "name", s.DB.Name)

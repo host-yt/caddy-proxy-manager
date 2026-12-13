@@ -32,8 +32,9 @@ type Wizard struct {
 	Logger     *slog.Logger
 	Migrations embed.FS
 	MigDir     string
-	// DefaultTLS pre-ticks the DB form's TLS box (env DB_TLS). It is only a
-	// default: forcing it would break running installs on non-TLS DBs.
+	// DefaultTLS pre-ticks the DB form's TLS box (env DB_TLS). The saved
+	// choice decides the connection, except that a non-local host saved
+	// without TLS is switched to TLS by DB_TLS=true (ApplyDBTLSPolicy).
 	DefaultTLS bool
 
 	// ResyncNode (optional) is invoked after CaddySubmit successfully
@@ -74,11 +75,15 @@ func (w *Wizard) Connect(ctx context.Context) error {
 	if driver == "sqlite3" {
 		dsn = installstate.BuildSQLiteDSN(s.DB.SQLitePath)
 	} else {
+		st, err := installstate.ApplyDBTLSPolicy(*s.DB)
+		if err != nil {
+			return err
+		}
 		password, err := w.State.Decrypt(s.DB.PasswordCipher)
 		if err != nil {
 			return err
 		}
-		dsn = installstate.BuildDSN(*s.DB, password)
+		dsn = installstate.BuildDSN(st, password)
 	}
 	db, err := store.Open(ctx, driver, dsn, 15*time.Second)
 	if err != nil {
@@ -457,6 +462,12 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 	dbState := installstate.DBState{
 		Host: form.Host, Port: form.Port, Name: form.Name,
 		User: form.User, TLS: form.TLS,
+	}
+	dbState, err := installstate.ApplyDBTLSPolicy(dbState)
+	if err != nil {
+		w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form,
+			"This database host is not local: tick TLS, or set DB_ALLOW_PLAINTEXT=true to accept a plaintext connection."))
+		return
 	}
 	dsn := installstate.BuildDSN(dbState, form.Password)
 

@@ -3,6 +3,7 @@ package installstate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +72,29 @@ func TestBuildSQLiteDSNRefusesURISyntax(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("file not created at the given path: %v", err)
+	}
+}
+
+// A plaintext connection to a non-local DB host is refused unless DB_TLS
+// switches it to TLS or DB_ALLOW_PLAINTEXT accepts it.
+func TestApplyDBTLSPolicy(t *testing.T) {
+	for _, h := range []string{"mariadb", "localhost", "127.0.0.2", "::1", "[::1]", "/run/mysqld/mysqld.sock", "db."} {
+		if _, err := applyDBTLSPolicy(DBState{Host: h}, false, false); err != nil {
+			t.Errorf("local host %q refused: %v", h, err)
+		}
+	}
+	for _, h := range []string{"db.example.com", "10.0.0.5", "172.18.0.2", "2001:db8::1", "[2001:db8::1]"} {
+		if _, err := applyDBTLSPolicy(DBState{Host: h}, false, false); !errors.Is(err, ErrPlaintextRemoteDB) {
+			t.Errorf("remote host %q: err = %v, want ErrPlaintextRemoteDB", h, err)
+		}
+		if st, err := applyDBTLSPolicy(DBState{Host: h}, true, false); err != nil || !st.TLS {
+			t.Errorf("remote host %q with DB_TLS: tls=%v err=%v", h, st.TLS, err)
+		}
+		if st, err := applyDBTLSPolicy(DBState{Host: h}, false, true); err != nil || st.TLS {
+			t.Errorf("remote host %q with opt-out: tls=%v err=%v", h, st.TLS, err)
+		}
+		if _, err := applyDBTLSPolicy(DBState{Host: h, TLS: true}, false, false); err != nil {
+			t.Errorf("remote host %q saved with TLS refused: %v", h, err)
+		}
 	}
 }

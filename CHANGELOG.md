@@ -47,6 +47,39 @@ is deliberately left as published.
   for SMS and OIDC; a super_admin has to make those changes.
 - If Settings -> WireGuard holds an endpoint that is not plain `host:port`,
   node joins fail until it is corrected there.
+- SMS gateway URLs (SMSAPI base URL, webhook URL) must be `https://`. The
+  settings form rejects `http://`, and a gateway already stored as `http://`
+  is refused at send time with a logged error instead of sending the token
+  and message in clear.
+- The panel refuses a plaintext connection to a MySQL/MariaDB host that is
+  not local; `DB_TLS=true` switches such a saved connection to verified TLS.
+  The backup drill and `hpg-rotate-secret` follow the same rule.
+- S3 backups ignore `HTTP_PROXY` / `HTTPS_PROXY`, so a proxy set in the
+  environment can no longer see backups or S3 credentials.
+- Host allow lists, the maintenance allow list and geo-block allow CIDRs
+  match the visitor's IP behind Cloudflare, like deny lists already did,
+  instead of the Cloudflare edge.
+
+### Upgrade notes
+
+- SMS: if Settings -> SMS holds an `http://` SMSAPI base URL or webhook URL,
+  SMS stops sending (the log says why) and the form will not save, even with
+  another provider selected. Change the URL to `https://`.
+- Database TLS: a MySQL/MariaDB host other than `localhost`, a loopback IP, a
+  socket path or a dot-free name such as the bundled `mariadb` service now
+  needs TLS, or the panel does not start. Private IPs (`10.x`, `172.x`,
+  `192.168.x`) and dotted names, including `host.docker.internal` and
+  Kubernetes service FQDNs, count as remote. Set `DB_TLS=true` to connect
+  with verified TLS, or `DB_ALLOW_PLAINTEXT=true` to keep a plaintext
+  connection (a warning is logged). Compose passes only the variables it
+  lists: take the updated compose file, or add `DB_TLS` and
+  `DB_ALLOW_PLAINTEXT` to the app service's `environment:` yourself.
+- S3 backups now connect to the endpoint directly. If the panel can reach
+  your S3 endpoint only through an HTTP proxy, backups to it fail; allow the
+  direct connection.
+- With Cloudflare IP trust on, allow lists (host access lists, maintenance
+  allow list, geo-block allow CIDRs) that listed Cloudflare ranges must list
+  the visitors' IPs instead: the Cloudflare ranges no longer let anyone in.
 
 ## [1.17.0] - 2026-12-13
 

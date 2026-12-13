@@ -23,6 +23,17 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
+// ErrInsecureGateway: an admin-set gateway URL is not https://. The message
+// and the gateway token would cross the network in clear, so Send refuses.
+var ErrInsecureGateway = errors.New("gateway URL must use https://")
+
+// IsHTTPSURL reports whether s is an absolute https:// URL - the only form
+// accepted for admin-set gateway URLs.
+func IsHTTPSURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
 // Provider identifies the upstream gateway.
 type Provider string
 
@@ -124,13 +135,19 @@ func (s *Sender) Send(ctx context.Context, toPhone, body string) error {
 	case ProviderTwilio:
 		return sendTwilio(ctx, cfg, toPhone, body)
 	case ProviderSMSAPI:
-		return sendSMSAPI(ctx, cfg, toPhone, body)
+		err = sendSMSAPI(ctx, cfg, toPhone, body)
 	case ProviderBulkGate:
 		return sendBulkGate(ctx, cfg, toPhone, body)
 	case ProviderWebhook:
-		return sendWebhook(ctx, cfg, toPhone, body)
+		err = sendWebhook(ctx, cfg, toPhone, body)
+	default:
+		return fmt.Errorf("sms: unknown provider %q", cfg.Provider)
 	}
-	return fmt.Errorf("sms: unknown provider %q", cfg.Provider)
+	if errors.Is(err, ErrInsecureGateway) && s.Logger != nil {
+		s.Logger.Error("sms: refusing to send through a plain http:// gateway; change the gateway URL to https:// in Settings -> SMS",
+			"provider", cfg.Provider)
+	}
+	return err
 }
 
 // CurrentConfig returns a copy of the cached config (or loads it). Used by
@@ -265,6 +282,9 @@ func sendSMSAPI(ctx context.Context, cfg *Config, to, body string) error {
 	if err != nil {
 		return fmt.Errorf("smsapi: bad url: %w", err)
 	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("smsapi: %w", ErrInsecureGateway)
+	}
 	if err := security.ValidateOutboundURL(u); err != nil {
 		return fmt.Errorf("smsapi: %w", err)
 	}
@@ -330,6 +350,9 @@ func sendWebhook(ctx context.Context, cfg *Config, to, body string) error {
 	u, err := url.Parse(cfg.WebhookURL)
 	if err != nil {
 		return fmt.Errorf("webhook: bad url: %w", err)
+	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("webhook: %w", ErrInsecureGateway)
 	}
 	if err := security.ValidateOutboundURL(u); err != nil {
 		return fmt.Errorf("webhook: %w", err)
