@@ -2455,7 +2455,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
+		"UPDATE users SET email = ?, full_name = ? WHERE id = ? AND role = 'client'", email, displayName, userID); err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
 			return
@@ -2676,12 +2676,17 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// ON DELETE CASCADE will remove the clients row when we delete the user.
 	// role='client' again in the DELETE so a concurrent promotion cannot slip in.
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID); err != nil {
+	res, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
 		}
 		redirectWithFlash(w, r, "/admin/clients", "", "delete failed")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
