@@ -519,9 +519,24 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		h.render2FA(w, r, http.StatusOK, d)
 		return
 	}
+	// Delivery can outlast the challenge. Re-write with its absolute expiry and
+	// only while it still exists: SET KEEPTTL on a lapsed key recreates it
+	// with no TTL at all.
+	remaining := time.Until(time.Unix(st.ExpiresAt, 0))
+	if remaining <= 0 {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
 	st.OTPMethod, st.OTPTicket = method, ticket
 	b, _ := json.Marshal(st)
-	if err := h.RDB.Set(ctx, portal2FARedisPfx+nonce, b, redis.KeepTTL).Err(); err != nil {
+	kept, err := h.RDB.SetXX(ctx, portal2FARedisPfx+nonce, b, remaining).Result()
+	if err == nil && !kept {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
+	if err != nil {
 		d.Error = "Could not send a code. Try again later."
 		h.render2FA(w, r, http.StatusInternalServerError, d)
 		return
@@ -602,7 +617,9 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var st portal2FAState
-	if err := json.Unmarshal(raw, &st); err != nil {
+	// ExpiresAt is the absolute bound; a record that outlived its Redis TTL
+	// (or lost it) must not complete a login.
+	if err := json.Unmarshal(raw, &st); err != nil || !time.Now().Before(time.Unix(st.ExpiresAt, 0)) {
 		h.clearPortal2FACookie(w)
 		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return

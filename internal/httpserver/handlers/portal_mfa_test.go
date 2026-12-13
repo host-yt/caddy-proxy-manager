@@ -204,4 +204,30 @@ func TestPortalSessionBoundToProofEpoch(t *testing.T) {
 	if cookieNamed(rec, portalCookie) == nil {
 		t.Fatal("current proof minted no session")
 	}
+
+	// A challenge record that lost its TTL (recreated by a late write) must
+	// still expire at its absolute ExpiresAt.
+	rec = httptest.NewRecorder()
+	h.LoginSubmit(rec, portalPost("/hpg-portal/login", url.Values{"email": {"epoch@example.com"}, "password": {"correct horse"}, "back": {"/"}}))
+	challenge = cookieNamed(rec, portal2FACookie)
+	if challenge == nil {
+		t.Fatalf("no 2FA challenge: status %d", rec.Code)
+	}
+	if ticket, err = auth.StoreSMSOTP(ctx, rdb, uid, "654321"); err != nil {
+		t.Fatal(err)
+	}
+	if _, st = h.loadPortal2FA(ctx, portalPost("/", url.Values{}, challenge)); st == nil {
+		t.Fatal("challenge missing")
+	}
+	st.OTPMethod, st.OTPTicket = "sms", ticket
+	st.ExpiresAt = time.Now().Add(-time.Second).Unix()
+	b, _ = json.Marshal(st)
+	if err := rdb.Set(ctx, portal2FARedisPfx+challenge.Value, b, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.Portal2FASubmit(rec, portalPost("/hpg-portal/2fa", url.Values{"method": {"sms"}, "code": {"654-321"}}, challenge))
+	if cookieNamed(rec, portalCookie) != nil {
+		t.Fatal("expired 2FA challenge minted a portal session")
+	}
 }
