@@ -4,6 +4,7 @@ package jobs
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -129,6 +130,9 @@ func (j *WGKeyRotationJob) tick(ctx context.Context) {
 			continue
 		}
 		if err := j.rotatePeer(tickCtx, db, c.peerID); err != nil {
+			if errors.Is(err, wgpeer.ErrPeerNotRotatable) {
+				continue
+			}
 			j.Logger.Error("wg key rotation failed", "peer_id", c.peerID, "err", err)
 			continue
 		}
@@ -158,7 +162,7 @@ func (j *WGKeyRotationJob) resync(ctx context.Context, nodeID int64) {
 func (j *WGKeyRotationJob) rotatePeer(ctx context.Context, db *sql.DB, peerID int64) error {
 	// Delegate to the service so privkey encryption + bootstrap token issuance
 	// follow the exact same path as a manual key rotation.
-	if _, err := j.Peers.RotateKey(ctx, peerID); err != nil {
+	if _, err := j.Peers.RotateActiveKey(ctx, peerID); err != nil {
 		return err
 	}
 	// Record in audit log; best-effort.

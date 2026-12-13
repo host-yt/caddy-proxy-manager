@@ -59,3 +59,80 @@ func TestConsumeBootstrapKeepsTokenOnFailure(t *testing.T) {
 		t.Fatalf("second consume: want ErrTokenInvalid, got %v", err)
 	}
 }
+
+func TestRotationPreservesRevocation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ha   bool
+	}{{name: "standalone"}, {name: "HA", ha: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openTestDB(t)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx := context.Background()
+			svc := newTestSvc(db)
+			clientID := insertTestClient(t, db, ctx)
+			nodeID := insertTunnelNode(t, db, ctx, "100.96.56.0/24", 1)
+
+			var primary, sibling Peer
+			var token string
+			var err error
+			if tc.ha {
+				otherNode := insertTunnelNode(t, db, ctx, "100.96.57.0/24", 1)
+				var peers []Peer
+				_, peers, token, err = svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{nodeID, otherNode}, Name: "ha"})
+				if err == nil {
+					primary, sibling = peers[0], peers[1]
+				}
+			} else {
+				primary, token, err = svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "single"})
+			}
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if got, err := svc.RotateActiveKey(ctx, primary.ID); !errors.Is(err, ErrPeerNotRotatable) || got != "" {
+				t.Fatalf("scheduled rotation of pending peer: issued token=%t, err=%v", got != "", err)
+			}
+			// Represent the status at candidate selection while keeping a valid
+			// unused bootstrap token, as can exist after an admin reissue.
+			if _, err := db.Exec("UPDATE customer_wg_peer SET status='active' WHERE id IN (?, ?)", primary.ID, sibling.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Revoke(ctx, primary.ID); err != nil {
+				t.Fatalf("revoke: %v", err)
+			}
+			for _, rotate := range []func(context.Context, int64) (string, error){svc.RotateActiveKey, svc.RotateKey} {
+				if got, err := rotate(ctx, primary.ID); !errors.Is(err, ErrPeerNotRotatable) || got != "" {
+					t.Fatalf("rotation of revoked peer: issued token=%t, err=%v", got != "", err)
+				}
+			}
+			if tc.ha {
+				if peerPubkey(t, db, sibling.ID) != sibling.Pubkey {
+					t.Fatal("rotation through revoked primary changed the live sibling")
+				}
+				if _, err := svc.RotateActiveKey(ctx, sibling.ID); err != nil {
+					t.Fatalf("rotate active sibling: %v", err)
+				}
+				if peerPubkey(t, db, sibling.ID) == sibling.Pubkey {
+					t.Fatal("live sibling did not rotate")
+				}
+			}
+			var status string
+			var tokenCount int
+			if err := db.QueryRow("SELECT status FROM customer_wg_peer WHERE id=?", primary.ID).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			if status != "revoked" || peerPubkey(t, db, primary.ID) != primary.Pubkey {
+				t.Fatal("rotation modified the revoked peer")
+			}
+			if err := db.QueryRow("SELECT COUNT(*) FROM customer_wg_bootstrap WHERE peer_id=?", primary.ID).Scan(&tokenCount); err != nil {
+				t.Fatal(err)
+			}
+			if tokenCount != 1 {
+				t.Fatalf("revoked peer has %d bootstrap tokens, want only the original", tokenCount)
+			}
+			if _, err := svc.ConsumeBootstrap(ctx, token); !errors.Is(err, ErrTokenInvalid) {
+				t.Fatalf("redeem revoked peer's token: want ErrTokenInvalid, got %v", err)
+			}
+		})
+	}
+}

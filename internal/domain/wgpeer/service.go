@@ -283,6 +283,9 @@ func (s *Service) Revoke(ctx context.Context, peerID int64) error {
 	return err
 }
 
+// ErrPeerNotRotatable indicates that the primary no longer has an eligible status.
+var ErrPeerNotRotatable = errors.New("wgpeer: peer is no longer eligible for key rotation")
+
 // RotateKey generates a fresh server-side keypair + bootstrap token so
 // the customer can re-install with new credentials. Old key stays valid
 // until the new .conf is downloaded and applied; reconciler swaps the
@@ -295,6 +298,15 @@ func (s *Service) Revoke(ctx context.Context, peerID int64) error {
 // only worked against the one rotated node and every failover path was
 // silently dead until the next full re-provision.
 func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
+	return s.rotateKey(ctx, peerID, false)
+}
+
+// RotateActiveKey is the scheduled path: only a still-active primary is eligible.
+func (s *Service) RotateActiveKey(ctx context.Context, peerID int64) (string, error) {
+	return s.rotateKey(ctx, peerID, true)
+}
+
+func (s *Service) rotateKey(ctx context.Context, peerID int64, activeOnly bool) (string, error) {
 	var (
 		nodeID int64
 		group  sql.NullString
@@ -315,30 +327,14 @@ func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
 	// Rotation is also the moment a classic peer picks up a PSK: the customer
 	// has to re-import the .conf anyway, so nothing breaks retroactively.
 	nodeIDs := s.groupNodeIDs(ctx, nodeID, group.String)
-	withPSK, err := s.groupSupportsPSK(ctx, nodeIDs, group.String)
-	if err != nil {
-		if !errors.Is(err, ErrPSKUnsupported) {
-			return "", err
+	withPSK, pskErr := s.groupSupportsPSK(ctx, nodeIDs, group.String)
+	if pskErr != nil {
+		if !errors.Is(pskErr, ErrPSKUnsupported) {
+			return "", pskErr
 		}
-		// Rotating the key matters more than keeping the PSK: refusing here
-		// turns a security control into one that never runs again. Drop to a
-		// classic peer (psk_enc goes NULL below, so the node's pull and the
-		// rendered .conf agree) and make the degradation findable.
+		// A lagging node can still accept a classic rotated peer. Clear the PSK
+		// across the group so node snapshots and the bootstrap config agree.
 		withPSK = false
-		if s.Logger != nil {
-			s.Logger.Warn("wg key rotated without a preshared key", "peer_id", peerID, "node_id", nodeID, "err", err)
-		}
-		audit.Write(ctx, s.DB, s.Logger, nil, audit.Entry{
-			ActorType: audit.ActorSystem,
-			Action:    "wg_peer.psk_dropped",
-			Entity:    "wg_peer",
-			EntityID:  strconv.FormatInt(peerID, 10),
-			Meta: map[string]any{
-				"node_id":       nodeID,
-				"peer_group_id": group.String,
-				"reason":        err.Error(),
-			},
-		})
 	}
 
 	// One transaction for the whole group: a group left half-rotated is the
@@ -350,7 +346,7 @@ func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	ids, err := rotationTargets(ctx, tx, peerID, group.String)
+	ids, err := rotationTargets(ctx, tx, peerID, group.String, activeOnly)
 	if err != nil {
 		return "", err
 	}
@@ -365,48 +361,80 @@ func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
 		}
 		// Stamp both timestamp columns so key-age UX and alerts treat manual
 		// rotation the same as job-driven rotation.
-		if _, err := tx.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			`UPDATE customer_wg_peer
 			    SET pubkey=?, server_privkey_e2=?, psk_enc=?, status='pending',
 			        last_rotated_at=NOW(), last_key_rotation_at=NOW(),
 			        rotation_alert_sent_at=NULL
-			  WHERE id=?`,
-			kp.PublicKey, []byte(encPriv), encPSK, id); err != nil {
+			  WHERE id=? AND status<>'revoked'`,
+			kp.PublicKey, []byte(encPriv), encPSK, id)
+		if err != nil {
 			return "", err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return "", err
+		}
+		if n != 1 {
+			return "", fmt.Errorf("wgpeer: rotation updated %d rows for peer %d", n, id)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
+	if pskErr != nil {
+		if s.Logger != nil {
+			s.Logger.Warn("wg key rotated without a preshared key", "peer_id", peerID, "node_id", nodeID, "err", pskErr)
+		}
+		audit.Write(ctx, s.DB, s.Logger, nil, audit.Entry{
+			ActorType: audit.ActorSystem,
+			Action:    "wg_peer.psk_dropped",
+			Entity:    "wg_peer",
+			EntityID:  strconv.FormatInt(peerID, 10),
+			Meta: map[string]any{
+				"node_id":       nodeID,
+				"peer_group_id": group.String,
+				"reason":        pskErr.Error(),
+			},
+		})
+	}
 	return issueBootstrap(ctx, s.DB, peerID)
 }
 
-// rotationTargets lists the peer rows one rotation must cover: the peer
-// itself plus every live HA sibling, locked so a concurrent rotation of
-// another member of the same group cannot interleave. Revoked siblings are
-// left alone - their keys are meant to be dead.
-func rotationTargets(ctx context.Context, tx *sql.Tx, peerID int64, groupID string) ([]int64, error) {
-	if groupID == "" {
-		return []int64{peerID}, nil
+// rotationTargets locks the live rows in a consistent order for all rotations
+// of a group. The primary must be among those rows before any keys change.
+func rotationTargets(ctx context.Context, tx *sql.Tx, peerID int64, groupID string, activeOnly bool) ([]int64, error) {
+	query := `SELECT id, status FROM customer_wg_peer WHERE id=? AND status<>'revoked'`
+	var arg any = peerID
+	if groupID != "" {
+		query = `SELECT id, status FROM customer_wg_peer WHERE peer_group_id=? AND status<>'revoked' ORDER BY id`
+		arg = groupID
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id FROM customer_wg_peer WHERE peer_group_id=? AND status<>'revoked' ORDER BY id`+store.ForUpdate(),
-		groupID)
+	rows, err := tx.QueryContext(ctx, query+store.ForUpdate(), arg)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	ids := []int64{peerID}
+	var ids []int64
+	var eligible bool
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var status string
+		if err := rows.Scan(&id, &status); err != nil {
 			return nil, err
 		}
-		if id != peerID {
-			ids = append(ids, id)
+		if id == peerID {
+			eligible = !activeOnly || status == "active"
 		}
+		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !eligible {
+		return nil, ErrPeerNotRotatable
+	}
+	return ids, nil
 }
 
 // ErrPSKUnsupported is returned when a peer group already carries preshared
@@ -587,10 +615,11 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 	)
 	if err := tx.QueryRowContext(ctx,
 		`SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
-		 FROM customer_wg_peer WHERE id=?`,
+		 FROM customer_wg_peer WHERE id=?`+store.ForUpdate(),
 		peerID).Scan(&clientID, &nodeID, &name, &pubkey, &encPriv, &assignedIP, &status, &peerGroup, &encPSK); err != nil {
 		return BootstrapResult{}, err
 	}
+	// Keep revocation serialized with the status check and activation below.
 	if status == "revoked" {
 		return BootstrapResult{}, ErrTokenInvalid
 	}
