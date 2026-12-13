@@ -720,10 +720,32 @@ func (h *AuthHandlers) renderTOTPRetry(w http.ResponseWriter, r *http.Request, s
 	h.renderTOTP(w, status, h.stampTOTP(r, d))
 }
 
+// requireSameOriginMFA protects POSTs made before session CSRF is available.
+// SameSite cookies may accompany a sibling origin's form. Require the
+// browser's Origin to match the panel request's scheme and authority.
+func requireSameOriginMFA(w http.ResponseWriter, r *http.Request) bool {
+	// TLS-terminating proxies preserve Host and set X-Forwarded-Proto, as
+	// for session cookies. Never use X-Forwarded-Host as the target.
+	scheme, defaultPort := "http", ":80"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme, defaultPort = "https", ":443"
+	}
+	origin := r.Header.Values("Origin")
+	target := strings.TrimSuffix(r.Host, defaultPort)
+	if target != "" && len(origin) == 1 && strings.EqualFold(origin[0], scheme+"://"+target) {
+		return true
+	}
+	http.Error(w, "MFA requires a same-origin request", http.StatusForbidden)
+	return false
+}
+
 // TOTPVerify validates whichever second-factor the user picked on the
 // /auth/2fa page (totp | recovery | sms | email). totp also accepts a
 // recovery code in the same field as a graceful-degradation path.
 func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
+	if !requireSameOriginMFA(w, r) {
+		return
+	}
 	_ = r.ParseForm()
 	method := strings.TrimSpace(r.FormValue("method"))
 	code := strings.TrimSpace(r.FormValue("code"))
@@ -860,6 +882,9 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 // `method`=sms|email. Returns 204 on success, 4xx/5xx with text body on
 // failure. Requires pending 2FA cookie (no session yet).
 func (h *AuthHandlers) TwoFASend(w http.ResponseWriter, r *http.Request) {
+	if !requireSameOriginMFA(w, r) {
+		return
+	}
 	_ = r.ParseForm()
 	method := strings.TrimSpace(r.FormValue("method"))
 	pend, ok := h.readPending2FA(r)
@@ -2338,6 +2363,9 @@ func (h *AuthHandlers) SMSOTPChallenge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
+	if !requireSameOriginMFA(w, r) {
+		return
+	}
 	_ = r.ParseForm()
 	code := strings.TrimSpace(r.FormValue("code"))
 
@@ -2485,6 +2513,9 @@ func (h *AuthHandlers) EmailOTPChallenge(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
+	if !requireSameOriginMFA(w, r) {
+		return
+	}
 	_ = r.ParseForm()
 	code := strings.TrimSpace(r.FormValue("code"))
 	otpCookie, err := r.Cookie("hpg_emailotp")
