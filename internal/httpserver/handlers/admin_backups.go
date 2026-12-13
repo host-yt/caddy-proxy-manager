@@ -469,6 +469,10 @@ func (h *AdminHandlers) BackupsSaveSchedule(w http.ResponseWriter, r *http.Reque
 	if intervalH < 0 {
 		intervalH = 0
 	}
+	if intervalH > backup.MaxScheduleIntervalHours {
+		redirectWithFlash(w, r, "/admin/backups", "", "interval must be at most "+strconv.Itoa(backup.MaxScheduleIntervalHours)+" hours")
+		return
+	}
 	if retentionD < 0 {
 		retentionD = 0
 	}

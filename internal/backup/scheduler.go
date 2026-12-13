@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+// MaxScheduleIntervalHours is the largest interval a time.Duration can hold.
+const MaxScheduleIntervalHours = int(math.MaxInt64 / int64(time.Hour))
 
 // Scheduler periodically runs backups for every enabled destination based on
 // the `backup.schedule_interval_hours` setting (0 disables).
@@ -64,7 +68,8 @@ func (s *Scheduler) intervalHours(ctx context.Context) int {
 		return 0
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil {
+	// Out of range would overflow the timer into firing immediately, forever.
+	if err != nil || n > MaxScheduleIntervalHours {
 		return 0
 	}
 	return n
