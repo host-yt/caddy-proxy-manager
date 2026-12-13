@@ -12,6 +12,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -314,8 +315,9 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 // any range). A new service's port range is the full 1..65535 so a
 // single service can carry many admin-added routes. New backends get
 // new services on demand; deleting the last route does not GC the
-// service (cheap, lets the admin reuse it later).
-func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+// service (cheap, lets the admin reuse it later). A new service counts against
+// the owning reseller's service cap, checked in the transaction that inserts it.
+func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
 	var id int64
 	err := db.QueryRowContext(ctx,
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ?
@@ -328,7 +330,21 @@ func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backend
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	res, err := db.ExecContext(ctx,
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op once committed
+	var resellerID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id = ?", clientID).Scan(&resellerID); err != nil {
+		return 0, err
+	}
+	if resellerID.Valid {
+		if err := q.CanCreateService(ctx, tx, resellerID.Int64, planID); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end,
 		   plan_id, node_group_id, status)
 		 VALUES (?, ?, ?, 1, 65535, ?, ?, 'active')`,
@@ -337,5 +353,5 @@ func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backend
 		return 0, err
 	}
 	id, _ = res.LastInsertId()
-	return id, nil
+	return id, tx.Commit()
 }
