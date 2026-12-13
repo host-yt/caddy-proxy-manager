@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // validBootstrapToken is the last gate before a token is interpolated into a
@@ -79,4 +82,41 @@ func TestBootstrapTokenChannels(t *testing.T) {
 	if got := bootstrapToken(r); got != "f" {
 		t.Fatalf("form token = %q", got)
 	}
+}
+
+func TestPeerStatusBootstrapExpiry(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec(`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, status, last_handshake_at)
+		VALUES (9, 1, 1, 'p', '100.96.0.9', 'active', '2026-06-24 10:00:00')`); err != nil {
+		t.Fatalf("seed peer: %v", err)
+	}
+	token := strings.Repeat("a", 192)
+	if _, err := db.Exec(`INSERT INTO customer_wg_bootstrap (token, peer_id, expires_at)
+		VALUES (?, 9, `+store.DateAdd(1, "HOUR")+`)`, token); err != nil {
+		t.Fatalf("seed token: %v", err)
+	}
+
+	h := &WGBootstrapHandler{DB: func() *sql.DB { return db }}
+	expectStatus := func(wantCode int, wantBody string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/wg/status", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.PeerStatus(rec, req)
+		if rec.Code != wantCode || rec.Body.String() != wantBody {
+			t.Fatalf("status = %d, body = %q; want %d, %q", rec.Code, rec.Body.String(), wantCode, wantBody)
+		}
+	}
+
+	const peerStatus = `{"status":"active","last_handshake":"2026-06-24T10:00:00Z"}`
+	expectStatus(http.StatusOK, peerStatus)
+	if _, err := db.Exec(`UPDATE customer_wg_bootstrap SET consumed_at = NOW() WHERE token = ?`, token); err != nil {
+		t.Fatalf("mark token consumed: %v", err)
+	}
+	expectStatus(http.StatusOK, peerStatus)
+	if _, err := db.Exec(`UPDATE customer_wg_bootstrap SET expires_at = `+store.DateSub(1, "HOUR")+`
+		WHERE token = ?`, token); err != nil {
+		t.Fatalf("expire token: %v", err)
+	}
+	expectStatus(http.StatusNotFound, "unknown token\n")
 }

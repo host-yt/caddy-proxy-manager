@@ -411,7 +411,8 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 }
 
 // PeerStatus serves GET /api/wg/status (bearer token) used by the create-tunnel
-// wizard to live-poll whether the customer has finished install. Returns
+// wizard to live-poll whether the customer has finished install, even after
+// config download consumes the token, until it expires. Returns
 // minimal JSON: { "status": "pending|active", "last_handshake": "RFC3339|null" }
 func (h *WGBootstrapHandler) PeerStatus(w http.ResponseWriter, r *http.Request) {
 	if h.rateLimited(r) {
@@ -436,7 +437,7 @@ func (h *WGBootstrapHandler) PeerStatus(w http.ResponseWriter, r *http.Request) 
 		`SELECT p.status, p.last_handshake_at
 		   FROM customer_wg_bootstrap b
 		   JOIN customer_wg_peer p ON p.id = b.peer_id
-		  WHERE b.token=?`, token).Scan(&status, &hs)
+		  WHERE b.token = ? AND b.expires_at > NOW()`, token).Scan(&status, &hs)
 	if err != nil {
 		http.Error(w, "unknown token", http.StatusNotFound)
 		return
