@@ -145,21 +145,31 @@ func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
 	if err != nil {
 		return err
 	}
+	routeNodes := make(map[int64][]int64, len(routeIDs))
 	for _, rid := range routeIDs {
-		if err := s.Delete(ctx, 0, rid); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		n, err := s.routeNodes(ctx, 0, rid)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("route %d delete: %w", rid, err)
 		}
+		if err == nil {
+			routeNodes[rid] = n
+		}
 	}
-	// Collected after the route deletes: what is left are the stream nodes.
 	nodes, err := s.serviceNodes(ctx, serviceID)
 	if err != nil {
 		return err
 	}
+	// One transaction: a failure leaves the service whole, never half-deleted.
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	for rid, n := range routeNodes {
+		if err := s.deleteRouteTx(ctx, tx, rid, n); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("route %d delete: %w", rid, err)
+		}
+	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM services WHERE id = ?", serviceID)
 	if err != nil {
 		return fmt.Errorf("service delete: %w", err)
@@ -172,6 +182,9 @@ func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	for rid, n := range routeNodes {
+		s.removeFromNodes(rid, n)
 	}
 	for _, n := range nodes {
 		s.SchedulePush(n)

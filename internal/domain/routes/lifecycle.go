@@ -808,30 +808,50 @@ func unprovenHosts(aliases, verified string) []string {
 // Delete removes the route, decrements the node counter, and rebuilds the
 // node config so Caddy stops serving the domain.
 func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
+	allNodes, err := s.routeNodes(ctx, clientID, routeID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := s.deleteRouteTx(ctx, tx, routeID, allNodes); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.removeFromNodes(routeID, allNodes)
+	return nil
+}
+
+// routeNodes returns the primary node first, then every fan-out peer holding
+// a copy of the route, after the ownership check (clientID 0 skips it).
+func (s *Service) routeNodes(ctx context.Context, clientID, routeID int64) ([]int64, error) {
 	var ownerClient, nodeID int64
 	if err := s.DB.QueryRowContext(ctx,
 		`SELECT sv.client_id, r.caddy_node_id FROM routes r
 		 JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
 		routeID,
 	).Scan(&ownerClient, &nodeID); err != nil {
-		return err
+		return nil, err
 	}
 	if clientID != 0 && ownerClient != clientID {
-		return ErrServiceNotYours
+		return nil, ErrServiceNotYours
 	}
-
-	// Collect all fan-out nodes before the transaction so we can decrement
-	// every node that holds a copy of this route.
-	fanOutNodes, err := s.fanOutNodes(ctx, routeID, nodeID)
+	fan, err := s.fanOutNodes(ctx, routeID, nodeID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return append([]int64{nodeID}, fan...), nil
+}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck
+// deleteRouteTx is the database half of a route delete: the row, the node
+// counters (allNodes from routeNodes) and the push markers. The caller commits
+// and then calls removeFromNodes.
+func (s *Service) deleteRouteTx(ctx context.Context, tx *sql.Tx, routeID int64, allNodes []int64) error {
 	res, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ?", routeID)
 	if err != nil {
 		return err
@@ -840,32 +860,34 @@ func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	// Decrement primary node.
-	if _, err := tx.ExecContext(ctx,
-		"UPDATE caddy_nodes SET current_routes = GREATEST(current_routes - 1, 0) WHERE id = ?", nodeID); err != nil {
+	if err := detachWAFEvents(ctx, tx, routeID); err != nil {
 		return err
 	}
-	// Decrement fan-out peers and clean up assignments table.
-	if len(fanOutNodes) > 0 {
-		for _, peerID := range fanOutNodes {
-			if _, err := tx.ExecContext(ctx,
-				"UPDATE caddy_nodes SET current_routes = GREATEST(current_routes - 1, 0) WHERE id = ?", peerID); err != nil {
-				return err
-			}
+	for _, nid := range allNodes {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE caddy_nodes SET current_routes = GREATEST(current_routes - 1, 0) WHERE id = ?", nid); err != nil {
+			return err
 		}
+	}
+	if len(allNodes) > 1 {
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM route_node_assignments WHERE route_id = ?", routeID); err != nil {
 			return err
 		}
 	}
-	if err := s.markPushPending(ctx, tx, append([]int64{nodeID}, fanOutNodes...)...); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
+	return s.markPushPending(ctx, tx, allNodes...)
+}
 
-	allNodes := append([]int64{nodeID}, fanOutNodes...)
+// detachWAFEvents unlinks the route's WAF history (waf_events.route_id is a
+// soft ref): SQLite reuses the highest route id, so a leftover reference would
+// show old events under whichever route gets that id next.
+func detachWAFEvents(ctx context.Context, tx *sql.Tx, routeID int64) error {
+	_, err := tx.ExecContext(ctx, "UPDATE waf_events SET route_id = NULL WHERE route_id = ?", routeID)
+	return err
+}
+
+// removeFromNodes pushes the removal of a deleted route to every node it was on.
+func (s *Service) removeFromNodes(routeID int64, allNodes []int64) {
 	go func() {
 		defer recoverBg(s.Logger, "pushRouteIncremental.remove")
 		ctx, cancel := context.WithTimeout(s.BackgroundCtx(), 30*time.Second)
@@ -875,7 +897,6 @@ func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
 			_ = s.pushRouteIncremental(ctx, nid, routeID, routeRemove)
 		}
 	}()
-	return nil
 }
 
 // fanOutNodes returns node IDs in route_node_assignments for routeID,
@@ -938,6 +959,9 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM route_node_assignments WHERE route_id = ?", routeID); err != nil {
+		return nil, err
+	}
+	if err := detachWAFEvents(ctx, tx, routeID); err != nil {
 		return nil, err
 	}
 	for _, n := range nodes {

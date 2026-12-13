@@ -178,6 +178,7 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 
 	evs := make([]wafevents.Event, 0, len(items))
 	keys := make([]string, 0, len(items))
+	legacy := make([]string, 0, len(items))
 	for _, item := range items {
 		e, ok := toWAFEvent(item)
 		if !ok {
@@ -195,11 +196,18 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		}
 		evs = append(evs, e)
 		keys = append(keys, wafEventKey(nodeID, e, item.TxID))
+		// An agent upgraded to send tx_id re-reads lines the old one already
+		// shipped: also match the legacy field-hash key so they stay dropped.
+		lk := ""
+		if item.TxID != "" {
+			lk = wafEventKey(nodeID, e, "")
+		}
+		legacy = append(legacy, lk)
 	}
 
 	// Idempotent batch insert in ONE transaction: replays of already-ingested
 	// lines (or ones cleared by an operator) are silently dropped, never re-created.
-	inserted, insErr := h.WAFEvents.InsertBatchIfNew(ctx, evs, keys)
+	inserted, insErr := h.WAFEvents.InsertBatchIfNew(ctx, evs, keys, legacy)
 	if insErr != nil {
 		h.Logger.Warn("waf ingest batch insert", "err", insErr)
 	}

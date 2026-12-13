@@ -136,8 +136,8 @@ func (s *Store) InsertIfNew(ctx context.Context, e Event, key string) (bool, err
 // budget at 500 events. The shared tx keeps ledger row + event insert atomic
 // per event; on any error nothing commits, the node re-ships, and dedup drops
 // the replays. inserted[i] reports whether events[i] was newly stored.
-func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys []string) ([]bool, error) {
-	if len(events) != len(keys) {
+func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, legacy []string) ([]bool, error) {
+	if len(events) != len(keys) || len(events) != len(legacy) {
 		return nil, errors.New("wafevents: events and keys length mismatch")
 	}
 	inserted := make([]bool, len(events))
@@ -164,6 +164,19 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys []str
 	}
 	defer ins.Close()
 	for i := range events {
+		// legacy[i] is the pre-upgrade key of the same event; it is only read,
+		// never written, so same-second identical requests stay separate.
+		if legacy[i] != "" {
+			var one int
+			err := tx.QueryRowContext(ctx,
+				"SELECT 1 FROM waf_seen_events WHERE event_hash = ?", legacy[i]).Scan(&one)
+			if err == nil {
+				continue // ingested before the key format changed
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+		}
 		res, err := seen.ExecContext(ctx, keys[i])
 		if err != nil {
 			return nil, err
