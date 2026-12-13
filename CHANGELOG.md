@@ -23,6 +23,288 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Security
+
+- Rotating `APP_SECRET` now revokes all API keys; old tokens no longer keep
+  working through the legacy hash check.
+- `hpg-rotate-secret` uses verified TLS to the database when the saved install
+  state or `--db-tls` / `DB_TLS` asks for it.
+- The backup drill connects to the database with the install's saved TLS
+  setting; with `DB_TLS=true` the install wizard pre-ticks TLS.
+- The install wizard refuses cross-origin form submissions, closing CSRF in
+  token-free loopback mode.
+- The installer's MySQL database name can no longer inject driver options such
+  as `allowAllFiles`.
+- The installer's SQLite path can no longer escape the app directory through
+  percent-escapes or `?`.
+- Install wizard pages no longer show saved setup details to visitors without
+  the install token.
+- Maintenance allow-listed IPs now pass the route's normal gates and reach
+  only the screened backend; redirect routes in maintenance never proxy.
+- An emptied backend pool no longer falls back to an unscreened primary, and a
+  stored resolver can no longer override a screened pool.
+- The External-origin DNS exemption now covers only the origin, not the
+  route's location or SSO targets.
+- The access-portal session cookie is no longer forwarded to application
+  backends.
+- The External route access bearer is now stripped on location-rule backends.
+- Visitor IP bans now match the real client address behind Cloudflare.
+- Large cache TTLs no longer crash config generation for the whole node.
+- mTLS role callbacks to an https panel now use verified TLS.
+- Domain verification no longer applies a proof to a hostname swapped in by a
+  concurrent edit.
+- Customer DNS/SSL retries and the reconciler no longer re-enable
+  operator-disabled routes.
+- mTLS and PQ-only routes are activated only together with their TLS
+  connection policy.
+- A full config push overtaken by another panel replica now rebuilds instead
+  of leaving the node on an older config.
+- TCP/UDP streams stop when their service is suspended or terminated.
+- Admin host creation no longer reuses a service from another node group.
+- Unproven aliases no longer reserve hostnames against other tenants.
+- Route creation enforces the plan's `max_ports` limit.
+- Tunnel-backed routes are served only from nodes that hold the client's own
+  tunnel, so traffic can no longer reach another customer's peer after
+  failover or on fan-out nodes.
+- Routes no longer use a tunnel peer that belongs to another client.
+- Rotating a WireGuard key invalidates install links issued before the
+  rotation.
+- Scheduled key rotation no longer re-activates revoked tunnels.
+- A tunnel download racing with revocation can no longer re-activate the
+  revoked tunnel.
+- Disabling a node's tunnel now removes its customer peers and stops its
+  install links from releasing credentials.
+- WireGuard control IP and subnet settings are validated, closing a directive
+  injection into the root-run sidecar config.
+- Proxy and stream backends can no longer target cloud instance-metadata
+  addresses `100.100.100.200` and `fd00:ec2::254`.
+- Outbound requests (instance sync, SMS gateways, webhooks, SIEM, OAuth)
+  refuse https-to-http redirects.
+- OIDC requires https for discovery, signing keys and token exchange,
+  including every redirect.
+- OIDC discovery, signing-key and token responses are capped at 1 MiB after
+  decompression.
+- Node metrics scraping no longer follows redirects.
+- Node metrics parsing no longer keeps per-host label data, which a node could
+  use to exhaust panel memory.
+- The Terraform provider refuses redirects to another host or to http.
+- SMS 2FA enrollment can no longer disable the instance-wide SMS sender.
+- Node agent replaces the tunnel firewall table atomically, so a refresh or a
+  failed rebuild never leaves customer tunnels unfiltered.
+- Node agent skips access-log records larger than its 8 MiB read window
+  instead of stalling access-log forwarding.
+- Node agent caps WAF event fields and splits batches by encoded size, so long
+  URIs can no longer block WAF event forwarding.
+- Access-log and WAF attribution only considers served, verified routes, so a
+  pending route cannot capture other routes' requests.
+- `doctor` (panel and node agent) escapes control characters in its output.
+- Host state changes (enable, disable, maintenance, SSL retry, secret
+  regeneration) now rebuild every node serving the host, not only its primary.
+- Bulk SSL retry no longer re-enables disabled hosts.
+- NPM import brings access-list-protected proxy hosts in disabled instead of
+  publishing them without protection.
+- Self-provisioning no longer reverses a super admin's reassignment or release
+  of an admin's own client.
+- The internal admin plan can no longer be substituted by a reseller-authored
+  plan of the same name.
+- Hosts and streams self-provisioned by reseller admins count against the
+  reseller's service limit.
+- The NPM import report is size-bounded and the import honours its deadline.
+- Reject negative route IDs on WAF suppression create and delete, so non-super
+  admins can no longer create or delete global suppressions.
+- Reject negative route IDs on WAF event purge, so non-super admins can no
+  longer erase all WAF history.
+- Deduplicate WAF events on the Coraza transaction ID, so bursts of identical
+  requests are no longer collapsed and surge alerts count them correctly.
+- On SQLite, a route that reuses a deleted route's ID no longer exposes the
+  old route's WAF history or inherits its rule suppressions.
+- Saving a webhook endpoint with "Enabled" unchecked now actually disables it.
+- SQLite backups stay restorable when a stored text value contains a NUL byte.
+- Backup schedule intervals that overflow the timer are rejected instead of
+  running backups back to back.
+- S3 backup destinations no longer inflate gzip-compressed replies without a
+  size limit.
+- FTP and SFTP backup connections are bound to the operation's deadline, so a
+  stalled server cannot block the scheduler.
+- The FTP backup control connection is capped at 1 MiB to prevent memory
+  exhaustion from oversized replies.
+- The panel refuses redirects from node admin APIs, so a node cannot make the
+  panel read another admin endpoint's config.
+- Plain HTTP now redirects to HTTPS for every route on a hostname that has an
+  mTLS route.
+- The node-agent admin proxy bounds request-body and idle time.
+- The node-agent admin proxy refuses partial writes to the config root and
+  admin block.
+- Access-portal route resolution requires a proven host match; a malformed
+  Host header could previously skip the login.
+- Adding or removing an mTLS path rule now redeploys every serving node, so
+  the first rule is enforced immediately.
+- Tunnel bootstrap rate-limit counters get their expiry atomically, so a
+  cancelled request can no longer lock an IP out for good.
+- The tunnel status endpoint refuses expired setup tokens.
+- Node stats reports count each tunnel peer once, so repeated keys cannot
+  inflate traffic totals.
+- The tunnel DNS sync helper builds its hosts file in a private directory
+  instead of a guessable /tmp path.
+- `node-join.sh` refuses join responses that would inject directives into the
+  generated WireGuard, compose or Caddy config, and warns on a non-https
+  manager URL.
+- `node-psk.sh` keeps the new preshared key out of process arguments.
+- A committed mesh rekey confirm keeps succeeding after its token expires, so
+  a lost response can no longer split the mesh.
+- The mesh WireGuard sidecar detects config changes by content as well as
+  mtime, so peer removals are not missed.
+- Node removals and rekeys keep reaching the mesh interface while mesh mode is
+  turned off.
+- API keys owned by a support-role user are now read-only.
+- The client API can no longer change or delete a staff login linked to a
+  staff self-client.
+- A route update echoing an enabled backend TLS-verify bypass no longer races
+  and undoes a super-admin disabling it.
+- Deleting a node clears its Caddy config first when it still serves secondary
+  route copies, and refuses if it can't.
+- Idempotent API replays now run after scope, owner and source-IP checks.
+- Public API docs stay hidden when the visibility setting can't be read.
+- API keys whose expiry or rate limit fails to save are discarded instead of
+  shown.
+- Saving a host as a restricted or reseller admin no longer lifts the
+  quarantine on a rejected custom handler chain.
+- Service port reservations match backend IPs by address, not spelling.
+- Upstream pool and proxy location ports added by restricted or reseller
+  admins must fall inside the service's port range.
+- Hosts list status totals no longer include other tenants' hosts.
+- The new-host DNS check no longer reveals nodes outside the admin's granted
+  node groups.
+- Migrating a legacy TOTP secret at sign-in no longer overwrites an
+  authenticator enrolled at the same time.
+- Login email codes are sent to the account's current address, not the one
+  cached when the login started.
+- Ending impersonation no longer restores an admin session revoked during the
+  request.
+- Password reset links go to the stored account address, not the typed one.
+- Linked SSO identities must match the provider's issuer and subject exactly;
+  collation-equal subjects no longer sign in.
+- SSO jump logins are refused when the account's role or credentials change
+  mid-login.
+- The SMS and email code pages no longer accept codes for a disabled factor.
+- Panel login checks the password before revealing that an account is disabled
+  or SSO-only.
+- Cross-origin POSTs to the sign-in and 2FA endpoints are refused, blocking
+  login CSRF from sibling subdomains.
+- Deleting a service now takes its routes and streams off every node instead
+  of leaving them deployed.
+- Users of a suspended reseller can no longer manage resources after signing
+  in again.
+- Backend server and plan listings no longer show other tenants' rows to
+  client-scoped admins.
+- Clients can no longer set their service backend to another client's tunnel
+  address.
+- Admin endpoints configured by hostname are now also denied by address as
+  stream and HTTP backend targets.
+- Concurrent stream saves can no longer reserve overlapping listeners on the
+  same port.
+- RDP login prefix lists are now length-bounded.
+- Password reset links are invalidated when the password is changed by another
+  reset or by an admin.
+- Self-registration no longer reveals whether an email already has an account.
+- Email verification links no longer re-enable an account suspended after
+  sign-up.
+- Portal logins pending 2FA or OAuth completion are voided by a password reset
+  or suspension that happens in between.
+- Portal 2FA challenges can no longer be revived past their expiry by a late
+  code send.
+- Portal return paths reject control characters, fixing an open redirect
+  through the OAuth login.
+- Portal verification enforces the route the gate protects, so a public route
+  on another node can no longer grant access to a protected route on the same
+  hostname.
+- Suspended resellers can no longer create, edit or delete service plans after
+  logging in again.
+- The reseller domain limit is enforced on the real route count for every new
+  route, whatever the plan type.
+- Deleting a reseller keeps its support staff read-only and ends all its
+  users' sessions in the same step.
+- The AI assistant's scoped audit log only shows actions by the assigned
+  clients' own users.
+- AI chat messages are saved only to a chat the sender owns, so a reused chat
+  ID cannot leak a reply.
+- Sending an AI chat message loads only the recent history, not the whole
+  conversation.
+- AI tool usage is audited even when saving the reply fails.
+- Cap the anonymous passkey login body at 64 KiB.
+- Bound the HTTP metrics method label to standard methods plus `OTHER`.
+- Remove basic-auth users by account id, so stored usernames can't redirect
+  admin form submissions.
+- HTML-escape alert titles and details in Telegram notifications.
+- Neutralize spreadsheet formulas after semicolons and line breaks in CSV
+  exports.
+- Stop the AI chat Markdown renderer looping forever on empty headings.
+- Live host-log streams close within 10s once the viewer's session is revoked
+  or they lose access to the route.
+- Nodes registered through the API or Terraform with `is_enabled = false` are
+  created disabled instead of briefly placeable.
+- Redis healthchecks no longer pass the password as a command-line argument.
+- `sso-jump-gen` reads the signing secret from stdin instead of requiring it
+  on the command line.
+- The panel ignores a `CF-Connecting-IP` header that is not a single valid IP
+  address.
+- Panel client management no longer edits, suspends or deletes admin or
+  super_admin logins linked to self-provisioned client records.
+- The client scope editor refuses reseller-bound accounts instead of saving a
+  restriction that was never applied.
+- An admin 2FA reset now also deletes the user's recovery codes.
+- SMTP settings can only be changed or tested by a super_admin.
+- The saved SMTP password is reused only for the server and account it was
+  saved for.
+- The services form no longer offers other tenants' backend servers to
+  client-scoped or suspended-reseller admins.
+
+### Upgrade notes
+
+- `hpg-rotate-secret --apply` now revokes every API key, as the rotation
+  runbook always stated. Run the dry run first to see how many keys are
+  affected, then issue replacements in Admin -> API keys.
+- Route creation enforces the plan's `max_ports` for new routes. Raise it (0 =
+  unlimited) on plans whose services already use more distinct ports.
+- Maintenance allow-list IPs now pass the route's normal auth, ACL and geo
+  checks like any visitor.
+- Location-rule and SSO hostnames on allow-listed External routes are now
+  resolved and screened by the panel; a name it cannot resolve, or one that
+  points at a blocked address, is dropped. Use node-side resolution (super
+  admin) if needed.
+- With Cloudflare trust on, deny lists match the visitor IP instead of the
+  edge IP.
+- Tunnel-backed routes are served only on nodes that hold the client's tunnel;
+  move routes left on other nodes by earlier failovers back, or use HA
+  tunnels. A disabled node tunnel drops its peers on the agent's next pull,
+  and install links issued before a key rotation stop working.
+- If the stored WireGuard control IP or subnet is not a valid IP (or IP with
+  prefix), `wg0.conf` is not regenerated until it is fixed in Settings. A
+  subnet without a prefix still means /24.
+- OIDC identity providers must advertise https URLs for their token and
+  signing-key endpoints, not only the issuer. Use Settings -> OIDC -> Test
+  discovery to check.
+- Proxy and stream backends at exactly `100.100.100.200` or `fd00:ec2::254`
+  are rejected. The Terraform provider refuses redirects to another host or to
+  http; set `endpoint` to the panel's final URL.
+- An admin whose own "admin (self)" client belongs to a different reseller
+  than their own must have it reassigned by a super admin on the Resellers
+  page before creating hosts. Self-provisioned hosts on new backends count
+  against the reseller's service limit, and a reseller-owned plan named
+  `_admin-self` must be renamed.
+- NPM proxy hosts that used an access list are imported disabled; recreate the
+  protection, then enable them.
+- FTP and SFTP backups now stop at their time budget (30 minutes per run, 5
+  minutes for verification).
+- An SSO identity whose stored subject or issuer differs from what the
+  provider sends only by letter case, accents or trailing spaces no longer
+  signs in; remove the link and sign in again to re-link it.
+- Recovering a host quarantined for its custom handler chain needs a platform
+  admin to save it.
+- SMTP settings can now be changed or tested only by a super_admin, and
+  changing the SMTP host, port, encryption or username requires re-entering
+  the password.
+
 ## [1.16.1] - 2026-12-13
 
 ### Security
