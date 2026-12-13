@@ -23,6 +23,8 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-13
+
 ### Added
 
 - Admin -> Settings -> Database (super_admin): switch the panel's MySQL /
