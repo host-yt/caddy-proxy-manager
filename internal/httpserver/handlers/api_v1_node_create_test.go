@@ -18,18 +18,35 @@ func TestNodeCreateApproves(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newResellerAPIHandlers(db)
-	body := `{"name":"n1","api_url":"http://10.8.0.2:2021","node_group_id":1,"max_routes":10}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes", strings.NewReader(body))
-	req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 5, Role: "super_admin"}))
-	rr := httptest.NewRecorder()
-	h.NodeCreate(rr, req)
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
-	}
-	var n int
-	db.QueryRow(`SELECT COUNT(*) FROM caddy_nodes WHERE approved_at IS NOT NULL AND approved_by = 5`).Scan(&n)
-	if n != 1 {
-		t.Fatal("API-created node not approved")
+	for _, tc := range []struct {
+		name    string
+		path    string
+		handler http.HandlerFunc
+		enabled bool
+	}{
+		{"enabled", "/api/v1/nodes", h.NodeCreate, true},
+		{"disabled", "/api/v1/nodes/disabled", h.NodeCreateDisabled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"name":"` + tc.name + `","api_url":"http://10.8.0.2:2021","node_group_id":1,"max_routes":10}`
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
+			req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 5, Role: "super_admin"}))
+			rr := httptest.NewRecorder()
+			tc.handler(rr, req)
+			if rr.Code != http.StatusCreated {
+				t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+			}
+			var enabled, approved bool
+			var approvedBy int64
+			err := db.QueryRow(`SELECT is_enabled, approved_at IS NOT NULL, approved_by FROM caddy_nodes WHERE name = ?`, tc.name).
+				Scan(&enabled, &approved, &approvedBy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if enabled != tc.enabled || !approved || approvedBy != 5 {
+				t.Fatalf("is_enabled=%v, approved=%v, approved_by=%d; want %v, true, 5", enabled, approved, approvedBy, tc.enabled)
+			}
+		})
 	}
 }
 

@@ -950,6 +950,14 @@ func (h *APIHandlers) NodesList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *APIHandlers) NodeCreate(w http.ResponseWriter, r *http.Request) {
+	h.nodeCreate(w, r, true)
+}
+
+func (h *APIHandlers) NodeCreateDisabled(w http.ResponseWriter, r *http.Request) {
+	h.nodeCreate(w, r, false)
+}
+
+func (h *APIHandlers) nodeCreate(w http.ResponseWriter, r *http.Request, enabled bool) {
 	if !h.requireGlobalAPIAdmin(w, r) {
 		return
 	}
@@ -1005,8 +1013,8 @@ func (h *APIHandlers) NodeCreate(w http.ResponseWriter, r *http.Request) {
 	res, err := h.DB().ExecContext(ctx,
 		`INSERT INTO caddy_nodes (name, api_url, public_hostname, public_ip,
 		   node_group_id, max_routes, priority, is_enabled, health_status, approved_at, approved_by)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'unknown', NOW(), ?)`,
-		in.Name, in.APIURL, in.PublicHostname, pubIP, in.NodeGroupID, in.MaxRoutes, in.Priority, sql.NullInt64{Int64: uid, Valid: uid > 0})
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unknown', NOW(), ?)`,
+		in.Name, in.APIURL, in.PublicHostname, pubIP, in.NodeGroupID, in.MaxRoutes, in.Priority, enabled, sql.NullInt64{Int64: uid, Valid: uid > 0})
 	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "insert failed")
 		return

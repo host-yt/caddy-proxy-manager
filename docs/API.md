@@ -931,7 +931,15 @@ Register a Caddy node manually.
 
 **Auth:** Bearer token - admin only.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:10c1844b57719613a10d5dfbb45325bccb823eee6f5f0569a1abac68362c005d -->
+
 Alternative to the automatic node-join flow. The node starts enabled and approved (eligible for route placement immediately) with `health: unknown`.
+
+Use `POST /api/v1/nodes/disabled` to register an approved node that starts disabled. It takes the same request body, returns the same response, and requires the same permissions. A disabled node is excluded from route placement until enabled.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **Request body**
 

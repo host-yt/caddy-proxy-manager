@@ -896,6 +896,7 @@ func (s *Server) routes() {
 				r.Use(mw.RequireUnrestrictedAPIOwner(s.deps.Wizard.DB))
 				r.Get("/", s.deps.API.NodesList)
 				r.Post("/", s.deps.API.NodeCreate)
+				r.Post("/disabled", s.deps.API.NodeCreateDisabled)
 				r.Get("/{id}", s.deps.API.NodeGet)
 				r.Patch("/{id}", s.deps.API.NodeUpdate)
 				r.Delete("/{id}", s.deps.API.NodeDelete)

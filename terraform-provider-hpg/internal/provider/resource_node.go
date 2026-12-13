@@ -99,7 +99,26 @@ func (r *nodeResource) Create(ctx context.Context, req resource.CreateRequest, r
 	var created struct {
 		ID int64 `json:"id"`
 	}
-	if err := r.client.Post(ctx, "/nodes", body, &created); err != nil {
+	enabled := plan.Enabled
+	if enabled.IsUnknown() {
+		// An omitted computed value can use the API default. An unresolved
+		// configuration cannot safely be treated as enabled.
+		attr := pathRoot("is_enabled")
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, attr, &enabled)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if enabled.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(attr, "Unknown node enablement", "is_enabled must be known before registering a node.")
+			return
+		}
+	}
+	endpoint := "/nodes"
+	if !enabled.IsNull() && !enabled.ValueBool() {
+		// Older panels would ignore an enablement field on POST /nodes.
+		endpoint = "/nodes/disabled"
+	}
+	if err := r.client.Post(ctx, endpoint, body, &created); err != nil {
 		resp.Diagnostics.AddError("Create node failed", err.Error())
 		return
 	}

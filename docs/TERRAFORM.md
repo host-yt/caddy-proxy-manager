@@ -50,7 +50,15 @@ returned by the API and is used verbatim for `terraform import`.
 | `hpg_reseller` | `POST /resellers` | `GET /resellers/{id}` | `PATCH /resellers/{id}` | `DELETE /resellers/{id}` | platform-admin key only (a reseller-admin key is denied); not yet implemented in the Go provider code, API surface documented above |
 | `hpg_reseller_plan` | `POST /reseller-plans` | `GET /reseller-plans` (list only, no single-resource GET; provider reads via list + filter by id) | `PATCH /reseller-plans/{id}` | `DELETE /reseller-plans/{id}` | platform-admin key only; update is a full replace of `node_group_ids`/`features`; not yet implemented in the Go provider code |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:168381522e81beb2a8b8e309ca90e5954aa2984bd8b0a8ade1b4b5634a1ca5b8 -->
+
+Creating or replacing an `hpg_node` with `is_enabled = false` requires a panel that supports `POST /nodes/disabled`. Upgrade the panel before applying those changes.
+
 ### Attribute reference (abridged)
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 See the OpenAPI schema for the exhaustive list; these are the required/notable
 attributes a provider must expose.
