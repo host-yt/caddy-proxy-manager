@@ -106,6 +106,9 @@ func TestSaveStreamUpdateClearsQuarantineOnSafeDestination(t *testing.T) {
 // The listener check runs again inside the save's transaction (under the
 // reservation lock), so a port taken after the handler's pre-check - here a
 // "both" stream, which no unique key separates from tcp - is still refused.
+// Whether the port changes comes from the row read in the transaction, not
+// from the caller: a handler that saw port 6000 before a concurrent edit moved
+// the stream away must still be checked.
 func TestSaveStreamUpdateRechecksListenerInTx(t *testing.T) {
 	db := quarantineTestDB(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -114,7 +117,7 @@ func TestSaveStreamUpdateRechecksListenerInTx(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := testStreamUpdate(streamDestination{BackendIP: "10.0.0.5", UpstreamPort: 8080})
-	u.NodeID, u.Protocol, u.ListenPort, u.PortChanged = 1, "tcp", 6000, true
+	u.NodeID, u.Protocol, u.ListenPort = 1, "tcp", 6000
 	if err := saveStreamUpdate(context.Background(), db, logger, 1, u); err == nil || !strings.Contains(err.Error(), "already mapped") {
 		t.Fatalf("overlapping listener saved: %v", err)
 	}
