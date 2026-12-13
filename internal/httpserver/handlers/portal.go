@@ -507,7 +507,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		h.render2FA(w, r, http.StatusBadRequest, d)
 		return
 	}
-	ticket, err := h.Auth.sendLoginOTP(ctx, r, st.UserID, st.Email, method)
+	ticket, err := h.Auth.sendLoginOTP(ctx, r, st.UserID, method)
 	if err != nil {
 		d.Error = "Could not send a code. Try again later."
 		var se *otpSendError

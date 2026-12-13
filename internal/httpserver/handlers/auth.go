@@ -871,7 +871,7 @@ func (h *AuthHandlers) TwoFASend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, pend.Email, method)
+	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, method)
 	if err != nil {
 		var se *otpSendError
 		if !errors.As(err, &se) {
@@ -907,8 +907,10 @@ func (e *otpSendError) Error() string { return e.msg }
 
 // sendLoginOTP delivers a login code over an ENROLLED sms|email factor and
 // returns the verification ticket. Shared by the panel and the portal so both
-// apply the same enrolment check, cooldown and daily cap.
-func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, email, method string) (string, error) {
+// apply the same enrolment check, cooldown and daily cap. The email code goes
+// to the address on the account row now, never one cached in the challenge:
+// an address replaced mid-login must stop receiving codes.
+func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, method string) (string, error) {
 	db := h.DB()
 	if db == nil {
 		return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "db unavailable"}
@@ -961,8 +963,11 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if _, over := h.checkDailyCap(ctx, userID, "email"); over {
 			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("daily email limit (%d) reached", otpDailyCap)}
 		}
+		var email string
 		var fullName sql.NullString
-		_ = db.QueryRowContext(ctx, "SELECT full_name FROM users WHERE id = ?", userID).Scan(&fullName)
+		if err := db.QueryRowContext(ctx, "SELECT email, full_name FROM users WHERE id = ?", userID).Scan(&email, &fullName); err != nil || email == "" {
+			return "", serverErr
+		}
 		code, err := auth.GenerateEmailOTP()
 		if err != nil {
 			return "", serverErr
@@ -1246,12 +1251,16 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		userID   int64
-		fullName sql.NullString
-		isActive bool
+		userID      int64
+		storedEmail string
+		fullName    sql.NullString
+		isActive    bool
 	)
-	err := db.QueryRowContext(ctx, "SELECT id, full_name, is_active FROM users WHERE email = ?", email).
-		Scan(&userID, &fullName, &isActive)
+	// MySQL compares email case- and accent-insensitively, so the submitted
+	// address can match an account whose mailbox differs; the link goes to the
+	// stored address only.
+	err := db.QueryRowContext(ctx, "SELECT id, email, full_name, is_active FROM users WHERE email = ?", email).
+		Scan(&userID, &storedEmail, &fullName, &isActive)
 	flash := "If that email exists, a reset link is on its way."
 	if err == nil && isActive {
 		token, terr := auth.CreateResetToken(ctx, db, userID, clientIPFromReq(r))
@@ -1261,7 +1270,7 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			if fullName.Valid && fullName.String != "" {
 				name = fullName.String
 			}
-			if sendErr := h.Mailer.Send(ctx, email, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
+			if sendErr := h.Mailer.Send(ctx, storedEmail, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
 				"Name": name, "AppName": "Hostyt Proxy", "ResetURL": resetURL, "ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			}); sendErr != nil {
 				h.Logger.Warn("password reset email send", "err", sendErr, "user_id", userID)
