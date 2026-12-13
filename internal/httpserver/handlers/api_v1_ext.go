@@ -580,6 +580,9 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusForbidden, "upstream_skip_tls_verify=true requires a super_admin key")
 			return
 		}
+		// The echo changes nothing, so do not write it: a write would race a
+		// super_admin turning the flag off after the read above.
+		in.UpstreamSkipTLS = nil
 	}
 	if h.Routes == nil {
 		apiErr(w, http.StatusServiceUnavailable, "route service not ready")
