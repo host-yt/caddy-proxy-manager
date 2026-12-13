@@ -20,6 +20,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -164,7 +165,10 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 
 	// Verify route exists and fetch its domain for the audit entry.
 	var domain string
-	if err := db.QueryRowContext(ctx, "SELECT domain FROM routes WHERE id=?", id).Scan(&domain); err != nil {
+	var serviceID, resellerID int64
+	if err := db.QueryRowContext(ctx, `SELECT rt.domain, rt.service_id, COALESCE(c.reseller_id,0)
+		FROM routes rt JOIN services sv ON sv.id=rt.service_id
+		JOIN clients c ON c.id=sv.client_id WHERE rt.id=?`, id).Scan(&domain, &serviceID, &resellerID); err != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -214,13 +218,16 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }() // no-op once committed
+	if err := routes.CheckDomainQuotas(ctx, tx, h.Quota, serviceID, resellerID); err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
 	// The copied port must still be inside the service range, checked under the
 	// same service lock a range change takes.
 	var st routes.RouteState
-	var serviceID int64
 	if err := tx.QueryRowContext(ctx,
-		"SELECT service_id, COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port FROM routes WHERE id=?", id,
-	).Scan(&serviceID, &st.Kind, &st.External, &st.UpstreamPort); err != nil {
+		"SELECT COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port FROM routes WHERE id=? AND service_id=?"+store.ForUpdate(), id, serviceID,
+	).Scan(&st.Kind, &st.External, &st.UpstreamPort); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}

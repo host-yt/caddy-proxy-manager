@@ -1417,7 +1417,7 @@ Delete a reseller package.
 { "error": "reseller quota: domain limit reached" }
 ```
 
-These are business limits, not authorization failures - they only trigger for resellers that are actually subscribed to a package (a reseller with no package, or a platform-direct client, is never limited). Domain (route) capacity is enforced either as an allocation check at service-create time (sum of attached plans' `max_domains` against the package total) or, when `overselling_allowed` is on, as a real route count at route-create time.
+These are business limits, not authorization failures - they only trigger for resellers that are actually subscribed to a package (a reseller with no package, or a platform-direct client, is never limited). Route creation always checks the real route count against the package total. When `overselling_allowed` is off, service creation and client plan changes also check the allocated capacity, including routes on internal npm plans and routes retained above a service allowance.
 
 ---
 

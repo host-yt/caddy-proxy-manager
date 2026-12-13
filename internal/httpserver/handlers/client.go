@@ -29,6 +29,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
@@ -1152,6 +1153,8 @@ func mapRouteErr(err error) string {
 		return "The proxy node filled up while we were saving this. Please try again."
 	case errors.Is(err, routes.ErrServiceNotYours):
 		return "Service not found."
+	case errors.Is(err, quota.ErrDomainQuota):
+		return "Reseller domain limit reached."
 	case errors.Is(err, routes.ErrMaxDomains):
 		return "Plan domain limit reached. Upgrade or remove an existing mapping."
 	}

@@ -102,8 +102,11 @@ Package management is platform-admin only; a super_admin must grant a package be
 
 A business limit, not a security boundary - tenant isolation is a separate concern (see Roles/scoping). Enforced at three create surfaces for any client/service/route owned by a reseller with a subscribed package:
 - **Client creation** - rejected once the reseller's client count reaches `max_clients`
-- **Service creation** - rejected once the reseller's service count reaches `max_services_total`; when `overselling_allowed` is off, the new service's plan `max_domains` must also fit the package's remaining `max_domains_total` allocation (routes are then bounded by the per-plan cap, so the aggregate holds without a per-route check)
-- **Route creation** - when `overselling_allowed` is on (or for the internal `npm`-kind plans used by the flat hosts flow, whose capacity is never pre-allocated), the real route count is checked against `max_domains_total` directly
+- **Service creation** - rejected once the reseller's service count reaches `max_services_total`; when `overselling_allowed` is off, the new service's plan `max_domains` must also fit the package's remaining `max_domains_total` allocation
+- **Client plan changes** - when overselling is off, reassigned services are evaluated against their new allowances and retain the capacity used by their existing routes
+- **Route creation** - all routes count against `max_domains_total`, including routes on internal `npm` plans and inactive clones
+
+When computing allocated capacity, each service contributes the greater of its plan allowance and its existing route count. Internal `npm` plans contribute only their existing routes.
 
 A reseller with no package subscribed, or a platform-direct client (`reseller_id IS NULL`), is never limited.
 

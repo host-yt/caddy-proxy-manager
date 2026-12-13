@@ -87,26 +87,61 @@ func TestServiceQuotaCountAndAllocation(t *testing.T) {
 	}
 }
 
-func TestRouteQuotaOversellAndNPM(t *testing.T) {
+func TestRouteQuotaCountsAllPlans(t *testing.T) {
 	s := openDB(t)
 	ctx := context.Background()
-	db(s).Exec(`INSERT INTO services (id, client_id, plan_id) VALUES (1, 100, 10), (2, 100, 20)`)
+	execQuotaFixture(t, s, `INSERT INTO services VALUES (1, 100, 10), (2, 101, 20)`)
+	execQuotaFixture(t, s, `INSERT INTO routes (service_id) VALUES (2), (2), (2), (2)`)
+	if err := s.CanCreateRoute(ctx, db(s), 7); err != nil {
+		t.Fatalf("last slot should be available: %v", err)
+	}
+	execQuotaFixture(t, s, `INSERT INTO routes (service_id) VALUES (1)`)
+	if err := s.CanCreateRoute(ctx, db(s), 7); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("shared cap with overselling off: want ErrDomainQuota, got %v", err)
+	}
+	execQuotaFixture(t, s, `UPDATE resellers SET overselling_allowed=1 WHERE id=7`)
+	if err := s.CanCreateRoute(ctx, db(s), 7); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("shared cap with overselling on: want ErrDomainQuota, got %v", err)
+	}
+}
 
-	// Overselling OFF + retail plan: no aggregate route check (allocation covers it).
-	if err := s.CanCreateRoute(ctx, db(s), 7, 1); err != nil {
-		t.Fatalf("retail route (no oversell) should pass: %v", err)
+func TestAllocationAccountsForExistingRoutes(t *testing.T) {
+	s := openDB(t)
+	ctx := context.Background()
+	execQuotaFixture(t, s, `INSERT INTO plans VALUES (30, 1, 'restricted'), (40, 3, 'restricted')`)
+	execQuotaFixture(t, s, `INSERT INTO services VALUES (1, 100, 40), (2, 101, 20)`)
+	execQuotaFixture(t, s, `INSERT INTO routes (service_id) VALUES (1), (1), (1), (2)`)
+
+	// Downgrade leaves three routes in place, so it releases no capacity.
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, 30); err != nil {
+		t.Fatalf("downgrade should preserve existing routes: %v", err)
 	}
-	// Overselling OFF + npm service: REAL count enforced. Fill to cap (5).
-	for i := 0; i < 5; i++ {
-		db(s).Exec(`INSERT INTO routes (service_id) VALUES (2)`)
+	execQuotaFixture(t, s, `UPDATE services SET plan_id=30 WHERE id=1`)
+	if err := s.CanCreateService(ctx, db(s), 7, 10); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("3 retained + 1 npm + 2 new: want ErrDomainQuota, got %v", err)
 	}
-	if err := s.CanCreateRoute(ctx, db(s), 7, 2); !errors.Is(err, ErrDomainQuota) {
-		t.Fatalf("npm route at cap: want ErrDomainQuota, got %v", err)
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 101, 40); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("3 retained on another client + 3 new: want ErrDomainQuota, got %v", err)
 	}
-	// Overselling ON: retail service also real-counted.
-	db(s).Exec(`UPDATE resellers SET overselling_allowed=1 WHERE id=7`)
-	if err := s.CanCreateRoute(ctx, db(s), 7, 1); !errors.Is(err, ErrDomainQuota) {
-		t.Fatalf("oversell at cap: want ErrDomainQuota, got %v", err)
+	// The proposed lower allowance for the moving service must also account
+	// for the routes it retains when another service reserves capacity.
+	execQuotaFixture(t, s, `UPDATE services SET plan_id=40 WHERE id=2`)
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, 30); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("3 retained on moving client + 3 reserved: want ErrDomainQuota, got %v", err)
+	}
+	execQuotaFixture(t, s, `UPDATE services SET plan_id=20 WHERE id=2`)
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, 40); err != nil {
+		t.Fatalf("upgrade to 3 counts the three existing routes only once: %v", err)
+	}
+	if err := s.CanCreateService(ctx, db(s), 7, 30); err != nil {
+		t.Fatalf("3 retained + 1 npm + 1 new fits exactly: %v", err)
+	}
+}
+
+func execQuotaFixture(t *testing.T, s *Service, statement string) {
+	t.Helper()
+	if _, err := db(s).Exec(statement); err != nil {
+		t.Fatal(err)
 	}
 }
 

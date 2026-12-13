@@ -5,9 +5,11 @@
 //
 // Overselling semantics (per-reseller flag, WHM-style):
 //   - OFF (default): capacity is ALLOCATED at service-create - the sum of the
-//     attached plans' max_domains must fit max_domains_total. Route creation is
-//     then bounded by each plan's own max_domains, so the aggregate holds.
-//   - ON: allocation is unchecked; the REAL route count is enforced instead.
+//     attached plans' allowances, accounting for existing routes, must fit
+//     max_domains_total.
+//   - ON: allocation is unchecked.
+//
+// The actual route count is capped in both modes.
 package quota
 
 import (
@@ -151,15 +153,11 @@ func (s *Service) CanCreateService(ctx context.Context, db Querier, resellerID, 
 			if newAlloc <= 0 {
 				return ErrDomainQuota
 			}
-			var allocated sql.NullInt64
-			if err := db.QueryRowContext(ctx,
-				`SELECT SUM(p.max_domains) FROM services sv
-				 JOIN clients c ON c.id = sv.client_id
-				 JOIN plans p ON p.id = sv.plan_id
-				 WHERE c.reseller_id=? AND COALESCE(p.kind,'') <> 'npm'`, resellerID).Scan(&allocated); err != nil {
-				return fmt.Errorf("quota: allocation sum: %w", err)
+			allocated, err := allocatedDomains(ctx, db, resellerID, 0, 0)
+			if err != nil {
+				return err
 			}
-			if int(allocated.Int64)+newAlloc > l.maxDomains {
+			if allocated+int64(newAlloc) > int64(l.maxDomains) {
 				return ErrDomainQuota
 			}
 		}
@@ -200,48 +198,47 @@ func (s *Service) CanChangeClientPlan(ctx context.Context, db Querier, resellerI
 	if newAlloc <= 0 {
 		return ErrDomainQuota
 	}
-	var others sql.NullInt64
-	if err := db.QueryRowContext(ctx,
-		`SELECT SUM(p.max_domains) FROM services sv
-		 JOIN clients c ON c.id = sv.client_id
-		 JOIN plans p ON p.id = sv.plan_id
-		 WHERE c.reseller_id=? AND sv.client_id<>? AND COALESCE(p.kind,'') <> 'npm'`,
-		resellerID, clientID).Scan(&others); err != nil {
-		return fmt.Errorf("quota: allocation sum: %w", err)
+	allocated, err := allocatedDomains(ctx, db, resellerID, clientID, newPlanID)
+	if err != nil {
+		return err
 	}
-	if int(others.Int64)+moving*newAlloc > l.maxDomains {
+	if allocated > int64(l.maxDomains) {
 		return ErrDomainQuota
 	}
 	return nil
 }
 
-// CanCreateRoute gates adding one more domain (route) to serviceID. The real
-// route count is enforced when overselling is ON, and always for services on
-// internal kind='npm' plans (hosts flow) whose capacity is never allocated -
-// otherwise the allocation check at service-create plus the per-plan
-// max_domains bound already cap real usage.
-//
-// q is the caller's transaction: the count is only binding while the caller
-// holds the reseller row lock (see routes.Service.Create), otherwise parallel
-// creates all see the same last free slot.
-func (s *Service) CanCreateRoute(ctx context.Context, db Querier, resellerID, serviceID int64) error {
+// allocatedDomains counts each service's reserved allowance or actual usage,
+// whichever is greater. npm services reserve nothing beyond their existing
+// routes. For a client plan change, use the proposed plan for its services.
+func allocatedDomains(ctx context.Context, db Querier, resellerID, clientID, newPlanID int64) (int64, error) {
+	var allocated int64
+	err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(CASE WHEN kind <> 'npm' AND max_domains > route_count
+		                         THEN max_domains ELSE route_count END), 0)
+		 FROM (
+		     SELECT COALESCE(p.kind,'') AS kind, p.max_domains,
+		            (SELECT COUNT(*) FROM routes rt WHERE rt.service_id=sv.id) AS route_count
+		     FROM services sv JOIN clients c ON c.id=sv.client_id
+		     JOIN plans p ON p.id=CASE WHEN sv.client_id=? THEN ? ELSE sv.plan_id END
+		     WHERE c.reseller_id=?
+		 ) AS allocations`, clientID, newPlanID, resellerID).Scan(&allocated)
+	if err != nil {
+		return 0, fmt.Errorf("quota: allocation sum: %w", err)
+	}
+	return allocated, nil
+}
+
+// CanCreateRoute gates adding one more route against the actual reseller-wide
+// count. db must be the transaction that inserts the route and the reseller
+// lock must be taken before its first snapshot read.
+func (s *Service) CanCreateRoute(ctx context.Context, db Querier, resellerID int64) error {
 	if s == nil || db == nil {
 		return nil
 	}
 	l, ok, err := limitsOn(ctx, db, resellerID)
 	if err != nil || !ok || l.maxDomains <= 0 {
 		return err
-	}
-	if !l.overselling {
-		var kind string
-		if err := db.QueryRowContext(ctx,
-			`SELECT COALESCE(p.kind,'') FROM services sv JOIN plans p ON p.id = sv.plan_id
-			 WHERE sv.id=?`, serviceID).Scan(&kind); err != nil {
-			return fmt.Errorf("quota: service plan kind: %w", err)
-		}
-		if kind != "npm" {
-			return nil // bounded by allocation + per-plan cap
-		}
 	}
 	var n int
 	if err := db.QueryRowContext(ctx,
@@ -269,7 +266,7 @@ func (s *Service) ResellerOfClient(ctx context.Context, clientID int64) (int64, 
 	var rid sql.NullInt64
 	err := db.QueryRowContext(ctx,
 		`SELECT reseller_id FROM clients WHERE id=?`, clientID).Scan(&rid)
-	if errors.Is(err, sql.ErrNoRows) || !rid.Valid {
+	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
 	if err != nil {

@@ -366,9 +366,10 @@ typed errors (`ErrClientQuota`, `ErrServiceQuota`, `ErrDomainQuota`) that
 handlers map to `403`. Platform-direct resources (`reseller_id` NULL) and
 resellers with no package subscribed are never limited (the "Unlimited"
 package backfill keeps existing installs unaffected). Overselling
-(`resellers.overselling_allowed`) switches domain enforcement from an
-allocation check at service-create time (sum of attached plans' `max_domains`
-against the package total) to a real route count check at route-create time.
+(`resellers.overselling_allowed`) skips the allocation check for service
+creation and client plan changes. Both modes enforce the aggregate route count
+at route creation. Allocation accounts for npm usage and routes retained above
+the current service allowance.
 `Service.UsageFor` powers the reseller dashboard/API usage summary.
 
 ---

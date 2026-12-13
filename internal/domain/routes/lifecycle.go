@@ -64,18 +64,17 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		planSSL      bool
 		planWS       bool
 		planPath     bool
-		planMaxDom   int
 		planWild     bool
 		planExtProxy bool
 	)
 	err = s.DB.QueryRowContext(ctx,
 		`SELECT s.client_id, s.backend_ip, s.allowed_port_start, s.allowed_port_end, s.node_group_id,
-		        p.ssl_enabled, p.websocket_enabled, p.path_routing_enabled, p.max_domains, p.wildcard_enabled,
+		        p.ssl_enabled, p.websocket_enabled, p.path_routing_enabled, p.wildcard_enabled,
 		        p.external_proxy_enabled
 		 FROM services s JOIN plans p ON p.id = s.plan_id
 		 WHERE s.id = ? LIMIT 1`,
 		in.ServiceID,
-	).Scan(&ownerClient, &backendIP, &portStart, &portEnd, &nodeGroupID, &planSSL, &planWS, &planPath, &planMaxDom, &planWild, &planExtProxy)
+	).Scan(&ownerClient, &backendIP, &portStart, &portEnd, &nodeGroupID, &planSSL, &planWS, &planPath, &planWild, &planExtProxy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrServiceNotYours
 	}
@@ -165,7 +164,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	if s.Quota != nil {
 		rid, qerr := s.Quota.ResellerOfClient(ctx, ownerClient)
 		if qerr != nil {
-			s.Logger.Warn("reseller quota check skipped", "client", ownerClient, "err", qerr)
+			return 0, qerr
 		}
 		resellerID = rid
 	}
@@ -258,12 +257,12 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if err := CheckDomainQuotas(ctx, tx, s.Quota, in.ServiceID, resellerID); err != nil {
+		return 0, err
+	}
 	if err := CheckLockedPort(ctx, tx, in.ServiceID, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 	}); err != nil {
-		return 0, err
-	}
-	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom, resellerID); err != nil {
 		return 0, err
 	}
 
@@ -1101,44 +1100,32 @@ func (s *Service) DeleteExpired(ctx context.Context) {
 	}
 }
 
-// checkDomainQuotas enforces the plan's max_domains and the reseller's
-// aggregate domain quota inside the create transaction. Standalone COUNT(*)s
-// before the transaction let parallel creates all see the same last free slot,
-// so the service row (plan limit) and reseller row (aggregate) are locked
-// first, and only then counted. Locks come before any count so the counts read
-// after every competing create has committed.
-//
-// Lookup errors log and allow, as before: a business limit must not brick
-// creates on a transient. The quota errors themselves are returned.
-func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int, resellerID int64) error {
-	checkReseller := s.Quota != nil && resellerID != 0
-	var locked int64
-	if planMaxDom > 0 {
-		if err := tx.QueryRowContext(ctx,
-			"SELECT id FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&locked); err != nil {
-			return fmt.Errorf("lock service: %w", err)
-		}
+// CheckDomainQuotas enforces aggregate and per-service domain limits inside
+// the route insert transaction. Call before any snapshot reads in tx so the
+// counts see competing inserts that committed while waiting on the locks.
+func CheckDomainQuotas(ctx context.Context, tx *sql.Tx, q *quota.Service, serviceID, resellerID int64) error {
+	// Match plan changes' lock order: reseller before service.
+	if err := q.CanCreateRoute(ctx, tx, resellerID); err != nil {
+		return err
 	}
-	if checkReseller {
-		if err := tx.QueryRowContext(ctx,
-			"SELECT id FROM resellers WHERE id = ?"+store.ForUpdate(), resellerID).Scan(&locked); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("lock reseller: %w", err)
-		}
+	// Lock the service without locking the shared plan row, so different
+	// resellers using the same plan can still create routes concurrently.
+	var planID int64
+	if err := tx.QueryRowContext(ctx, "SELECT plan_id FROM services WHERE id=?"+store.ForUpdate(), serviceID).Scan(&planID); err != nil {
+		return fmt.Errorf("lock service: %w", err)
 	}
-	if planMaxDom > 0 {
+	var maxDomains int
+	if err := tx.QueryRowContext(ctx, "SELECT max_domains FROM plans WHERE id=?", planID).Scan(&maxDomains); err != nil {
+		return fmt.Errorf("read service plan: %w", err)
+	}
+	if maxDomains > 0 {
 		var n int
 		if err := tx.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM routes WHERE service_id = ?", serviceID).Scan(&n); err == nil && n >= planMaxDom {
+			"SELECT COUNT(*) FROM routes WHERE service_id = ?", serviceID).Scan(&n); err != nil {
+			return fmt.Errorf("count service routes: %w", err)
+		}
+		if n >= maxDomains {
 			return ErrMaxDomains
-		}
-	}
-	if checkReseller {
-		qerr := s.Quota.CanCreateRoute(ctx, tx, resellerID, serviceID)
-		if errors.Is(qerr, quota.ErrDomainQuota) {
-			return qerr
-		}
-		if qerr != nil {
-			s.Logger.Warn("reseller quota check skipped", "reseller", resellerID, "err", qerr)
 		}
 	}
 	return nil
