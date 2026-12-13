@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // API key format: hpg_<8charprefix>_<32bytebase64>
@@ -46,9 +48,13 @@ func hmacHex(secret string) string {
 }
 
 // CreateAPIKey issues a new key for userID with the supplied name + scopes.
-// Returns the plaintext key (shown ONCE to the user) and DB id.
-func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes string) (plain string, id int64, prefix string, err error) {
+// A lifetime of zero days means no expiry. The plaintext is returned only
+// after the key and its expiry have been saved.
+func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes string, expiresDays int) (plain string, id int64, prefix string, err error) {
 	prefixBytes := make([]byte, 6)
+	if expiresDays < 0 || expiresDays > 3650 {
+		return "", 0, "", errors.New("expires_days must be 0..3650")
+	}
 	if _, err := rand.Read(prefixBytes); err != nil {
 		return "", 0, "", err
 	}
@@ -76,8 +82,10 @@ func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes st
 		// Stamp the owner's current epoch in the same statement: a privilege
 		// change racing the insert must not mint a key that outlives it.
 		res, err = db.ExecContext(ctx,
-			"INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_hmac, scopes, auth_epoch) VALUES (?, ?, ?, ?, ?, ?, (SELECT auth_epoch FROM users WHERE id = ?))",
-			userID, name, prefix, hash, nullableStr(mac), scopes, userID)
+			`INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_hmac, scopes, auth_epoch, expires_at)
+			 VALUES (?, ?, ?, ?, ?, ?, (SELECT auth_epoch FROM users WHERE id = ?),
+			         CASE WHEN ? = 0 THEN NULL ELSE (`+store.DateAddDaysParam()+`) END)`,
+			userID, name, prefix, hash, nullableStr(mac), scopes, userID, expiresDays, expiresDays)
 		if err == nil {
 			break
 		}

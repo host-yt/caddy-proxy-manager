@@ -5092,7 +5092,8 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	scopes := strings.Join(scopeParts, ",")
-	expiresDays, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("expires_days")))
+	expiry := strings.TrimSpace(r.FormValue("expires_days"))
+	expiresDays, expiryErr := strconv.Atoi(expiry)
 	rateLimitRPM, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("rate_limit_rpm")))
 	if name == "" {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "name required")
@@ -5103,7 +5104,7 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "select at least one scope")
 		return
 	}
-	if expiresDays < 0 || expiresDays > 3650 {
+	if (expiry != "" && expiryErr != nil) || expiresDays < 0 || expiresDays > 3650 {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "expires_days must be 0..3650 (0 = never)")
 		return
 	}
@@ -5113,7 +5114,7 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes)
+	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes, expiresDays)
 	if err != nil {
 		h.Logger.Error("api key create", "err", err)
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
@@ -5122,11 +5123,6 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	if rateLimitRPM > 0 {
 		_, _ = db.ExecContext(ctx,
 			"UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
-	}
-	if expiresDays > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET expires_at = ("+store.DateAddParam("DAY")+") WHERE id = ?",
-			expiresDays, id)
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.create", Entity: "api_key",

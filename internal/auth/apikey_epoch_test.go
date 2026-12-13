@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Minimal schema: only the columns VerifyAPIKey touches. A real MySQL is not
@@ -40,6 +41,9 @@ CREATE TABLE api_keys (
 
 func newAPIKeyTestDB(t *testing.T) *sql.DB {
 	t.Helper()
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -64,7 +68,7 @@ func newTestKey(t *testing.T, db *sql.DB, role string, epoch int64) (token strin
 		t.Fatalf("insert user: %v", err)
 	}
 	userID, _ = res.LastInsertId()
-	token, _, _, err = CreateAPIKey(ctx, db, userID, "test", "admin:read")
+	token, _, _, err = CreateAPIKey(ctx, db, userID, "test", "admin:read", 0)
 	if err != nil {
 		t.Fatalf("create key: %v", err)
 	}
@@ -187,7 +191,7 @@ func TestVerifyAPIKeyPrefixContainingUnderscore(t *testing.T) {
 	// exercises a real key produced by CreateAPIKey.
 	var token string
 	for i := 0; i < 200; i++ {
-		tok, _, prefix, err := CreateAPIKey(ctx, db, userID, "test", "admin:read")
+		tok, _, prefix, err := CreateAPIKey(ctx, db, userID, "test", "admin:read", 0)
 		if err != nil {
 			t.Fatalf("create key: %v", err)
 		}
@@ -215,5 +219,67 @@ func TestVerifyAPIKeyRejectsMalformed(t *testing.T) {
 		if _, _, _, _, err := VerifyAPIKey(context.Background(), db, tok, ""); !errors.Is(err, ErrAPIKeyInvalid) {
 			t.Errorf("VerifyAPIKey(%q) = %v, want ErrAPIKeyInvalid", tok, err)
 		}
+	}
+}
+
+func TestCreateAPIKeyPersistsRequestedExpiry(t *testing.T) {
+	defer SetHMACKey(nil)
+	SetHMACKey([]byte("test-key-do-not-use"))
+	db := newAPIKeyTestDB(t)
+	ctx := context.Background()
+	permanent, userID := newTestKey(t, db, "client", 0)
+
+	var permanentExpiry sql.NullTime
+	if err := db.QueryRow("SELECT expires_at FROM api_keys WHERE user_id = ?", userID).Scan(&permanentExpiry); err != nil || permanentExpiry.Valid {
+		t.Fatalf("zero-day expiry = %v, err = %v; want NULL", permanentExpiry, err)
+	}
+	if _, _, _, _, err := VerifyAPIKey(ctx, db, permanent, ""); err != nil {
+		t.Fatalf("permanent key denied: %v", err)
+	}
+
+	const days = 3650
+	before := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, days)
+	token, id, _, err := CreateAPIKey(ctx, db, userID, "finite", "client:read", days)
+	if err != nil {
+		t.Fatalf("create finite key: %v", err)
+	}
+	var expiry sql.NullTime
+	if err := db.QueryRow("SELECT expires_at FROM api_keys WHERE id = ?", id).Scan(&expiry); err != nil {
+		t.Fatalf("read expiry: %v", err)
+	}
+	if !expiry.Valid || expiry.Time.Before(before) || expiry.Time.After(time.Now().UTC().AddDate(0, 0, days)) {
+		t.Fatalf("expiry = %v; want %d days from creation", expiry, days)
+	}
+	if _, _, _, _, err := VerifyAPIKey(ctx, db, token, ""); err != nil {
+		t.Fatalf("key denied before expiry: %v", err)
+	}
+	if _, err := db.Exec("UPDATE api_keys SET expires_at = datetime('now', '-1 day') WHERE id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := VerifyAPIKey(ctx, db, token, ""); !errors.Is(err, ErrAPIKeyInvalid) {
+		t.Fatalf("expired key: want ErrAPIKeyInvalid, got %v", err)
+	}
+}
+
+func TestCreateAPIKeyExpiryWriteFailureLeavesNoKey(t *testing.T) {
+	db := newAPIKeyTestDB(t)
+	if _, err := db.Exec(`
+		INSERT INTO users (id) VALUES (1);
+		CREATE TRIGGER reject_expiry BEFORE INSERT ON api_keys
+		WHEN NEW.expires_at IS NOT NULL
+		BEGIN SELECT RAISE(ABORT, 'cannot save expiry'); END;
+		CREATE TRIGGER reject_expiry_update BEFORE UPDATE OF expires_at ON api_keys
+		BEGIN SELECT RAISE(ABORT, 'cannot save expiry'); END;
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	token, id, prefix, err := CreateAPIKey(context.Background(), db, 1, "finite", "client:read", 30)
+	if err == nil || token != "" || id != 0 || prefix != "" {
+		t.Fatal("expiry write failure must return an error and no key")
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM api_keys").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("key count = %d, err = %v; want zero persisted keys", count, err)
 	}
 }
