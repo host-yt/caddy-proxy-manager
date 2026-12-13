@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -379,6 +380,21 @@ func (h *AdminHandlers) ClientsUpdateNotes(w http.ResponseWriter, r *http.Reques
 	redirectWithFlash(w, r, fmt.Sprintf("/admin/clients/%d", id), "Notes saved", "")
 }
 
+var errProtectedClientLogin = errors.New("linked login must be managed through user management")
+
+// lockClientLogin keeps the role and client link stable until the mutation commits.
+// Staff self-provisioning creates a client row for resource ownership only.
+func lockClientLogin(ctx context.Context, tx *sql.Tx, clientID int64) (int64, error) {
+	var userID int64
+	var role string
+	err := tx.QueryRowContext(ctx, `SELECT u.id, u.role FROM clients c
+		JOIN users u ON u.id = c.user_id WHERE c.id = ?`+store.ForUpdate(), clientID).Scan(&userID, &role)
+	if err == nil && role != "client" {
+		err = errProtectedClientLogin
+	}
+	return userID, err
+}
+
 // ClientsBulk suspends or activates multiple clients in one POST.
 func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.SessionFromContext(r.Context())
@@ -403,47 +419,36 @@ func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 			fail++
 			continue
 		}
-		var userID int64
-		if err := h.DB().QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id=?", id).Scan(&userID); err != nil {
+		if action != "activate" && action != "suspend" {
 			fail++
 			continue
 		}
-		switch action {
-		case "suspend":
-			// Deactivation and epoch bump commit together, else the suspended
-			// client keeps its open session until TTL.
-			tx, txErr := h.DB().BeginTx(ctx, nil)
-			if txErr != nil {
-				fail++
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, "UPDATE users SET is_active=0 WHERE id=?", userID); err != nil {
-				_ = tx.Rollback()
-				fail++
-				continue
-			}
-			if _, err := auth.BumpEpochTx(ctx, tx, userID); err != nil {
-				_ = tx.Rollback()
-				fail++
-				continue
-			}
-			if err := tx.Commit(); err != nil {
-				fail++
-				continue
-			}
-			if h.Sessions != nil {
-				if _, rerr := h.Sessions.PurgeUserSessions(ctx, userID); rerr != nil {
-					h.Logger.Error("client suspend: session purge", "user", userID, "err", rerr)
-				}
-			}
-		case "activate":
-			if _, err := h.DB().ExecContext(ctx, "UPDATE users SET is_active=1 WHERE id=?", userID); err != nil {
-				fail++
-				continue
-			}
-		default:
+		tx, err := h.DB().BeginTx(ctx, nil)
+		if err != nil {
 			fail++
 			continue
+		}
+		userID, err := lockClientLogin(ctx, tx, id)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, "UPDATE users SET is_active=? WHERE id=?", action == "activate", userID)
+		}
+		// Deactivation and epoch bump commit together so open sessions are invalidated.
+		if err == nil && action == "suspend" {
+			_, err = auth.BumpEpochTx(ctx, tx, userID)
+		}
+		if err != nil {
+			_ = tx.Rollback()
+			fail++
+			continue
+		}
+		if err := tx.Commit(); err != nil {
+			fail++
+			continue
+		}
+		if action == "suspend" && h.Sessions != nil {
+			if _, rerr := h.Sessions.PurgeUserSessions(ctx, userID); rerr != nil {
+				h.Logger.Error("client suspend: session purge", "user", userID, "err", rerr)
+			}
 		}
 		ok++
 	}

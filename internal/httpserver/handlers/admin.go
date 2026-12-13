@@ -2412,18 +2412,22 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := db.QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id = ?", id).Scan(&userID); err != nil {
-		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
-		return
-	}
-
+	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck
+	userID, err := lockClientLogin(ctx, tx, id)
+	if err == errProtectedClientLogin {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
+		return
+	}
 
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
@@ -2438,7 +2442,6 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	if externalRef != "" {
 		extRef = sql.NullString{String: externalRef, Valid: true}
 	}
-	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
 	if cfErr != nil {
 		tx.Rollback() //nolint:errcheck
@@ -2636,18 +2639,33 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := db.QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id = ?", id).Scan(&userID); err != nil {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+	userID, err := lockClientLogin(ctx, tx, id)
+	if err == errProtectedClientLogin {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
 		return
 	}
+
 	// ON DELETE CASCADE will remove the clients row when we delete the user.
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
 		}
 		redirectWithFlash(w, r, "/admin/clients", "", "delete failed")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", "commit failed")
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

@@ -1135,6 +1135,21 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusCreated, map[string]any{"user_id": userID})
 }
 
+// writeClientLoginAPIError reports a failed linked login lookup or role check.
+func writeClientLoginAPIError(w http.ResponseWriter, err error) bool {
+	switch err {
+	case nil:
+		return false
+	case errProtectedClientLogin:
+		apiErr(w, http.StatusForbidden, err.Error())
+	case sql.ErrNoRows:
+		apiErr(w, http.StatusNotFound, "not found")
+	default:
+		apiErr(w, http.StatusInternalServerError, "user fetch failed")
+	}
+	return true
+}
+
 func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(r) {
 		apiErr(w, http.StatusForbidden, "admin role required")
@@ -1157,14 +1172,6 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT user_id FROM clients WHERE id = ?", id,
-	).Scan(&userID); err != nil {
-		apiErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
 	tx, err := h.DB().BeginTx(ctx, nil)
 	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "tx begin failed")
@@ -1173,12 +1180,16 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback() //nolint:errcheck
 
 	if in.Email != nil || in.Name != nil {
+		userID, err := lockClientLogin(ctx, tx, id)
+		if writeClientLoginAPIError(w, err) {
+			return
+		}
 		// Load current values FIRST so a partial update (e.g. name-only) does not
 		// deref a nil pointer or blank the other column on a stale read.
 		var email, name string
 		if err := tx.QueryRowContext(ctx,
 			"SELECT email, COALESCE(full_name,'') FROM users WHERE id=?", userID,
-		).Scan(&email, &name); err != nil && err != sql.ErrNoRows {
+		).Scan(&email, &name); err != nil {
 			apiErr(w, http.StatusInternalServerError, "user fetch failed")
 			return
 		}
@@ -1196,6 +1207,13 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			apiErr(w, http.StatusInternalServerError, "user update failed")
+			return
+		}
+	} else {
+		// A metadata-only patch does not manage the linked login.
+		var existingID int64
+		err := tx.QueryRowContext(ctx, "SELECT id FROM clients WHERE id = ?", id).Scan(&existingID)
+		if writeClientLoginAPIError(w, err) {
 			return
 		}
 	}
@@ -1253,20 +1271,28 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT user_id FROM clients WHERE id = ?", id,
-	).Scan(&userID); err != nil {
-		apiErr(w, http.StatusNotFound, "not found")
+	tx, err := h.DB().BeginTx(ctx, nil)
+	if err != nil {
+		apiErr(w, http.StatusInternalServerError, "tx begin failed")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	userID, err := lockClientLogin(ctx, tx, id)
+	if writeClientLoginAPIError(w, err) {
 		return
 	}
 	// Deleting the user cascades to the clients row.
-	if _, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		apiErr(w, http.StatusInternalServerError, "commit failed")
 		return
 	}
 	uid := apiCallerID(r)
