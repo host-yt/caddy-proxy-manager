@@ -840,8 +840,13 @@ func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if _, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ?", routeID); err != nil {
+	res, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ?", routeID)
+	if err != nil {
 		return err
+	}
+	// A concurrent delete got there first and already released the counters.
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
 	}
 	// Decrement primary node.
 	if _, err := tx.ExecContext(ctx,

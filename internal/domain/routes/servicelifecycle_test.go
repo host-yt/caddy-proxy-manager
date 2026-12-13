@@ -180,3 +180,27 @@ func TestDeleteServiceRebuildsStreamNodes(t *testing.T) {
 		t.Errorf("second delete = %v, want ErrServiceNotFound", err)
 	}
 }
+
+// Two overlapping deletes of one route both pass the ownership read; only the
+// one whose DELETE removed the row may release the node counter.
+func TestDeleteLosingRaceKeepsCounters(t *testing.T) {
+	db := lifecycleDB(t)
+	for _, q := range []string{
+		`UPDATE caddy_nodes SET current_routes = 3 WHERE id = 1`,
+		// The row is still there for the read, but the DELETE finds nothing:
+		// what the second of two concurrent deletes sees.
+		`CREATE TRIGGER lost_race BEFORE DELETE ON routes WHEN OLD.id = 10 BEGIN SELECT RAISE(IGNORE); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	if err := svc.Delete(context.Background(), 0, 10); err != sql.ErrNoRows {
+		t.Errorf("delete = %v, want sql.ErrNoRows", err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT current_routes FROM caddy_nodes WHERE id = 1`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("current_routes = %d (err %v), want 3", n, err)
+	}
+}
