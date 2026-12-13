@@ -37,7 +37,7 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 		   protocol TEXT, listen_port INTEGER, upstream_port INTEGER, status TEXT,
 		   match_mode TEXT, match_values TEXT, share_key TEXT, lb_policy TEXT,
 		   proxy_proto_in TEXT, proxy_proto_out TEXT, proxy_proto_trusted TEXT, cidr_allow TEXT, cidr_deny TEXT,
-		   backend_ip_override TEXT, quarantined_at TIMESTAMP, quarantine_reason TEXT,
+		   backend_ip_override TEXT, quarantined_at TIMESTAMP, quarantine_reason TEXT, revision INTEGER NOT NULL DEFAULT 0,
 		   updated_at TIMESTAMP)`,
 		`CREATE TABLE stream_upstreams (id INTEGER PRIMARY KEY, stream_route_id INTEGER,
 		   address TEXT, weight INTEGER, sort_order INTEGER)`,
