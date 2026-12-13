@@ -160,7 +160,8 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		// dials must not be able to drop the route.
 		poolActive := !r.External && len(r.Upstreams) > 0
 		primaryMode := modePin
-		if poolActive {
+		primaryNodeResolved := r.ResolveNodeSide || (r.External && !r.ExternalWildcard)
+		if poolActive || primaryNodeResolved {
 			primaryMode = modeLiteral
 		}
 		addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, primaryMode)
@@ -171,7 +172,7 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		r.UpstreamIP, r.PinnedSNI = addr, sni
 		// The panel picked the address, so a stored resolver decides nothing:
 		// drop it rather than emit a dynamic upstream that is ignored.
-		if !nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil {
+		if !primaryNodeResolved && net.ParseIP(r.UpstreamIP) != nil {
 			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
 		}
 		ups := r.Upstreams[:0:0]
@@ -197,7 +198,7 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		}
 		rules := r.LocationRules[:0:0]
 		for _, lr := range r.LocationRules {
-			if lr.Action == "proxy" {
+			if lr.Action == "proxy" || lr.Action == "" {
 				addr, sni, err := screen(lr.UpstreamHost, lr.UpstreamPort, modePin)
 				if err != nil {
 					drops = append(drops, httpDrop{r, "location rule", err})
@@ -215,16 +216,15 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 
 // screenerFor returns the screen+pin policy for one route. Pinning is what
 // keeps a screened destination from moving under a later DNS answer, so it is
-// skipped only where an operator accepted that nothing screens the answer:
-// the super_admin node-side waiver and allow-listed external origins.
+// skipped route-wide only with the super_admin node-side waiver. An exact
+// external allowlist match exempts only the primary dial, at its call site.
 func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc) func(host string, port int, mode screenMode) (string, string, error) {
-	nodeResolved := nodeResolves(r)
 	return func(host string, port int, mode screenMode) (string, string, error) {
 		host = strings.TrimSpace(host)
 		if host == "" {
 			return host, "", nil
 		}
-		if nodeResolved {
+		if r.ResolveNodeSide {
 			mode = modeLiteral
 		}
 		if mode == modeLiteral || net.ParseIP(host) != nil {
@@ -265,15 +265,6 @@ func screenSSO(r *caddyapi.Route, screen func(string, int, screenMode) (string, 
 		r.SSOResolver = addr
 	}
 	return nil
-}
-
-// nodeResolves reports whether the NODE, not the panel, picks the address
-// behind this route's names. Nothing screens what DNS answers then, so it is
-// an operator decision (super_admin waiver / allow-listed external origin) -
-// a tunnel, a bound peer or a custom resolver must never grant it by itself.
-// A wildcard-only external origin had no operator consent, so it is pinned.
-func nodeResolves(r caddyapi.Route) bool {
-	return r.ResolveNodeSide || (r.External && !r.ExternalWildcard)
 }
 
 // tunnelBackendDial returns the address a tunnel-bound route dials for its

@@ -203,6 +203,48 @@ func TestScreenHTTPSetKeepsNamesTheNodeResolves(t *testing.T) {
 	}
 }
 
+func TestScreenHTTPSetScopesExactExternalExemptionToPrimary(t *testing.T) {
+	primary := caddyapi.Route{
+		ID: "1", Hosts: []string{"proxy.tenant.example"}, External: true,
+		UpstreamIP: "app.tenant.example", UpstreamPort: 443, UpstreamScheme: "https",
+		SSOProviderURL: "https://sso.tenant.example",
+		LocationRules: []caddyapi.LocationRule{
+			{Path: "/api", Action: "proxy", UpstreamHost: "api.tenant.example", UpstreamPort: 8443, UpstreamScheme: "https"},
+			{Path: "/blocked", Action: "proxy", UpstreamHost: "rebound.tenant.example", UpstreamPort: 8443},
+			{Path: "/legacy", UpstreamHost: "rebound.tenant.example", UpstreamPort: 8443},
+		},
+	}
+	blockedSSO := primary
+	blockedSSO.ID = "2"
+	blockedSSO.SSOProviderURL = "https://rebound.tenant.example"
+
+	out, _, drops := screenHTTPSet(screenTestInfra(t), []caddyapi.Route{primary, blockedSSO}, []int64{1, 2}, fakePin)
+	if len(out) != 1 || out[0].ID != primary.ID || len(drops) != 3 ||
+		drops[0].part != "location rule" || drops[1].part != "location rule" || drops[2].part != "sso provider" {
+		t.Fatalf("expected two location rules omitted and the unsafe SSO route dropped: out=%+v drops=%+v", out, drops)
+	}
+	if len(out[0].LocationRules) != 1 {
+		t.Fatalf("only the screened location should remain: %+v", out[0].LocationRules)
+	}
+	raw, err := json.Marshal(caddyapi.BuildRoute(out[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"dial":"app.tenant.example:443"`,
+		`"dial":"198.51.100.11:8443"`,
+		`"server_name":"api.tenant.example"`,
+		`"server_name":"sso.tenant.example"`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("emitted config missing %s: %s", want, raw)
+		}
+	}
+	if got := strings.Count(string(raw), `"dial":"198.51.100.30:443"`); got != 2 {
+		t.Errorf("expected the pinned SSO dial in both handlers, got %d: %s", got, raw)
+	}
+}
+
 // DNS that stops answering must not hand the destination back to the node:
 // the last screened address keeps being emitted.
 func TestPinHTTPTargetFreezesLastScreenedAddress(t *testing.T) {
