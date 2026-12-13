@@ -140,6 +140,9 @@ func probeCert(ctx context.Context, addr, domain string, now time.Time) certObse
 		MinVersion: tls.VersionTLS12, // Caddy's own floor
 		// Captured here, not from ConnectionState, so a route enforcing mTLS
 		// (which rejects us after presenting its cert) still yields the leaf.
+		// Not a validation bypass (Sonar go:S4830): InsecureSkipVerify is off,
+		// so chain + hostname verification still runs before this hook; it only
+		// records the leaf, which this cert-status probe inspects by design.
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) > 0 {
 				leaf = cs.PeerCertificates[0]

@@ -239,9 +239,7 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 // "back" param. Caddy passes the 302 through to the client. (Deny audit for
 // not_member is written by the caller; this only handles the redirect.)
 func (h *PortalHandlers) denyVerify(w http.ResponseWriter, r *http.Request, host string, routeID, userID int64, reason string) {
-	back := portalOriginalURL(r, host)
-	loc := portalLoginURL(host, back, h.Secure)
-	http.Redirect(w, r, loc, http.StatusFound)
+	http.Redirect(w, r, portalLoginURL(portalOriginalURL(r)), http.StatusFound)
 }
 
 // portalOAuthProvider is the minimal provider info passed to the login template.
@@ -777,8 +775,7 @@ func (h *PortalHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 		Name: portalCookie, Value: "", Path: "/", HttpOnly: true,
 		Secure: h.Secure, SameSite: h.SameSite, MaxAge: -1,
 	})
-	host := portalRequestHost(r)
-	http.Redirect(w, r, portalLoginURL(host, "/", h.Secure), http.StatusSeeOther)
+	http.Redirect(w, r, portalLoginURL("/"), http.StatusSeeOther)
 }
 
 // portalLogoutTmpl mirrors portalLoginTmpl's minimal self-contained style.
@@ -930,24 +927,17 @@ func portalPathOf(back string) string {
 }
 
 // portalOriginalURL reconstructs the user's originally-requested URL from the
-// forward_auth X-Forwarded-* headers so login can redirect them back.
-func portalOriginalURL(r *http.Request, host string) string {
-	uri := r.Header.Get("X-Forwarded-Uri")
-	if uri == "" || !strings.HasPrefix(uri, "/") {
-		uri = "/"
-	}
-	return uri
+// forward_auth X-Forwarded-Uri header so login can redirect them back. Only a
+// same-origin path survives (portalSafeBack); anything else becomes "/".
+func portalOriginalURL(r *http.Request) string {
+	return portalSafeBack(r.Header.Get("X-Forwarded-Uri"), "")
 }
 
-// portalLoginURL builds an absolute login URL on the protected host. Absolute
-// (with scheme+host) because the 302 is followed by the browser on the
-// protected origin, not the panel.
-func portalLoginURL(host, back string, secure bool) string {
-	u := portalHostURL(host, portalLoginPath, secure)
-	if back != "" {
-		u += "?back=" + url.QueryEscape(back)
-	}
-	return u
+// portalLoginURL is the host-relative login URL. Relative, so the browser
+// resolves it against the protected origin it is on; the client-supplied
+// X-Forwarded-Host never ends up in the Location header.
+func portalLoginURL(back string) string {
+	return portalLoginPath + "?back=" + url.QueryEscape(back)
 }
 
 // portalHostURL is an absolute URL for path on the protected host.

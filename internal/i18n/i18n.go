@@ -142,7 +142,7 @@ func LangFromRequest(r *http.Request) string {
 
 // SetLangCookie writes the chosen language as a year-long cookie. Caller
 // is responsible for redirecting / re-rendering after.
-func SetLangCookie(w http.ResponseWriter, lang string) {
+func SetLangCookie(w http.ResponseWriter, r *http.Request, lang string) {
 	if !supported[lang] {
 		return
 	}
@@ -151,6 +151,7 @@ func SetLangCookie(w http.ResponseWriter, lang string) {
 		Value:    lang,
 		Path:     "/",
 		HttpOnly: false,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   365 * 24 * 3600,
 	})

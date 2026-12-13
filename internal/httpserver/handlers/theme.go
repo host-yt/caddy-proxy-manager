@@ -49,7 +49,7 @@ func themeFromRequest(r *http.Request) string {
 // setThemeCookie writes the validated palette as a year-long cookie. Not
 // HttpOnly on purpose: the client bootstrap reads it for instant switch and
 // the slug is not a secret.
-func setThemeCookie(w http.ResponseWriter, slug string) {
+func setThemeCookie(w http.ResponseWriter, r *http.Request, slug string) {
 	if !validThemes[slug] {
 		return
 	}
@@ -58,6 +58,7 @@ func setThemeCookie(w http.ResponseWriter, slug string) {
 		Value:    slug,
 		Path:     "/",
 		HttpOnly: false,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   365 * 24 * 3600,
 	})
@@ -68,7 +69,7 @@ func setThemeCookie(w http.ResponseWriter, slug string) {
 func ThemeSwitch(w http.ResponseWriter, r *http.Request) {
 	slug := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/theme/"))
 	if validThemes[slug] {
-		setThemeCookie(w, slug)
+		setThemeCookie(w, r, slug)
 	}
 	// Only honour a same-origin Referer to avoid open-redirect. Default to "/"
 	// so the root handler routes non-admin roles to their correct home.
