@@ -466,6 +466,10 @@ func (h *AdminHandlers) HostsLogsExport(w http.ResponseWriter, r *http.Request) 
 	_ = enc.Encode(out)
 }
 
+// logStreamRecheck bounds how long a live log stream keeps sending after its
+// session or route scope is revoked. Var so tests can shorten it.
+var logStreamRecheck = 10 * time.Second
+
 // HostsLogsStream serves GET /admin/hosts/{id}/logs/stream as SSE.
 // The client receives a "log" event for each new request forwarded by Caddy.
 func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) {
@@ -475,9 +479,22 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	sess := middleware.SessionFromContext(r.Context())
-	if !h.scopeCheckRoute(r.Context(), sess, id) {
+	if sess == nil || h.Sessions == nil || !h.scopeCheckRoute(r.Context(), sess, id) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
+	}
+	// The stream outlives the request that authorised it: re-load the session
+	// cookie and re-check route scope periodically, so logout, revocation or a
+	// scope change ends the stream instead of leaking new log lines.
+	lastCheck := time.Now()
+	stillAuthorized := func() bool {
+		if time.Since(lastCheck) < logStreamRecheck {
+			return true
+		}
+		lastCheck = time.Now()
+		cur, err := h.Sessions.Load(r.Context(), r)
+		return err == nil && cur != nil && cur.UserID == sess.UserID && cur.Role == sess.Role &&
+			cur.ImpersonatorUserID == sess.ImpersonatorUserID && h.scopeCheckRoute(r.Context(), cur, id)
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -512,10 +529,13 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 		case <-r.Context().Done():
 			return
 		case <-tick.C:
+			if !stillAuthorized() {
+				return
+			}
 			fmt.Fprint(w, ": heartbeat\n\n")
 			rc.Flush()
 		case e, ok := <-ch:
-			if !ok {
+			if !ok || !stillAuthorized() {
 				return
 			}
 			b, err := json.Marshal(map[string]any{

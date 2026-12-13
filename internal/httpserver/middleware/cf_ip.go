@@ -44,7 +44,9 @@ func CloudflareIP(trust TrustFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if trust != nil && trust() && fromCloudflare(r.RemoteAddr) {
-				if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
+				// A real edge sends one bare address; anything else is not a
+				// value Cloudflare produced and must not become RemoteAddr.
+				if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); net.ParseIP(ip) != nil {
 					r.RemoteAddr = ip
 				}
 			}

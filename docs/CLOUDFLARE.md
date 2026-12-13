@@ -81,6 +81,22 @@ your origin is reachable by IP, anyone can bypass Cloudflare entirely; restrict
 the origin firewall to Cloudflare's ranges (or use Cloudflare Tunnel) if that
 matters to you.
 
+Cloudflare's ranges are shared by every Cloudflare customer, so "came from a
+Cloudflare IP" does not mean "came through your zone". A Cloudflare Worker on
+someone else's account that fetches your origin directly (not through your
+zone) controls the `CF-Connecting-IP` it sends, and the origin cannot tell it
+apart from your own edge traffic. Restricting the firewall to Cloudflare's
+ranges does not stop this. It matters most for hostnames that are DNS-only
+(grey cloud) on a node where the toggle is on: such a Worker can fetch them by
+name and choose the client IP that IP deny lists, per-IP rate limits, the
+panel's login lockout and metrics allow-list see. If IP-based decisions matter (IP allow/deny lists,
+per-IP rate limits, login lockout, audit attribution), make the origin
+reachable only by your own zone: put it behind Cloudflare Tunnel, or terminate
+TLS in front of it with
+[Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/)
+using your own certificate. HPG does not configure either for you. Otherwise
+treat the trusted client IP as best-effort.
+
 The edge range list is bundled in `internal/cloudflare/ranges.go` rather than
 fetched at runtime. Cloudflare changes it rarely; when they do, update that file
 and redeploy.
