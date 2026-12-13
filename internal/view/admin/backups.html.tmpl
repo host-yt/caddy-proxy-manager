@@ -7,7 +7,7 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
         <label class="block t-small mb-1" style="color:rgb(var(--muted))">Interval (hours, 0 = disabled)</label>
-        <input type="number" min="0" name="interval_hours" value="{{.Schedule.IntervalHours}}" class="r-input w-full tabular-nums">
+        <input type="number" min="0" max="{{.Schedule.MaxIntervalHours}}" required name="interval_hours" value="{{.Schedule.IntervalHours}}" class="r-input w-full tabular-nums">
       </div>
       <div>
         <label class="block t-small mb-1" style="color:rgb(var(--muted))">Retention (days, 0 = keep forever)</label>

@@ -10,6 +10,38 @@ import (
 	"time"
 )
 
+func TestSchedulerStoredInterval(t *testing.T) {
+	db, _, _ := openMigratedSQLite(t)
+	ctx := context.Background()
+	s := &Scheduler{Service: &Service{DB: func() *sql.DB { return db }}}
+
+	for _, tt := range []struct {
+		value string
+		hours int
+		wait  time.Duration
+	}{
+		{"24", 24, 24 * time.Hour},
+		{"2562047", 2562047, 2562047 * time.Hour},
+		{"0", 0, 30 * time.Minute},
+		{"-1", 0, 30 * time.Minute},
+		{"2562048", 0, 30 * time.Minute},
+		{"999999999999999999999", 0, 30 * time.Minute},
+		{"invalid", 0, 30 * time.Minute},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			if _, err := db.Exec("INSERT OR REPLACE INTO settings (`key`, value) VALUES ('backup.schedule_interval_hours', ?)", tt.value); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.intervalHours(ctx); got != tt.hours {
+				t.Errorf("schedule hours available to tick = %d, want %d", got, tt.hours)
+			}
+			if got := s.nextInterval(ctx); got != tt.wait {
+				t.Errorf("timer interval = %v, want %v", got, tt.wait)
+			}
+		})
+	}
+}
+
 // Retention must remove the artifact with its row; an undeletable artifact keeps its row for retry.
 func TestPruneOldJobsDeletesArtifacts(t *testing.T) {
 	db, destID, root := openMigratedSQLite(t)

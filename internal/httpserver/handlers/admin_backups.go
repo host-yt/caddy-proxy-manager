@@ -67,9 +67,10 @@ type backupJobRow struct {
 }
 
 type backupScheduleRow struct {
-	IntervalHours int
-	RetentionDays int
-	EncryptByDef  bool
+	IntervalHours    int
+	MaxIntervalHours int
+	RetentionDays    int
+	EncryptByDef     bool
 }
 
 // drillStatusRow is the last completed drill result shown in the UI.
@@ -176,7 +177,7 @@ func backupDestSummary(d backup.Destination) string {
 }
 
 func (h *AdminHandlers) loadBackupSchedule(ctx context.Context) backupScheduleRow {
-	row := backupScheduleRow{EncryptByDef: true}
+	row := backupScheduleRow{MaxIntervalHours: backup.MaxScheduleIntervalHours, EncryptByDef: true}
 	db := h.DB()
 	if db == nil {
 		return row
@@ -463,12 +464,13 @@ func (h *AdminHandlers) BackupsSaveSchedule(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	_ = r.ParseForm()
-	intervalH, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("interval_hours")))
+	intervalH, err := strconv.Atoi(strings.TrimSpace(r.FormValue("interval_hours")))
+	if err != nil || intervalH < 0 || intervalH > backup.MaxScheduleIntervalHours {
+		redirectWithFlash(w, r, "/admin/backups", "", "interval must be a whole number of hours from 0 to "+strconv.Itoa(backup.MaxScheduleIntervalHours))
+		return
+	}
 	retentionD, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("retention_days")))
 	encrypt := r.FormValue("encrypt") != "0"
-	if intervalH < 0 {
-		intervalH = 0
-	}
 	if retentionD < 0 {
 		retentionD = 0
 	}
