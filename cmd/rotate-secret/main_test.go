@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 )
 
 // A rotation must reproduce whatever envelope form the row already has:
@@ -212,14 +216,76 @@ func openIsolatedTestDB(t *testing.T) *sql.DB {
 
 	for _, stmt := range []string{
 		"CREATE TABLE settings (`key` VARCHAR(191) PRIMARY KEY, value TEXT NOT NULL, is_encrypted TINYINT(1) NOT NULL DEFAULT 0)",
-		"CREATE TABLE users (id BIGINT PRIMARY KEY AUTO_INCREMENT, totp_secret_enc TEXT NULL, totp_pending_secret TEXT NULL, totp_pending_exp DATETIME NULL)",
-		"CREATE TABLE api_keys (id BIGINT PRIMARY KEY AUTO_INCREMENT, key_hmac VARCHAR(64) NULL)",
+		`CREATE TABLE users (
+			id BIGINT PRIMARY KEY AUTO_INCREMENT, role VARCHAR(32) NOT NULL DEFAULT 'admin',
+			is_active BOOLEAN NOT NULL DEFAULT TRUE, auth_epoch BIGINT NOT NULL DEFAULT 0,
+			totp_secret_enc TEXT NULL, totp_pending_secret TEXT NULL, totp_pending_exp DATETIME NULL)`,
+		`CREATE TABLE api_keys (
+			id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, name VARCHAR(128) NOT NULL,
+			key_prefix CHAR(8) NOT NULL UNIQUE, key_hash VARCHAR(255) NOT NULL, key_hmac VARCHAR(64) NULL,
+			scopes VARCHAR(512) NOT NULL, revoked_at TIMESTAMP NULL, expires_at TIMESTAMP NULL,
+			auth_epoch BIGINT NOT NULL, last_used_at TIMESTAMP NULL, use_count BIGINT NOT NULL DEFAULT 0)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("schema setup %q: %v", stmt, err)
 		}
 	}
 	return db
+}
+
+// Rotation promises that existing API keys stop working. Nulling key_hmac
+// alone only moved a key to the Argon2id compat path, which accepted the same
+// token and re-minted its HMAC under the new secret.
+func TestRunRotationRevokesAPIKeys(t *testing.T) {
+	db := openIsolatedTestDB(t)
+	ctx := context.Background()
+	const oldSecret = "rotation-old-secret-32-chars-long"
+	const newSecret = "rotation-new-secret-32-chars-long"
+	path := writeStateFile(t, t.TempDir(), map[string]any{})
+	if _, err := db.Exec("INSERT INTO users (id) VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	issue := func(name string) string {
+		t.Helper()
+		token, _, _, err := auth.CreateAPIKey(ctx, db, 1, name, "admin:read")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	rotate := func(apply bool) {
+		t.Helper()
+		if err := runRotation(path, oldSecret, newSecret, deriveStateKey(oldSecret), deriveStateKey(newSecret), db, apply, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify := func(token string) error {
+		_, _, _, _, err := auth.VerifyAPIKey(ctx, db, token, "")
+		return err
+	}
+
+	t.Cleanup(func() { auth.SetHMACKey(nil) })
+	auth.SetHMACKey([]byte("hpg/apikey/v1:" + oldSecret))
+	current := issue("current")
+	auth.SetHMACKey(nil)
+	legacy := issue("legacy") // Argon2id only, no HMAC
+	auth.SetHMACKey([]byte("hpg/apikey/v1:" + oldSecret))
+
+	rotate(false)
+	if err := verify(current); err != nil {
+		t.Fatalf("dry run invalidated a key: %v", err)
+	}
+
+	rotate(true)
+	auth.SetHMACKey([]byte("hpg/apikey/v1:" + newSecret))
+	for name, token := range map[string]string{"current": current, "legacy": legacy} {
+		if err := verify(token); !errors.Is(err, auth.ErrAPIKeyInvalid) {
+			t.Errorf("%s key after rotation: want ErrAPIKeyInvalid, got %v", name, err)
+		}
+	}
+	if err := verify(issue("replacement")); err != nil {
+		t.Fatalf("replacement key denied: %v", err)
+	}
 }
 
 // HPG-011 end-to-end: if the process dies after the DB half of a rotation

@@ -274,8 +274,8 @@ own streams and cannot clear a quarantine without fixing the destination.
    file would leave them undecryptable.
 4. Set the new `APP_SECRET` in `.env` (or the orchestrator's secret store) and
    start the panel.
-5. **Re-issue every API key.** `api_keys.key_hmac` is keyed off `APP_SECRET`
-   and cannot be re-derived from a hash, so rotation nulls it out. Existing
+5. **Re-issue every API key.** Rotation revokes every live API key in the
+   same database transaction (the dry run prints how many). Existing
    integration tokens stop working: create replacements in
    **Admin → API keys** and distribute them before the next automated run.
 

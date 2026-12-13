@@ -69,8 +69,7 @@ func TestVerifyAPIKeyLegacyKDFIsBudgeted(t *testing.T) {
 	db := newAPIKeyTestDB(t)
 	token, _ := newTestKey(t, db, "admin", 0)
 	secret := secretOf(t, token)
-	// Legacy row: Argon2id only, exactly what a pre-HMAC key or a post
-	// rotate-secret row looks like.
+	// Legacy row: Argon2id only, exactly what a pre-HMAC key looks like.
 	if _, err := db.Exec("UPDATE api_keys SET key_hmac = NULL, key_hash = ?", cheapArgonHash(t, secret)); err != nil {
 		t.Fatalf("seed legacy row: %v", err)
 	}
