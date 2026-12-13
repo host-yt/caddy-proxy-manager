@@ -10,13 +10,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 )
+
+func TestSettingsSMTPRequiresSuperAdmin(t *testing.T) {
+	for _, action := range []string{"save", "test"} {
+		t.Run(action, func(t *testing.T) {
+			h := &AdminHandlers{DB: func() *sql.DB {
+				t.Fatal("unauthorized SMTP request reached the settings database")
+				return nil
+			}}
+			form := url.Values{"action": {action}}
+			req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{Role: "admin"}))
+			rec := httptest.NewRecorder()
+			h.SettingsSMTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+			}
+		})
+	}
+}
 
 // A failed "Send test email" must not overwrite the live SMTP settings.
 func TestSettingsSMTPTestDoesNotPersist(t *testing.T) {
 	db := openTestDBHandlers(t)
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 
 	var prev sql.NullString
@@ -38,6 +60,7 @@ func TestSettingsSMTPTestDoesNotPersist(t *testing.T) {
 		"encryption": {"none"}, "from_email": {"ops@example.test"}}
 	req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{Role: "super_admin"}))
 	rec := httptest.NewRecorder()
 	h.SettingsSMTP(rec, req)
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "Test+failed") && !strings.Contains(loc, "Test%20failed") {

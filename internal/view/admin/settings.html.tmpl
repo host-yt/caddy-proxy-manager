@@ -566,6 +566,7 @@
     <p class="t-eyebrow mb-1">Delivery</p>
     <h2 class="t-h3 mb-3">SMTP</h2>
 
+    {{if eq .Role "super_admin"}}
     <!-- Preset cards - JS-only convenience, no hidden field needed -->
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-4" id="smtp-preset-cards">
       <button type="button" class="smtp-preset-card text-left rounded-xl border p-3 cursor-pointer transition" data-smtp-preset="custom" style="border-color:rgb(var(--border));background:rgb(var(--surface-2)/.4)">
@@ -633,6 +634,9 @@
         <button name="action" value="save" class="r-btn-primary">Save SMTP</button>
       </div>
     </form>
+    {{else}}
+    <p class="t-small" style="color:rgb(var(--muted))">Only super admins can configure SMTP or send test emails.</p>
+    {{end}}
   </section>
 
   <!-- ── OIDC / SSO ─────────────────────────────────────────── -->

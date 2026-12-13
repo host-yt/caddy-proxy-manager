@@ -4386,6 +4386,12 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
+	// SMTP carries password reset links, and test sends can reuse the saved password.
+	sess := middleware.SessionFromContext(r.Context())
+	if sess == nil || sess.Role != "super_admin" {
+		http.Error(w, "super_admin role required", http.StatusForbidden)
+		return
+	}
 	db := h.DB()
 	if db == nil {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
@@ -4406,11 +4412,7 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 			redirectWithFlash(w, r, "/admin/settings", "", "Mailer not initialized")
 			return
 		}
-		sess := middleware.SessionFromContext(r.Context())
-		to := ""
-		if sess != nil {
-			to = sess.Email
-		}
+		to := sess.Email
 		if to == "" {
 			to = fromEmail
 		}
@@ -4455,7 +4457,6 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sess := middleware.SessionFromContext(r.Context())
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "settings.smtp.save", Entity: "settings",
 		EntityID: "smtp",
