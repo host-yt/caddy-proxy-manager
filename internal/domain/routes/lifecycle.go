@@ -1032,9 +1032,10 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
-		_, _ = s.DB.ExecContext(ctx,
+		res, uerr := s.DB.ExecContext(ctx,
 			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", truncErr(err), routeID)
-		if s.Webhooks != nil {
+		// A disable that landed meanwhile wins: no lifecycle event for it.
+		if s.Webhooks != nil && rowChanged(res, uerr) {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{
 				"route_id": routeID, "domain": domain, "node_id": nodeID,
 				"error": truncErr(err),
@@ -1044,7 +1045,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	}
 	// On first activation set ssl_issued_at; on subsequent activations
 	// (renewal) refresh it so the certs page shows recent activity.
-	_, _ = s.DB.ExecContext(ctx,
+	res, uerr := s.DB.ExecContext(ctx,
 		`UPDATE routes
 		   SET status='active', last_error=NULL,
 		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END
@@ -1056,11 +1057,20 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 			s.schedulePush(pid)
 		}
 	}
-	if s.Webhooks != nil {
+	if s.Webhooks != nil && rowChanged(res, uerr) {
 		s.Webhooks.Emit(ctx, "route.active", map[string]any{
 			"route_id": routeID, "domain": domain, "node_id": nodeID,
 		})
 	}
+}
+
+// rowChanged reports whether a guarded UPDATE matched a row.
+func rowChanged(res sql.Result, err error) bool {
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
 }
 
 // Reconcile picks up routes stuck in non-terminal states beyond a grace
