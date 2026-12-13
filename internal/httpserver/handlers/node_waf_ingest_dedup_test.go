@@ -30,13 +30,14 @@ func TestWAFEventKey(t *testing.T) {
 
 	// With a transaction id: same tx = replay; another tx with every other field
 	// equal is a distinct request (a burst must not collapse to one per second).
-	if wafEventKey(5, base, "tx-a") != wafEventKey(5, base, "tx-a") {
+	txA, txAReplay := wafEventKey(5, base, "tx-a"), wafEventKey(5, base, "tx-a")
+	if txA != txAReplay {
 		t.Errorf("same transaction produced different keys")
 	}
-	if wafEventKey(5, base, "tx-a") == wafEventKey(5, base, "tx-b") {
+	if txA == wafEventKey(5, base, "tx-b") {
 		t.Errorf("distinct transactions in the same second share a key")
 	}
-	if wafEventKey(5, base, "tx-a") == wafEventKey(6, base, "tx-a") {
+	if txA == wafEventKey(6, base, "tx-a") {
 		t.Errorf("same transaction id on two nodes shares a key")
 	}
 
