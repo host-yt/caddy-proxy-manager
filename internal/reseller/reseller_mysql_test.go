@@ -79,6 +79,7 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 		`CREATE TABLE users (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) UNIQUE,
 			password_hash VARCHAR(255), password_set TINYINT(1), role VARCHAR(32), full_name VARCHAR(255),
 			is_active TINYINT(1), is_restricted TINYINT(1) NOT NULL DEFAULT 0, reseller_id BIGINT UNSIGNED NULL,
+			auth_epoch BIGINT NOT NULL DEFAULT 0,
 			CONSTRAINT fk_users_reseller FOREIGN KEY (reseller_id) REFERENCES resellers(id) ON DELETE SET NULL) ENGINE=InnoDB`,
 		`INSERT INTO clients (id) VALUES (100)`,
 		`INSERT INTO plans (id) VALUES (200)`,

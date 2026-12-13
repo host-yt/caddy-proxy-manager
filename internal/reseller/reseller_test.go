@@ -28,7 +28,7 @@ func openDB(t *testing.T) func() *sql.DB {
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE, password_hash TEXT,
 			password_set INTEGER, role TEXT, full_name TEXT, is_active INTEGER, reseller_id INTEGER,
-			is_restricted INTEGER DEFAULT 0)`,
+			is_restricted INTEGER DEFAULT 0, auth_epoch INTEGER DEFAULT 0)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (100, NULL), (101, NULL)`,
 		`INSERT INTO plans (id, reseller_id) VALUES (200, NULL)`,
 		`INSERT INTO users (id, reseller_id) VALUES (1, NULL)`,
@@ -224,12 +224,24 @@ func TestDeleteConfinesBoundUsers(t *testing.T) {
 	ctx := context.Background()
 	id, _ := s.Create(ctx, Reseller{Name: "Acme", Slug: "acme"})
 	if _, err := dbf().Exec(
-		`INSERT INTO users (id, email, role, is_active, reseller_id, is_restricted) VALUES (50,'ra@x','admin',1,?,0)`,
-		id); err != nil {
-		t.Fatalf("insert bound admin: %v", err)
+		`INSERT INTO users (id, email, role, is_active, reseller_id, is_restricted) VALUES (50,'ra@x','admin',1,?,0), (51,'rs@x','support',1,?,0)`,
+		id, id); err != nil {
+		t.Fatalf("insert bound users: %v", err)
 	}
 	if err := s.Delete(ctx, id); err != nil {
 		t.Fatalf("delete: %v", err)
+	}
+	// Read-only support must stay read-only, and every bound user's sessions
+	// must be invalidated inside the delete itself.
+	for uid, wantRole := range map[int64]string{50: "admin", 51: "support"} {
+		var role string
+		var epoch int64
+		if err := dbf().QueryRow(`SELECT role, auth_epoch FROM users WHERE id=?`, uid).Scan(&role, &epoch); err != nil {
+			t.Fatalf("read user %d: %v", uid, err)
+		}
+		if role != wantRole || epoch != 1 {
+			t.Errorf("user %d: role=%q epoch=%d, want role=%q epoch=1", uid, role, epoch, wantRole)
+		}
 	}
 	var role string
 	var restricted int

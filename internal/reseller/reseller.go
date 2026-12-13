@@ -244,13 +244,20 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 	}
 	// Confine the bound users FIRST: an admin-role binding must not fall out
 	// as a bare unrestricted platform admin the moment its reseller disappears.
+	// A support user stays support (read-only); promoting it to admin would
+	// hand it write access to any clients still assigned to it.
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET role='admin', is_restricted=1 WHERE reseller_id=? AND role IN ('reseller','admin','support')`,
+		`UPDATE users SET role = CASE WHEN role = 'support' THEN 'support' ELSE 'admin' END, is_restricted=1
+		 WHERE reseller_id=? AND role IN ('reseller','admin','support')`,
 		id); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("reseller: delete confine: %w", err)
 	}
 	for _, stmt := range []string{
+		// Invalidate every bound user's sessions atomically with the unbinding,
+		// so a failed best-effort revocation afterwards cannot leave a session
+		// that still carries the deleted reseller's identity.
+		`UPDATE users SET auth_epoch = auth_epoch + 1 WHERE reseller_id = ?`,
 		`UPDATE clients SET reseller_id = NULL WHERE reseller_id = ?`,
 		`UPDATE plans SET reseller_id = NULL WHERE reseller_id = ?`,
 		`UPDATE users SET reseller_id = NULL WHERE reseller_id = ?`,
