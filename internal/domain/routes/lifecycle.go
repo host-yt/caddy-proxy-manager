@@ -266,6 +266,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom, resellerID); err != nil {
 		return 0, err
 	}
+	if in.Kind != "redirect" && !in.External {
+		if err := checkPortQuota(ctx, tx, in.ServiceID, in.UpstreamPort); err != nil {
+			return 0, err
+		}
+	}
 
 	kind := in.Kind
 	if kind != "redirect" {
@@ -1132,6 +1137,31 @@ func (s *Service) DeleteExpired(ctx context.Context) {
 //
 // Lookup errors log and allow, as before: a business limit must not brick
 // creates on a transient. The quota errors themselves are returned.
+// checkPortQuota enforces the plan's max_ports: distinct upstream ports the
+// service's dialing routes use. The new route's port is excluded from the count,
+// so only a port the service does not use yet can hit the cap. Runs under the
+// service lock CheckLockedPort took; max_ports <= 0 means unlimited.
+func checkPortQuota(ctx context.Context, tx *sql.Tx, serviceID int64, port int) error {
+	var maxPorts, used int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(p.max_ports,0) FROM services s JOIN plans p ON p.id = s.plan_id WHERE s.id = ?`,
+		serviceID).Scan(&maxPorts); err != nil {
+		return fmt.Errorf("port quota: %w", err)
+	}
+	if maxPorts <= 0 {
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT upstream_port) FROM routes WHERE service_id = ? AND COALESCE(kind,'') <> 'redirect'
+		    AND COALESCE(upstream_external,0) = 0 AND upstream_port <> ?`, serviceID, port).Scan(&used); err != nil {
+		return fmt.Errorf("port quota: %w", err)
+	}
+	if used >= maxPorts {
+		return ErrMaxPorts
+	}
+	return nil
+}
+
 func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int, resellerID int64) error {
 	checkReseller := s.Quota != nil && resellerID != 0
 	var locked int64

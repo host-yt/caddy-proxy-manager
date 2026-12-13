@@ -351,6 +351,8 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 			fbErr(w, http.StatusConflict, "node reached max_routes while creating; retry")
 		case errors.Is(err, routes.ErrMaxDomains):
 			fbErr(w, http.StatusConflict, "plan domain limit reached")
+		case errors.Is(err, routes.ErrMaxPorts):
+			fbErr(w, http.StatusConflict, "plan port limit reached")
 		default:
 			fbErr(w, http.StatusInternalServerError, "route create failed")
 		}

@@ -1155,6 +1155,8 @@ func mapRouteErr(err error) string {
 		return "Service not found."
 	case errors.Is(err, routes.ErrMaxDomains):
 		return "Plan domain limit reached. Upgrade or remove an existing mapping."
+	case errors.Is(err, routes.ErrMaxPorts):
+		return "Plan port limit reached. Upgrade or remove an existing mapping."
 	}
 	if s := err.Error(); strings.Contains(s, "plan does not permit path routing") {
 		return "Your plan does not allow path routing - leave path empty."

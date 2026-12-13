@@ -350,6 +350,7 @@ var (
 	ErrNodeAtCapacity  = errors.New("selected Caddy node reached max_routes; retry")
 	ErrServiceNotYours = errors.New("service does not belong to caller")
 	ErrMaxDomains      = errors.New("plan limit reached: max domains")
+	ErrMaxPorts        = errors.New("plan limit reached: max ports")
 	// ErrExternalHostNotAllowed: the external upstream FQDN is not in the
 	// operator's EXTERNAL_UPSTREAM_ALLOWLIST. Primary open-relay defense.
 	ErrExternalHostNotAllowed = errors.New("external upstream host not in allowlist")
