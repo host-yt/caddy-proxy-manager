@@ -303,6 +303,7 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusBadRequest, "backend_ip invalid")
 		return
 	}
+	in.BackendIP = backendIP.String()
 	// Screen the backend through the same fail-closed screener as the web path:
 	// loopback/link-local/metadata plus managed node and control-plane addresses.
 	if err := screenBackendHost(r.Context(), h.DB(), in.BackendIP, 0); err != nil {

@@ -47,10 +47,17 @@ func TestAPIServiceCreate_PanelRules(t *testing.T) {
 	if code := create(mk("1", "10.9.9.9")); code != http.StatusConflict {
 		t.Errorf("overlapping range: got %d, want 409", code)
 	}
+	if code := create(mk("1", "::ffff:10.9.9.9")); code != http.StatusConflict {
+		t.Errorf("overlapping mapped backend: got %d, want 409", code)
+	}
 	if code := create(mk("2", "10.5.5.5")); code != http.StatusForbidden {
 		t.Errorf("ungranted node group: got %d, want 403", code)
 	}
-	if code := create(mk("1", "10.5.5.5")); code != http.StatusCreated {
+	if code := create(mk("1", "::ffff:10.5.5.5")); code != http.StatusCreated {
 		t.Errorf("granted, free range: got %d, want 201", code)
+	}
+	var backend string
+	if err := db.QueryRow("SELECT backend_ip FROM services WHERE client_id = 2").Scan(&backend); err != nil || backend != "10.5.5.5" {
+		t.Fatalf("stored backend = %q, err = %v; want canonical IP", backend, err)
 	}
 }

@@ -2867,10 +2867,12 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "all fields required")
 		return
 	}
-	if ip := net.ParseIP(backendIP); ip == nil {
+	ip := net.ParseIP(backendIP)
+	if ip == nil {
 		redirectWithFlash(w, r, "/admin/services", "", "backend_ip is not a valid IP")
 		return
 	}
+	backendIP = ip.String()
 	if portStart < 1 || portEnd > 65535 || portStart > portEnd {
 		redirectWithFlash(w, r, "/admin/services", "", "port range invalid (start<=end, 1..65535)")
 		return
@@ -2999,10 +3001,12 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "all fields required")
 		return
 	}
-	if ip := net.ParseIP(backendIP); ip == nil {
+	ip := net.ParseIP(backendIP)
+	if ip == nil {
 		redirectWithFlash(w, r, "/admin/services", "", "backend_ip is not a valid IP")
 		return
 	}
+	backendIP = ip.String()
 	if portStart < 1 || portEnd > 65535 || portStart > portEnd {
 		redirectWithFlash(w, r, "/admin/services", "", "port range invalid (start<=end, 1..65535)")
 		return

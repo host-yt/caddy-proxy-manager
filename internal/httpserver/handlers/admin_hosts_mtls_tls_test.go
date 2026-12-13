@@ -581,6 +581,12 @@ func TestRoutesOutsidePorts(t *testing.T) {
 // refused and the service keeps its old range.
 func TestAPIServicePorts_RefusesRangeExcludingRoute(t *testing.T) {
 	db := mtlsTLSEditDB(t)
+	// A service created before canonicalization still reserves its ports.
+	if _, err := db.Exec(`INSERT INTO services
+		(id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		VALUES (2, 1, 'legacy', '::ffff:10.9.9.9', 20001, 21000, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := &APIHandlers{DB: func() *sql.DB { return db }, Logger: logger}
 	put := func(body string) int {
@@ -601,6 +607,9 @@ func TestAPIServicePorts_RefusesRangeExcludingRoute(t *testing.T) {
 	}
 	if code := put(`{"allowed_port_start":15000,"allowed_port_end":20000}`); code != http.StatusConflict {
 		t.Fatalf("narrowing past route 7: status %d, want 409", code)
+	}
+	if code := put(`{"allowed_port_start":10000,"allowed_port_end":20001}`); code != http.StatusConflict {
+		t.Fatalf("expanding into legacy allocation: status %d, want 409", code)
 	}
 	if s, e := rangeOf(); s != 10000 || e != 20000 {
 		t.Fatalf("service changed on refusal: %d-%d", s, e)

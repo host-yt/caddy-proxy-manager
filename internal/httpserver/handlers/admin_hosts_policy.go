@@ -360,12 +360,38 @@ func resellerGrantsNodeGroup(ctx context.Context, q rowQuerier, resellerID, node
 }
 
 // servicePortOverlap reports whether [start,end] overlaps another service on the same backend.
-func servicePortOverlap(ctx context.Context, q rowQuerier, backendIP string, start, end int, excludeID int64) (bool, error) {
-	var n int
-	err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM services WHERE backend_ip = ? AND NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
-		backendIP, start, end, excludeID).Scan(&n)
-	return n > 0, err
+func servicePortOverlap(ctx context.Context, q interface {
+	rowQuerier
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, backendIP string, start, end int, excludeID int64) (bool, error) {
+	ip := net.ParseIP(backendIP)
+	if ip == nil {
+		// Admin self-provisioning can also store hostnames. Keep the existing
+		// database comparison for those rather than interpreting them as IPs.
+		var n int
+		err := q.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM services WHERE backend_ip = ? AND NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
+			backendIP, start, end, excludeID).Scan(&n)
+		return n > 0, err
+	}
+	// Parse the candidates too: legacy rows need not use canonical spelling.
+	rows, err := q.QueryContext(ctx,
+		`SELECT backend_ip FROM services WHERE NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
+		start, end, excludeID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stored string
+		if err := rows.Scan(&stored); err != nil {
+			return false, err
+		}
+		if ip.Equal(net.ParseIP(stored)) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // planAllowsOnEnable applies create's plan gate when an edit turns a feature on:
