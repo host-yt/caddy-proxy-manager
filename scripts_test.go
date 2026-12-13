@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+// A process argument is readable by every local user under /proc, so the
+// rekey script must not hand the new preshared key to awk with -v.
+func TestNodePSKKeepsKeyOutOfArgv(t *testing.T) {
+	script, err := ScriptsFS.ReadFile("scripts/node-psk.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(script), `-v psk=`) || !strings.Contains(string(script), `ENVIRON["HPG_PSK"]`) {
+		t.Fatal("node-psk.sh passes the preshared key on awk's command line")
+	}
+}
+
 // node-join.sh writes the join response into root-applied config files. A
 // value carrying a newline (a wg-quick PostUp hook) or a quote (an extra
 // compose key) must stop the join before anything is written.
