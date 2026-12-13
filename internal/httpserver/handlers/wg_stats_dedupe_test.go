@@ -1,0 +1,61 @@
+package handlers
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A second report at the same instant has no new elapsed time, so it earns no
+// new allowance - it used to fall back to the one-hour first-report window.
+func TestBandwidthCeilingNoAllowanceWithoutElapsedTime(t *testing.T) {
+	now := time.Now()
+	pub := "ceilingtest" + now.String() // fresh key: the map outlives -count runs
+	if got := bandwidthCeiling(-135, pub, now); got != int64(bandwidthFirstReportWindow.Seconds()*maxLinkBytesPerSec) {
+		t.Fatalf("first report ceiling = %d, want the first-report window", got)
+	}
+	if got := bandwidthCeiling(-135, pub, now); got != 0 {
+		t.Fatalf("same-instant ceiling = %d, want 0", got)
+	}
+	if got := bandwidthCeiling(-135, pub, now.Add(-time.Second)); got != 0 {
+		t.Fatalf("earlier-timestamp ceiling = %d, want 0", got)
+	}
+	if got := bandwidthCeiling(-135, pub, now.Add(2*time.Second)); got != 2*maxLinkBytesPerSec {
+		t.Fatalf("2s later ceiling = %d, want %d", got, 2*maxLinkBytesPerSec)
+	}
+}
+
+// Repeating a peer's key in one report must not account its delta twice.
+func TestNodePeerStatsReportCountsDuplicatePeerOnce(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	const token = "stats-dedupe-node-token"
+	pub := strings.Repeat("Q", 43) + "="
+	for _, s := range []string{
+		`UPDATE caddy_nodes SET agent_token_hash = SHA2('` + token + `', 256) WHERE id = 1`,
+		`INSERT INTO customer_wg_peer (client_id, node_id, name, pubkey, assigned_ip, status)
+		   VALUES (1, 1, 'p', '` + pub + `', '100.96.9.6', 'active')`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("seed %q: %v", s, err)
+		}
+	}
+	h := pskTestHandler(db)
+	entry := `{"pubkey":"` + pub + `","rx_bytes":1000,"tx_bytes":1000}`
+	req := httptest.NewRequest(http.MethodPost, "/api/node/wg/stats",
+		strings.NewReader(`{"stats":[`+entry+`,`+entry+`,`+entry+`]}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.NodePeerStatsReport(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var samples int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM customer_wg_peer_usage_sample WHERE node_id = 1`).Scan(&samples); err != nil {
+		t.Fatal(err)
+	}
+	if samples != 1 {
+		t.Fatalf("usage samples = %d, want 1 (duplicate keys counted again)", samples)
+	}
+}

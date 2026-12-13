@@ -564,16 +564,16 @@ func bandwidthCeiling(nodeID int64, pubkey string, now time.Time) int64 {
 	key := strconv.FormatInt(nodeID, 10) + "|" + pubkey
 	elapsed := bandwidthFirstReportWindow
 	if v, ok := lastStatsReport.Load(key); ok {
-		if last, ok := v.(time.Time); ok && now.After(last) {
-			elapsed = now.Sub(last)
+		last, _ := v.(time.Time)
+		if !now.After(last) {
+			// No time has passed since the last report, so there is no new
+			// allowance - and the newer timestamp stays.
+			return 0
 		}
+		elapsed = now.Sub(last)
 	}
 	lastStatsReport.Store(key, now)
-	secs := elapsed.Seconds()
-	if secs < 1 {
-		secs = 1 // floor so back-to-back reports still get a non-zero ceiling
-	}
-	return int64(secs * maxLinkBytesPerSec)
+	return int64(elapsed.Seconds() * maxLinkBytesPerSec)
 }
 
 // NodePeerStatsReport receives POST /api/node/wg/stats from the node-agent with
@@ -727,7 +727,14 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 		rows.Close()
 	}
 
+	// One accounting pass per peer: a repeated key would reuse the same
+	// counter baseline and add its delta again.
+	seen := make(map[string]bool, len(body.Stats))
 	for _, s := range body.Stats {
+		if seen[s.Pubkey] {
+			continue
+		}
+		seen[s.Pubkey] = true
 		// pubkey is base64 of a 32-byte key (44 chars). The agent now reports
 		// EVERY configured peer including never-handshook ones (epoch 0) so the
 		// panel can show "provisioned but never connected"; we still must NOT
