@@ -23,6 +23,31 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Security
+
+- SMS gateway settings (save and "Send test SMS") and the OIDC "Test
+  discovery" probe now need a super_admin, like SMTP and OIDC saving.
+- The WireGuard endpoint setting must be `host:port` (IP or DNS name, port
+  1-65535). A node join is refused, with an error in the panel log, when the
+  stored value is not.
+- The remaining login, 2FA, portal and node rate-limit counters set their
+  expiry atomically, so a Redis hiccup can no longer leave a counter without
+  a TTL and lock its caller out for good.
+
+### Fixed
+
+- Tunnel byte counters and last-handshake times were never recorded on
+  SQLite installs.
+- Purging the cache of a node behind the node-agent admin proxy was refused
+  by the agent. Needs the updated node-agent on that node.
+
+### Upgrade notes
+
+- Platform admins (not super_admin) no longer see the Save and Test buttons
+  for SMS and OIDC; a super_admin has to make those changes.
+- If Settings -> WireGuard holds an endpoint that is not plain `host:port`,
+  node joins fail until it is corrected there.
+
 ## [1.17.0] - 2026-12-13
 
 ### Security

@@ -59,19 +59,30 @@ func TestSettingsSMTPSaveRequiresPasswordForNewServer(t *testing.T) {
 	}
 }
 
-// SMTP carries password-reset mail for super_admins too, so a platform admin
-// must not be able to repoint or test it.
-func TestSettingsSMTPRequiresSuperAdmin(t *testing.T) {
-	for _, action := range []string{"save", "test"} {
-		h := &AdminHandlers{DB: func() *sql.DB { return nil }, Logger: slog.Default()}
-		form := url.Values{"action": {action}, "host": {"attacker.example.test"}}
-		req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+// SMTP, SMS and OIDC carry password-reset mail, 2FA codes and sign-in for
+// super_admins too, so a platform admin must not be able to repoint or test them.
+func TestDeliveryAndSSOSettingsRequireSuperAdmin(t *testing.T) {
+	h := &AdminHandlers{DB: func() *sql.DB { return nil }, Logger: slog.Default()}
+	cases := []struct {
+		name   string
+		action string
+		fn     http.HandlerFunc
+	}{
+		{"smtp save", "save", h.SettingsSMTP},
+		{"smtp test", "test", h.SettingsSMTP},
+		{"sms save", "", h.SettingsSMS},
+		{"sms test", "", h.SettingsSMSTest},
+		{"oidc test", "", h.SettingsOIDCTestDiscovery},
+	}
+	for _, c := range cases {
+		form := url.Values{"action": {c.action}, "host": {"attacker.example.test"}}
+		req := httptest.NewRequest(http.MethodPost, "/admin/settings/x", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 3, Role: "admin"}))
 		rec := httptest.NewRecorder()
-		h.SettingsSMTP(rec, req)
+		c.fn(rec, req)
 		if rec.Code != http.StatusForbidden {
-			t.Errorf("%s by platform admin: status %d, want 403", action, rec.Code)
+			t.Errorf("%s by platform admin: status %d, want 403", c.name, rec.Code)
 		}
 	}
 }
