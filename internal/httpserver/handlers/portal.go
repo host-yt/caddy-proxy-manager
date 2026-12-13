@@ -931,9 +931,7 @@ func (h *PortalHandlers) recordPortalFail(ctx context.Context, email, ip string)
 	if h.RDB == nil || ip == "" {
 		return
 	}
-	if n, err := h.RDB.Incr(ctx, h.portalFailKey(email, ip)).Result(); err == nil && n == 1 {
-		_ = h.RDB.Expire(ctx, h.portalFailKey(email, ip), portalFailWindow).Err()
-	}
+	_, _ = middleware.IncrWithTTL(ctx, h.RDB, h.portalFailKey(email, ip), portalFailWindow)
 }
 
 func (h *PortalHandlers) clearPortalFails(ctx context.Context, email, ip string) {

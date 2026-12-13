@@ -10,6 +10,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/obs"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
@@ -60,11 +61,8 @@ func (h *AskHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		key := "hpg:ask:rl:" + ip
 		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 		defer cancel()
-		n, err := h.RDB.Incr(ctx, key).Result()
+		n, err := middleware.IncrWithTTL(ctx, h.RDB, key, time.Minute)
 		if err == nil {
-			if n == 1 {
-				_ = h.RDB.Expire(ctx, key, time.Minute).Err()
-			}
 			if int(n) > h.PerIPPerMin {
 				h.Logger.Warn("ask rate limited", "ip", ip, "n", n)
 				h.Metrics.AskDecision("rate_limited")

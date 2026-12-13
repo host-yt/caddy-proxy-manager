@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -105,11 +106,8 @@ func (h *NodePSKHandler) rateLimited(w http.ResponseWriter, r *http.Request, op 
 	if h.RDB != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 		key := "hpg:nodepsk:rl:" + ip
-		n, err := h.RDB.Incr(ctx, key).Result()
+		n, err := middleware.IncrWithTTL(ctx, h.RDB, key, time.Minute)
 		if err == nil {
-			if n == 1 {
-				_ = h.RDB.Expire(ctx, key, time.Minute).Err()
-			}
 			over = int(n) > h.PerIPPerMin
 		} else {
 			over = !h.mem.allow(ip, h.PerIPPerMin)
