@@ -10,7 +10,7 @@ func FuzzSplitMetric(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, line string) {
-		name, _, _, ok := splitMetric(line)
+		name, _, ok := splitMetric(line)
 		if ok && name != "" && (name[0] == ' ' || name[len(name)-1] == ' ') {
 			t.Fatalf("untrimmed name %q", name)
 		}
