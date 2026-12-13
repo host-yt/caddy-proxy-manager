@@ -244,6 +244,10 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	if err != nil {
 		return nil, nil, err
 	}
+	tunnelOwners, err := nodeTunnelOwners(ctx, s.DB, nodeID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("tunnel owners: %w", err)
+	}
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT r.id, r.domain, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
 		        COALESCE(r.wildcard_enabled,0), COALESCE(r.wildcard_zone,''), r.path_prefix, r.upstream_port, r.upstream_scheme, r.upstream_skip_tls_verify,
@@ -254,6 +258,10 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		        -- change every sibling route that JOINs the same service.
 		        COALESCE(NULLIF(r.backend_ip_override, ''), p_use.assigned_ip, sv.backend_ip),
 		        COALESCE(p_use.assigned_ip, ''),
+		        -- Owner of a client-editable backend: the npm service's own
+		        -- backend_ip with no override and no tunnel picked.
+		        CASE WHEN pl.kind = 'npm' AND NULLIF(r.backend_ip_override, '') IS NULL
+		                  AND r.via_wg_peer_id IS NULL THEN sv.client_id END,
 		        r.kind, COALESCE(r.redirect_url,''), COALESCE(r.redirect_code,0),
 		        r.cache_enabled, r.cache_ttl_secs, COALESCE(r.cache_public,0), COALESCE(r.custom_headers,''),
 		        r.maintenance_mode, COALESCE(r.maintenance_message,''),
@@ -378,7 +386,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			maintenanceAllow               string
 			customCfg                      string
 		)
-		var viaPeerID sql.NullInt64
+		var viaPeerID, editableBackendOwner sql.NullInt64
 		var resolveNodeSide bool
 		var peerStatus sql.NullString
 		var baUser, baHash string
@@ -422,7 +430,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		var dialTimeoutMs, responseHeaderTimeoutMs int
 		var clGeoAction, clGeoRedirect, clGeoTitle, clGeoMessage, clGeoLogo, clGeoBg string
 		if err := rows.Scan(&id, &domain, &aliases, &aliasesVerified, &wildcardEnabled, &wildcardZone, &path, &port, &scheme, &skipTLS, &ws, &fhttps, &h2, &h3, &sslEnabled, &ip,
-			&tunnelResolverIP,
+			&tunnelResolverIP, &editableBackendOwner,
 			&kind, &redirURL, &redirCode, &cacheEnabled, &cacheTTL, &cachePublic, &headersJSON,
 			&maintMode, &maintMsg, &cacheVary, &accessAllow, &accessDeny,
 			&accessBlockAll, &maintenanceAllow, &customCfg,
@@ -484,6 +492,14 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		if viaPeerID.Valid && (!peerStatus.Valid || peerStatus.String == "revoked") {
 			s.Logger.Warn("skipping route without a usable tunnel on this node",
 				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64, "node_id", nodeID)
+			continue
+		}
+		// A client-edited backend_ip must not be another client's tunnel peer
+		// on this node: picking a tunnel explicitly is ownership-checked, and
+		// typing its address must not bypass that.
+		if kind != "redirect" && editableBackendOwner.Valid && foreignTunnelBackend(tunnelOwners, ip, editableBackendOwner.Int64) {
+			s.Logger.Warn("skipping route whose backend is another client's tunnel", "route_id", id, "domain", domain)
+			notes[id] = compileNote{compileTargetRejected, "service backend is another client's tunnel address"}
 			continue
 		}
 		// Only PROVEN aliases become host matchers: an alias whose ownership was
