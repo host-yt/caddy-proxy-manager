@@ -305,7 +305,11 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 	if err != nil {
 		h.Logger.Error("admin hosts: ensure client", "err", err)
-		h.renderHostsNewErr(w, r, form, "could not provision admin client")
+		msg := "could not provision admin client"
+		if errors.Is(err, errSelfClientOutOfScope) {
+			msg = err.Error()
+		}
+		h.renderHostsNewErr(w, r, form, msg)
 		return
 	}
 	planID, err := ensureAdminPlan(ctx, db, nodeGroupID)

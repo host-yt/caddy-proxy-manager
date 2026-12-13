@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -247,7 +248,11 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		clientID, err = ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin client setup failed", "err", err)
-			result.Errors = append(result.Errors, "admin client setup failed")
+			msg := "admin client setup failed"
+			if errors.Is(err, errSelfClientOutOfScope) {
+				msg = err.Error()
+			}
+			result.Errors = append(result.Errors, msg)
 			return result
 		}
 	}

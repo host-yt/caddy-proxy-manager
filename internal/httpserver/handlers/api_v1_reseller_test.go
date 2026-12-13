@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -129,16 +130,45 @@ func TestEnsureAdminClientStampsReseller(t *testing.T) {
 		t.Fatalf("new self-client reseller_id = %v, want 7", rid)
 	}
 
-	// A pre-existing platform-direct self-client is repaired to the reseller.
-	res, _ := db.Exec("INSERT INTO clients (user_id, display_name, reseller_id) VALUES (71, 'x', NULL)")
-	existing, _ := res.LastInsertId()
-	got, err := ensureAdminClient(ctx, db, 71, 7)
-	if err != nil || got != existing {
-		t.Fatalf("ensureAdminClient existing: id=%d err=%v", got, err)
+	if got, err := ensureAdminClient(ctx, db, 70, 7); err != nil || got != id {
+		t.Fatalf("reuse owned self-client: id=%d err=%v, want %d", got, err, id)
 	}
-	db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", existing).Scan(&rid)
-	if !rid.Valid || rid.Int64 != 7 {
-		t.Fatalf("existing self-client not repaired, reseller_id = %v", rid)
+}
+
+// An existing self-client owned by another tenant (moved or released by a
+// super admin) is refused and never re-owned to the caller's tenant.
+func TestEnsureAdminClientPreservesOwnership(t *testing.T) {
+	db := openResellerAPIDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec("INSERT INTO clients (id, user_id, reseller_id) VALUES (300, 71, NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name           string
+		userID, caller int64
+		clientID       int64
+		owner          sql.NullInt64
+	}{
+		{"moved to another reseller", 60, 7, 200, sql.NullInt64{Int64: 9, Valid: true}},
+		{"released to platform", 71, 7, 300, sql.NullInt64{}},
+		{"caller released, client still reseller-owned", 50, 0, 100, sql.NullInt64{Int64: 7, Valid: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, err := ensureAdminClient(ctx, db, tc.userID, tc.caller); !errors.Is(err, errSelfClientOutOfScope) || id != 0 {
+				t.Errorf("id=%d err=%v, want errSelfClientOutOfScope", id, err)
+			}
+			var owner sql.NullInt64
+			if err := db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", tc.clientID).Scan(&owner); err != nil {
+				t.Fatal(err)
+			}
+			if owner != tc.owner {
+				t.Errorf("owner = %v, want %v (must not be rewritten)", owner, tc.owner)
+			}
+		})
+	}
+	// Platform admin with a platform-direct self-client keeps working.
+	if id, err := ensureAdminClient(ctx, db, 71, 0); err != nil || id != 300 {
+		t.Errorf("platform self-client: id=%d err=%v", id, err)
 	}
 }
 
