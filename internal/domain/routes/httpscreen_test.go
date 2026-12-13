@@ -378,6 +378,26 @@ func TestScreenHTTPSetPinsPrimaryWhenPoolEmpties(t *testing.T) {
 	}
 }
 
+// A stored resolver would make the renderer emit dynamic_upstreams on the
+// primary name and ignore the pool, so the deny-set-only primary would be
+// dialed unpinned. With a pool the panel picks the addresses: the resolver
+// goes and the screened pool is what gets dialed.
+func TestScreenHTTPSetPoolDropsResolverOverride(t *testing.T) {
+	infra := screenTestInfra(t)
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "rebound.tenant.example", UpstreamPort: 80, DNSResolverIP: "192.0.2.53",
+			Upstreams: []caddyapi.Upstream{{Host: "pool-a.tenant.example", Port: 80}}},
+	}
+	out, _, _ := screenHTTPSet(infra, built, []int64{1}, fakePin)
+	if len(out) != 1 {
+		t.Fatal("route with a clean pool must survive")
+	}
+	js, _ := json.Marshal(caddyapi.BuildRoute(out[0]))
+	if strings.Contains(string(js), "dynamic_upstreams") || !strings.Contains(string(js), `"dial":"198.51.100.20:80"`) {
+		t.Errorf("pool must be dialed, not the resolver-backed primary: %s", js)
+	}
+}
+
 // An allow-listed external origin is resolved on the node, but that waiver
 // belongs to the origin alone: location and SSO targets on the same route are
 // still pinned, and a rebound one still drops.

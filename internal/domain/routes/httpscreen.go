@@ -170,8 +170,10 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		}
 		r.UpstreamIP, r.PinnedSNI = addr, sni
 		// The panel picked the address, so a stored resolver decides nothing:
-		// drop it rather than emit a dynamic upstream that is ignored.
-		if !nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil {
+		// drop it rather than emit a dynamic upstream that is ignored. With a
+		// pool the resolver would instead override the pool and dial the
+		// deny-set-only primary name, so it goes there too.
+		if !nodeResolves(r) && (poolActive || net.ParseIP(r.UpstreamIP) != nil) {
 			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
 		}
 		ups := r.Upstreams[:0:0]
