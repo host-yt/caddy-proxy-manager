@@ -2,6 +2,7 @@ package caddyapi
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,81 @@ func TestRouteMaintenanceCustomErrorOverride(t *testing.T) {
 	if !strings.Contains(string(s2), "ZZBRAND") || strings.Contains(string(s2), "NodeWide") {
 		t.Errorf("override branding not applied: %s", s2)
 	}
+}
+
+// The maintenance address match must guard the complete regular chain,
+// including controls nested in subroutes and the final origin transport.
+func TestMaintenanceExemptionKeepsRouteControls(t *testing.T) {
+	r := Route{
+		ID: "7", Hosts: []string{"app.example.com"},
+		UpstreamIP: "10.0.0.9", UpstreamPort: 443, UpstreamScheme: "https",
+		External: true, ProxySecret: "test-token", UpstreamSNI: "origin.example.com",
+		AccessBlockAll: true, AccessAllow: []string{"192.0.2.0/24"},
+		AccessDeny:    []string{"192.0.2.9"},
+		BasicAuthUser: "test-user", BasicAuthBcrypt: "test-hash",
+		SSOProviderURL: "https://sso.example.com", SSOStrictMode: true,
+		PortalProtect: true, PortalDial: "panel:8080",
+		GeoMode: "allow", GeoCountries: "PL", GeoModuleAvailable: true,
+		RequireClientCert: true, MTLSRevokedFingerprints: []string{"test-fingerprint"},
+		PanelBaseURL:  "http://panel:8080",
+		MTLSPathRules: []MTLSPathRule{{PathPattern: "/admin/*", RequiredRole: "admin"}},
+		LocationRules: []LocationRule{{Path: "/blocked/*", Action: "block"}},
+	}
+	_, regular, ok := cleartextBranch(t, BuildRoute(r))
+	if !ok {
+		t.Fatal("regular mTLS route must force HTTPS")
+	}
+
+	r.MaintenanceMode = true
+	r.MaintenanceAllow = []string{"192.0.2.0/24"}
+	r.CacheEnabled, r.CachePublic, r.CacheModuleAvailable = true, true, true
+	_, tlsRoute, ok := cleartextBranch(t, BuildRoute(r))
+	if !ok {
+		t.Fatal("maintenance mTLS route must force HTTPS")
+	}
+	subroute := tlsRoute["handle"].([]any)[0].(map[string]any)
+	branches := subroute["routes"].([]any)
+	if len(branches) != 2 {
+		t.Fatalf("want an exemption and a maintenance fallback, got %v", branches)
+	}
+	exempt := branches[0].(map[string]any)
+	wantMatch := []any{map[string]any{"remote_ip": map[string]any{"ranges": r.MaintenanceAllow}}}
+	if !reflect.DeepEqual(exempt["match"], wantMatch) || exempt["terminal"] != true {
+		t.Fatalf("want terminal exemption matched on connection IP, got %v", exempt["match"])
+	}
+	chain := exempt["handle"].([]any)
+	response := map[string]any{
+		"handler": "headers",
+		"response": map[string]any{
+			"set":      map[string]any{"Cache-Control": []string{"private, no-store"}},
+			"deferred": true,
+		},
+	}
+	if !reflect.DeepEqual(chain[0], response) || !reflect.DeepEqual(chain[1:], regular["handle"]) {
+		t.Fatal("exemption must prevent shared caching and run the complete regular route chain")
+	}
+
+	fallback := branches[1].(map[string]any)
+	if fallback["match"] != nil || fallback["terminal"] != true {
+		t.Fatal("maintenance fallback must be a terminal catch-all")
+	}
+	assertMaintenanceOnly := func(handlers []any) {
+		t.Helper()
+		if len(handlers) != 1 {
+			t.Fatalf("want only the maintenance page, got %d handlers", len(handlers))
+		}
+		page := handlers[0].(map[string]any)
+		if page["handler"] != "static_response" || page["status_code"] != 503 {
+			t.Fatalf("want a static 503, got %v", page)
+		}
+	}
+	assertMaintenanceOnly(fallback["handle"].([]any))
+	r.MaintenanceAllow = nil
+	_, tlsRoute, ok = cleartextBranch(t, BuildRoute(r))
+	if !ok {
+		t.Fatal("maintenance still must force HTTPS without exemptions")
+	}
+	assertMaintenanceOnly(tlsRoute["handle"].([]any))
 }
 
 func TestBuildRouteOutboundIPKey(t *testing.T) {
