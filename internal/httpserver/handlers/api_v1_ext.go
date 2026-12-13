@@ -1644,9 +1644,9 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusOK, map[string]any{"id": id, "updated": true})
 }
 
-// errNodeHasRoutes: the node is still some route's primary; the FK refuses
-// the delete anyway, so do not touch the node's config.
-var errNodeHasRoutes = errors.New("node has routes; move or delete them first")
+// errNodeHasRoutes: the node is still some route's primary or carries a
+// stream; the FKs refuse the delete anyway, so do not touch the node's config.
+var errNodeHasRoutes = errors.New("node has routes or streams; move or delete them first")
 
 // clearReplicaNode empties the Caddy config of a node about to be deleted
 // while it still carries secondary (fan-out) route copies. Deleting the row
@@ -1657,7 +1657,8 @@ func clearReplicaNode(ctx context.Context, db *sql.DB, svc *routes.Service, node
 	var primaries, replicas int
 	err := db.QueryRowContext(ctx,
 		`SELECT n.api_url,
-		        (SELECT COUNT(*) FROM routes WHERE caddy_node_id = n.id),
+		        (SELECT COUNT(*) FROM routes WHERE caddy_node_id = n.id)
+		          + (SELECT COUNT(*) FROM stream_routes WHERE caddy_node_id = n.id),
 		        (SELECT COUNT(*) FROM route_node_assignments WHERE node_id = n.id)
 		   FROM caddy_nodes n WHERE n.id = ?`, nodeID,
 	).Scan(&apiURL, &primaries, &replicas)
