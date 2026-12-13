@@ -100,3 +100,44 @@ func TestScreenAndPinDeniesAdminPort(t *testing.T) {
 		t.Error("port 2019 must be denied everywhere")
 	}
 }
+
+func TestProxyBackendCloudMetadataPolicy(t *testing.T) {
+	ctx := context.Background()
+	infra := testInfra(t)
+	for _, tc := range []struct {
+		address string
+		blocked bool
+	}{
+		{"100.100.100.200", true},
+		{"::ffff:100.100.100.200", true},
+		{"fd00:ec2::254", true},
+		{"169.254.169.254", true},
+		{"10.0.0.5", false},
+		{"100.100.100.201", false},
+		{"fd00:ec2::255", false},
+	} {
+		t.Run(tc.address, func(t *testing.T) {
+			const hostname = "origin.example"
+			const port = 80
+			withResolver(t, func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{
+					netip.MustParseAddr("10.0.0.5"),
+					netip.MustParseAddr(tc.address),
+				}, nil
+			})
+			check := func(screen, host string, err error) {
+				t.Helper()
+				if (err != nil) != tc.blocked {
+					t.Errorf("%s(%q) = %v; want blocked=%v", screen, host, err, tc.blocked)
+				}
+			}
+			for _, host := range []string{tc.address, hostname} {
+				_, err := infra.PinHTTPBackend(ctx, host, port)
+				check("PinHTTPBackend", host, err)
+				_, err = infra.ScreenAndPin(ctx, host, port)
+				check("ScreenAndPin", host, err)
+			}
+			check("ScreenHTTPTargetLiteral", tc.address, infra.ScreenHTTPTargetLiteral(tc.address, port))
+		})
+	}
+}
