@@ -341,6 +341,10 @@ type Route struct {
 	// (SSL off / no active CA / unparsable PEM) and mtls.fail_open=0 - deny
 	// instead of serving the upstream with no client-cert requirement.
 	MTLSDenyOnMisconfig bool
+	// TargetRejected: a dial target this route needs (primary backend or SSO
+	// provider) failed emission-time screening. The route still claims its
+	// host/path with a 503 so a broader route cannot serve it instead.
+	TargetRejected bool
 	// MTLSRevokedFingerprints: SHA-256 (hex) of this CA's revoked, unexpired
 	// leaves; requests presenting one get a 403.
 	MTLSRevokedFingerprints []string
@@ -462,6 +466,17 @@ func buildRoute(r Route) map[string]any {
 			"@id":      "route_" + r.ID,
 			"match":    []any{match},
 			"handle":   []any{quarantineDenyHandler("placeholder")},
+			"terminal": true,
+		}
+	}
+
+	// Fail closed: the target was refused, and dropping the route would let a
+	// catch-all on the same host serve this path without its policy.
+	if r.TargetRejected {
+		return map[string]any{
+			"@id":      "route_" + r.ID,
+			"match":    []any{match},
+			"handle":   []any{quarantineDenyHandler("target")},
 			"terminal": true,
 		}
 	}

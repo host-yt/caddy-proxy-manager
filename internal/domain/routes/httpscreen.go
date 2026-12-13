@@ -135,20 +135,27 @@ func pinHTTPTarget(ctx context.Context, infra *streamguard.InfraTargets, host st
 	return addr, nil
 }
 
-// screenHTTPSet splits built routes into emittable and dropped, and pins every
-// backend name the panel can resolve to the address it screened. Pure apart
-// from pin, so the policy is testable without a DB or a resolver. ids follows
-// the same permutation as built.
+// screenHTTPSet screens every built route and pins every backend name the
+// panel can resolve to the address it screened. A route whose primary or SSO
+// target is refused stays in the set flagged TargetRejected, so it is emitted
+// as a terminal 503 for its host/path rather than left to a broader route.
+// Pure apart from pin, so the policy is testable without a DB or a resolver.
+// ids follows the same permutation as built.
 func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin pinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
 	outRoutes := make([]caddyapi.Route, 0, len(built))
 	outIDs := make([]int64, 0, len(ids))
 	var drops []httpDrop
 	for i, r := range built {
+		reject := func(part string, err error) {
+			drops = append(drops, httpDrop{r, part, err})
+			r.TargetRejected = true
+			outRoutes, outIDs = append(outRoutes, r), append(outIDs, idAt(ids, i))
+		}
 		screen := screenerFor(infra, r, pin)
 		// A redirect route still emits the SSO subroutes, so the provider is
 		// screened before any shortcut.
 		if err := screenSSO(&r, screen); err != nil {
-			drops = append(drops, httpDrop{r, "sso provider", err})
+			reject("sso provider", err)
 			continue
 		}
 		if r.Kind == "redirect" {
@@ -165,7 +172,7 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		}
 		addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, primaryMode)
 		if err != nil {
-			drops = append(drops, httpDrop{r, "primary backend", err})
+			reject("primary backend", err)
 			continue
 		}
 		r.UpstreamIP, r.PinnedSNI = addr, sni
@@ -200,7 +207,7 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			// like any other live target, not just deny-set screened.
 			addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, modePin)
 			if err != nil {
-				drops = append(drops, httpDrop{r, "primary backend", err})
+				reject("primary backend", err)
 				continue
 			}
 			r.UpstreamIP, r.PinnedSNI = addr, sni
@@ -210,13 +217,17 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		}
 		rules := r.LocationRules[:0:0]
 		for _, lr := range r.LocationRules {
-			if lr.Action == "proxy" {
+			// "" renders as a proxy rule too.
+			if lr.Action == "proxy" || lr.Action == "" {
 				addr, sni, err := screen(lr.UpstreamHost, lr.UpstreamPort, modePin)
 				if err != nil {
 					drops = append(drops, httpDrop{r, "location rule", err})
-					continue
+					// Dropping the rule would hand its path to the primary
+					// backend; block it instead.
+					lr = caddyapi.LocationRule{Path: lr.Path, Action: "block"}
+				} else {
+					lr.UpstreamHost, lr.PinnedSNI = addr, sni
 				}
-				lr.UpstreamHost, lr.PinnedSNI = addr, sni
 			}
 			rules = append(rules, lr)
 		}

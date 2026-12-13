@@ -16,6 +16,27 @@ import (
 // noPin stands in for a resolver that is never consulted (IP-literal fixtures).
 func noPin(host string, _ int) (string, error) { return host, nil }
 
+// served returns the routes screening left serving traffic. A route whose
+// target was refused stays in the set, and must render as nothing but the
+// terminal 503 so a broader route on the host cannot serve its path.
+func served(t *testing.T, out []caddyapi.Route, ids []int64) ([]caddyapi.Route, []int64) {
+	t.Helper()
+	var keptRoutes []caddyapi.Route
+	var keptIDs []int64
+	for i, r := range out {
+		if !r.TargetRejected {
+			keptRoutes, keptIDs = append(keptRoutes, r), append(keptIDs, ids[i])
+			continue
+		}
+		raw, _ := json.Marshal(caddyapi.BuildRoute(r))
+		js := string(raw)
+		if !strings.Contains(js, `"X-Hpg-Quarantine":["target"]`) || !strings.Contains(js, `"terminal":true`) || strings.Contains(js, "reverse_proxy") {
+			t.Errorf("rejected route %s must render as a terminal 503: %s", r.ID, js)
+		}
+	}
+	return keptRoutes, keptIDs
+}
+
 // HPG-SEC-001: rows stored before HTTP target screening existed must not be
 // re-emitted by boot push, resync or drift recovery - and a poisoned extra
 // upstream or path rule must not take the whole route with it.
@@ -33,25 +54,37 @@ func TestScreenHTTPSetDropsInfraTargets(t *testing.T) {
 			LocationRules: []caddyapi.LocationRule{
 				{Path: "/a", Action: "proxy", UpstreamHost: "10.0.0.7", UpstreamPort: 80},
 				{Path: "/b", Action: "proxy", UpstreamHost: "10.66.0.4", UpstreamPort: 80},
+				{Path: "/c", UpstreamHost: "10.66.0.4", UpstreamPort: 80}, // "" renders as proxy
 			}},
 		{ID: "5", Kind: "redirect", UpstreamIP: "0.0.0.0"}, // never dialed
 	}
 	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2, 3, 4, 5}, noPin)
+	if len(out) != 5 {
+		t.Fatalf("a refused route must stay as its 503, got %d routes", len(out))
+	}
+	out, ids = served(t, out, ids)
 	if len(out) != 3 || len(ids) != 3 {
 		t.Fatalf("want 3 emitted routes, got %d (%v)", len(out), ids)
 	}
 	if ids[0] != 1 || ids[1] != 4 || ids[2] != 5 {
 		t.Fatalf("ids must stay paired with routes, got %v", ids)
 	}
-	if len(drops) != 4 { // routes 2 and 3, plus one upstream and one rule of route 4
-		t.Fatalf("want 4 drops, got %d", len(drops))
+	if len(drops) != 5 { // routes 2 and 3, plus one upstream and two rules of route 4
+		t.Fatalf("want 5 drops, got %d", len(drops))
 	}
 	survivor := out[1]
 	if len(survivor.Upstreams) != 1 || survivor.Upstreams[0].Host != "10.0.0.6" {
 		t.Errorf("only the admin-API upstream may be dropped, got %+v", survivor.Upstreams)
 	}
-	if len(survivor.LocationRules) != 1 || survivor.LocationRules[0].Path != "/a" {
-		t.Errorf("only the control-plane path rule may be dropped, got %+v", survivor.LocationRules)
+	// A refused rule must keep its path as a block, or the path would fall
+	// through to the primary backend.
+	want := []caddyapi.LocationRule{
+		{Path: "/a", Action: "proxy", UpstreamHost: "10.0.0.7", UpstreamPort: 80},
+		{Path: "/b", Action: "block"},
+		{Path: "/c", Action: "block"},
+	}
+	if fmt.Sprint(survivor.LocationRules) != fmt.Sprint(want) {
+		t.Errorf("control-plane path rules must become blocks, got %+v", survivor.LocationRules)
 	}
 }
 
@@ -152,6 +185,7 @@ func TestScreenHTTPSetDropsRebindOnEveryUpstreamKind(t *testing.T) {
 		{ID: "3", UpstreamIP: "gone.tenant.example", UpstreamPort: 443},
 	}
 	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2, 3}, fakePin)
+	out, ids = served(t, out, ids)
 	if len(out) != 1 || ids[0] != 2 {
 		t.Fatalf("only the partially poisoned route survives, got ids %v", ids)
 	}
@@ -162,8 +196,8 @@ func TestScreenHTTPSetDropsRebindOnEveryUpstreamKind(t *testing.T) {
 	if len(survivor.Upstreams) != 1 || survivor.Upstreams[0].Host != "198.51.100.21" {
 		t.Errorf("clean pool member must stay, pinned: %+v", survivor.Upstreams)
 	}
-	if len(survivor.LocationRules) != 1 || survivor.LocationRules[0].UpstreamHost != "198.51.100.11" {
-		t.Errorf("clean rule must stay, pinned: %+v", survivor.LocationRules)
+	if len(survivor.LocationRules) != 2 || survivor.LocationRules[0].Action != "block" || survivor.LocationRules[1].UpstreamHost != "198.51.100.11" {
+		t.Errorf("rebound rule must block, clean rule stay pinned: %+v", survivor.LocationRules)
 	}
 }
 
@@ -277,7 +311,8 @@ func TestScreenHTTPSetPinsResolverBackedNames(t *testing.T) {
 		// The tenant's own resolver answering with infra must not get through.
 		{ID: "4", UpstreamIP: "rebound.tenant.example", UpstreamPort: 443, DNSResolverViaWGPeerIP: "10.77.0.2"},
 	}
-	out, _, drops := screenHTTPSet(infra, built, []int64{1, 2, 3, 4}, fakePin)
+	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2, 3, 4}, fakePin)
+	out, _ = served(t, out, ids)
 	if len(out) != 3 || len(drops) != 1 || drops[0].part != "primary backend" {
 		t.Fatalf("want 3 kept and the poisoned name dropped: %d out, %+v", len(out), drops)
 	}
@@ -330,7 +365,8 @@ func TestScreenHTTPSetScreensSSOProvider(t *testing.T) {
 		{ID: "6", Kind: "redirect", RedirectURL: "https://elsewhere.example",
 			SSOProviderURL: "http://203.0.113.7:9000"},
 	}
-	out, _, drops := screenHTTPSet(infra, built, []int64{1, 2, 3, 4, 5, 6}, fakePin)
+	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2, 3, 4, 5, 6}, fakePin)
+	out, _ = served(t, out, ids)
 	if len(out) != 1 || len(drops) != 5 {
 		t.Fatalf("only the clean provider may be emitted: %d out, %d drops", len(out), len(drops))
 	}
@@ -370,6 +406,7 @@ func TestScreenHTTPSetPinsPrimaryWhenPoolEmpties(t *testing.T) {
 			Upstreams: []caddyapi.Upstream{{Host: "127.0.0.1", Port: 2019}}},
 	}
 	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2}, fakePin)
+	out, ids = served(t, out, ids)
 	if len(out) != 1 || ids[0] != 1 {
 		t.Fatalf("route 2 has no safe destination left and must drop: out=%v drops=%d", ids, len(drops))
 	}
@@ -419,8 +456,8 @@ func TestScreenHTTPSetExternalWaiverCoversOriginOnly(t *testing.T) {
 	if r.UpstreamIP != "app.tenant.example" || r.PinnedSNI != "" {
 		t.Errorf("allow-listed origin keeps node-side resolution: dial=%q sni=%q", r.UpstreamIP, r.PinnedSNI)
 	}
-	if len(r.LocationRules) != 1 || r.LocationRules[0].UpstreamHost != "198.51.100.11" {
-		t.Errorf("location target must be pinned and the rebound one dropped: %+v", r.LocationRules)
+	if len(r.LocationRules) != 2 || r.LocationRules[0].UpstreamHost != "198.51.100.11" || r.LocationRules[1] != (caddyapi.LocationRule{Path: "/bad", Action: "block"}) {
+		t.Errorf("location target must be pinned and the rebound one blocked: %+v", r.LocationRules)
 	}
 	if r.SSOResolver != "198.51.100.30" {
 		t.Errorf("SSO provider must be pinned, got %q", r.SSOResolver)

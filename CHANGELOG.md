@@ -270,7 +270,8 @@ is deliberately left as published.
   checks like any visitor.
 - Location-rule and SSO hostnames on allow-listed External routes are now
   resolved and screened by the panel; a name it cannot resolve, or one that
-  points at a blocked address, is dropped. Use node-side resolution (super
+  points at a blocked address, is refused (a location rule answers 403, an SSO
+  provider makes the route answer 503). Use node-side resolution (super
   admin) if needed.
 - With Cloudflare trust on, deny lists match the visitor IP instead of the
   edge IP.
