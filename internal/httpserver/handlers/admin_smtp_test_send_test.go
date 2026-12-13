@@ -10,8 +10,69 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+var smtpSuperAdmin = &auth.Session{UserID: 1, Role: "super_admin", Email: "ops@example.test"}
+
+// Saving a new server or account with a blank password would keep the saved
+// password and send it there on the next mail; the save must be refused.
+func TestSettingsSMTPSaveRequiresPasswordForNewServer(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		"CREATE TABLE settings (`key` TEXT PRIMARY KEY, value TEXT, is_encrypted INTEGER DEFAULT 0)",
+		`INSERT INTO settings (key, value) VALUES ('smtp.host', 'smtp.example.test'), ('smtp.port', '587'),
+		   ('smtp.encryption', 'tls'), ('smtp.username', 'mailer'), ('smtp.password', 'saved-secret')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default(),
+		Mailer: &mail.Mailer{DB: db, Logger: slog.Default()}}
+	form := url.Values{"action": {"save"}, "host": {"attacker.example.test"}, "port": {"587"},
+		"encryption": {"tls"}, "username": {"mailer"}, "from_email": {"ops@example.test"}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), smtpSuperAdmin))
+	rec := httptest.NewRecorder()
+	h.SettingsSMTP(rec, req)
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "re-enter") {
+		t.Errorf("want password-required redirect, got %q", loc)
+	}
+	var host string
+	if err := db.QueryRow("SELECT value FROM settings WHERE `key` = 'smtp.host'").Scan(&host); err != nil || host != "smtp.example.test" {
+		t.Errorf("smtp.host = %q (err %v), want unchanged", host, err)
+	}
+}
+
+// SMTP carries password-reset mail for super_admins too, so a platform admin
+// must not be able to repoint or test it.
+func TestSettingsSMTPRequiresSuperAdmin(t *testing.T) {
+	for _, action := range []string{"save", "test"} {
+		h := &AdminHandlers{DB: func() *sql.DB { return nil }, Logger: slog.Default()}
+		form := url.Values{"action": {action}, "host": {"attacker.example.test"}}
+		req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 3, Role: "admin"}))
+		rec := httptest.NewRecorder()
+		h.SettingsSMTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s by platform admin: status %d, want 403", action, rec.Code)
+		}
+	}
+}
 
 // A failed "Send test email" must not overwrite the live SMTP settings.
 func TestSettingsSMTPTestDoesNotPersist(t *testing.T) {
@@ -38,6 +99,7 @@ func TestSettingsSMTPTestDoesNotPersist(t *testing.T) {
 		"encryption": {"none"}, "from_email": {"ops@example.test"}}
 	req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), smtpSuperAdmin))
 	rec := httptest.NewRecorder()
 	h.SettingsSMTP(rec, req)
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "Test+failed") && !strings.Contains(loc, "Test%20failed") {

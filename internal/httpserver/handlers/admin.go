@@ -2432,12 +2432,6 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := db.QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id = ?", id).Scan(&userID); err != nil {
-		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
-		return
-	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
@@ -2445,7 +2439,22 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	if _, err := tx.ExecContext(ctx,
+	userID, err := clientLoginUserID(ctx, tx, id)
+	staff := errors.Is(err, errStaffClientLogin)
+	if err != nil && !staff {
+		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
+		return
+	}
+	// A staff self-client keeps its metadata editable, but its login belongs
+	// to user management.
+	if staff {
+		var curEmail string
+		_ = tx.QueryRowContext(ctx, "SELECT email FROM users WHERE id = ?", userID).Scan(&curEmail)
+		if !strings.EqualFold(email, curEmail) {
+			redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; change its email under Users")
+			return
+		}
+	} else if _, err := tx.ExecContext(ctx,
 		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
@@ -2656,13 +2665,18 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := db.QueryRowContext(ctx, "SELECT user_id FROM clients WHERE id = ?", id).Scan(&userID); err != nil {
+	userID, err := clientLoginUserID(ctx, db, id)
+	if errors.Is(err, errStaffClientLogin) {
+		redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+		return
+	}
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
 		return
 	}
 	// ON DELETE CASCADE will remove the clients row when we delete the user.
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	// role='client' again in the DELETE so a concurrent promotion cannot slip in.
+	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
@@ -2839,14 +2853,15 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Backend server dropdown: reseller-admins see global servers plus their own.
-	serverQ := "SELECT id, name, ip, external_ref FROM backend_servers"
-	var serverArgs []any
-	if srid, sall, sok := h.serverScope(ctx, middleware.SessionFromContext(r.Context())); sok && !sall {
-		serverQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
-		serverArgs = append(serverArgs, srid)
+	// A denied scope (client-scoped admin, suspended reseller) gets global
+	// servers only - never every tenant's.
+	srid, sall, sok := h.serverScope(ctx, middleware.SessionFromContext(r.Context()))
+	if !sok {
+		srid = 0
 	}
-	serverQ += " ORDER BY name"
-	srows, err := db.QueryContext(ctx, serverQ, serverArgs...)
+	srows, err := db.QueryContext(ctx,
+		`SELECT id, name, ip, external_ref FROM backend_servers
+		  WHERE (? OR reseller_id IS NULL OR reseller_id = ?) ORDER BY name`, sok && sall, srid)
 	if err == nil {
 		defer srows.Close()
 		for srows.Next() {
@@ -2854,6 +2869,9 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 			if err := srows.Scan(&s.ID, &s.Name, &s.IP, &s.ExternalRef); err == nil {
 				d.Servers = append(d.Servers, s)
 			}
+		}
+		if err := srows.Err(); err != nil {
+			h.Logger.Warn("service form servers", "err", err)
 		}
 	}
 	h.render(w, "services", d)
@@ -3287,6 +3305,7 @@ type userRow struct {
 	ScopeCount  int
 	ScopeIDs    string
 	Restricted  bool // explicit users.is_restricted flag
+	ByReseller  bool // scoped by reseller ownership; client scope does not apply
 }
 
 type userScopeClientRow struct {
@@ -3326,7 +3345,7 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
 	             (SELECT COUNT(*) FROM admin_client_scope acs WHERE acs.admin_user_id = users.id),
 	             COALESCE((SELECT GROUP_CONCAT(acs.client_id ORDER BY acs.client_id SEPARATOR ',') FROM admin_client_scope acs WHERE acs.admin_user_id = users.id), ''),
-	             COALESCE(is_restricted,0)
+	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
 	      FROM users`
 	args := []any{}
 	var conds []string
@@ -3348,7 +3367,7 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var u userRow
-			if err := rows.Scan(&u.ID, &u.FullName, &u.Email, &u.Role, &u.IsActive, &u.TOTPEnabled, &u.LastLoginAt, &u.ScopeCount, &u.ScopeIDs, &u.Restricted); err == nil {
+			if err := rows.Scan(&u.ID, &u.FullName, &u.Email, &u.Role, &u.IsActive, &u.TOTPEnabled, &u.LastLoginAt, &u.ScopeCount, &u.ScopeIDs, &u.Restricted, &u.ByReseller); err == nil {
 				// Safety: a user can't disable/delete themselves; only super_admin
 				// can act on another super_admin.
 				canAct := true
@@ -3626,12 +3645,20 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 
 	var role string
 	var email string
-	if err := db.QueryRowContext(ctx, "SELECT role, email FROM users WHERE id = ?", id).Scan(&role, &email); err != nil {
+	var resellerID sql.NullInt64
+	if err := db.QueryRowContext(ctx, "SELECT role, email, reseller_id FROM users WHERE id = ?", id).Scan(&role, &email, &resellerID); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "user not found")
 		return
 	}
 	if role == "super_admin" || role == "client" {
 		redirectWithFlash(w, r, "/admin/users", "", "scope applies only to admin/support users")
+		return
+	}
+	// A reseller-bound account is scoped by reseller ownership, which takes
+	// precedence over client assignments; saving them would only look like a
+	// restriction while granting every reseller-owned client.
+	if resellerID.Valid {
+		redirectWithFlash(w, r, "/admin/users", "", "this account is scoped by its reseller; client scope does not apply")
 		return
 	}
 
@@ -3844,13 +3871,30 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "user not found")
 		return
 	}
-	if _, err := db.ExecContext(ctx,
+	// Recovery codes go with the factors: otherwise a later SMS or email
+	// enrollment (which, unlike TOTP, does not reissue them) revives the old set.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
 		                  sms_otp_enabled = 0, email_otp_enabled = 0
 		 WHERE id = ?`, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", id); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
+		return
+	}
+	middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.reset_2fa", Entity: "user",
 		EntityID: fmt.Sprintf("%d", id), Meta: map[string]any{"email": email},
@@ -4417,6 +4461,12 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
+	// SMTP carries password-reset links for every account, super_admins
+	// included, so changing it is a super_admin decision (as OAuth providers).
+	if sess := middleware.SessionFromContext(r.Context()); sess == nil || sess.Role != "super_admin" {
+		http.Error(w, "super_admin role required", http.StatusForbidden)
+		return
+	}
 	db := h.DB()
 	if db == nil {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
@@ -4463,6 +4513,13 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
+	// Same rule as the test send: keeping the saved password must not hand it
+	// to a new server or account on the next real send.
+	if password == "" && h.Mailer != nil && !h.Mailer.SavedPasswordReusable(ctx, mail.Config{
+		Host: host, Port: port, Encryption: encryption, Username: username}) {
+		redirectWithFlash(w, r, "/admin/settings", "", mail.ErrPasswordRequired.Error())
+		return
+	}
 	pairs := map[string]string{
 		"smtp.host":       host,
 		"smtp.port":       strconv.Itoa(port),
