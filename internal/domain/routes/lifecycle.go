@@ -526,6 +526,9 @@ var ErrAlreadyVerified = errors.New("domain already verified")
 // route's token (owner hasn't published it yet, or it's wrong).
 var ErrVerifyTokenMissing = errors.New("verification TXT record not found")
 
+// ErrVerificationStale means the checked proof no longer matches the route.
+var ErrVerificationStale = errors.New("route verification state changed; re-check the route")
+
 // VerifyDomainToken proves the caller controls the route's domain by looking up
 // a DNS TXT record at _hpg-verify.<domain> and matching it against the route's
 // verify_token. On success it marks the route verified, evicts any STALE
@@ -569,6 +572,10 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		return token, recordName, ErrVerifyTokenMissing
 	}
 
+	if err = s.commitDomainProof(ctx, routeID, ownerClient, domain, pathPrefix.String, token); err != nil {
+		return token, recordName, err
+	}
+
 	// Anti-squat takeover: now that this tenant PROVED ownership, remove any
 	// still-unverified route rows for the same domain+path held by a DIFFERENT
 	// tenant so their stale first-come claim can't keep blocking the real owner.
@@ -606,13 +613,30 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		}
 	}
 
-	if _, err = s.DB.ExecContext(ctx,
-		"UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW() WHERE id = ?",
-		routeID); err != nil {
-		return token, recordName, err
-	}
 	s.advanceRoute(ctx, routeID)
 	return token, recordName, nil
+}
+
+// commitDomainProof binds a successful TXT check to the route state that
+// requested it. Matcher edits rotate verify_token even if later edited back.
+func (s *Service) commitDomainProof(ctx context.Context, routeID, ownerClient int64, domain, pathPrefix, token string) error {
+	result, err := s.DB.ExecContext(ctx,
+		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
+		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = ? AND verify_token = ?
+		    AND domain_verified = 0
+		    AND service_id IN (SELECT id FROM services WHERE client_id = ?)`,
+		routeID, domain, pathPrefix, token, ownerClient)
+	if err != nil {
+		return fmt.Errorf("persist domain proof: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("confirm domain proof write: %w", err)
+	}
+	if n != 1 {
+		return ErrVerificationStale
+	}
+	return nil
 }
 
 // verifyAliases proves each alias with the same TXT nonce at _hpg-verify.<alias>
@@ -911,12 +935,13 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		nodeHostname sql.NullString
 		nodeIP       sql.NullString
 		verified     int
+		token        string
 	)
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified
+		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified, r.verify_token
 		 FROM routes r JOIN caddy_nodes n ON n.id = r.caddy_node_id WHERE r.id = ?`,
 		routeID,
-	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified); err != nil {
+	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified, &token); err != nil {
 		s.Logger.Error("advance: route lookup", "id", routeID, "err", err)
 		return
 	}
@@ -932,34 +957,52 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		return
 	}
 
+	// DNS and Caddy calls can outlive a matcher edit. Every lifecycle write
+	// below applies to the same proof generation and node that we checked.
+	const sameProof = " WHERE id=? AND domain=? AND verify_token=? AND domain_verified=? AND caddy_node_id=?"
+	proofArgs := []any{routeID, domain, token, verified, nodeID}
+
 	// Domain-ownership gate: an unverified route must not advance past pending_dns
 	// (no serving, no cert). Pin it to pending_dns so Reconcile keeps retrying and
 	// the owner sees the "verify domain" state until the TXT proof clears it.
 	if verified == 0 {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=?",
-			routeID)
+			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW()"+sameProof,
+			proofArgs...)
 		s.Logger.Info("route: domain unverified, holding", "id", routeID, "domain", domain)
 		return
 	}
 
 	if err := dns.Check(ctx, domain, nodeHostname.String, nodeIP.String); err != nil {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?",
-			truncErr(err), routeID)
+			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW()"+sameProof,
+			append([]any{truncErr(err)}, proofArgs...)...)
 		s.Logger.Info("route: dns pending", "id", routeID, "domain", domain, "err", err)
 		// Push anyway: Caddy serves HTTP-01 challenge on :80 once DNS catches up.
 		// For initial MVP we wait for DNS to be correct before pushing.
 		return
 	}
-	_, _ = s.DB.ExecContext(ctx,
-		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?", routeID)
+	result, err := s.DB.ExecContext(ctx,
+		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW()"+sameProof, proofArgs...)
+	if err != nil {
+		s.Logger.Warn("advance: record DNS check", "id", routeID, "err", err)
+		return
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return
+	}
 
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
-		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='failed', last_error=? WHERE id=?", truncErr(err), routeID)
+		result, writeErr := s.DB.ExecContext(ctx,
+			"UPDATE routes SET status='failed', last_error=?"+sameProof, append([]any{truncErr(err)}, proofArgs...)...)
+		if writeErr != nil {
+			return
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return
+		}
 		if s.Webhooks != nil {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{
 				"route_id": routeID, "domain": domain, "node_id": nodeID,
@@ -970,11 +1013,16 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	}
 	// On first activation set ssl_issued_at; on subsequent activations
 	// (renewal) refresh it so the certs page shows recent activity.
-	_, _ = s.DB.ExecContext(ctx,
+	result, err = s.DB.ExecContext(ctx,
 		`UPDATE routes
 		   SET status='active', last_error=NULL,
-		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END
-		 WHERE id=?`, routeID)
+		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END`+sameProof, proofArgs...)
+	if err != nil {
+		return
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return
+	}
 	// Fan-out peers (active_active/failover) got routes:0 at create time while
 	// the route was still pending; re-push them now that it is active.
 	if peers, perr := s.fanOutNodes(ctx, routeID, nodeID); perr == nil {

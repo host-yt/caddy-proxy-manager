@@ -19,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // HostsUpdate handles POST /admin/hosts/{id}/edit.
@@ -1135,6 +1136,20 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		Kind: kind, External: external, UpstreamPort: port,
 	}); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
+		return
+	}
+
+	// The proof reset and the preserved aliases were computed from the
+	// earlier matcher state. Reject the save if that state changed while
+	// validating the form.
+	var currentDomain, currentPath, currentAliases, currentAliasesVerified string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,''),
+		        COALESCE(aliases_verified,'') FROM routes WHERE id = ?`+store.ForUpdate(), id,
+	).Scan(&currentDomain, &currentPath, &currentAliases, &currentAliasesVerified); err != nil ||
+		currentDomain != oldDomain || currentPath != oldPath ||
+		currentAliases != oldAliases || currentAliasesVerified != oldAliasesVerified {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "route changed; review and retry the edit")
 		return
 	}
 

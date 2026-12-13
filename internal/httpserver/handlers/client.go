@@ -1014,16 +1014,14 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 	var ownerClientID, portStart, portEnd, serviceID int64
 	var planWebSocket, planPath bool
 	var caddyNodeID sql.NullInt64
-	var oldDomain, oldPath string
 	if err := db.QueryRowContext(ctx,
 		`SELECT s.client_id, s.allowed_port_start, s.allowed_port_end, p.websocket_enabled, p.path_routing_enabled,
-		        r.caddy_node_id, s.id,
-		        LOWER(r.domain), COALESCE(r.path_prefix,'')
+		        r.caddy_node_id, s.id
 		 FROM routes r
 		 JOIN services s ON s.id = r.service_id
 		 JOIN plans p ON p.id = s.plan_id
 		 WHERE r.id = ?`, id,
-	).Scan(&ownerClientID, &portStart, &portEnd, &planWebSocket, &planPath, &caddyNodeID, &serviceID, &oldDomain, &oldPath); err != nil {
+	).Scan(&ownerClientID, &portStart, &portEnd, &planWebSocket, &planPath, &caddyNodeID, &serviceID); err != nil {
 		redirectWithFlash(w, r, "/app/routes", "", "route not found")
 		return
 	}
@@ -1066,10 +1064,6 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Domain/path change re-arms ownership proof: reset domain_verified and
-	// issue a fresh TXT token so the moved route holds at pending_dns instead
-	// of inheriting the old host's verified flag (cert/serving takeover).
-	domainChanged := newDomain != oldDomain || newPath != oldPath
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, editURL, "", "update failed")
@@ -1085,7 +1079,19 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, editURL, "", fmt.Sprintf("port must be in range %d-%d", ls, le))
 		return
 	}
-	if domainChanged {
+	// Decide whether to reset proof against the row being edited, not the
+	// snapshot from before a concurrent save.
+	var oldDomain, oldPath string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT LOWER(r.domain), COALESCE(r.path_prefix,'')
+		   FROM routes r JOIN services s ON s.id = r.service_id
+		  WHERE r.id = ? AND r.service_id = ? AND s.client_id = ?`+store.ForUpdate(),
+		id, serviceID, clientID,
+	).Scan(&oldDomain, &oldPath); err != nil {
+		redirectWithFlash(w, r, editURL, "", "update failed")
+		return
+	}
+	if newDomain != oldDomain || newPath != oldPath {
 		verifyToken, terr := routes.NewVerifyToken()
 		if terr != nil {
 			redirectWithFlash(w, r, editURL, "", "update failed")
