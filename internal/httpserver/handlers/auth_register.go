@@ -254,10 +254,8 @@ func createEmailVerifyToken(ctx context.Context, tx *sql.Tx, userID int64) (stri
 	return plain, nil
 }
 
-// VerifyEmail handles GET /auth/verify?token=... - consumes a one-time token
-// and flips the user's email_verified=1 + is_active=1 so they can sign in.
-// Route wiring (GET /auth/verify -> this handler) lives in server.go, which is
-// outside this task's editable set; add it there to complete the flow.
+// VerifyEmail consumes a one-time signup token and activates the account if
+// its authorization has not changed since signup.
 func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if token == "" {
@@ -296,8 +294,22 @@ func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET email_verified = 1, is_active = 1 WHERE id = ?", userID); err != nil {
+	// Registration issues the token in the same transaction that creates the
+	// user at epoch zero. Suspension bumps the epoch even for an inactive
+	// account. Check it in the write so suspension cannot race activation.
+	res, err := tx.ExecContext(ctx, `UPDATE users SET email_verified = 1, is_active = 1
+		WHERE id = ? AND auth_epoch = 0 AND email_verified = 0`, userID)
+	if err != nil {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
+		return
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
+		return
+	}
+	if n != 1 {
+		http.Redirect(w, r, "/auth/login?flash=Verification+link+invalid+or+expired", http.StatusSeeOther)
 		return
 	}
 	if err := tx.Commit(); err != nil {

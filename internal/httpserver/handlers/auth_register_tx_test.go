@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"io"
@@ -12,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
 
@@ -81,5 +86,84 @@ func TestRegisterSubmitAtomic(t *testing.T) {
 	}
 	if n := count("SELECT COUNT(*) FROM email_verifications v JOIN users u ON u.id = v.user_id WHERE u.email = ?", good); n != 1 {
 		t.Fatalf("verify tokens = %d, want 1", n)
+	}
+}
+
+func TestVerifyEmailRespectsClientSuspension(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := sql.Open("sqlite", sqlitetest.MigratedCopy(t, "signup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	getDB := func() *sql.DB { return db }
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := &AuthHandlers{DB: getDB, Logger: logger}
+	admin := &AdminHandlers{DB: getDB, Logger: logger}
+
+	for _, suspend := range []bool{false, true} {
+		t.Run(fmt.Sprintf("suspended=%t", suspend), func(t *testing.T) {
+			ctx := context.Background()
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			email := fmt.Sprintf("signup-%t@example.com", suspend)
+			insert := func(q string, args ...any) int64 {
+				t.Helper()
+				res, err := tx.ExecContext(ctx, q, args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, err := res.LastInsertId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			userID := insert("INSERT INTO users (email, password_hash, role, is_active, email_verified) VALUES (?, 'unused', 'client', 0, 0)", email)
+			clientID := insert("INSERT INTO clients (user_id, display_name) VALUES (?, ?)", userID, email)
+			token, err := createEmailVerifyToken(ctx, tx, userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+
+			if suspend {
+				form := url.Values{"action": {"suspend"}, "ids": {fmt.Sprint(clientID)}}
+				r := httptest.NewRequest(http.MethodPost, "/admin/clients/bulk", strings.NewReader(form.Encode()))
+				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				r = r.WithContext(middleware.ContextWithSession(r.Context(), &auth.Session{Role: "super_admin"}))
+				admin.ClientsBulk(httptest.NewRecorder(), r)
+				var epoch int64
+				if err := db.QueryRow("SELECT auth_epoch FROM users WHERE id = ?", userID).Scan(&epoch); err != nil || epoch != 1 {
+					t.Fatalf("suspension epoch = %d, err = %v; want 1", epoch, err)
+				}
+			}
+
+			w := httptest.NewRecorder()
+			h.VerifyEmail(w, httptest.NewRequest(http.MethodGet, "/auth/verify?token="+url.QueryEscape(token), nil))
+			var active, verified, used bool
+			if err := db.QueryRow(`SELECT u.is_active, u.email_verified, (v.used_at IS NOT NULL)
+				FROM users u JOIN email_verifications v ON v.user_id = u.id WHERE u.id = ?`, userID).Scan(&active, &verified, &used); err != nil {
+				t.Fatal(err)
+			}
+			if want := !suspend; active != want || verified != want || used != want {
+				t.Errorf("active = %t, verified = %t, token used = %t; want all %t", active, verified, used, want)
+			}
+			flash := "Email+verified"
+			if suspend {
+				flash = "Verification+link+invalid+or+expired"
+			}
+			if got := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(got, flash) {
+				t.Errorf("verification returned %d, %q; want redirect with %q", w.Code, got, flash)
+			}
+		})
 	}
 }
