@@ -43,7 +43,7 @@ func TestEnsureAdminServicePicksPortRange(t *testing.T) {
 	}
 	// Same backend and port in another node group: never reuse the group-1
 	// service, or the route would land on group-1 nodes.
-	got, err := ensureAdminService(ctx, db, 1, "10.0.0.1", 80, 2, 2)
+	got, err := ensureAdminService(ctx, db, nil, 1, "10.0.0.1", 80, 2, 2)
 	if err != nil || got != 4 {
 		t.Fatalf("group 2: got %d err %v, want a new service 4", got, err)
 	}
