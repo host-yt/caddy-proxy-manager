@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Why a route sits in status 'disabled'. NULL/"" means an operator turned it
@@ -75,7 +77,9 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 	defer tx.Rollback() //nolint:errcheck
 
 	var cur string
-	switch err := tx.QueryRowContext(ctx, "SELECT status FROM services WHERE id = ?", serviceID).Scan(&cur); {
+	// Locked: a concurrent terminate must not be overwritten by a resume or
+	// suspend that read the old status.
+	switch err := tx.QueryRowContext(ctx, "SELECT status FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&cur); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrServiceNotFound
 	case err != nil:
