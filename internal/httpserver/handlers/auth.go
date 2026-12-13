@@ -2191,11 +2191,14 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		role     string
 		clientID int64
 		isActive bool
+		// epoch binds the role decided on below: a promotion that lands before
+		// the session or 2FA ticket exists bumps it and voids this jump.
+		epoch int64
 	)
 	err = db.QueryRowContext(ctx,
-		"SELECT id, role, COALESCE(client_id,0), is_active FROM users WHERE LOWER(email)=? LIMIT 1",
+		"SELECT id, role, COALESCE(client_id,0), is_active, auth_epoch FROM users WHERE LOWER(email)=? LIMIT 1",
 		email,
-	).Scan(&userID, &role, &clientID, &isActive)
+	).Scan(&userID, &role, &clientID, &isActive, &epoch)
 	if err != nil {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			Action: "sso_jump.denied", Entity: "auth", EntityID: email,
@@ -2236,7 +2239,7 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	// enrolled, bounce through /auth/2fa instead of minting a full session.
 	totpEnabled, smsEnabled, emailEnabled, _, _ := h.twoFAOptions(ctx, userID)
 	if totpEnabled || smsEnabled || emailEnabled {
-		ticket, err := h.issuePending2FA(ctx, userID, email, role, clientID, "sso")
+		ticket, err := h.issuePending2FAAt(ctx, userID, email, role, clientID, epoch, "sso")
 		if err != nil {
 			h.Logger.Error("sso_jump: pending 2fa issue", "err", err)
 			http.Error(w, "server error", http.StatusInternalServerError)
@@ -2257,6 +2260,9 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 
 	// No second factor enrolled - create session and redirect.
 	claims, cerr := loadSessionClaims(ctx, db, userID)
+	if cerr == nil && (claims.Epoch != epoch || claims.Role != role) {
+		cerr = auth.ErrUserGone
+	}
 	if cerr != nil {
 		h.Logger.Error("sso_jump: claim load", "err", cerr)
 		http.Error(w, "forbidden", http.StatusForbidden)
