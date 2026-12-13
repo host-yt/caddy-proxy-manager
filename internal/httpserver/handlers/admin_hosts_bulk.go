@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -254,19 +256,33 @@ func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64
 	return id, nil
 }
 
-// ensureAdminPlan returns the id of the "_admin-self" plan, creating it
-// in the supplied node_group on first call. The plan is kind=npm with
-// no caps so admin hosts never trip plan limits.
-func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64, error) {
-	// Plans are keyed by (name, node_group_id). Without the group filter,
-	// the first call wins and subsequent groups silently inherit the wrong
-	// node_group - services then get placed against routes the wrong
-	// caddy node owns and the resync loop fights itself.
-	var id int64
+// resellerPlanNameReserved matches the MySQL plans.name collation so a
+// spelling that compares equal in the plan lookup is also reserved.
+func resellerPlanNameReserved(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	if store.Driver() == "sqlite3" {
+		return strings.EqualFold(name, internalAdminPlanName), nil
+	}
+	var reserved bool
 	err := db.QueryRowContext(ctx,
-		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? LIMIT 1",
-		internalAdminPlanName, nodeGroupID).Scan(&id)
+		"SELECT CONVERT(? USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(? USING utf8mb4)",
+		name, internalAdminPlanName).Scan(&reserved)
+	return reserved, err
+}
+
+// ensureAdminPlan returns the platform-owned "_admin-self" plan in the
+// supplied node group, or provisions it with the default admin capabilities.
+func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64, error) {
+	// Keep the group filter even though names are unique: reusing the plan
+	// across groups can place services on the wrong nodes.
+	var id int64
+	var resellerID sql.NullInt64
+	err := db.QueryRowContext(ctx,
+		"SELECT id, reseller_id FROM plans WHERE name = ? AND node_group_id = ? LIMIT 1",
+		internalAdminPlanName, nodeGroupID).Scan(&id, &resellerID)
 	if err == nil {
+		if resellerID.Valid {
+			return 0, fmt.Errorf("reserved admin plan %q (id %d) is reseller-owned", internalAdminPlanName, id)
+		}
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -286,18 +302,23 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 
 // ensureAdminService finds or creates a services row keyed on
 // (client_id, backend_ip) whose port range contains port (port <= 0 matches
-// any range). A new service's port range is the full 1..65535 so a
-// single service can carry many admin-added routes. New backends get
+// any range). It rejects a matching service on a different plan.
+// A new service covers ports 1..65535 so one service can carry many
+// admin-added routes. New backends get
 // new services on demand; deleting the last route does not GC the
 // service (cheap, lets the admin reuse it later).
 func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
 	var id int64
+	var existingPlan sql.NullInt64
 	err := db.QueryRowContext(ctx,
-		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ?
+		`SELECT id, plan_id FROM services WHERE client_id = ? AND backend_ip = ?
 		   AND (? <= 0 OR (allowed_port_start <= ? AND allowed_port_end >= ?))
 		 ORDER BY id LIMIT 1`,
-		clientID, backendIP, port, port, port).Scan(&id)
+		clientID, backendIP, port, port, port).Scan(&id, &existingPlan)
 	if err == nil {
+		if !existingPlan.Valid || existingPlan.Int64 != planID {
+			return 0, fmt.Errorf("admin service %d does not use the internal admin plan", id)
+		}
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {

@@ -1999,8 +1999,14 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
+	sess := middleware.SessionFromContext(r.Context())
+	if sess != nil && sess.ResellerID > 0 {
+		if h.rejectReservedResellerPlanName(ctx, db, w, r, name) {
+			return
+		}
+	}
 	// F5: a reseller editing its own plan stays inside the package bounds.
-	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 && h.Resellers != nil {
+	if sess != nil && sess.ResellerID > 0 && h.Resellers != nil {
 		feats := planFeatureTokens(ssl, pathRouting, websocket, wildcard, externalProxy, rateLimit)
 		if err := h.Resellers.ValidatePlanBounds(ctx, sess.ResellerID, groupID, feats, rateLimit); err != nil {
 			h.Logger.Warn("plan bounds check failed", "err", err)
@@ -2099,6 +2105,9 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 	// create global plans (reseller_id NULL).
 	var resellerCol any
 	if !planAll {
+		if h.rejectReservedResellerPlanName(ctx, db, w, r, name) {
+			return
+		}
 		resellerCol = planReseller
 		// F5: the plan must fit the reseller's package (pool grant, feature
 		// grants, RPM cap) and plan authoring must be enabled.
@@ -2132,6 +2141,19 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"name": name},
 	})
 	redirectWithFlash(w, r, "/admin/plans", "Plan created", "")
+}
+
+func (h *AdminHandlers) rejectReservedResellerPlanName(ctx context.Context, db *sql.DB, w http.ResponseWriter, r *http.Request, name string) bool {
+	reserved, err := resellerPlanNameReserved(ctx, db, name)
+	if err != nil {
+		h.Logger.Error("plan name validation", "err", err)
+		redirectWithFlash(w, r, "/admin/plans", "", "could not validate plan name")
+		return true
+	}
+	if reserved {
+		redirectWithFlash(w, r, "/admin/plans", "", "plan name is reserved")
+	}
+	return reserved
 }
 
 func (h *AdminHandlers) PlansDelete(w http.ResponseWriter, r *http.Request) {

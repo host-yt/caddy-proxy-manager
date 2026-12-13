@@ -35,4 +35,7 @@ func TestEnsureAdminServicePicksPortRange(t *testing.T) {
 			t.Fatalf("port %d: got %d err %v, want %d", c.port, got, err, c.want)
 		}
 	}
+	if got, err := ensureAdminService(ctx, db, 1, "10.0.0.1", 80, 2, 1); err == nil || got != 0 {
+		t.Fatalf("reused an admin service on a different plan: id=%d err=%v", got, err)
+	}
 }
