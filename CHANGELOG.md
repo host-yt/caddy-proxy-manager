@@ -142,8 +142,15 @@ is deliberately left as published.
   give that node a peer in the same HA group or bind the route to a node that
   has one. Migration 00175 adds `stream_routes.revision`.
 - Changing a client's email through the REST API now bumps the account's
+- Changing a client's email (admin panel or REST API) now bumps the account's
   authorization epoch, so a verification link sent to the old address can no
   longer activate the account and the client's sessions end.
+
+### Upgrade notes
+
+- Changing a client's email, from the admin panel or the REST API, signs the
+  client out everywhere and invalidates any pending verification link sent to
+  the old address. Tell clients to expect a fresh login after an email change.
 
 ### Fixed
 
