@@ -14,6 +14,28 @@ import (
 // A reseller may only place routes/streams on node groups its package grants;
 // a forged but valid group ID, or no package at all, is refused.
 func TestCheckPlacementResellerGrants(t *testing.T) {
+	h := newPlacementTestHandler(t)
+	ctx := context.Background()
+	reseller := &auth.Session{UserID: 1, Role: "admin", ResellerID: 10}
+	noPackage := &auth.Session{UserID: 2, Role: "admin", ResellerID: 20}
+	super := &auth.Session{UserID: 3, Role: "super_admin"}
+
+	if err := h.checkPlacement(ctx, reseller, 1); err != nil {
+		t.Errorf("granted group refused: %v", err)
+	}
+	if err := h.checkPlacement(ctx, reseller, 2); !errors.Is(err, errPlacementNotGranted) {
+		t.Errorf("ungranted group: want errPlacementNotGranted, got %v", err)
+	}
+	if err := h.checkPlacement(ctx, noPackage, 1); !errors.Is(err, errPlacementNotGranted) {
+		t.Errorf("no package: want errPlacementNotGranted, got %v", err)
+	}
+	if err := h.checkPlacement(ctx, super, 2); err != nil {
+		t.Errorf("super_admin must place anywhere: %v", err)
+	}
+}
+
+func newPlacementTestHandler(t *testing.T) *AdminHandlers {
+	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -32,26 +54,9 @@ func TestCheckPlacementResellerGrants(t *testing.T) {
 			t.Fatalf("exec %q: %v", s, err)
 		}
 	}
-	h := &AdminHandlers{
+	return &AdminHandlers{
 		DB:         func() *sql.DB { return db },
 		AdminScope: adminscope.New(func() *sql.DB { return db }),
 		Logger:     slog.Default(),
-	}
-	ctx := context.Background()
-	reseller := &auth.Session{UserID: 1, Role: "admin", ResellerID: 10}
-	noPackage := &auth.Session{UserID: 2, Role: "admin", ResellerID: 20}
-	super := &auth.Session{UserID: 3, Role: "super_admin"}
-
-	if err := h.checkPlacement(ctx, reseller, 1); err != nil {
-		t.Errorf("granted group refused: %v", err)
-	}
-	if err := h.checkPlacement(ctx, reseller, 2); !errors.Is(err, errPlacementNotGranted) {
-		t.Errorf("ungranted group: want errPlacementNotGranted, got %v", err)
-	}
-	if err := h.checkPlacement(ctx, noPackage, 1); !errors.Is(err, errPlacementNotGranted) {
-		t.Errorf("no package: want errPlacementNotGranted, got %v", err)
-	}
-	if err := h.checkPlacement(ctx, super, 2); err != nil {
-		t.Errorf("super_admin must place anywhere: %v", err)
 	}
 }

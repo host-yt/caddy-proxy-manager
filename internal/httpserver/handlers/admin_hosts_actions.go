@@ -395,11 +395,24 @@ func (h *AdminHandlers) HostsCheckDNS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 
+	granted, err := h.placementGrants(ctx, middleware.SessionFromContext(ctx))
+	if err != nil {
+		h.Logger.Error("admin hosts: DNS placement grants", "err", err)
+		resp["error"] = "placement lookup failed"
+		apiJSON(w, http.StatusInternalServerError, resp)
+		return
+	}
+
 	// Expected IP set: the single node (legacy) or every eligible node of the
 	// group - placement is group-scoped, so any group member IP is a valid target.
 	var expectedIPs []string
 	var hostname string
 	if groupID != 0 {
+		if granted != nil && !granted[groupID] {
+			resp["error"] = "forbidden"
+			apiJSON(w, http.StatusForbidden, resp)
+			return
+		}
 		rows, err := db.QueryContext(ctx,
 			`SELECT COALESCE(public_ip,''), public_hostname FROM caddy_nodes
 			 WHERE node_group_id = ? AND approved_at IS NOT NULL AND is_enabled = 1
@@ -427,9 +440,17 @@ func (h *AdminHandlers) HostsCheckDNS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		var nodeGroupID int64
+		if err := db.QueryRowContext(ctx, "SELECT node_group_id FROM caddy_nodes WHERE id = ?", nodeID).
+			Scan(&nodeGroupID); err != nil || (granted != nil && !granted[nodeGroupID]) {
+			resp["error"] = "node not found"
+			apiJSON(w, http.StatusNotFound, resp)
+			return
+		}
+		// Keep the metadata lookup tied to the authorized group if the node moves.
 		var expectedIP string
 		if err := db.QueryRowContext(ctx,
-			"SELECT COALESCE(public_ip,''), public_hostname FROM caddy_nodes WHERE id = ?", nodeID,
+			"SELECT COALESCE(public_ip,''), public_hostname FROM caddy_nodes WHERE id = ? AND node_group_id = ?", nodeID, nodeGroupID,
 		).Scan(&expectedIP, &hostname); err != nil {
 			resp["error"] = "node not found"
 			apiJSON(w, http.StatusNotFound, resp)
