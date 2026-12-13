@@ -40,11 +40,30 @@ func newPushTestDB(t *testing.T) *sql.DB {
 // race: the config used to be built before the per-node lock was taken, so a
 // push that blocked on the lock could afterwards /load a snapshot older than
 // the state another writer had already pushed, silently reverting it.
-//
-// The fake node holds the first /load open. While it is held, a second route is
-// committed and the node marked dirty - exactly the window that used to lose
-// the newer state. The push must not finish on the stale snapshot.
 func TestPushNodeConfig_NoStaleSnapshotOverwrite(t *testing.T) {
+	assertNoStaleSnapshot(t, func(svc *Service, _ *sql.DB, nodeID int64) {
+		svc.bumpDesiredGen(nodeID)
+	})
+}
+
+// Cross-replica variant: the newer change is committed by ANOTHER replica, so
+// this replica's in-memory generation never moves. Only the shared marker seq
+// records it; the push must still not finish on its stale snapshot.
+func TestPushNodeConfig_NoStaleSnapshotAcrossReplicas(t *testing.T) {
+	assertNoStaleSnapshot(t, func(svc *Service, db *sql.DB, nodeID int64) {
+		other := &Service{DB: db, Logger: svc.Logger} // a second panel replica
+		if err := other.markPushPending(context.Background(), db, nodeID); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// assertNoStaleSnapshot holds the fake node's first /load open. While it is
+// held, a second route is committed and markNewer records that change - exactly
+// the window that used to lose the newer state. The push must not finish on
+// the stale snapshot.
+func assertNoStaleSnapshot(t *testing.T, markNewer func(svc *Service, db *sql.DB, nodeID int64)) {
+	t.Helper()
 	db := newPushTestDB(t)
 	ctx := context.Background()
 
@@ -77,7 +96,7 @@ func TestPushNodeConfig_NoStaleSnapshotOverwrite(t *testing.T) {
 	nodeID := seedNodeAndRoute(t, db, srv.URL, "first.example")
 
 	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	svc.bumpDesiredGen(nodeID) // the push that is about to run
+	markNewer(svc, db, nodeID) // the push that is about to run
 
 	done := make(chan error, 1)
 	go func() { done <- svc.pushNodeConfig(ctx, nodeID) }()
@@ -85,7 +104,7 @@ func TestPushNodeConfig_NoStaleSnapshotOverwrite(t *testing.T) {
 	<-firstHit
 	// Newer state lands while the first /load is still in flight.
 	addRoute(t, db, nodeID, "second.example")
-	svc.bumpDesiredGen(nodeID)
+	markNewer(svc, db, nodeID)
 	close(release)
 
 	if err := <-done; err != nil {
@@ -95,7 +114,7 @@ func TestPushNodeConfig_NoStaleSnapshotOverwrite(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(loads) < 2 {
-		t.Fatalf("only %d /load call(s); the newer generation was never pushed: %v", len(loads), loads)
+		t.Fatalf("only %d /load call(s); the newer state was never pushed: %v", len(loads), loads)
 	}
 	last := loads[len(loads)-1]
 	if !contains(last, "second.example") {
