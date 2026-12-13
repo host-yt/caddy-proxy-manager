@@ -134,3 +134,74 @@ func TestPortalLoginRequiresSMSFactor(t *testing.T) {
 		t.Fatalf("valid SMS code did not mint a session: status %d body %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A pending MFA challenge carries the epoch of its password proof: a password
+// reset or suspension in between must void it, and no session may be stamped
+// with an epoch newer than the proof it rests on.
+func TestPortalSessionBoundToProofEpoch(t *testing.T) {
+	rdb := portalTestRedis(t)
+	db := portalVerifyDB(t)
+	hash, err := auth.HashPassword("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO users (email, password_hash, role, full_name, is_active, sms_otp_enabled, phone_e164)
+		VALUES ('epoch@example.com', ?, 'client', 'E', 1, 1, '+48500000001')`, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := res.LastInsertId()
+	ctx := context.Background()
+	_ = rdb.Del(ctx, "hpg:2fa:fail:"+itoa64(uid)).Err()
+	dbf := func() *sql.DB { return db }
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := &PortalHandlers{
+		DB: dbf, RDB: rdb, Logger: logger, Portal: portal.New(dbf),
+		Auth: &AuthHandlers{DB: dbf, RDB: rdb, Logger: logger},
+	}
+
+	rec := httptest.NewRecorder()
+	h.LoginSubmit(rec, portalPost("/hpg-portal/login", url.Values{"email": {"epoch@example.com"}, "password": {"correct horse"}, "back": {"/"}}))
+	challenge := cookieNamed(rec, portal2FACookie)
+	if challenge == nil {
+		t.Fatalf("no 2FA challenge: status %d", rec.Code)
+	}
+	ticket, err := auth.StoreSMSOTP(ctx, rdb, uid, "654321")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st := h.loadPortal2FA(ctx, portalPost("/", url.Values{}, challenge))
+	if st == nil {
+		t.Fatal("challenge missing")
+	}
+	st.OTPMethod, st.OTPTicket = "sms", ticket
+	b, _ := json.Marshal(st)
+	if err := rdb.Set(ctx, portal2FARedisPfx+challenge.Value, b, redis.KeepTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	// Password reset (or suspension) after the password was accepted.
+	if _, err := db.Exec(`UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = ?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.Portal2FASubmit(rec, portalPost("/hpg-portal/2fa", url.Values{"method": {"sms"}, "code": {"654-321"}}, challenge))
+	if cookieNamed(rec, portalCookie) != nil {
+		t.Fatal("pre-revocation password proof minted a portal session")
+	}
+
+	// Direct issuance (password-only and OAuth paths) with a stale proof epoch.
+	rec = httptest.NewRecorder()
+	if err := h.createPortalSession(ctx, rec, uid, 0, "epoch@example.com", "E", false); err != errPortalProofStale {
+		t.Fatalf("stale proof: err = %v, want errPortalProofStale", err)
+	}
+	if cookieNamed(rec, portalCookie) != nil {
+		t.Fatal("stale proof set a session cookie")
+	}
+	rec = httptest.NewRecorder()
+	if err := h.createPortalSession(ctx, rec, uid, 1, "epoch@example.com", "E", false); err != nil {
+		t.Fatalf("current proof: %v", err)
+	}
+	if cookieNamed(rec, portalCookie) == nil {
+		t.Fatal("current proof minted no session")
+	}
+}

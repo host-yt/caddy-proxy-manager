@@ -310,11 +310,12 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		totpEnabled bool
 		smsEnabled  bool
 		mailEnabled bool
+		proofEpoch  int64 // read with the hash: the epoch this password proof belongs to
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled
+		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch
 		   FROM users WHERE email = ? LIMIT 1`, email).
-		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled)
+		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled, &proofEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Equalize timing against account enumeration (same trick as panel login).
 		_ = auth.VerifyPassword(decoyPasswordHash(), password)
@@ -350,7 +351,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	// Any enrolled factor gates the session, same rule as the panel login.
 	if totpEnabled || smsEnabled || mailEnabled {
-		if err := h.startPortal2FA(ctx, w, r, userID, email, fullName.String, back, host, rememberMe); err != nil {
+		if err := h.startPortal2FA(ctx, w, r, userID, proofEpoch, email, fullName.String, back, host, rememberMe); err != nil {
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
 			return
 		}
@@ -361,7 +362,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.clearPortalFails(ctx, email, ip)
-	if err := h.createPortalSession(ctx, w, userID, email, fullName.String, rememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not create session.", Back: back, Host: host})
 		return
 	}
@@ -384,6 +385,7 @@ const portal2FAMaxAttempts = 3
 
 type portal2FAState struct {
 	UserID     int64  `json:"u"`
+	Epoch      int64  `json:"ep"` // auth_epoch of the password proof; a revocation since voids it
 	Email      string `json:"e"`
 	Username   string `json:"n"`
 	Back       string `json:"b"`
@@ -397,14 +399,14 @@ type portal2FAState struct {
 }
 
 func (h *PortalHandlers) startPortal2FA(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	userID int64, email, username, back, host string, rememberMe bool) error {
+	userID, proofEpoch int64, email, username, back, host string, rememberMe bool) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(raw)
 	st := portal2FAState{
-		UserID: userID, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
+		UserID: userID, Epoch: proofEpoch, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
 		ExpiresAt: time.Now().Add(portal2FATTR).Unix(),
 	}
 	b, _ := json.Marshal(st)
@@ -657,7 +659,10 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 
 	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
-	if err := h.createPortalSession(ctx, w, st.UserID, st.Email, st.Username, st.RememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	} else if err != nil {
 		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Error: "Could not create session."})
 		return
 	}
@@ -800,17 +805,25 @@ var portalLogoutTmpl = template.Must(template.New("portal_logout").Parse(`<!doct
 </div>
 </body></html>`))
 
-func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID int64, email, username string, rememberMe bool) error {
+// errPortalProofStale: the account's auth_epoch moved since the login proof.
+var errPortalProofStale = errors.New("portal: login proof revoked")
+
+// createPortalSession mints a session for a login proof taken at proofEpoch.
+// The session is stamped with that epoch, not a fresh read, so a revocation
+// after the proof (password reset, suspension) also voids the new session.
+func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID, proofEpoch int64, email, username string, rememberMe bool) error {
 	idb := make([]byte, 32)
 	if _, err := rand.Read(idb); err != nil {
 		return err
 	}
 	id := base64.RawURLEncoding.EncodeToString(idb)
-	// Stamp the epoch the session is minted against; an unreadable epoch must
-	// not mint a session that can never be revoked.
+	// An unreadable epoch must not mint a session that can never be revoked.
 	epoch, err := auth.UserEpoch(ctx, h.DB(), userID)
 	if err != nil {
 		return err
+	}
+	if epoch != proofEpoch {
+		return errPortalProofStale
 	}
 	now := time.Now().UTC()
 	ttl := h.ttl()
@@ -819,7 +832,7 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 	}
 	s := portalSession{
 		UserID: userID, Email: email, Username: username,
-		Epoch: epoch, Ver: portalSessionVer,
+		Epoch: proofEpoch, Ver: portalSessionVer,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
 	b, _ := json.Marshal(s)
