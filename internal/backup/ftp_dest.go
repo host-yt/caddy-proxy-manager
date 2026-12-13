@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/textproto"
 	"path"
 	"strconv"
 	"strings"
@@ -87,6 +88,29 @@ func newFTPDest(cfg map[string]string) (*ftpDest, error) {
 	return d, nil
 }
 
+type ftpOperationConn struct {
+	net.Conn
+	stopCancel func() bool
+}
+
+func (c *ftpOperationConn) Close() error {
+	c.stopCancel()
+	return c.Conn.Close()
+}
+
+func bindFTPConn(ctx context.Context, conn net.Conn) (net.Conn, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := conn.SetDeadline(deadline); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
+	// Close the TCP socket directly so cancellation also interrupts TLS I/O,
+	// including close-notify writes that can reset the write deadline.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return &ftpOperationConn{Conn: conn, stopCancel: stop}, nil
+}
+
 func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 	host := strings.SplitN(d.addr, ":", 2)[0]
 	tlsCfg := &tls.Config{
@@ -107,6 +131,10 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 		}
 		dialer := &net.Dialer{Timeout: 20 * time.Second}
 		conn, cerr := dialer.DialContext(ctx, network, pinned)
+		if cerr != nil {
+			return nil, cerr
+		}
+		conn, cerr = bindFTPConn(ctx, conn)
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -175,8 +203,10 @@ func (d *ftpDest) Delete(ctx context.Context, key string) error {
 	defer c.Quit()
 	full := path.Join(d.basePath, key)
 	if err := c.Delete(full); err != nil {
-		// FTP error codes: 550 = file not found.
-		if strings.Contains(err.Error(), "550") {
+		// Treat only a server's 550 reply as absent, not a socket error
+		// whose address happens to contain those digits.
+		var reply *textproto.Error
+		if errors.As(err, &reply) && reply.Code == ftp.StatusFileUnavailable {
 			return nil
 		}
 		return err
