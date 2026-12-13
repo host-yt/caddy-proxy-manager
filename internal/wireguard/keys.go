@@ -361,7 +361,7 @@ func ValidateEndpoint(ep string) error {
 			return errors.New("endpoint host must be an IP or a DNS name")
 		}
 		for _, c := range label {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
 				return errors.New("endpoint host must be an IP or a DNS name")
 			}
 		}
