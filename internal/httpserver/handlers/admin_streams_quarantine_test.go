@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -40,6 +41,8 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 		   updated_at TIMESTAMP)`,
 		`CREATE TABLE stream_upstreams (id INTEGER PRIMARY KEY, stream_route_id INTEGER,
 		   address TEXT, weight INTEGER, sort_order INTEGER)`,
+		`CREATE TABLE stream_rdp_lock (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO stream_rdp_lock (id) VALUES (1)`,
 		`INSERT INTO caddy_nodes (id, public_ip, wg_ip, api_url, public_hostname, tunnel_subnet)
 		 VALUES (1, '203.0.113.7', '10.66.0.5', 'http://10.66.0.5:2019', 'node1.example.com', '')`,
 		`INSERT INTO services (id, backend_ip) VALUES (1, '10.0.0.5')`,
@@ -97,6 +100,27 @@ func TestSaveStreamUpdateClearsQuarantineOnSafeDestination(t *testing.T) {
 	var port int
 	if err := db.QueryRow("SELECT upstream_port FROM stream_routes WHERE id = 1").Scan(&port); err != nil || port != 8080 {
 		t.Errorf("destination not persisted: port=%d err=%v", port, err)
+	}
+}
+
+// The listener check runs again inside the save's transaction (under the
+// reservation lock), so a port taken after the handler's pre-check - here a
+// "both" stream, which no unique key separates from tcp - is still refused.
+func TestSaveStreamUpdateRechecksListenerInTx(t *testing.T) {
+	db := quarantineTestDB(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if _, err := db.Exec(`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port, status)
+		VALUES (2, 1, 1, 'both', 6000, 8080, 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	u := testStreamUpdate(streamDestination{BackendIP: "10.0.0.5", UpstreamPort: 8080})
+	u.NodeID, u.Protocol, u.ListenPort, u.PortChanged = 1, "tcp", 6000, true
+	if err := saveStreamUpdate(context.Background(), db, logger, 1, u); err == nil || !strings.Contains(err.Error(), "already mapped") {
+		t.Fatalf("overlapping listener saved: %v", err)
+	}
+	var port int
+	if err := db.QueryRow("SELECT listen_port FROM stream_routes WHERE id = 1").Scan(&port); err != nil || port != 5000 {
+		t.Errorf("listen_port = %d (err %v), want 5000 kept", port, err)
 	}
 }
 
