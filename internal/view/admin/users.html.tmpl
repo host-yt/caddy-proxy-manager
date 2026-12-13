@@ -115,7 +115,7 @@
                 <button type="button" class="usr-edit-btn hpg-act-item" role="menuitem"
                   data-id="{{.ID}}" data-fullname="{{.FullName}}" data-email="{{.Email}}" data-role="{{.Role}}" data-active="{{if .IsActive}}1{{else}}0{{end}}">Edit</button>
                 {{end}}
-                {{if and $.CanManageScopes (ne .Role "client") (ne .Role "super_admin")}}
+                {{if and $.CanManageScopes (ne .Role "client") (ne .Role "super_admin") (not .ByReseller)}}
                 <button type="button" class="usr-scope-btn hpg-act-item" role="menuitem"
                   data-id="{{.ID}}" data-email="{{.Email}}" data-scope="{{.ScopeIDs}}" data-restricted="{{if .Restricted}}1{{else}}0{{end}}">Scope</button>
                 {{end}}

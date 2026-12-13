@@ -3301,6 +3301,7 @@ type userRow struct {
 	ScopeCount  int
 	ScopeIDs    string
 	Restricted  bool // explicit users.is_restricted flag
+	ByReseller  bool // scoped by reseller ownership; client scope does not apply
 }
 
 type userScopeClientRow struct {
@@ -3340,7 +3341,7 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
 	             (SELECT COUNT(*) FROM admin_client_scope acs WHERE acs.admin_user_id = users.id),
 	             COALESCE((SELECT GROUP_CONCAT(acs.client_id ORDER BY acs.client_id SEPARATOR ',') FROM admin_client_scope acs WHERE acs.admin_user_id = users.id), ''),
-	             COALESCE(is_restricted,0)
+	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
 	      FROM users`
 	args := []any{}
 	var conds []string
@@ -3362,7 +3363,7 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var u userRow
-			if err := rows.Scan(&u.ID, &u.FullName, &u.Email, &u.Role, &u.IsActive, &u.TOTPEnabled, &u.LastLoginAt, &u.ScopeCount, &u.ScopeIDs, &u.Restricted); err == nil {
+			if err := rows.Scan(&u.ID, &u.FullName, &u.Email, &u.Role, &u.IsActive, &u.TOTPEnabled, &u.LastLoginAt, &u.ScopeCount, &u.ScopeIDs, &u.Restricted, &u.ByReseller); err == nil {
 				// Safety: a user can't disable/delete themselves; only super_admin
 				// can act on another super_admin.
 				canAct := true
@@ -3640,12 +3641,20 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 
 	var role string
 	var email string
-	if err := db.QueryRowContext(ctx, "SELECT role, email FROM users WHERE id = ?", id).Scan(&role, &email); err != nil {
+	var resellerID sql.NullInt64
+	if err := db.QueryRowContext(ctx, "SELECT role, email, reseller_id FROM users WHERE id = ?", id).Scan(&role, &email, &resellerID); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "user not found")
 		return
 	}
 	if role == "super_admin" || role == "client" {
 		redirectWithFlash(w, r, "/admin/users", "", "scope applies only to admin/support users")
+		return
+	}
+	// A reseller-bound account is scoped by reseller ownership, which takes
+	// precedence over client assignments; saving them would only look like a
+	// restriction while granting every reseller-owned client.
+	if resellerID.Valid {
+		redirectWithFlash(w, r, "/admin/users", "", "this account is scoped by its reseller; client scope does not apply")
 		return
 	}
 
