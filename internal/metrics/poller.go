@@ -4,11 +4,6 @@
 // Caddy must have the `metrics` module configured (we enable it on the
 // Admin API listener by default). The endpoint speaks the Prometheus
 // text-format; we parse only the counters we care about.
-//
-// Per-host granularity: Caddy's built-in caddy_http_requests_total uses
-// {server, handler, code, method} labels - no host/SNI label per vhost.
-// When Caddy exposes a "server_name" label (custom builds or future versions),
-// parse() extracts it into HostSamples for per-domain accounting.
 package metrics
 
 import (
@@ -26,12 +21,6 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
-// HostSample holds per-domain request/error counters extracted from Caddy labels.
-type HostSample struct {
-	RequestsTotal uint64
-	ErrorsTotal   uint64
-}
-
 // Sample is one snapshot of cumulative counters from a node.
 type Sample struct {
 	NodeID        int64
@@ -40,10 +29,6 @@ type Sample struct {
 	BytesInTotal  uint64
 	BytesOutTotal uint64
 	ActiveConns   uint32
-	// HostSamples aggregates per-domain request/error counts when Caddy
-	// exposes a "server_name" label. Empty on stock Caddy (all vhosts share
-	// the srv0 server label without a per-host breakdown).
-	HostSamples map[string]*HostSample
 }
 
 // Poller polls every enabled node every Interval and writes a Sample.
@@ -149,13 +134,11 @@ func (p *Poller) scrape(ctx context.Context, nodeID int64, apiURL string) (Sampl
 	return parse(resp.Body, nodeID)
 }
 
-// parse reads Prometheus text format and extracts Caddy counters we care about.
-//
-// Node-level aggregates are always accumulated. When a "server_name" label is
-// present (custom Caddy builds or future versions), per-host counters are also
-// collected into Sample.HostSamples keyed by domain name.
+// parse reads Prometheus text format and sums the node-level Caddy counters
+// we care about. It streams line by line and keeps nothing per label, so a
+// node cannot grow panel memory by emitting many distinct label values.
 func parse(r io.Reader, nodeID int64) (Sample, error) {
-	s := Sample{NodeID: nodeID, HostSamples: make(map[string]*HostSample)}
+	s := Sample{NodeID: nodeID}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -163,16 +146,13 @@ func parse(r io.Reader, nodeID int64) (Sample, error) {
 		if line == "" || line[0] == '#' {
 			continue
 		}
-		name, labels, val, ok := splitMetric(line)
+		name, _, val, ok := splitMetric(line)
 		if !ok {
 			continue
 		}
 		switch {
 		case startsWith(name, "caddy_http_requests_total"):
 			s.RequestsTotal += uint64(val)
-			if h := labels["server_name"]; h != "" {
-				hostSample(s.HostSamples, h).RequestsTotal += uint64(val)
-			}
 		case startsWith(name, "caddy_http_response_size_bytes_sum"):
 			s.BytesOutTotal += uint64(val)
 		case startsWith(name, "caddy_http_request_size_bytes_sum"):
@@ -181,22 +161,9 @@ func parse(r io.Reader, nodeID int64) (Sample, error) {
 			s.ActiveConns += uint32(val)
 		case startsWith(name, "caddy_http_request_errors_total"):
 			s.ErrorsTotal += uint64(val)
-			if h := labels["server_name"]; h != "" {
-				hostSample(s.HostSamples, h).ErrorsTotal += uint64(val)
-			}
 		}
 	}
 	return s, sc.Err()
-}
-
-// hostSample returns the HostSample for a domain, creating it on first access.
-func hostSample(m map[string]*HostSample, host string) *HostSample {
-	if hs, ok := m[host]; ok {
-		return hs
-	}
-	hs := &HostSample{}
-	m[host] = hs
-	return hs
 }
 
 // splitMetric parses a single Prometheus line:
