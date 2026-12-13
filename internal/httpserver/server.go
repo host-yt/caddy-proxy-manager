@@ -142,7 +142,7 @@ func (s *Server) routes() {
 	// verified entry is always preferred; True-Client-IP/X-Real-IP need an
 	// explicit per-header opt-in (APP_TRUST_REALIP_HEADERS, HPG-SEC-005).
 	r.Use(mw.TrustedRealIP(mw.ParseCIDRList(s.deps.Config.App.TrustedProxies), mw.ParseTrustHeaders(s.deps.Config.App.TrustRealIPHeaders)))
-	r.Use(mw.CloudflareIP(s.deps.TrustCFIP))
+	r.Use(mw.CloudflareIP(s.deps.TrustCFIP, s.deps.Config.App.CloudflareOriginSecret))
 	r.Use(chimw.Recoverer)
 	r.Use(mw.SecurityHeaders)
 	if s.deps.Metrics != nil {

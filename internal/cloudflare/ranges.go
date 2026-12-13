@@ -2,6 +2,9 @@ package cloudflare
 
 import "net"
 
+// OriginAuthHeader carries the zone credential to the panel.
+const OriginAuthHeader = "X-Hpg-Origin-Auth"
+
 // edgeCIDRs — IP ranges Cloudflare publishes as their edge POPs
 // (https://www.cloudflare.com/ips/). Refreshed manually here; the CF list
 // seldom changes. Bundled instead of fetched at runtime to avoid an SSRF

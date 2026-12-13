@@ -899,7 +899,7 @@
           <span></span>
           Trust <code class="text-xs" style="background:rgb(var(--surface-2));padding:.1rem .3rem;border-radius:.25rem">CF-Connecting-IP</code> header (only when this app sits behind Cloudflare)
         </label>
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Applies to the panel <em>and</em> to every proxy node: Caddy trusts the published Cloudflare edge ranges and takes the real client IP from <code class="text-xs">CF-Connecting-IP</code> for access logs, geo/rate-limit matching and upstream <code class="text-xs">X-Forwarded-For</code>. Requests arriving from outside those ranges are unaffected, so the header cannot be spoofed by a direct client. Saving re-pushes the config to all nodes.</p>
+        <p class="t-caption mt-1" style="color:rgb(var(--muted))">The panel also requires a matching origin credential configured through <code>APP_CLOUDFLARE_ORIGIN_SECRET</code>. For proxy nodes this toggle configures Caddy to use Cloudflare edge ranges and <code>CF-Connecting-IP</code>. Restrict node origins to traffic authenticated for your zone before relying on those addresses. Saving re-pushes the config to all nodes.</p>
       </div>
       <div class="sm:col-span-2 flex justify-end">
         <button class="r-btn-primary">Verify token &amp; save</button>

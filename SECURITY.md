@@ -75,9 +75,15 @@ This applies to anyone running the panel in production. See also
 
 ### Cloudflare
 
-- Only flip `Trust CF-Connecting-IP` when the app actually sits behind
-  Cloudflare. Otherwise an attacker can spoof their IP for rate-limit
-  evasion and audit logs.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f343b766436a9583778ae6620b6d7fc42c82c4cc3ad3dfd3080591f81f67e97b -->
+
+- Before enabling `Trust CF-Connecting-IP`, follow the
+  [Cloudflare origin authentication setup](docs/CLOUDFLARE.md#authenticate-the-panel-origin).
+  Shared Cloudflare IP ranges do not authenticate your zone.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Upgrades
 

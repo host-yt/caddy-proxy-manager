@@ -47,7 +47,7 @@ type Route struct {
 	// routes.Service.panelRoute). HPG-SEC-005: the docker-bridge peer that
 	// reaches this route is trusted, so any inbound True-Client-IP /
 	// X-Real-IP is a client claim carried straight through unless we act -
-	// strip both and stamp a canonical one from Caddy's own client_ip.
+	// strip both and stamp the transport peer address.
 	IsPanelSelfRoute bool
 	// BackendResolver: when UpstreamIP is a hostname, emit dynamic_upstreams.a
 	// using this resolver IP (e.g. peer tunnel IP that runs dnsmasq).
@@ -747,14 +747,14 @@ func buildRoute(r Route) map[string]any {
 	// bridge, so nothing downstream re-checks who the caller claims to be -
 	// an inbound True-Client-IP/X-Real-IP would otherwise ride straight
 	// through to the panel's rate limiter and audit log. Drop both, then
-	// stamp X-Real-IP with Caddy's own client_ip so the panel always sees
-	// the address Caddy itself resolved, not one the client asserted.
+	// stamp X-Real-IP with the transport peer. Caddy's client_ip can come
+	// from CF-Connecting-IP before the panel checks the origin credential.
 	if r.IsPanelSelfRoute {
 		handlers = append(handlers, map[string]any{
 			"handler": "headers",
 			"request": map[string]any{
 				"delete": []string{"True-Client-IP", "X-Real-IP"},
-				"set":    map[string]any{"X-Real-IP": []string{"{http.request.client_ip}"}},
+				"set":    map[string]any{"X-Real-IP": []string{"{http.request.remote.host}"}},
 			},
 		})
 	}

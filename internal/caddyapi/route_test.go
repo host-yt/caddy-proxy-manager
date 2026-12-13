@@ -1018,8 +1018,8 @@ func TestPanelSelfRouteStripsSpoofableRealIPHeaders(t *testing.T) {
 	if !strings.Contains(s, `"delete":["True-Client-IP","X-Real-IP"]`) {
 		t.Errorf("panel self-route must delete both spoofable headers\nfull: %s", s)
 	}
-	if !strings.Contains(s, `"X-Real-IP":["{http.request.client_ip}"]`) {
-		t.Errorf("panel self-route must re-stamp X-Real-IP from Caddy's own client_ip\nfull: %s", s)
+	if !strings.Contains(s, `"X-Real-IP":["{http.request.remote.host}"]`) {
+		t.Errorf("panel self-route must re-stamp X-Real-IP with the transport peer\nfull: %s", s)
 	}
 
 	// A normal tenant route must be unaffected - no header strip/stamp at all.

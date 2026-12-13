@@ -52,9 +52,15 @@ gets logged, matched, and forwarded upstream - the real visitor IP is only in th
 
 Enabling the toggle changes two layers:
 
-- **Panel** - the `CloudflareIP` middleware rewrites `RemoteAddr` from
-  `CF-Connecting-IP`, so admin audit logs, brute-force lockouts, and per-IP rate
-  limits act on the real client.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:34141eab7720e1779cd7b851c679feaa097ef11e94b9e2d615cb50c562294f82 -->
+
+- **Panel** - the Cloudflare hop, a valid `CF-Connecting-IP`, and a matching
+  `APP_CLOUDFLARE_ORIGIN_SECRET` are all required before the panel uses the
+  visitor address for allowlists, audit logs, lockouts, or rate limits.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Proxy nodes** - the generated Caddy config sets, on the HTTP server:
 
   ```json
@@ -69,21 +75,43 @@ Enabling the toggle changes two layers:
 Saving the settings form re-pushes the config to every enabled node, so the
 change takes effect without waiting for the drift reconciler.
 
-### Spoofing
+<!-- coderabbit-ai-generated:v1 -->
 
-The header is only honoured when the immediate peer is inside a published
-Cloudflare edge range - both in the panel middleware and, via `trusted_proxies`,
-in Caddy. A client connecting directly to your origin cannot fake its IP by
-sending `CF-Connecting-IP`.
+<!-- coderabbit-ai-generated-section:v1:53f3962783fe6c7b9d7b9e6fc4603ee29f99d16c3f8f4783425da716aec2e112 -->
 
-That guarantee assumes traffic actually reaches the node through Cloudflare. If
-your origin is reachable by IP, anyone can bypass Cloudflare entirely; restrict
-the origin firewall to Cloudflare's ranges (or use Cloudflare Tunnel) if that
-matters to you.
+### Authenticate the panel origin
 
-The edge range list is bundled in `internal/cloudflare/ranges.go` rather than
-fetched at runtime. Cloudflare changes it rarely; when they do, update that file
-and redeploy.
+Cloudflare's published ranges are shared. A range match does not identify your
+zone. After upgrading, the panel keeps the peer address (or the address
+verified by its trusted proxy chain) until the origin credential is set and
+matches. This can put multiple visitors in one Cloudflare edge IP bucket.
+
+1. Update the panel and push config to all managed nodes serving the panel
+   before sending the credential. The updated Caddy config redacts
+   `X-HPG-Origin-Auth` from its logs. Configure the same redaction on any
+   external ingress, load balancer, or request tracing system.
+2. Generate a dedicated secret with `openssl rand -hex 32`. Put it in the
+   panel environment as `APP_CLOUDFLARE_ORIGIN_SECRET` and restart the panel.
+   The secret must be at least 32 characters. Keep it separate from
+   `APP_SECRET` and the Cloudflare API token.
+3. In the operator's Cloudflare zone, create a
+   [Request Header Transform Rule](https://developers.cloudflare.com/rules/transform/request-header-modification/)
+   scoped to the panel hostname. Use **Set static** to overwrite
+   `X-HPG-Origin-Auth` with that same secret. Use Full (strict) TLS from
+   Cloudflare to the origin and keep any internal proxy hop private.
+
+If Caddy sits between Cloudflare and the panel, `APP_TRUSTED_PROXIES` should
+contain only operator-controlled proxies that append the actual peer to
+`X-Forwarded-For`. Keep shared Cloudflare ranges out of this setting so the
+panel can recognize the Cloudflare hop before checking the credential.
+
+Generated node configuration still uses the shared ranges for proxied sites.
+Before relying on those IPs for security decisions on a node, authenticate
+origin traffic there as well, for example with
+[zone or hostname Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/)
+and a certificate dedicated to your zone or hostname.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Per-host header workaround no longer needed
 

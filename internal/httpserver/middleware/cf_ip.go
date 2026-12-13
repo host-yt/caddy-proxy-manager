@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"net"
 	"net/http"
 	"strings"
@@ -8,44 +10,28 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/cloudflare"
 )
 
-// TrustFunc returns true when this request comes from Cloudflare and we
-// should honour CF-Connecting-IP. The decision is owned by the
-// cloudflare package (admin toggles a setting).
+// TrustFunc reports whether the operator enabled Cloudflare IP handling.
 type TrustFunc func() bool
 
-// fromCloudflare returns true when the immediate peer's IP falls in a
-// published Cloudflare edge range. Without this check, the prior code
-// would accept ANY CF-Connecting-IP header so long as the admin had the
-// "trust CF" toggle on — meaning a direct attacker could spoof their
-// client IP for audit logs / brute-force lockouts.
-func fromCloudflare(remoteAddr string) bool {
-	host := remoteAddr
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	for _, cidr := range cloudflare.EdgeIPNets() {
-		if cidr.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// CloudflareIP rewrites r.RemoteAddr from the CF-Connecting-IP header
-// when trust is enabled AND the request actually came from a Cloudflare
-// edge IP. Should run AFTER chimw.RealIP so the chained middleware sees
-// the right IP.
-func CloudflareIP(trust TrustFunc) func(http.Handler) http.Handler {
+// CloudflareIP honors CF-Connecting-IP only with both a Cloudflare hop and
+// the operator's origin credential. Run after TrustedRealIP so a controlled
+// reverse proxy can identify the Cloudflare hop using X-Forwarded-For.
+func CloudflareIP(trust TrustFunc, originSecret string) func(http.Handler) http.Handler {
+	expected := sha256.Sum256([]byte(originSecret))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if trust != nil && trust() && fromCloudflare(r.RemoteAddr) {
-				if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
-					r.RemoteAddr = ip
+			credentials := r.Header.Values(cloudflare.OriginAuthHeader)
+			r.Header.Del(cloudflare.OriginAuthHeader)
+			if len(originSecret) >= 32 && len(credentials) == 1 &&
+				trust != nil && trust() && inAnyCIDR(stripPort(r.RemoteAddr), cloudflare.EdgeIPNets()) {
+				provided := sha256.Sum256([]byte(credentials[0]))
+				if subtle.ConstantTimeCompare(provided[:], expected[:]) == 1 {
+					ips := r.Header.Values("CF-Connecting-IP")
+					if len(ips) == 1 {
+						if ip := net.ParseIP(strings.TrimSpace(ips[0])); ip != nil {
+							r.RemoteAddr = ip.String()
+						}
+					}
 				}
 			}
 			next.ServeHTTP(w, r)

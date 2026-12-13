@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/cloudflare"
 )
 
 // NodeSettings carries per-node TLS + ACME knobs needed to build a full
@@ -596,28 +598,41 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 	// fails config load or silently never delivers. A file writer is stock,
 	// robust, and never breaks a node config load. The node-agent tails this
 	// file and forwards lines to the panel's authenticated /internal/access-log.
-	if s.AccessLogURL != "" {
-		root["logging"] = map[string]any{
-			"logs": map[string]any{
-				"hpg_access": map[string]any{
-					"encoder": map[string]any{"format": "json"},
-					// Scope to access logs only. Without include, a named log
-					// captures ALL Caddy logs (runtime/admin/error), polluting
-					// the file with non-access lines the panel must discard.
-					// Default access logger name is "http.log.access" (no suffix,
-					// since we don't set logger_names on srv0).
-					"include": []any{"http.log.access"},
-					"writer": map[string]any{
-						"output":         "file",
-						"filename":       AccessLogFilePath,
-						"roll":           true,
-						"roll_size_mb":   20,
-						"roll_keep":      3,
-						"roll_keep_days": 7,
-					},
-				},
+	logs := map[string]any{}
+	accessEncoder := map[string]any{"format": "json"}
+	if s.PanelRoute != nil {
+		// Redact the origin credential on nodes serving the panel, even
+		// if Cloudflare IP trust or access logging is disabled.
+		accessEncoder = map[string]any{
+			"format": "filter",
+			"wrap":   accessEncoder,
+			"fields": map[string]any{
+				"request>headers>" + cloudflare.OriginAuthHeader: map[string]any{"filter": "delete"},
 			},
 		}
+		logs["default"] = map[string]any{"encoder": accessEncoder}
+	}
+	if s.AccessLogURL != "" {
+		logs["hpg_access"] = map[string]any{
+			"encoder": accessEncoder,
+			// Scope to access logs only. Without include, a named log
+			// captures ALL Caddy logs (runtime/admin/error), polluting
+			// the file with non-access lines the panel must discard.
+			// Default access logger name is "http.log.access" (no suffix,
+			// since we don't set logger_names on srv0).
+			"include": []any{"http.log.access"},
+			"writer": map[string]any{
+				"output":         "file",
+				"filename":       AccessLogFilePath,
+				"roll":           true,
+				"roll_size_mb":   20,
+				"roll_keep":      3,
+				"roll_keep_days": 7,
+			},
+		}
+	}
+	if len(logs) > 0 {
+		root["logging"] = map[string]any{"logs": logs}
 	}
 	return root
 }

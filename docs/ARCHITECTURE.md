@@ -196,8 +196,14 @@ Route groups:
   when the `REQUIRE_ADMIN_2FA` env or the DB toggle is on. Grace-period
   aware.
 - `security_headers.go` - CSP, HSTS, X-Frame-Options, etc.
-- `cf_ip.go` - Optionally trusts `CF-Connecting-IP` (toggled per DB
-  setting, not just env).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:79c090c3beeaaf6a9f5d66d8b6e005137e90a404ca12295d72e31fbf60791c3a -->
+
+- `cf_ip.go` - Honors `CF-Connecting-IP` when the DB toggle is enabled
+  and both a Cloudflare hop and the panel origin credential are verified.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### `internal/wireguard/`
 Manages the control-plane WireGuard identity (manager mesh key) and writes

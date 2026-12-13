@@ -30,6 +30,8 @@ type AppConfig struct {
 	Bind           string
 	Secret         string
 	TrustedProxies []string
+	// CloudflareOriginSecret is separate from APP_SECRET and the Cloudflare API token.
+	CloudflareOriginSecret string
 	// TrustRealIPHeaders names which single-value client-IP override headers
 	// (True-Client-IP, X-Real-IP) a trusted peer is allowed to set (HPG-SEC-005).
 	// Empty (default) = neither; XFF's verified right-hand entry is always
@@ -205,15 +207,16 @@ func LoadUnvalidated() *Config {
 func loadEnv() *Config {
 	c := &Config{
 		App: AppConfig{
-			Env:                envOr("APP_ENV", "production"),
-			URL:                os.Getenv("APP_URL"),
-			Bind:               envOr("APP_BIND", "0.0.0.0:8080"),
-			Secret:             os.Getenv("APP_SECRET"),
-			TrustedProxies:     splitCSV(os.Getenv("APP_TRUSTED_PROXIES")),
-			TrustRealIPHeaders: splitCSV(os.Getenv("APP_TRUST_REALIP_HEADERS")),
-			LogLevel:           envOr("LOG_LEVEL", "info"),
-			PanelInternalHost:  envOr("APP_INTERNAL_HOST", "app"),
-			PanelInternalPort:  envInt("APP_INTERNAL_PORT", 8080),
+			Env:                    envOr("APP_ENV", "production"),
+			URL:                    os.Getenv("APP_URL"),
+			Bind:                   envOr("APP_BIND", "0.0.0.0:8080"),
+			Secret:                 os.Getenv("APP_SECRET"),
+			TrustedProxies:         splitCSV(os.Getenv("APP_TRUSTED_PROXIES")),
+			CloudflareOriginSecret: os.Getenv("APP_CLOUDFLARE_ORIGIN_SECRET"),
+			TrustRealIPHeaders:     splitCSV(os.Getenv("APP_TRUST_REALIP_HEADERS")),
+			LogLevel:               envOr("LOG_LEVEL", "info"),
+			PanelInternalHost:      envOr("APP_INTERNAL_HOST", "app"),
+			PanelInternalPort:      envInt("APP_INTERNAL_PORT", 8080),
 		},
 		Install: InstallConfig{
 			Installed:      envBool("INSTALLED", false),
