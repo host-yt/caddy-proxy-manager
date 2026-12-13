@@ -36,8 +36,8 @@ func insertPSKNode(t *testing.T, db *sql.DB, agentPSK int) (int64, string) {
 	token := fmt.Sprintf("psktok%d", time.Now().UnixNano())
 	_, _ = db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
 	res, err := db.ExecContext(ctx,
-		`INSERT INTO caddy_nodes (name, api_url, node_group_id, current_routes, agent_token_hash, agent_psk)
-		 VALUES (?, 'http://10.0.0.9:2019', 9999, 0, SHA2(?, 256), ?)`,
+		`INSERT INTO caddy_nodes (name, api_url, node_group_id, current_routes, tunnel_enabled, agent_token_hash, agent_psk)
+		 VALUES (?, 'http://10.0.0.9:2019', 9999, 0, 1, SHA2(?, 256), ?)`,
 		token, token, agentPSK)
 	if err != nil {
 		t.Fatalf("insert node: %v", err)
@@ -299,7 +299,7 @@ func pskHookDB(t *testing.T, agentPSK int) (*sql.DB, string) {
 	db := mtlsTLSEditDB(t)
 	const token = "hook-node-token"
 	for _, s := range []string{
-		`UPDATE caddy_nodes SET agent_token_hash = SHA2('` + token + `', 256), agent_psk = ` + fmt.Sprint(agentPSK) + ` WHERE id = 1`,
+		`UPDATE caddy_nodes SET tunnel_enabled = 1, agent_token_hash = SHA2('` + token + `', 256), agent_psk = ` + fmt.Sprint(agentPSK) + ` WHERE id = 1`,
 		`INSERT INTO customer_wg_peer (client_id, node_id, name, pubkey, assigned_ip, status, psk_enc)
 		   VALUES (1, 1, 'p', 'PUBKEY', '100.96.9.5', 'active', '` + testPSKValue + `')`,
 	} {

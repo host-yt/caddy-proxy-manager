@@ -280,8 +280,10 @@ func (h *AdminHandlers) NodeTunnelEnable(w http.ResponseWriter, r *http.Request)
 // NodeTunnelRotate handles POST /admin/nodes/{id}/tunnel/rotate.
 //
 // Generates a fresh keypair + agent token, replacing the existing ones.
-// Existing customer install URLs become invalid (server key changes),
-// so all peers on this node must re-install their wg-quick configs.
+// Installed customer configs stop working (server key changes), so all
+// peers on this node must re-install their wg-quick configs. Peer keys are
+// unchanged, so outstanding bootstrap tokens stay valid and deliver a config
+// with the new server key.
 // Use only when the operator can't recover the original credentials.
 func (h *AdminHandlers) NodeTunnelRotate(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chiURLParamHosts(r, "id"), 10, 64)
@@ -352,8 +354,8 @@ func (h *AdminHandlers) NodeTunnelRotate(w http.ResponseWriter, r *http.Request)
 
 // NodeTunnelDisable handles POST /admin/nodes/{id}/tunnel/disable.
 // Does NOT delete the keys/peers (so re-enable is non-destructive); only
-// flips the flag so the agent stops reconciling on next pull (panel
-// returns 403 when tunnel_enabled=0 — handled at PeersForNode).
+// flips the flag. PeersForNode then serves an empty peer set, so the agent
+// drops every live peer on its next pull, and bootstrap tokens stop working.
 func (h *AdminHandlers) NodeTunnelDisable(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chiURLParamHosts(r, "id"), 10, 64)
 	if id == 0 {

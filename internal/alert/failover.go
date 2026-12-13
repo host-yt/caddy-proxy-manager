@@ -52,9 +52,20 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 		return
 	}
 
-	// Collect active routes on the dead node.
+	// Collect active routes on the dead node. A tunnel-backed route moves only
+	// when the sibling has the same client's peer (the bound one or its HA
+	// group member): the build would skip it there anyway, and moving it would
+	// strand it on the sibling after the dead node recovers.
 	rows, err := db.QueryContext(ctx,
-		`SELECT id FROM routes WHERE caddy_node_id = ? AND status = 'active'`, nodeID)
+		`SELECT r.id FROM routes r
+		  WHERE r.caddy_node_id = ? AND r.status = 'active'
+		    AND (r.via_wg_peer_id IS NULL OR EXISTS (
+		         SELECT 1 FROM services sv
+		           JOIN customer_wg_peer pb ON pb.id = r.via_wg_peer_id AND pb.client_id = sv.client_id
+		           JOIN customer_wg_peer pu ON pu.node_id = ? AND pu.status <> 'revoked'
+		                AND pu.client_id = pb.client_id
+		                AND (pu.id = pb.id OR pu.peer_group_id = pb.peer_group_id)
+		          WHERE sv.id = r.service_id))`, nodeID, siblingID)
 	if err != nil {
 		if e.Logger != nil {
 			e.Logger.Warn("auto_failover: route query failed", "node_id", nodeID, "err", err)
