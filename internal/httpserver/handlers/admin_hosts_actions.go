@@ -514,7 +514,8 @@ func (h *AdminHandlers) HostsDNSTest(w http.ResponseWriter, r *http.Request) {
 		   FROM routes r
 		   JOIN services s ON s.id = r.service_id
 		   LEFT JOIN customer_wg_peer dns_peer
-		     ON dns_peer.id = r.dns_resolver_via_wg_peer_id AND dns_peer.status <> 'revoked'
+		     ON dns_peer.id = r.dns_resolver_via_wg_peer_id
+		     AND dns_peer.client_id = s.client_id AND dns_peer.status <> 'revoked'
 		  WHERE r.id = ?`, id,
 	).Scan(&resolverIP, &resolverPeerIP, &upstreamHost, &addressFamily)
 	if err != nil {

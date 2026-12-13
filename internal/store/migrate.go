@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -48,7 +49,21 @@ func (s *sqliteFS) build() {
 			s.err = fmt.Errorf("sqlite plan: read %s: %w", n, err)
 			return
 		}
-		s.plan[n] = tracker.apply(TransformForSQLite(string(b)))
+		sqlText := tracker.apply(TransformForSQLite(string(b)))
+		// A companion .sqlite-up file can add dialect-specific Up statements
+		// that leave the tracked table and column names unchanged.
+		native, err := fs.ReadFile(s.base, strings.TrimSuffix(n, ".sql")+".sqlite-up")
+		if err == nil {
+			i := strings.Index(sqlText, "-- +goose Down")
+			if i < 0 {
+				i = len(sqlText)
+			}
+			sqlText = sqlText[:i] + "\n" + string(native) + "\n" + sqlText[i:]
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			s.err = fmt.Errorf("sqlite plan: read companion for %s: %w", n, err)
+			return
+		}
+		s.plan[n] = sqlText
 	}
 }
 

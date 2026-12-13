@@ -342,8 +342,8 @@ func (h *AdminHandlers) TunnelsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db := h.DB()
-	if db == nil {
-		redirectWithFlash(w, r, "/admin/tunnels", "", "no db")
+	if db == nil || h.Routes == nil {
+		redirectWithFlash(w, r, "/admin/tunnels", "", "route service unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -360,7 +360,7 @@ func (h *AdminHandlers) TunnelsDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Hard delete only after revoke so node agents can observe the removal intent.
-	if _, err := db.ExecContext(ctx, `DELETE FROM customer_wg_peer WHERE id = ?`, id); err != nil {
+	if err := h.Routes.DeleteTunnel(ctx, id); err != nil {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "delete failed: "+sanitizeErr(err))
 		return
 	}

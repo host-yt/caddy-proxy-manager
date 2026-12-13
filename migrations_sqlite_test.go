@@ -283,3 +283,60 @@ func checkNodeApprovedBackfill(ctx context.Context, t *testing.T, db *sql.DB) {
 		}
 	}
 }
+
+// Verify legacy links are cleaned before live routes receive their SQLite FKs.
+func TestMigrationRepairsRouteTunnelLinks(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := context.Background()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "tunnel.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 174); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO node_groups (id, name) VALUES (1, 'g1')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id) VALUES (1, 'edge1', 'http://n1:2019', 1)`,
+		`INSERT INTO plans (id, name, node_group_id) VALUES (1, 'p1', 1)`,
+		`INSERT INTO users (id, email, password_hash, role)
+		  VALUES (1, 'a@example.test', 'hash', 'client'), (2, 'b@example.test', 'hash', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'a'), (2, 2, 'b')`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		  VALUES (1, 1, 'svc', '10.0.0.9', 1, 65535, 1, 1)`,
+		`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip)
+		  VALUES (1, 1, 1, 'owned', '100.96.0.1'), (2, 2, 1, 'foreign', '100.96.0.2')`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status, via_wg_peer_id,
+			sso_via_wg_peer_id, dns_resolver_via_wg_peer_id)
+		  VALUES (1, 1, 1, 'ok.example', 8080, 'active', 1, 1, 1),
+		         (2, 1, 1, 'stale.example', 8080, 'active', 99, 1, 2)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	assertCount := func(query string, want int) {
+		t.Helper()
+		var count int
+		if err := db.QueryRowContext(ctx, query).Scan(&count); err != nil || count != want {
+			t.Fatalf("%s: count=%d, want %d, err=%v", query, count, want, err)
+		}
+	}
+	assertCount(`SELECT COUNT(*) FROM routes WHERE id=1 AND status='active' AND
+		via_wg_peer_id=1 AND sso_via_wg_peer_id=1 AND dns_resolver_via_wg_peer_id=1`, 1)
+	assertCount(`SELECT COUNT(*) FROM routes WHERE id=2 AND status='disabled' AND
+		disabled_reason='tunnel_unavailable' AND via_wg_peer_id IS NULL AND
+		sso_via_wg_peer_id=1 AND dns_resolver_via_wg_peer_id IS NULL`, 1)
+	for _, col := range []string{"via_wg_peer_id", "sso_via_wg_peer_id", "dns_resolver_via_wg_peer_id"} {
+		if _, err := db.ExecContext(ctx, "UPDATE routes SET "+col+"=99 WHERE id=1"); err == nil {
+			t.Errorf("%s: accepted a missing peer", col)
+		}
+	}
+}

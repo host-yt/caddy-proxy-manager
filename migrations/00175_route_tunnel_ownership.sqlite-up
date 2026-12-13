@@ -1,0 +1,16 @@
+-- SQLite dropped the separate ADD CONSTRAINT clauses in migrations 20, 33
+-- and 83. Replace only these nullable columns with inline foreign keys.
+ALTER TABLE routes ADD COLUMN via_wg_peer_id_fk INTEGER REFERENCES customer_wg_peer(id) ON DELETE SET NULL;
+UPDATE routes SET via_wg_peer_id_fk = via_wg_peer_id WHERE via_wg_peer_id IS NOT NULL;
+ALTER TABLE routes DROP COLUMN via_wg_peer_id;
+ALTER TABLE routes RENAME COLUMN via_wg_peer_id_fk TO via_wg_peer_id;
+
+ALTER TABLE routes ADD COLUMN sso_via_wg_peer_id_fk INTEGER REFERENCES customer_wg_peer(id) ON DELETE SET NULL;
+UPDATE routes SET sso_via_wg_peer_id_fk = sso_via_wg_peer_id WHERE sso_via_wg_peer_id IS NOT NULL;
+ALTER TABLE routes DROP COLUMN sso_via_wg_peer_id;
+ALTER TABLE routes RENAME COLUMN sso_via_wg_peer_id_fk TO sso_via_wg_peer_id;
+
+ALTER TABLE routes ADD COLUMN dns_resolver_via_wg_peer_id_fk INTEGER REFERENCES customer_wg_peer(id) ON DELETE SET NULL;
+UPDATE routes SET dns_resolver_via_wg_peer_id_fk = dns_resolver_via_wg_peer_id WHERE dns_resolver_via_wg_peer_id IS NOT NULL;
+ALTER TABLE routes DROP COLUMN dns_resolver_via_wg_peer_id;
+ALTER TABLE routes RENAME COLUMN dns_resolver_via_wg_peer_id_fk TO dns_resolver_via_wg_peer_id;
