@@ -1216,14 +1216,22 @@ func checkPortQuota(ctx context.Context, tx *sql.Tx, serviceID int64, port int) 
 	return nil
 }
 
+const (
+	serviceResellerSQL     = `SELECT c.reseller_id FROM services sv JOIN clients c ON c.id = sv.client_id WHERE sv.id = ?`
+	serviceResellerLockSQL = serviceResellerSQL + ` FOR UPDATE`
+)
+
 func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int) error {
 	// The owning reseller is read here, with the client row locked, so a client
 	// transfer cannot land between this lookup and the reseller's count.
 	var resellerID int64
 	if s.Quota != nil {
 		var rid sql.NullInt64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT c.reseller_id FROM services sv JOIN clients c ON c.id = sv.client_id WHERE sv.id = ?`+store.ForUpdate(),
+		q := serviceResellerSQL
+		if store.ForUpdate() != "" {
+			q = serviceResellerLockSQL
+		}
+		if err := tx.QueryRowContext(ctx, q,
 			serviceID).Scan(&rid); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			s.Logger.Warn("reseller quota check skipped", "service", serviceID, "err", err)
 		}
