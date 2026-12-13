@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,6 +72,44 @@ func TestClientCRUD(t *testing.T) {
 	// Non-404 error surfaces the status + body.
 	if err := c.Delete(ctx, "/plans/1"); err == nil || IsNotFound(err) {
 		t.Fatalf("expected non-404 error, got %v", err)
+	}
+}
+
+func TestClientRejectsRedirects(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		status   int
+		location string
+	}{
+		{"found", http.StatusFound, "/unexpected"},
+		{"temporary redirect", http.StatusTemporaryRedirect, "/unexpected"},
+		{"permanent redirect", http.StatusPermanentRedirect, "/unexpected"},
+		{"missing location", http.StatusTemporaryRedirect, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/clients" {
+					t.Error("client followed the redirect")
+					return
+				}
+				if tt.location != "" {
+					w.Header().Set("Location", tt.location)
+				}
+				w.WriteHeader(tt.status)
+				w.Write([]byte(`{"id":42}`))
+			}))
+			defer srv.Close()
+
+			var out struct{ ID int }
+			err := NewClient(srv.URL, "test-key").Post(context.Background(), "/clients", map[string]string{"password": "test-password"}, &out)
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != tt.status {
+				t.Errorf("Post error = %v, want APIError with status %d", err, tt.status)
+			}
+			if out.ID != 0 {
+				t.Errorf("decoded redirect response into output: %+v", out)
+			}
+		})
 	}
 }
 

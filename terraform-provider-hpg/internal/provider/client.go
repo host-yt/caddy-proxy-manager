@@ -26,7 +26,13 @@ func NewClient(endpoint, apiKey string) *Client {
 	return &Client{
 		endpoint: strings.TrimRight(endpoint, "/"),
 		apiKey:   apiKey,
-		http:     &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Keep API keys and request bodies on the configured endpoint.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -102,6 +108,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return &APIError{Status: resp.StatusCode, Method: method, Path: path, Body: "redirects are not supported; configure the final panel endpoint"}
+	}
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
 		return &APIError{Status: resp.StatusCode, Method: method, Path: path, Body: strings.TrimSpace(string(data))}
