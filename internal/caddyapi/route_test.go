@@ -23,6 +23,26 @@ func TestBuildRouteBasic(t *testing.T) {
 	}
 }
 
+func TestRedirectMaintenanceNeverProxies(t *testing.T) {
+	r := Route{
+		ID: "42", Hosts: []string{"redirect.example.com"},
+		Kind: "redirect", RedirectURL: "https://example.com/",
+		UpstreamIP: "192.0.2.10", UpstreamPort: 8080,
+		MaintenanceMode: true, MaintenanceAllow: []string{"192.0.2.0/24"},
+	}
+	b, err := json.Marshal(BuildRoute(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(b)
+	if !strings.Contains(config, `"handler":"static_response"`) ||
+		!strings.Contains(config, `"status_code":503`) ||
+		strings.Contains(config, `"handler":"reverse_proxy"`) ||
+		strings.Contains(config, `"remote_ip"`) {
+		t.Fatalf("redirect in maintenance must serve 503 without a bypass: %s", config)
+	}
+}
+
 func TestRouteMaintenanceCustomErrorOverride(t *testing.T) {
 	// Custom HTML override -> served verbatim as the maintenance body.
 	r := Route{

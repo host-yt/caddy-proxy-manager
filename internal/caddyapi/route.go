@@ -105,8 +105,8 @@ type Route struct {
 	AccessAllow    []string
 	AccessDeny     []string
 	AccessBlockAll bool
-	// MaintenanceAllow: IPs that see the real backend even when
-	// Kind=maintenance. Empty = everyone gets the maintenance page.
+	// MaintenanceAllow: IPs that can reach a proxy backend during maintenance.
+	// Redirects ignore this list because they have no backend.
 	MaintenanceAllow []string
 	// BasicAuthUser + BasicAuthBcrypt drive Caddy's basic_auth handler.
 	// Empty means no auth gate. Hash format must be bcrypt (cost ≥ 10).
@@ -494,7 +494,8 @@ func buildRoute(r Route) map[string]any {
 			"body": routeMaintenanceBody(r, msg),
 		}
 		var handlers []any
-		if len(r.MaintenanceAllow) > 0 {
+		// Redirects skip backend screening because they have no upstream.
+		if r.Kind != "redirect" && len(r.MaintenanceAllow) > 0 {
 			// Allow-listed IPs see the real backend; everyone else gets the
 			// 503 page. Build a minimal reverse_proxy primary (no cache, no
 			// headers - maintenance is a fault state, keep it boring).
