@@ -137,9 +137,10 @@ var ErrPasswordRequired = errors.New("re-enter the SMTP password when changing h
 // handed to a server the admin just typed in.
 func (m *Mailer) SavedPasswordReusable(ctx context.Context, cfg Config) bool {
 	cur, err := m.loadConfig(ctx)
-	if err != nil {
-		return false
-	}
+	return err == nil && passwordReusable(cur, cfg)
+}
+
+func passwordReusable(cur, cfg Config) bool {
 	return cur.Password == "" || cfg.Username == "" ||
 		(cfg.Host == cur.Host && cfg.Port == cur.Port && cfg.Encryption == cur.Encryption && cfg.Username == cur.Username)
 }
@@ -149,12 +150,13 @@ func (m *Mailer) SavedPasswordReusable(ctx context.Context, cfg Config) bool {
 // one, but only for the server and account it was stored for.
 func (m *Mailer) SendTestWith(ctx context.Context, cfg Config, to string) error {
 	if cfg.Password == "" {
-		if !m.SavedPasswordReusable(ctx, cfg) {
+		// One read for both the check and the copy: a second read could pick
+		// up a password saved for another server in between.
+		cur, err := m.loadConfig(ctx)
+		if err != nil || !passwordReusable(cur, cfg) {
 			return ErrPasswordRequired
 		}
-		if cur, err := m.loadConfig(ctx); err == nil {
-			cfg.Password = cur.Password
-		}
+		cfg.Password = cur.Password
 	}
 	if cfg.FromName == "" {
 		cfg.FromName = "Hostyt Proxy"

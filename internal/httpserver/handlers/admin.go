@@ -4514,8 +4514,10 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
 	// Same rule as the test send: keeping the saved password must not hand it
-	// to a new server or account on the next real send.
-	if password == "" && h.Mailer != nil && !h.Mailer.SavedPasswordReusable(ctx, mail.Config{
+	// to a new server or account on the next real send. Checked against this
+	// request's DB, so it holds even without a wired mailer.
+	saved := &mail.Mailer{DB: db, State: h.State}
+	if password == "" && !saved.SavedPasswordReusable(ctx, mail.Config{
 		Host: host, Port: port, Encryption: encryption, Username: username}) {
 		redirectWithFlash(w, r, "/admin/settings", "", mail.ErrPasswordRequired.Error())
 		return

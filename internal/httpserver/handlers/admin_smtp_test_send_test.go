@@ -39,21 +39,23 @@ func TestSettingsSMTPSaveRequiresPasswordForNewServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default(),
-		Mailer: &mail.Mailer{DB: db, Logger: slog.Default()}}
-	form := url.Values{"action": {"save"}, "host": {"attacker.example.test"}, "port": {"587"},
-		"encryption": {"tls"}, "username": {"mailer"}, "from_email": {"ops@example.test"}}
-	req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req = req.WithContext(middleware.ContextWithSession(req.Context(), smtpSuperAdmin))
-	rec := httptest.NewRecorder()
-	h.SettingsSMTP(rec, req)
-	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "re-enter") {
-		t.Errorf("want password-required redirect, got %q", loc)
-	}
-	var host string
-	if err := db.QueryRow("SELECT value FROM settings WHERE `key` = 'smtp.host'").Scan(&host); err != nil || host != "smtp.example.test" {
-		t.Errorf("smtp.host = %q (err %v), want unchanged", host, err)
+	// The binding must hold whether or not a mailer is wired.
+	for _, mailer := range []*mail.Mailer{{DB: db, Logger: slog.Default()}, nil} {
+		h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default(), Mailer: mailer}
+		form := url.Values{"action": {"save"}, "host": {"attacker.example.test"}, "port": {"587"},
+			"encryption": {"tls"}, "username": {"mailer"}, "from_email": {"ops@example.test"}}
+		req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(middleware.ContextWithSession(req.Context(), smtpSuperAdmin))
+		rec := httptest.NewRecorder()
+		h.SettingsSMTP(rec, req)
+		if loc := rec.Header().Get("Location"); !strings.Contains(loc, "re-enter") {
+			t.Errorf("mailer wired=%t: want password-required redirect, got %q", mailer != nil, loc)
+		}
+		var host string
+		if err := db.QueryRow("SELECT value FROM settings WHERE `key` = 'smtp.host'").Scan(&host); err != nil || host != "smtp.example.test" {
+			t.Errorf("mailer wired=%t: smtp.host = %q (err %v), want unchanged", mailer != nil, host, err)
+		}
 	}
 }
 
