@@ -711,17 +711,9 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 	// and WG's kernel cryptokey routing already drops invalid packets cheaply,
 	// so the data plane needs no nft limiter. Volumetric floods are an upstream
 	// (provider/Cloudflare) concern, not a node-local pps cap.
-	// Two-step: first nuke the table (ignore "no such table" on first run),
-	// then build it fresh in a single transactional script. A single nft -f
-	// with `flush table` inline did NOT actually clear named meters in
-	// practice (atomic tx semantics: the meter created by a later `add
-	// rule` clashed with the meter that existed BEFORE the flush in the
-	// same tx, because flush is also tx-deferred). Splitting makes the
-	// delete fully commit before the add starts.
-	if !dry {
-		delCmd := exec.CommandContext(ctx, "nft", "delete", "table", "inet", tableName)
-		_ = delCmd.Run() // ok to fail on first start when table doesn't exist
-	}
+	// The whole replacement is ONE nft -f transaction (see tunnelNftScript):
+	// deleting the table in a separate command opened a window - and, if the
+	// rebuild failed, a lasting gap - in which tunnel peers were unfiltered.
 	script := tunnelNftScript(tableName, c.Interface, c.ListenPort)
 	// wstunnel server binds 0.0.0.0 (Caddy reaches it via the docker bridge
 	// gateway). Drop everything except loopback + the Docker bridge range so a
@@ -765,7 +757,14 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 // answer: a peer-opened flow would reach the node's LAN, containers or the
 // internet, and the peer-to-peer hop is the cross-tenant case of the same rule.
 func tunnelNftScript(table, iface, listenPort string) string {
+	// add/delete/add replaces the table atomically: the first add makes the
+	// delete valid on first install, and deleting the whole table (not
+	// `flush table`, which left the named meter behind and made the re-add
+	// clash) drops the old meter too. If any line fails, nft aborts the batch
+	// and the kernel keeps the previous policy.
 	return fmt.Sprintf(`
+add table inet %[1]s
+delete table inet %[1]s
 add table inet %[1]s
 add chain inet %[1]s forward { type filter hook forward priority -10; policy accept; }
 add rule inet %[1]s forward ct state established,related accept comment "hpg: return traffic fast-path"
