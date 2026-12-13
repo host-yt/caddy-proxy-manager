@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -463,10 +464,8 @@ func (r *Registry) serviceDetailScoped(ctx context.Context, scope Scope, raw jso
 	return toJSON(r2)
 }
 
-// auditLogScoped returns audit events for the users owning the caller's in-scope
-// client accounts (scope.ClientIDs) - i.e. the caller's assigned tenants, not
-// just the caller. A client role's scope is its own client id, so it sees only
-// its own events; the query never crosses the scope boundary (AI-07).
+// auditLogScoped only returns events with a verified client target in scope.
+// The audit actor can work across tenants, even if they own an in-scope client.
 func (r *Registry) auditLogScoped(ctx context.Context, scope Scope, raw json.RawMessage) (string, error) {
 	var a struct {
 		Limit int `json:"limit"`
@@ -477,9 +476,14 @@ func (r *Registry) auditLogScoped(ctx context.Context, scope Scope, raw json.Raw
 	if !ok {
 		return emptyResult("entries")
 	}
-	q := `SELECT DATE_FORMAT(al.created_at,'%Y-%m-%dT%H:%i:%sZ'), al.action, al.entity, COALESCE(al.entity_id,''), COALESCE(al.ip,'')
+	// Audit entity IDs are text. Binding text avoids numeric coercion.
+	for i, id := range scope.ClientIDs {
+		idArgs[i] = strconv.FormatInt(id, 10)
+	}
+	//nolint:gosec // Only a constant and generated placeholders are interpolated.
+	q := `SELECT DATE_FORMAT(al.created_at,'%Y-%m-%dT%H:%i:%sZ'), al.action, al.entity, al.entity_id
 	      FROM audit_log al
-	      WHERE al.user_id IN (SELECT user_id FROM clients WHERE id IN ` + in + `)
+	      WHERE ` + audit.ClientTargetFilter + ` AND al.entity_id IN ` + in + `
 	      ORDER BY al.created_at DESC LIMIT ?`
 	args := append(idArgs, limit)
 	rows, err := r.db.QueryContext(ctx, q, args...)
@@ -492,12 +496,11 @@ func (r *Registry) auditLogScoped(ctx context.Context, scope Scope, raw json.Raw
 		Action   string `json:"action"`
 		Entity   string `json:"entity"`
 		EntityID string `json:"entity_id,omitempty"`
-		IP       string `json:"ip,omitempty"`
 	}
 	out := make([]entry, 0, limit)
 	for rows.Next() {
 		var e entry
-		if err := rows.Scan(&e.At, &e.Action, &e.Entity, &e.EntityID, &e.IP); err != nil {
+		if err := rows.Scan(&e.At, &e.Action, &e.Entity, &e.EntityID); err != nil {
 			return "", err
 		}
 		out = append(out, e)

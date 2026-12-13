@@ -110,7 +110,8 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	// Scoped admins may only view clients they are assigned to.
-	if !h.scopeCheckClient(ctx, middleware.SessionFromContext(r.Context()), id) {
+	allowed, all, ok := h.adminClientScope(ctx, middleware.SessionFromContext(r.Context()))
+	if !ok || (!all && !allowed[id]) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -184,12 +185,16 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// Load last 15 audit entries for this client's user.
-	arows, aerr := db.QueryContext(ctx,
-		`SELECT al.id, al.action, al.entity, COALESCE(u.email,''), DATE_FORMAT(al.created_at,'%Y-%m-%d %H:%i')
+	// On scoped pages, the client's user may have acted outside this client.
+	auditQuery := `SELECT al.id, al.action, al.entity, COALESCE(u.email,''), DATE_FORMAT(al.created_at,'%Y-%m-%d %H:%i')
 		 FROM audit_log al LEFT JOIN users u ON u.id=al.user_id
-		 WHERE al.user_id = (SELECT user_id FROM clients WHERE id=?)
-		 ORDER BY al.id DESC LIMIT 15`, id)
+		 WHERE al.user_id = (SELECT user_id FROM clients WHERE id=?)`
+	auditArgs := []any{id}
+	if !all {
+		auditQuery += ` AND ` + audit.ClientTargetFilter + ` AND al.entity_id = ?`
+		auditArgs = append(auditArgs, itoa64(id))
+	}
+	arows, aerr := db.QueryContext(ctx, auditQuery+` ORDER BY al.id DESC LIMIT 15`, auditArgs...)
 	if aerr == nil {
 		defer arows.Close()
 		for arows.Next() {
@@ -197,6 +202,10 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 			if scanErr := arows.Scan(&row.ID, &row.Action, &row.Entity, &row.Email, &row.FiredAt); scanErr == nil {
 				d.ClientAudit = append(d.ClientAudit, row)
 			}
+		}
+		if err := arows.Err(); err != nil {
+			h.Logger.Warn("read client audit activity", "client_id", id, "err", err)
+			d.ClientAudit = nil
 		}
 	}
 

@@ -2,6 +2,7 @@ package aitools
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -118,15 +119,51 @@ func TestScopedServicesSQLHasClientFilter(t *testing.T) {
 	}
 }
 
-// Verify scoped audit log filters by user_id (from the client's user account).
-func TestScopedAuditLogSQLHasUserFilter(t *testing.T) {
-	in, _, ok := inPlaceholders([]int64{3, 5})
-	if !ok {
-		t.Fatal("expected ok")
+func TestScopedAuditLogAuthorizesClientTarget(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
 	}
-	q := "WHERE al.user_id IN (SELECT user_id FROM clients WHERE id IN " + in + ")"
-	if !strings.Contains(q, "SELECT user_id FROM clients WHERE id IN") {
-		t.Fatalf("scoped audit log SQL missing user_id subquery: %q", q)
+	defer db.Close()
+	for _, stmt := range []string{
+		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER)`,
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT)`,
+		`CREATE TABLE audit_log (user_id INTEGER, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, created_at TEXT)`,
+		`INSERT INTO clients VALUES (10, 7), (20, 8), (30, 9)`,
+		`INSERT INTO users VALUES (7, 'admin@example.test'), (8, 'other@example.test'), (9, 'client@example.test')`,
+		`INSERT INTO audit_log VALUES
+			(7, 'client.status_slug.generate', 'client', '20', '192.0.2.1', '2026-07-15 08:04:05'),
+			(7, 'client.create', 'client', '10', '192.0.2.1', '2026-07-15 08:04:04'),
+			(7, 'route.create', 'route', '10', '192.0.2.1', '2026-07-15 08:04:03'),
+			(8, 'client.status_slug.revoke', 'client', '10', '192.0.2.2', '2026-07-15 08:04:02'),
+			(9, 'client.status_page.enable', 'client', '30', '192.0.2.3', '2026-07-15 08:04:01')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := New(db)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		scope Scope
+		want  string
+	}{
+		{"assigned clients", Scope{ClientIDs: []int64{10, 30}}, `{"count":2,"entries":[{"at":"2026-07-15T08:04:02Z","action":"client.status_slug.revoke","entity":"client","entity_id":"10"},{"at":"2026-07-15T08:04:01Z","action":"client.status_page.enable","entity":"client","entity_id":"30"}]}`},
+		{"no assignments", Scope{}, `{"count":0,"entries":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A supplied client ID must never change the server-derived scope.
+			out, err := r.CallScoped(ctx, tc.scope, "get_audit_log", json.RawMessage(`{"client_id":20}`))
+			if err != nil || out != tc.want {
+				t.Fatalf("got %s, %v; want %s", out, err, tc.want)
+			}
+		})
+	}
+	out, err := r.CallScoped(ctx, Scope{AllClients: true}, "get_audit_log", json.RawMessage(`{"limit":1}`))
+	if err != nil || !strings.Contains(out, `"entity_id":"20","ip":"192.0.2.1"`) {
+		t.Fatalf("unrestricted audit missing latest event or IP: %s, %v", out, err)
 	}
 }
 

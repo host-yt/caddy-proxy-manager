@@ -14,6 +14,15 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
+// ClientTargetFilter selects events whose writers store a single clients.id
+// in entity_id. Scoped readers must also limit entity_id to authorized clients.
+// Keep this an allowlist: for example, client.create has writers that store
+// users.id instead, and bulk events do not identify a single affected client.
+const ClientTargetFilter = `al.entity = 'client' AND al.action IN (
+	'client.status_slug.generate', 'client.status_slug.revoke', 'client.status_show_traffic.toggle',
+	'client.status_page.enable', 'client.status_page.disable', 'client.geo_block.update',
+	'admin.client.notes.update', 'admin.client.change_plan')`
+
 // ActorUser, ActorAPI, ActorSystem cover all writers.
 const (
 	ActorUser   = "user"
