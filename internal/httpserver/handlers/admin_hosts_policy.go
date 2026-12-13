@@ -360,12 +360,29 @@ func resellerGrantsNodeGroup(ctx context.Context, q rowQuerier, resellerID, node
 }
 
 // servicePortOverlap reports whether [start,end] overlaps another service on the same backend.
-func servicePortOverlap(ctx context.Context, q rowQuerier, backendIP string, start, end int, excludeID int64) (bool, error) {
-	var n int
-	err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM services WHERE backend_ip = ? AND NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
-		backendIP, start, end, excludeID).Scan(&n)
-	return n > 0, err
+// IP backends compare by parsed address, so another spelling of the same IP
+// (::ffff:10.0.0.1, 2001:DB8:0::1) cannot claim ports already reserved on it.
+func servicePortOverlap(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, backendIP string, start, end int, excludeID int64) (bool, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT backend_ip FROM services WHERE NOT (allowed_port_end < ? OR allowed_port_start > ?) AND id <> ?`,
+		start, end, excludeID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	ip := net.ParseIP(backendIP)
+	for rows.Next() {
+		var stored string
+		if err := rows.Scan(&stored); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(stored, backendIP) || (ip != nil && ip.Equal(net.ParseIP(stored))) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // planAllowsOnEnable applies create's plan gate when an edit turns a feature on:
