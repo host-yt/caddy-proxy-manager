@@ -3867,13 +3867,30 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "user not found")
 		return
 	}
-	if _, err := db.ExecContext(ctx,
+	// Recovery codes go with the factors: otherwise a later SMS or email
+	// enrollment (which, unlike TOTP, does not reissue them) revives the old set.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
 		                  sms_otp_enabled = 0, email_otp_enabled = 0
 		 WHERE id = ?`, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", id); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
+		return
+	}
+	middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.reset_2fa", Entity: "user",
 		EntityID: fmt.Sprintf("%d", id), Meta: map[string]any{"email": email},
