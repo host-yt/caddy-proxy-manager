@@ -670,6 +670,13 @@ type streamQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+const (
+	streamPortSQL       = `SELECT listen_port FROM stream_routes WHERE id = ?`
+	streamPortLockSQL   = streamPortSQL + ` FOR UPDATE`
+	streamRDPRowSQL     = `SELECT id FROM stream_rdp_lock WHERE id = 1`
+	streamRDPRowLockSQL = streamRDPRowSQL + ` FOR UPDATE`
+)
+
 // lockedPortClash re-runs streamPortClash inside the write transaction,
 // holding the stream_rdp_lock row. Neither check is backed by a unique key
 // ("both" overlaps tcp and udp; RDP prefixes span every node), so without the
@@ -683,10 +690,14 @@ type streamQuerier interface {
 // stream keeping the port it owns right now, off the shared RDP ports, needs
 // no listener check and skips the global lock.
 func lockedPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
+	portQuery, rdpQuery := streamPortSQL, streamRDPRowSQL
+	if store.ForUpdate() != "" {
+		portQuery, rdpQuery = streamPortLockSQL, streamRDPRowLockSQL
+	}
 	portChanged := true
 	if excludeID != 0 {
 		var stored int
-		if err := tx.QueryRowContext(ctx, `SELECT listen_port FROM stream_routes WHERE id = ?`+store.ForUpdate(), excludeID).Scan(&stored); err != nil {
+		if err := tx.QueryRowContext(ctx, portQuery, excludeID).Scan(&stored); err != nil {
 			return "", err
 		}
 		portChanged = stored != port
@@ -695,7 +706,7 @@ func lockedPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol str
 		return streamPortClash(ctx, tx, nodeID, protocol, port, matchMode, prefixes, excludeID, false), nil
 	}
 	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM stream_rdp_lock WHERE id = 1`+store.ForUpdate()).Scan(&one); err != nil {
+	if err := tx.QueryRowContext(ctx, rdpQuery).Scan(&one); err != nil {
 		return "", err
 	}
 	return streamPortClash(ctx, tx, nodeID, protocol, port, matchMode, prefixes, excludeID, portChanged), nil

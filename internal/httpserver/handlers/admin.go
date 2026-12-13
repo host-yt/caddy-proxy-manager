@@ -2650,6 +2650,11 @@ func (h *AdminHandlers) appURL() string {
 	return ""
 }
 
+// redirectStaffClient refuses a client action whose login is a staff account.
+func redirectStaffClient(w http.ResponseWriter, r *http.Request) {
+	redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+}
+
 func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -2667,7 +2672,7 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 
 	userID, err := clientLoginUserID(ctx, db, id)
 	if errors.Is(err, errStaffClientLogin) {
-		redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+		redirectStaffClient(w, r)
 		return
 	}
 	if err != nil {
@@ -2686,7 +2691,7 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+		redirectStaffClient(w, r)
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
