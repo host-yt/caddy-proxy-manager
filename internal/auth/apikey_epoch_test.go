@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Minimal schema: only the columns VerifyAPIKey touches. A real MySQL is not
@@ -33,6 +34,7 @@ CREATE TABLE api_keys (
   use_count INTEGER NOT NULL DEFAULT 0,
   revoked_at TIMESTAMP NULL,
   expires_at TIMESTAMP NULL,
+  rate_limit_rpm INTEGER NULL,
   auth_epoch INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP NULL
 );
@@ -40,14 +42,12 @@ CREATE TABLE api_keys (
 
 func newAPIKeyTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "auth.db"))
+	prev := store.Driver()
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := store.Open(context.Background(), "sqlite3", filepath.Join(t.TempDir(), "auth.db"), time.Second)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	// SQLite is single-writer: one connection, as internal/store does, so a
-	// pooled second conn can never turn a verify into SQLITE_BUSY.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(apiKeyTestSchema); err != nil {
 		t.Fatalf("schema: %v", err)
@@ -64,7 +64,7 @@ func newTestKey(t *testing.T, db *sql.DB, role string, epoch int64) (token strin
 		t.Fatalf("insert user: %v", err)
 	}
 	userID, _ = res.LastInsertId()
-	token, _, _, err = CreateAPIKey(ctx, db, userID, "test", "admin:read")
+	token, _, _, err = CreateAPIKey(ctx, db, userID, "test", "admin:read", APIKeyLimits{})
 	if err != nil {
 		t.Fatalf("create key: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestVerifyAPIKeyPrefixContainingUnderscore(t *testing.T) {
 	// exercises a real key produced by CreateAPIKey.
 	var token string
 	for i := 0; i < 200; i++ {
-		tok, _, prefix, err := CreateAPIKey(ctx, db, userID, "test", "admin:read")
+		tok, _, prefix, err := CreateAPIKey(ctx, db, userID, "test", "admin:read", APIKeyLimits{})
 		if err != nil {
 			t.Fatalf("create key: %v", err)
 		}

@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // API key format: hpg_<8charprefix>_<32bytebase64>
@@ -45,9 +47,15 @@ func hmacHex(secret string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// CreateAPIKey issues a new key for userID with the supplied name + scopes.
+// APIKeyLimits contains optional issuance restrictions. Zero leaves a limit unset.
+type APIKeyLimits struct {
+	ExpiresDays  int
+	RateLimitRPM int
+}
+
+// CreateAPIKey issues a new key for userID with the supplied name, scopes, and limits.
 // Returns the plaintext key (shown ONCE to the user) and DB id.
-func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes string) (plain string, id int64, prefix string, err error) {
+func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes string, limits APIKeyLimits) (plain string, id int64, prefix string, err error) {
 	prefixBytes := make([]byte, 6)
 	if _, err := rand.Read(prefixBytes); err != nil {
 		return "", 0, "", err
@@ -71,13 +79,15 @@ func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes st
 	// Retry on UNIQUE-prefix collision (migration 00008 added the constraint).
 	// 48-bit prefix means collisions are vanishingly rare in practice, but
 	// the loop makes correctness obvious to a reader.
+	// Stamp the owner's current epoch and restrictions in the same statement
+	// so issuance cannot race a privilege change or leave a partially configured key.
+	query := `INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_hmac, scopes, auth_epoch, expires_at, rate_limit_rpm)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT auth_epoch FROM users WHERE id = ?),
+		        CASE WHEN ? = 0 THEN NULL ELSE (` + store.DateAddDaysParam() + `) END, NULLIF(?, 0))`
 	var res sql.Result
 	for attempt := 0; attempt < 5; attempt++ {
-		// Stamp the owner's current epoch in the same statement: a privilege
-		// change racing the insert must not mint a key that outlives it.
-		res, err = db.ExecContext(ctx,
-			"INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_hmac, scopes, auth_epoch) VALUES (?, ?, ?, ?, ?, ?, (SELECT auth_epoch FROM users WHERE id = ?))",
-			userID, name, prefix, hash, nullableStr(mac), scopes, userID)
+		res, err = db.ExecContext(ctx, query, userID, name, prefix, hash, nullableStr(mac), scopes, userID,
+			limits.ExpiresDays, limits.ExpiresDays, limits.RateLimitRPM)
 		if err == nil {
 			break
 		}
@@ -92,7 +102,10 @@ func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes st
 	if err != nil {
 		return "", 0, "", err
 	}
-	id, _ = res.LastInsertId()
+	id, err = res.LastInsertId()
+	if err != nil {
+		return "", 0, "", err
+	}
 	return plain, id, prefix, nil
 }
 

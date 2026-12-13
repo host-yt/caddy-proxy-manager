@@ -5068,6 +5068,15 @@ func apiKeysQueryJSON(q, sort, dir string) string {
 	return string(b)
 }
 
+func parseAPIKeyLimit(value string, max int) (int, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(value)
+	return n, err == nil && n >= 0 && n <= max
+}
+
 func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
@@ -5092,8 +5101,6 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	scopes := strings.Join(scopeParts, ",")
-	expiresDays, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("expires_days")))
-	rateLimitRPM, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("rate_limit_rpm")))
 	if name == "" {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "name required")
 		return
@@ -5103,30 +5110,25 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "select at least one scope")
 		return
 	}
-	if expiresDays < 0 || expiresDays > 3650 {
+	expiresDays, ok := parseAPIKeyLimit(r.FormValue("expires_days"), 3650)
+	if !ok {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "expires_days must be 0..3650 (0 = never)")
 		return
 	}
-	if rateLimitRPM < 0 || rateLimitRPM > 100000 {
+	rateLimitRPM, ok := parseAPIKeyLimit(r.FormValue("rate_limit_rpm"), 100000)
+	if !ok {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "rate_limit_rpm out of range")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes)
+	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes, auth.APIKeyLimits{
+		ExpiresDays: expiresDays, RateLimitRPM: rateLimitRPM,
+	})
 	if err != nil {
 		h.Logger.Error("api key create", "err", err)
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
 		return
-	}
-	if rateLimitRPM > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
-	}
-	if expiresDays > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET expires_at = ("+store.DateAddParam("DAY")+") WHERE id = ?",
-			expiresDays, id)
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.create", Entity: "api_key",

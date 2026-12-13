@@ -1553,8 +1553,8 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/api-keys", "", "name required")
 		return
 	}
-	expiresDays, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("expires_days")))
-	if expiresDays < 0 || expiresDays > 3650 {
+	expiresDays, ok := parseAPIKeyLimit(r.FormValue("expires_days"), 3650)
+	if !ok {
 		redirectWithFlash(w, r, "/app/api-keys", "", "expires_days must be 0..3650")
 		return
 	}
@@ -1575,16 +1575,11 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	// Client-owned tokens are intentionally limited to the read+write
 	// scopes the customer routes actually accept. The admin /v1/* scopes
 	// are reserved for admin-issued keys.
-	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes)
+	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes, auth.APIKeyLimits{ExpiresDays: expiresDays})
 	if err != nil {
 		h.Logger.Error("client api key create", "err", err)
 		redirectWithFlash(w, r, "/app/api-keys", "", "create failed")
 		return
-	}
-	if expiresDays > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET expires_at = ("+store.DateAddDaysParam()+") WHERE id = ?",
-			expiresDays, id)
 	}
 	uid := sess.UserID
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
