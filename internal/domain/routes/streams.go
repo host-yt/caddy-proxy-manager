@@ -15,7 +15,8 @@ import (
 // buildStreamsForNode reads the stream_routes table for one node and
 // returns caddyapi.StreamRoute values ready for the L4 builder. Joins on
 // services for the backend_ip (admin-only; stream routes never expose this
-// to the customer). Also loads stream_upstreams and advanced columns added
+// to the customer); a suspended or terminated service emits none of its
+// streams, and resume brings back exactly the ones still active. Also loads stream_upstreams and advanced columns added
 // in migration 00061. Every destination is re-screened here, so a row stored
 // before a target became control-plane infrastructure cannot be re-emitted.
 func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]caddyapi.StreamRoute, error) {
@@ -32,6 +33,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 		        COALESCE(sr.proxy_proto_trusted,'')
 		 FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
 		 WHERE sr.caddy_node_id = ? AND sr.status = 'active' AND sr.quarantined_at IS NULL
+		   AND sv.status = 'active'
 		 ORDER BY sr.listen_port ASC, sr.id ASC`, nodeID)
 	if err != nil {
 		return nil, err
