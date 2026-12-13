@@ -1,10 +1,15 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"net"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // insecureTransportAllowed must deny (return false) unless APP_ENV is
@@ -83,6 +88,15 @@ func TestS3UseSSLGate(t *testing.T) {
 // The FTP dial hook must validate every address it is handed, not just the
 // control one: a malicious server can fail EPSV and advertise a private PASV
 // host to steer the panel at internal services.
+// The S3 transport must not inflate gzip replies: MinIO decodes XML from the
+// endpoint without a size bound, so a small compressed body could exhaust memory.
+func TestS3TransportHardening(t *testing.T) {
+	tr := newS3Transport(false)
+	if !tr.DisableCompression {
+		t.Error("S3 transport negotiates gzip")
+	}
+}
+
 func TestPinnedAddrRejectsPrivateTargets(t *testing.T) {
 	ctx := context.Background()
 	for _, addr := range []string{
@@ -153,5 +167,57 @@ func TestValidateDestinationLocalDoesNotTouchDisk(t *testing.T) {
 		if err := ValidateDestination(Destination{Kind: KindLocal, Config: map[string]string{"path": p}}); err == nil {
 			t.Errorf("local path %q accepted", p)
 		}
+	}
+}
+
+// A silent FTP/SFTP peer must not outlive the operation's context: reads
+// on a bound conn end at the deadline and on cancellation.
+func TestBindConnEndsStalledIO(t *testing.T) {
+	stalledRead := func(ctx context.Context, cancel func()) {
+		t.Helper()
+		c, peer := net.Pipe()
+		defer peer.Close()
+		bound := bindConn(ctx, c)
+		defer bound.Close()
+		done := make(chan error, 1)
+		go func() { _, err := bound.Read(make([]byte, 1)); done <- err }()
+		if cancel != nil {
+			cancel()
+		}
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("read returned no error")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("read still blocked after the context ended")
+		}
+	}
+	dctx, dcancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer dcancel()
+	stalledRead(dctx, nil)
+	cctx, ccancel := context.WithCancel(context.Background())
+	stalledRead(cctx, ccancel)
+}
+
+// An FTP server streaming an endless reply is cut off at the control cap
+// instead of being buffered into memory by the protocol parser.
+func TestFTPControlReplyCapped(t *testing.T) {
+	c, peer := net.Pipe()
+	defer peer.Close()
+	go func() {
+		_, _ = peer.Write([]byte("220-"))
+		chunk := bytes.Repeat([]byte("a"), 64<<10)
+		for {
+			if _, err := peer.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	capped := &cappedReadConn{Conn: c, left: ftpControlMaxBytes}
+	defer capped.Close()
+	_, _, err := textproto.NewConn(capped).ReadResponse(220)
+	if !errors.Is(err, errFTPControlTooLarge) {
+		t.Fatalf("got %v, want control size error", err)
 	}
 }

@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+// An interval too large for time.Duration overflowed to a negative timer that
+// fired immediately, so backups ran back to back; it must read as disabled.
+func TestSchedulerIntervalOverflow(t *testing.T) {
+	db, _, _ := openMigratedSQLite(t)
+	s := &Scheduler{Service: &Service{DB: func() *sql.DB { return db }}}
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"24", 24 * time.Hour},
+		{"2562047", 2562047 * time.Hour},
+		{"2562048", 30 * time.Minute},
+		{"9223372036854775807", 30 * time.Minute},
+		{"-5", 30 * time.Minute},
+	} {
+		if _, err := db.Exec("INSERT OR REPLACE INTO settings (`key`, value) VALUES ('backup.schedule_interval_hours', ?)", tc.value); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.nextInterval(context.Background()); got != tc.want {
+			t.Errorf("interval %s: next = %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}
+
 // Retention must remove the artifact with its row; an undeletable artifact keeps its row for retry.
 func TestPruneOldJobsDeletesArtifacts(t *testing.T) {
 	db, destID, root := openMigratedSQLite(t)

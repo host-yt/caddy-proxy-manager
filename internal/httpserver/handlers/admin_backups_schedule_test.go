@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -46,5 +47,20 @@ func TestSaveBackupScheduleAtomic(t *testing.T) {
 	_ = db.QueryRow(`SELECT COUNT(*) FROM settings`).Scan(&n)
 	if n != 3 {
 		t.Fatalf("rows = %d, want 3", n)
+	}
+}
+
+// An interval past time.Duration's range is rejected instead of stored.
+func TestBackupsSaveScheduleRejectsOverflow(t *testing.T) {
+	h, _ := backupEditHandlers(t)
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"2562047", 2562047}, {"2562048", 2562047}, {"99999999999999999999", 2562047}, {"0", 0}} {
+		form := url.Values{"interval_hours": {tc.value}, "retention_days": {"7"}}
+		postBackupForm(h.BackupsSaveSchedule, "/admin/backups/schedule", "", form)
+		if got := h.loadBackupSchedule(context.Background()).IntervalHours; got != tc.want {
+			t.Errorf("interval %s: stored %d, want %d", tc.value, got, tc.want)
+		}
 	}
 }
