@@ -8,13 +8,16 @@ import (
 )
 
 func FuzzPortalSafeBack(f *testing.F) {
-	for _, s := range []string{"/dash", "/a?b=c", "//evil.com", "/\\evil", "https://evil.com", "/%2F/evil.com", "/%5Cevil", "", " /x", "javascript:alert(1)", "/%252F/x", "\t//x"} {
+	for _, s := range []string{"/dash", "/a?b=c", "//evil.com", "/\\evil", "https://evil.com", "/%2F/evil.com", "/%5Cevil", "", " /x", "javascript:alert(1)", "/%252F/x", "\t//x", "/a?b=c #fragment"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		out := portalSafeBack(raw, "panel.example.com")
 		if !strings.HasPrefix(out, "/") || strings.HasPrefix(out, "//") || strings.Contains(out, "\\") {
 			t.Fatalf("unsafe redirect %q -> %q", raw, out)
+		}
+		if again := portalSafeBack(out, "panel.example.com"); again != out {
+			t.Fatalf("redirect changed on revalidation: %q -> %q -> %q", raw, out, again)
 		}
 	})
 }

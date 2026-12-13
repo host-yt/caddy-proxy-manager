@@ -31,8 +31,16 @@ func TestPortalSafeBack(t *testing.T) {
 		{"deep path", "/a/b/c?x=1&y=2", "/a/b/c?x=1&y=2"},
 		// url.Parse decodes these into "//evil.com" and "/\\evil.com".
 		{"encoded slash", "/%2F/evil.com", "/"},
+		{"escaped leading slash is not an absolute path", "%2Fdocs", "/"},
 		{"encoded slashes lowercase", "/%2f%2fevil.com/x", "/"},
 		{"encoded backslash", "/%5Cevil.com", "/"},
+		{"encoded tab", "/docs%09/file", "/"},
+		{"encoded newline", "/docs%0A/file", "/"},
+		{"encoded carriage return", "/docs%0D/file", "/"},
+		{"encoded NUL", "/docs%00/file", "/"},
+		{"encoded DEL", "/docs%7F/file", "/"},
+		{"escaped path and query", "/docs/a%3Fb%23c%25d%20e?tab=x%09y#ignored", "/docs/a%3Fb%23c%25d%20e?tab=x%09y"},
+		{"escaping exceeds length limit", "/" + strings.Repeat(" ", portalMaxBackLen/2) + "x", "/"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -41,6 +49,13 @@ func TestPortalSafeBack(t *testing.T) {
 				t.Errorf("portalSafeBack(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
+	}
+}
+
+func TestPortalPathOfUsesDecodedPath(t *testing.T) {
+	back := portalSafeBack("/team%2Da/a%3Fb?tab=2", "app.example")
+	if got := portalPathOf(back); got != "/team-a/a?b" {
+		t.Fatalf("route path = %q, want decoded path without query", got)
 	}
 }
 

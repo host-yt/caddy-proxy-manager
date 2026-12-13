@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
@@ -67,6 +68,7 @@ func TestPortalOAuthCompleteBindsHostAndBrowser(t *testing.T) {
 		{"other browser's nonce", "app.example", "attacker-nonce", "/", false},
 		{"other host", "evil.example", "browser-nonce", "/", false},
 		{"protected route without grant", "app.example", "browser-nonce", "/team-a/x", false},
+		{"escaped protected route without grant", "app.example", "browser-nonce", "/team%2Da/x", false},
 		{"originating browser", "app.example", "browser-nonce", "/", true},
 	}
 	for _, c := range cases {
@@ -86,4 +88,17 @@ func TestPortalOAuthCompleteBindsHostAndBrowser(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("return path survives repeated validation", func(t *testing.T) {
+		const back = "/docs/literal%2520%3F%23?tab=files"
+		start := httptest.NewRequest(http.MethodGet, "/hpg-portal/oauth/github?back="+url.QueryEscape(back), nil)
+		// Start reads the query and validates it before storing OAuth state.
+		stateBack := portalSafeBack(start.URL.Query().Get("back"), "app.example")
+		// Callback validates the stored state before issuing the handoff.
+		handoffBack := portalSafeBack(stateBack, "app.example")
+		rec := complete("app.example", issue(handoffBack), "browser-nonce")
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != back {
+			t.Fatalf("completion: status = %d, Location = %q, want 303 and %q", rec.Code, got, back)
+		}
+	})
 }

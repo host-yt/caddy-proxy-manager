@@ -665,7 +665,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	if h.Metrics != nil {
 		h.Metrics.LoginEvent("success", "portal", mfa)
 	}
-	http.Redirect(w, r, st.Back, http.StatusSeeOther)
+	http.Redirect(w, r, portalSafeBack(st.Back, host), http.StatusSeeOther)
 }
 
 func (h *PortalHandlers) clearPortal2FACookie(w http.ResponseWriter) {
@@ -919,10 +919,12 @@ func portalRequestPath(r *http.Request) (string, bool) {
 	return u.Path, true
 }
 
-// portalPathOf strips the query from an already-validated same-host "back"
-// target, giving the path the login-time authorization pre-check applies to.
+// portalPathOf reads the decoded path of a validated same-host "back" target
+// for the login-time authorization pre-check. Split before unescaping so an
+// encoded question mark stays part of the path.
 func portalPathOf(back string) string {
-	path, _, _ := strings.Cut(back, "?")
+	escapedPath, _, _ := strings.Cut(back, "?")
+	path, _ := url.PathUnescape(escapedPath) // portalSafeBack guarantees valid escapes.
 	return path
 }
 
@@ -955,7 +957,7 @@ func portalHostURL(host, path string, secure bool) string {
 // is the load-bearing security check for the login handshake.
 func portalSafeBack(raw, host string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || len(raw) > portalMaxBackLen {
+	if !strings.HasPrefix(raw, "/") || len(raw) > portalMaxBackLen {
 		return "/"
 	}
 	// Reject protocol-relative ("//evil") and backslash tricks outright.
@@ -975,9 +977,16 @@ func portalSafeBack(raw, host string) string {
 	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
 		return "/"
 	}
-	out := u.Path
-	if u.RawQuery != "" {
-		out += "?" + u.RawQuery
+	for i := 0; i < len(u.Path); i++ {
+		if c := u.Path[i]; c < ' ' || c == 0x7f {
+			return "/"
+		}
+	}
+	// Keep the path escaped so later validation and the redirect see the
+	// same reference. RequestURI omits the fragment.
+	out := strings.TrimSpace(u.RequestURI())
+	if len(out) > portalMaxBackLen {
+		return "/"
 	}
 	return out
 }
