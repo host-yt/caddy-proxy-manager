@@ -49,6 +49,7 @@
 
     <!-- Thread area -->
     <div id="ai-thread" class="flex-1 overflow-y-auto p-5 space-y-4 min-h-0">
+      <button id="ai-older" type="button" class="hidden r-btn-ghost px-3 py-1 t-caption">Load older messages</button>
       <div id="ai-thread-empty" class="flex flex-col items-center justify-center h-full gap-3 text-center">
         <div class="icon-chip w-12 h-12 rounded-2xl">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" style="color:rgb(var(--accent))" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
@@ -134,6 +135,40 @@
 
   var activeSessionID = null;
   var streaming = false;
+
+  var olderBtn = document.getElementById('ai-older');
+  var threadVersion = 0;
+
+  function setOlder(cursor){
+    olderBtn.dataset.before = cursor || '';
+    olderBtn.classList.toggle('hidden', !cursor);
+    olderBtn.disabled = false;
+  }
+
+  function fetchPage(id, before){
+    return fetch('/admin/ai/chat/sessions/'+id + (before ? '?before=' + encodeURIComponent(before) : ''),
+      {credentials:'same-origin', headers:{Accept:'application/json'}})
+      .then(function(r){ if (!r.ok) throw new Error('status ' + r.status); return r.json(); });
+  }
+
+  olderBtn.addEventListener('click', function(){
+    var version = threadVersion;
+    olderBtn.disabled = true;
+    fetchPage(activeSessionID, olderBtn.dataset.before)
+      .then(function(data){
+        if (threadVersion !== version) return;
+        var height = threadEl.scrollHeight;
+        var first = threadEl.querySelector('[data-msg]');
+        (data.messages || []).forEach(function(m){ appendBubble(m.role, m.content, false, first); });
+        setOlder(data.next_before);
+        threadEl.scrollTop += threadEl.scrollHeight - height;
+      })
+      .catch(function(e){
+        if (threadVersion !== version) return;
+        olderBtn.disabled = false;
+        showStreamError('Could not load older messages: ' + e.message);
+      });
+  });
 
   // ---- DOM refs ----
   var listEl    = document.getElementById('ai-session-list');
@@ -253,21 +288,22 @@
   function openSession(id){
     if (streaming) return;
     activeSessionID = id;
+    var version = ++threadVersion;
+    setOlder();
     highlightSession(id);
     setComposerEnabled(false);
     clearStreamError();
 
-    fetch('/admin/ai/chat/sessions/'+id, {credentials:'same-origin', headers:{Accept:'application/json'}})
-      .then(function(r){
-        if (!r.ok){ throw new Error('status '+r.status); }
-        return r.json();
-      })
+    fetchPage(id)
       .then(function(data){
+        if (threadVersion !== version) return;
+        setOlder(data.next_before);
         renderThread(data.messages || []);
         setComposerEnabled(true);
         composer.focus();
       })
       .catch(function(e){
+        if (threadVersion !== version) return;
         showStreamError('Could not load session: '+e.message);
       });
   }
@@ -284,6 +320,8 @@
         if (r.ok || r.status===204){
           if (activeSessionID === id){
             activeSessionID = null;
+            threadVersion++;
+            setOlder();
             renderThread([]);
             setComposerEnabled(false);
           }
@@ -310,7 +348,7 @@
     scrollThread();
   }
 
-  function appendBubble(role, content, live){
+  function appendBubble(role, content, live, before){
     if (threadEmptyEl) threadEmptyEl.classList.add('hidden');
 
     var wrap = document.createElement('div');
@@ -339,7 +377,7 @@
     if (live) bubble.setAttribute('data-live-bubble', '1');
 
     wrap.appendChild(bubble);
-    threadEl.appendChild(wrap);
+    threadEl.insertBefore(wrap, before || null);
     return bubble;
   }
 

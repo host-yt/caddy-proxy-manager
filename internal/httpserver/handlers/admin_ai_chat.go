@@ -18,10 +18,6 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
 
-// chatHistoryLimit bounds how many prior turns we replay into the model so a
-// long thread cannot blow up the prompt (and provider cost) without limit.
-const chatHistoryLimit = 40
-
 // chatAssistantCap caps the buffered assistant reply we persist (~64KB) so a
 // runaway stream cannot exhaust memory or the row size.
 const chatAssistantCap = 64 * 1024
@@ -119,7 +115,7 @@ func (h *AdminHandlers) AIChatCreateSession(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 
-// AIChatGetSession GET /admin/ai/chat/sessions/{id} -> session + messages; 404 if not owned.
+// AIChatGetSession returns the session and one transcript page; 404 if not owned.
 func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request) {
 	uid := chatUserID(r)
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
@@ -127,9 +123,18 @@ func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
 	}
+	var beforeID int64
+	if before := r.URL.Query().Get("before"); before != "" {
+		var err error
+		beforeID, err = strconv.ParseInt(before, 10, 64)
+		if err != nil || beforeID <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid before cursor"})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	sess, msgs, err := h.ChatStore.GetSession(ctx, uid, id)
+	sess, err := h.ChatStore.GetSession(ctx, uid, id)
 	if errors.Is(err, chatstore.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
@@ -138,6 +143,16 @@ func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request)
 		h.Logger.Warn("ai chat get session", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "query failed"})
 		return
+	}
+	msgs, next, err := h.ChatStore.TranscriptPage(ctx, uid, id, beforeID)
+	if err != nil {
+		h.Logger.Warn("ai chat get transcript", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "query failed"})
+		return
+	}
+	var nextBefore string
+	if next != 0 {
+		nextBefore = strconv.FormatInt(next, 10)
 	}
 	type msgRow struct {
 		Role      string `json:"role"`
@@ -150,7 +165,7 @@ func (h *AdminHandlers) AIChatGetSession(w http.ResponseWriter, r *http.Request)
 			CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": sess.ID, "title": sess.Title, "provider": sess.Provider, "messages": mout,
+		"id": sess.ID, "title": sess.Title, "provider": sess.Provider, "messages": mout, "next_before": nextBefore,
 	})
 }
 
@@ -205,7 +220,7 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 
 	// Ownership: GetSession is user-scoped and 404s on a foreign/missing id.
 	getCtx, getCancel := context.WithTimeout(r.Context(), 5*time.Second)
-	sess, history, err := h.ChatStore.GetSession(getCtx, uid, id)
+	sess, err := h.ChatStore.GetSession(getCtx, uid, id)
 	getCancel()
 	if errors.Is(err, chatstore.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
@@ -228,6 +243,15 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 		}
 		h.Logger.Warn("ai chat send: factory") // never log the error - may carry config detail
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "AI provider unavailable"})
+		return
+	}
+
+	historyCtx, historyCancel := context.WithTimeout(r.Context(), 5*time.Second)
+	history, err := h.ChatStore.RecentMessages(historyCtx, uid, id)
+	historyCancel()
+	if err != nil {
+		h.Logger.Warn("ai chat send: get history", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "query failed"})
 		return
 	}
 
@@ -318,14 +342,15 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 		sseError(w, rc, "save failed")
 		return
 	}
-	// Auto-title once the thread has enough turns, derived from the first user
-	// message - no upfront prompt. history excludes this turn + the reply just saved.
-	if total := len(history) + 2; total >= aiChatAutoTitleAt && (sess.Title == "" || sess.Title == "New chat") {
-		if title := firstUserTitle(history, content); title != "" {
-			tctx, tcancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = h.ChatStore.UpdateTitle(tctx, uid, id, title)
-			tcancel()
+	// The first user message may be older than the replay window.
+	if sess.Title == "" || sess.Title == "New chat" {
+		tctx, tcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if first, err := h.ChatStore.AutoTitleSource(tctx, uid, id, aiChatAutoTitleAt); err == nil {
+			if title := firstUserTitle(first, content); title != "" {
+				_ = h.ChatStore.UpdateTitle(tctx, uid, id, title)
+			}
 		}
+		tcancel()
 	}
 
 	// AI-02: audit every AI tool query (the actions that read tenant data) so a
@@ -362,13 +387,10 @@ const aiChatAutoTitleAt = 5
 
 // firstUserTitle builds a short single-line title from the first user message
 // (falling back to the latest one), truncated on a rune boundary.
-func firstUserTitle(history []chatstore.Message, fallback string) string {
-	text := fallback
-	for _, m := range history {
-		if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
-			text = m.Content
-			break
-		}
+func firstUserTitle(first, fallback string) string {
+	text := first
+	if strings.TrimSpace(text) == "" {
+		text = fallback
 	}
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\n", " "))
 	if text == "" {
@@ -534,12 +556,8 @@ func (h *AdminHandlers) streamReply(ctx context.Context, w http.ResponseWriter, 
 	return b.String(), true
 }
 
-// buildChatMessages maps stored history (bounded to the last chatHistoryLimit
-// turns) plus the new user message into the provider message slice.
+// buildChatMessages maps the bounded replay history and the new user turn into provider messages.
 func buildChatMessages(history []chatstore.Message, newUser string) []aichat.Message {
-	if len(history) > chatHistoryLimit {
-		history = history[len(history)-chatHistoryLimit:]
-	}
 	msgs := make([]aichat.Message, 0, len(history)+1)
 	for _, m := range history {
 		role := aichat.Role(m.Role)

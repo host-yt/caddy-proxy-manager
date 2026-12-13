@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -102,48 +103,114 @@ func (s *Store) ListSessions(ctx context.Context, userID int64, limit, offset in
 	return sessions, nil
 }
 
-// GetSession returns the session header and all its messages.
+// GetSession returns the session header without reading any message bodies.
 // Returns ErrNotFound if the session does not exist or belongs to a different user.
-func (s *Store) GetSession(ctx context.Context, userID, sessionID int64) (Session, []Message, error) {
-	const sq = `
+func (s *Store) GetSession(ctx context.Context, userID, sessionID int64) (Session, error) {
+	const q = `
 		SELECT id, user_id, title, provider, created_at, updated_at
 		FROM ai_chat_sessions
 		WHERE id = ? AND user_id = ?`
 	var sess Session
-	err := s.db.QueryRowContext(ctx, sq, sessionID, userID).Scan(
+	err := s.db.QueryRowContext(ctx, q, sessionID, userID).Scan(
 		&sess.ID, &sess.UserID, &sess.Title, &sess.Provider,
 		&sess.CreatedAt, &sess.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Session{}, nil, ErrNotFound
+		return Session{}, ErrNotFound
 	}
 	if err != nil {
-		return Session{}, nil, fmt.Errorf("chatstore: get session: %w", err)
+		return Session{}, fmt.Errorf("chatstore: get session: %w", err)
 	}
+	return sess, nil
+}
 
-	const mq = `
-		SELECT id, session_id, role, content, created_at
-		FROM ai_chat_messages
-		WHERE session_id = ?
-		ORDER BY id ASC`
-	rows, err := s.db.QueryContext(ctx, mq, sessionID)
+const (
+	messagePageSize   = 40
+	messageByteBudget = 2 * 1024 * 1024
+)
+
+// RecentMessages returns up to 40 prior messages for model replay.
+func (s *Store) RecentMessages(ctx context.Context, userID, sessionID int64) ([]Message, error) {
+	msgs, _, err := s.messagePage(ctx, userID, sessionID, 0, false)
+	return msgs, err
+}
+
+// TranscriptPage returns a chronological page and a cursor for older messages.
+// A zero beforeID starts at the latest message; a zero return cursor marks the end.
+func (s *Store) TranscriptPage(ctx context.Context, userID, sessionID, beforeID int64) ([]Message, int64, error) {
+	return s.messagePage(ctx, userID, sessionID, beforeID, true)
+}
+
+func (s *Store) messagePage(ctx context.Context, userID, sessionID, beforeID int64, transcript bool) ([]Message, int64, error) {
+	// Select a small indexed window first, including one row of lookahead.
+	// MariaDB can otherwise scan the global primary key to satisfy ORDER BY.
+	// The index hint is a comment on SQLite. Compute the byte budget in SQL
+	// before fetching any content into Go.
+	// Transcripts may return one oversized stored message on its own so that
+	// paging can still reach older messages. Replay has a strict byte ceiling.
+	where := "m.session_id = ?"
+	args := []any{sessionID}
+	if beforeID != 0 {
+		where += " AND m.id < ?"
+		args = append(args, beforeID)
+	}
+	q := `
+		WITH recent AS (
+			SELECT m.id, OCTET_LENGTH(m.content) AS size_bytes
+			FROM ai_chat_messages m /*! FORCE INDEX (idx_aichat_msg_session) */
+			WHERE ` + where + ` AND EXISTS (
+				SELECT 1 FROM ai_chat_sessions WHERE id = m.session_id AND user_id = ?
+			)
+			ORDER BY m.id DESC LIMIT ?
+		), budget AS (
+			SELECT id, ROW_NUMBER() OVER (ORDER BY id DESC) AS row_num,
+				SUM(size_bytes) OVER (ORDER BY id DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
+				COUNT(*) OVER () AS candidates
+			FROM recent
+		)
+		SELECT m.id, m.session_id, m.role, m.content, m.created_at, b.candidates
+		FROM budget b JOIN ai_chat_messages m ON m.id = b.id
+		WHERE b.row_num <= ? AND (b.total_bytes <= ? OR (b.row_num = 1 AND ?))
+		ORDER BY m.id DESC`
+	args = append(args, userID, messagePageSize+1, messagePageSize, messageByteBudget, transcript)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return Session{}, nil, fmt.Errorf("chatstore: get session messages: %w", err)
+		return nil, 0, fmt.Errorf("chatstore: get message page: %w", err)
 	}
 	defer rows.Close()
 
 	var msgs []Message
+	var candidates int
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.CreatedAt); err != nil {
-			return Session{}, nil, fmt.Errorf("chatstore: get session messages scan: %w", err)
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.CreatedAt, &candidates); err != nil {
+			return nil, 0, fmt.Errorf("chatstore: scan message page: %w", err)
 		}
 		msgs = append(msgs, m)
 	}
 	if err := rows.Err(); err != nil {
-		return Session{}, nil, fmt.Errorf("chatstore: get session messages rows: %w", err)
+		return nil, 0, fmt.Errorf("chatstore: read message page: %w", err)
 	}
-	return sess, msgs, nil
+	slices.Reverse(msgs)
+	var next int64
+	if candidates > len(msgs) {
+		next = msgs[0].ID
+	}
+	return msgs, next, nil
+}
+
+// AutoTitleSource returns the first user message once the session has at least
+// minMessages messages. It does not load the transcript to count messages.
+func (s *Store) AutoTitleSource(ctx context.Context, userID, sessionID int64, minMessages int) (string, error) {
+	const q = `
+		SELECT content FROM ai_chat_messages /*! FORCE INDEX (idx_aichat_msg_session) */
+		WHERE session_id = ? AND role = 'user'
+			AND EXISTS (SELECT 1 FROM ai_chat_sessions WHERE id = ? AND user_id = ?)
+			AND EXISTS (SELECT 1 FROM ai_chat_messages WHERE session_id = ? ORDER BY id LIMIT 1 OFFSET ?)
+		ORDER BY id LIMIT 1`
+	var content string
+	err := s.db.QueryRowContext(ctx, q, sessionID, sessionID, userID, sessionID, minMessages-1).Scan(&content)
+	return content, err
 }
 
 // UpdateTitle sets a session title, ownership-scoped. Used for the auto-title

@@ -56,6 +56,7 @@
 
   <!-- Thread: holds either the home view (conversation list) or the message bubbles -->
   <div id="hpg-ai-thread" class="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
+    <button id="hpg-ai-older" type="button" class="hidden r-btn-ghost px-3 py-1 t-caption">Load older messages</button>
     <!-- Home view: recent conversations + start hint. Shown when no conversation is open. -->
     <div id="hpg-ai-home" class="flex flex-col h-full">
       <p class="t-eyebrow px-1 pt-0.5 pb-2" style="color:rgb(var(--muted));">Recent conversations</p>
@@ -143,6 +144,40 @@
   var activeID  = null;
   var streaming = false;
 
+  var olderBtn = document.getElementById('hpg-ai-older');
+  var threadVersion = 0;
+
+  function setOlder(cursor){
+    olderBtn.dataset.before = cursor || '';
+    olderBtn.classList.toggle('hidden', !cursor);
+    olderBtn.disabled = false;
+  }
+
+  function fetchPage(id, before){
+    return fetch(BASE + '/sessions/' + id + (before ? '?before=' + encodeURIComponent(before) : ''),
+      {credentials:'same-origin', headers:{Accept:'application/json'}})
+      .then(function(r){ if (!r.ok) throw new Error('status ' + r.status); return r.json(); });
+  }
+
+  olderBtn.addEventListener('click', function(){
+    var version = threadVersion;
+    olderBtn.disabled = true;
+    fetchPage(activeID, olderBtn.dataset.before)
+      .then(function(data){
+        if (threadVersion !== version) return;
+        var height = threadEl.scrollHeight;
+        var first = threadEl.querySelector('[data-msg]');
+        (data.messages || []).forEach(function(m){ appendBubble(m.role, m.content, false, first); });
+        setOlder(data.next_before);
+        threadEl.scrollTop += threadEl.scrollHeight - height;
+      })
+      .catch(function(e){
+        if (threadVersion !== version) return;
+        olderBtn.disabled = false;
+        showErr('Could not load older messages: ' + e.message);
+      });
+  });
+
   // ---- Panel toggle ----
   function setPanel(open) {
     panelOpen = open;
@@ -178,6 +213,8 @@
   function goHome(){
     if (streaming) return;
     activeID = null;
+    threadVersion++;
+    setOlder();
     clearErr();
     hideUnconfigured();
     // Remove rendered messages, reveal the home list.
@@ -282,6 +319,8 @@
   function openSession(id, title){
     if (streaming) return;
     activeID = id;
+    var version = ++threadVersion;
+    setOlder();
     clearErr();
     hideUnconfigured();
     showConversation();
@@ -290,14 +329,15 @@
     Array.from(threadEl.querySelectorAll('[data-msg]')).forEach(function(el){ el.remove(); });
     setComposer(false);
 
-    fetch(BASE + '/sessions/' + id, {credentials:'same-origin', headers:{Accept:'application/json'}})
-      .then(function(r){ if (!r.ok) throw new Error('status ' + r.status); return r.json(); })
+    fetchPage(id)
       .then(function(data){
+        if (threadVersion !== version) return;
+        setOlder(data.next_before);
         renderThread(data.messages || []);
         setComposer(true);
         composer.focus();
       })
-      .catch(function(e){ showErr('Could not load conversation: ' + e.message); setComposer(true); });
+      .catch(function(e){ if (threadVersion !== version) return; showErr('Could not load conversation: ' + e.message); setComposer(true); });
   }
 
   // ---- Delete a session ----
@@ -320,7 +360,7 @@
     scrollThread();
   }
 
-  function appendBubble(role, content, live){
+  function appendBubble(role, content, live, before){
     var wrap = document.createElement('div');
     wrap.setAttribute('data-msg', '1');
     wrap.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
@@ -342,7 +382,7 @@
     }
     if (live) bubble.setAttribute('data-live', '1');
     wrap.appendChild(bubble);
-    threadEl.appendChild(wrap);
+    threadEl.insertBefore(wrap, before || null);
     return bubble;
   }
 
