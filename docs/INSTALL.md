@@ -167,7 +167,7 @@ All variables live in `.env` (copied from `.env.example`). Values in the **Defau
 | `DB_NAME` | `hostyt_proxy` | no | Database name |
 | `DB_USER` | `hostyt` | no | Database user |
 | `DB_PASSWORD` | `change_me_strong` | **yes** | Database password - change before first start |
-| `DB_TLS` | `false` | no | Set `true` for managed cloud databases that require TLS |
+| `DB_TLS` | `false` | no | Set `true` for managed cloud databases that require TLS. When `true` the panel always connects with verified TLS, even if the wizard's TLS box was left unticked |
 | `DB_DSN` | - | no | Full DSN override - takes precedence over the individual fields above |
 | `MARIADB_ROOT_PASSWORD` | `change_me_root_strong` | **yes** | Root password for the bundled MariaDB container - ignored when using an external DB |
 

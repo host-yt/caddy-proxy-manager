@@ -175,7 +175,7 @@ func (w *Wizard) Index(rw http.ResponseWriter, r *http.Request) {
 	case installstate.StepProfile:
 		w.renderR(rw, r, step, w.view(step, profileViewData(s.Profile), ""))
 	case installstate.StepDB:
-		f := dbForm{Host: "mariadb", Port: 3306, Name: "hostyt_proxy", User: "hostyt", SQLitePath: "./data/hpg.db"}
+		f := dbForm{Host: "mariadb", Port: 3306, Name: "hostyt_proxy", User: "hostyt", TLS: installstate.RequireDBTLS, SQLitePath: "./data/hpg.db"}
 		if s.DB != nil {
 			f = dbForm{Host: s.DB.Host, Port: s.DB.Port, Name: s.DB.Name, User: s.DB.User, TLS: s.DB.TLS, SQLitePath: s.DB.SQLitePath}
 			if f.SQLitePath == "" {

@@ -122,6 +122,9 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 
+	// DB_TLS is a floor for every pool built from install state (wizard,
+	// boot reconnect, backup drill): an unticked wizard box cannot downgrade it.
+	installstate.RequireDBTLS = cfg.DB.TLS
 	state, err := installstate.New(stateDir, cfg.App.Secret)
 	if err != nil {
 		return err
