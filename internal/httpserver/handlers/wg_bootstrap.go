@@ -81,6 +81,17 @@ func validBootstrapToken(t string) bool {
 	return true
 }
 
+// Update the counter and its expiry atomically so request cancellation cannot
+// strand a key. Also expire legacy counters that have no TTL, without
+// extending an active window.
+var wgBootstrapRateLimitScript = redis.NewScript(`
+local n = redis.call('INCR', KEYS[1])
+if redis.call('PTTL', KEYS[1]) == -1 then
+	redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return n
+`)
+
 func (h *WGBootstrapHandler) rateLimited(r *http.Request) bool {
 	if h.PerIPPerMin <= 0 || h.RDB == nil {
 		return false
@@ -89,14 +100,11 @@ func (h *WGBootstrapHandler) rateLimited(r *http.Request) bool {
 	key := "hpg:wgboot:rl:" + ip
 	ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 	defer cancel()
-	n, err := h.RDB.Incr(ctx, key).Result()
+	n, err := wgBootstrapRateLimitScript.Run(ctx, h.RDB, []string{key}, int(time.Minute/time.Second)).Int64()
 	if err != nil {
 		return false
 	}
-	if n == 1 {
-		_ = h.RDB.Expire(ctx, key, time.Minute).Err()
-	}
-	return int(n) > h.PerIPPerMin
+	return n > int64(h.PerIPPerMin)
 }
 
 // BootstrapConf serves GET|POST /api/wg/bootstrap.
