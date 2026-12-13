@@ -9,12 +9,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -546,34 +546,30 @@ func bearerHeaderOnly(r *http.Request) string {
 // realistic customer WG tunnel approaches, so normal traffic is never clamped.
 const maxLinkBytesPerSec = 100_000_000_000 / 8
 
-// bandwidthFirstReportWindow is the assumed elapsed time when no prior report
-// timestamp is known (process just started). Bounded rather than unbounded so
-// even a first report can't claim an arbitrary byte count.
+// bandwidthFirstReportWindow is the bounded allowance for a peer with no
+// accepted stats timestamp yet.
 const bandwidthFirstReportWindow = time.Hour
 
-// lastStatsReport tracks, per node+pubkey, the wall-clock time of the last
-// accepted stats report. In-memory only (resets on restart) - it exists to
-// bound implausible deltas, not as a source of truth; DB counters remain so.
-var lastStatsReport sync.Map // key: "<nodeID>|<pubkey>" -> time.Time
-
-// bandwidthCeiling returns the max plausible byte delta for one peer given
-// the elapsed time since its last report, and records now as the new
-// last-seen time. Unknown elapsed (first report since process start) falls
-// back to bandwidthFirstReportWindow rather than allowing an unbounded value.
-func bandwidthCeiling(nodeID int64, pubkey string, now time.Time) int64 {
-	key := strconv.FormatInt(nodeID, 10) + "|" + pubkey
-	elapsed := bandwidthFirstReportWindow
-	if v, ok := lastStatsReport.Load(key); ok {
-		if last, ok := v.(time.Time); ok && now.After(last) {
-			elapsed = now.Sub(last)
+// bandwidthCeiling bounds the delta using only new elapsed time. Timestamps
+// are Unix microseconds so concurrent panel replicas share the same budget.
+func bandwidthCeiling(last, now int64) int64 {
+	elapsed := bandwidthFirstReportWindow.Microseconds()
+	if last != 0 {
+		if now <= last {
+			return 0
 		}
+		elapsed = now - last
 	}
-	lastStatsReport.Store(key, now)
-	secs := elapsed.Seconds()
-	if secs < 1 {
-		secs = 1 // floor so back-to-back reports still get a non-zero ceiling
-	}
-	return int64(secs * maxLinkBytesPerSec)
+	const bytesPerMicrosecond = maxLinkBytesPerSec / 1_000_000
+	return min(elapsed, math.MaxInt64/bytesPerMicrosecond) * bytesPerMicrosecond
+}
+
+type nodePeerStat struct {
+	Pubkey        string `json:"pubkey"`
+	LastHandshake int64  `json:"last_handshake"`
+	RxBytes       int64  `json:"rx_bytes"`
+	TxBytes       int64  `json:"tx_bytes"`
+	Endpoint      string `json:"endpoint"`
 }
 
 // NodePeerStatsReport receives POST /api/node/wg/stats from the node-agent with
@@ -604,13 +600,7 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 	}
 
 	var body struct {
-		Stats []struct {
-			Pubkey        string `json:"pubkey"`
-			LastHandshake int64  `json:"last_handshake"`
-			RxBytes       int64  `json:"rx_bytes"`
-			TxBytes       int64  `json:"tx_bytes"`
-			Endpoint      string `json:"endpoint"`
-		} `json:"stats"`
+		Stats []nodePeerStat `json:"stats"`
 		// Node is optional node-level forwarding diagnostics (added with the
 		// hardened agent). Pointers so older agents that omit it stay NULL in
 		// DB instead of overwriting with false negatives.
@@ -635,6 +625,16 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body); err != nil {
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
+	}
+
+	now := time.Now().UnixMicro()
+	seen := make(map[string]struct{}, len(body.Stats))
+	for _, stat := range body.Stats {
+		if _, duplicate := seen[stat.Pubkey]; duplicate {
+			http.Error(w, "duplicate peer key", http.StatusBadRequest)
+			return
+		}
+		seen[stat.Pubkey] = struct{}{}
 	}
 
 	// Persist node forwarding diagnostics (best-effort) so the panel can show
@@ -705,58 +705,83 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 	// the same capability before it reads the flag back.
 	_ = h.setPSKCapability(ctx, db, r, nodeID, body.Node != nil && body.Node.PSKSupported)
 
-	// Batch-load each peer's id + previous raw counters so we can compute
-	// reset-safe deltas (wg counters zero on rekey/restart) without an N+1
-	// SELECT inside the loop.
-	type prevRow struct {
-		id             int64
-		prevRx, prevTx int64
-	}
-	now := time.Now()
-	prev := map[string]prevRow{}
-	if rows, err := db.QueryContext(ctx,
-		`SELECT pubkey, id, prev_rx_bytes, prev_tx_bytes FROM customer_wg_peer WHERE node_id = ? AND pubkey IS NOT NULL`,
-		nodeID); err == nil {
-		for rows.Next() {
-			var pk string
-			var pr prevRow
-			if rows.Scan(&pk, &pr.id, &pr.prevRx, &pr.prevTx) == nil {
-				prev[pk] = pr
-			}
+	if len(body.Stats) != 0 {
+		if err := h.accountPeerStats(ctx, db, nodeID, body.Stats, now); err != nil {
+			h.Logger.Warn("wg stats: accounting failed", "node_id", nodeID, "err", err)
+			http.Error(w, "could not record peer stats", http.StatusServiceUnavailable)
+			return
 		}
-		rows.Close()
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *WGBootstrapHandler) accountPeerStats(ctx context.Context, db *sql.DB, nodeID int64, stats []nodePeerStat, now int64) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Lock the same rows that hold the counters and allowance timestamp,
+	// including across panel replicas. SQLite serializes on its one connection.
+	type prevRow struct {
+		id, prevRx, prevTx, reportedAt int64
+	}
+	prev := map[string]prevRow{}
+	// #nosec G202 -- store.ForUpdate returns a fixed dialect clause; nodeID is bound.
+	rows, err := tx.QueryContext(ctx,
+		`SELECT pubkey, id, prev_rx_bytes, prev_tx_bytes, stats_reported_at_us
+		   FROM customer_wg_peer WHERE node_id = ? AND pubkey IS NOT NULL`+store.ForUpdate(), nodeID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pk string
+		var pr prevRow
+		if err := rows.Scan(&pk, &pr.id, &pr.prevRx, &pr.prevTx, &pr.reportedAt); err != nil {
+			return err
+		}
+		prev[pk] = pr
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
-	for _, s := range body.Stats {
+	handshakeTime := "FROM_UNIXTIME(?)"
+	if store.Driver() == "sqlite3" {
+		handshakeTime = "datetime(?, 'unixepoch')"
+	}
+
+	for _, s := range stats {
 		// pubkey is base64 of a 32-byte key (44 chars). The agent now reports
 		// EVERY configured peer including never-handshook ones (epoch 0) so the
 		// panel can show "provisioned but never connected"; we still must NOT
 		// clobber a good last_handshake with 0 - see the COALESCE-style guard.
-		if len(s.Pubkey) != 44 {
+		if len(s.Pubkey) != 44 || s.RxBytes < 0 || s.TxBytes < 0 {
 			continue
 		}
 		ep := sql.NullString{String: s.Endpoint, Valid: s.Endpoint != ""}
 		// Reset-safe delta: a counter that went backwards means wg reset it
 		// (rekey/restart), so the new raw value IS the delta since last report.
 		pr, known := prev[s.Pubkey]
-		var rxDelta, txDelta int64
-		if known {
-			if s.RxBytes >= pr.prevRx {
-				rxDelta = s.RxBytes - pr.prevRx
-			} else {
-				rxDelta = s.RxBytes
-			}
-			if s.TxBytes >= pr.prevTx {
-				txDelta = s.TxBytes - pr.prevTx
-			} else {
-				txDelta = s.TxBytes
-			}
+		// Stale reports must not change the baseline or move the timestamp back.
+		if !known || now <= pr.reportedAt {
+			continue
 		}
+		rxDelta, txDelta := s.RxBytes, s.TxBytes
+		if s.RxBytes >= pr.prevRx {
+			rxDelta -= pr.prevRx
+		}
+		if s.TxBytes >= pr.prevTx {
+			txDelta -= pr.prevTx
+		}
+
 		// NODE_WG-02: clamp both deltas to what's physically plausible over the
 		// elapsed time since this node+peer last reported, so a compromised or
 		// buggy agent can't inflate cumulative_*_bytes (billing/metering) with
 		// one implausible report.
-		ceiling := bandwidthCeiling(nodeID, s.Pubkey, now)
+		ceiling := bandwidthCeiling(pr.reportedAt, now)
 		if rxDelta > ceiling {
 			h.Logger.Warn("wg stats: rx delta exceeds plausible ceiling, clamping",
 				"node_id", nodeID, "delta", rxDelta, "ceiling", ceiling)
@@ -775,28 +800,33 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 			hsEpoch = s.LastHandshake
 			hsTime = s.LastHandshake
 		}
-		_, _ = db.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE customer_wg_peer
 			    SET last_handshake_epoch = COALESCE(?, last_handshake_epoch),
-			        last_handshake_at    = COALESCE(FROM_UNIXTIME(?), last_handshake_at),
+			        last_handshake_at    = COALESCE(`+handshakeTime+`, last_handshake_at),
 			        rx_bytes             = ?,
 			        tx_bytes             = ?,
 			        cumulative_rx_bytes  = cumulative_rx_bytes + ?,
 			        cumulative_tx_bytes  = cumulative_tx_bytes + ?,
 			        prev_rx_bytes        = ?,
 			        prev_tx_bytes        = ?,
-			        endpoint             = ?
-			  WHERE node_id = ? AND pubkey = ?`,
+			        endpoint             = ?,
+			        stats_reported_at_us = ?
+			  WHERE id = ?`,
 			hsEpoch, hsTime, s.RxBytes, s.TxBytes,
-			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, nodeID, s.Pubkey)
+			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, now, pr.id); err != nil {
+			return err
+		}
 		// Record a usage sample only when there was traffic, for history graphs.
-		if known && (rxDelta > 0 || txDelta > 0) {
-			_, _ = db.ExecContext(ctx,
+		if rxDelta > 0 || txDelta > 0 {
+			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO customer_wg_peer_usage_sample (peer_id, node_id, rx_delta, tx_delta) VALUES (?, ?, ?, ?)`,
-				pr.id, nodeID, rxDelta, txDelta)
+				pr.id, nodeID, rxDelta, txDelta); err != nil {
+				return err
+			}
 		}
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return tx.Commit()
 }
 
 // setPSKCapability stores the capability the agent just re-asserted and makes
