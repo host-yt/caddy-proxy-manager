@@ -1602,7 +1602,9 @@ func (h *AuthHandlers) claimsForPending(ctx context.Context, w http.ResponseWrit
 		h.denyStaleLogin(w, r, err)
 		return sessionClaims{}, false
 	}
-	if c.Epoch != pend.Epoch {
+	// Older SSO tickets could carry the role checked at jump time but the
+	// epoch read after a role change. Require both to match for SSO.
+	if c.Epoch != pend.Epoch || (pend.Via == "sso" && c.Role != pend.Role) {
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.stale_ticket", Entity: "auth", EntityID: pend.Email,
 		})
@@ -2172,17 +2174,18 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Look up user by email.
+	// Bind the SSO role decision to the epoch from the same account read.
 	var (
-		userID   int64
-		role     string
-		clientID int64
-		isActive bool
+		userID     int64
+		role       string
+		clientID   int64
+		isActive   bool
+		proofEpoch int64
 	)
 	err = db.QueryRowContext(ctx,
-		"SELECT id, role, COALESCE(client_id,0), is_active FROM users WHERE LOWER(email)=? LIMIT 1",
+		"SELECT id, role, COALESCE(client_id,0), is_active, auth_epoch FROM users WHERE LOWER(email)=? LIMIT 1",
 		email,
-	).Scan(&userID, &role, &clientID, &isActive)
+	).Scan(&userID, &role, &clientID, &isActive, &proofEpoch)
 	if err != nil {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			Action: "sso_jump.denied", Entity: "auth", EntityID: email,
@@ -2223,7 +2226,11 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	// enrolled, bounce through /auth/2fa instead of minting a full session.
 	totpEnabled, smsEnabled, emailEnabled, _, _ := h.twoFAOptions(ctx, userID)
 	if totpEnabled || smsEnabled || emailEnabled {
-		ticket, err := h.issuePending2FA(ctx, userID, email, role, clientID, "sso")
+		ticket, err := h.issuePending2FAAt(ctx, userID, email, role, clientID, proofEpoch, "sso")
+		if errors.Is(err, auth.ErrUserGone) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			h.Logger.Error("sso_jump: pending 2fa issue", "err", err)
 			http.Error(w, "server error", http.StatusInternalServerError)
@@ -2246,6 +2253,12 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	claims, cerr := loadSessionClaims(ctx, db, userID)
 	if cerr != nil {
 		h.Logger.Error("sso_jump: claim load", "err", cerr)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	// Mint only the role that passed the SSO policy check. If the account
+	// changes after this read, session validation rejects the old epoch.
+	if claims.Epoch != proofEpoch || claims.Role != role {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
