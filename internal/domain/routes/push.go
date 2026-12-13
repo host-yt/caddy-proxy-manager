@@ -78,6 +78,11 @@ func (s *Service) schedulePush(nodeID int64) {
 		}
 		mcancel()
 	}
+	s.debouncePush(nodeID)
+}
+
+// debouncePush starts the fast path after the caller has recorded the push request.
+func (s *Service) debouncePush(nodeID int64) {
 	window := time.Duration(s.PushDebounceMs) * time.Millisecond
 	if window <= 0 {
 		go func() {

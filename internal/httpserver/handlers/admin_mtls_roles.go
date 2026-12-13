@@ -2,12 +2,14 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -179,29 +181,19 @@ func (h *AdminHandlers) MTLSPathRuleCreate(w http.ResponseWriter, r *http.Reques
 		redirectWithFlash(w, r, page, "", "path and role required")
 		return
 	}
-	db := h.DB()
-	if db == nil {
-		redirectWithFlash(w, r, page, "", "db unavailable")
+	if h.Routes == nil {
+		redirectWithFlash(w, r, page, "", "route service unavailable")
 		return
 	}
-	// Verify the selected role belongs to the CA configured on this route.
-	var roleMatch int
-	_ = db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM mtls_roles ro
-		  JOIN routes rt ON rt.mtls_ca_id = ro.ca_id
-		 WHERE ro.id = ? AND rt.id = ?`, roleID, id).Scan(&roleMatch)
-	if roleMatch == 0 {
-		redirectWithFlash(w, r, page, "", "role does not belong to this route's CA")
+	if err := h.Routes.CreateMTLSPathRule(ctx, id, pattern, roleID); err != nil {
+		if errors.Is(err, routes.ErrMTLSRoleOutsideRouteCA) {
+			redirectWithFlash(w, r, page, "", "role does not belong to this route's CA")
+		} else {
+			redirectWithFlash(w, r, page, "", "create rule failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
+		}
 		return
 	}
-	_, err = db.ExecContext(ctx,
-		"INSERT INTO mtls_path_rules (route_id, path_pattern, required_role_id) VALUES (?, ?, ?)",
-		id, pattern, roleID)
-	if err != nil {
-		redirectWithFlash(w, r, page, "", "create rule failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
-		return
-	}
-	redirectWithFlash(w, r, page, "Path rule added.", "")
+	redirectWithFlash(w, r, page, "Path rule saved. Enforcement is pending until configuration is applied on every serving node.", "")
 }
 
 // MTLSPathRuleDelete POST /admin/hosts/{id}/mtls-path-rules/{rule_id}/delete - remove a path rule.

@@ -112,6 +112,16 @@ config, the push for that node is aborted entirely rather than publishing
 the route without them. The node keeps serving whatever config it already
 has until the next successful push. A route's per-path rules are therefore
 never silently dropped in favour of "enforce the cert, skip the roles."
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:12bebd2c638641f91401ce19d601aa024b1dd26b832c393dd2cb0a42f9599ec4 -->
+
+Saving a path rule also queues a configuration push for the route's primary
+node and all assigned peers. The save confirms that deployment was queued.
+Allow the push to finish on every serving node before relying on the new rule;
+failed pushes remain queued for retry.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## SSL is required for enforcement
 
