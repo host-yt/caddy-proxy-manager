@@ -100,6 +100,11 @@ func TestAdminProxyAllowed(t *testing.T) {
 		{http.MethodDelete, "/config/../stop"},
 		{http.MethodPost, "/"},
 		{http.MethodGet, "/reverse_proxy/upstreams"},
+		{http.MethodPatch, "/config/admin/listen"},
+		{http.MethodPost, "/config/admin"},
+		{http.MethodDelete, "/config//admin"},
+		{http.MethodPatch, "/config/"},
+		{http.MethodPost, "/config/"},
 	}
 	for _, c := range refused {
 		if adminProxyAllowed(c.method, c.path) {
