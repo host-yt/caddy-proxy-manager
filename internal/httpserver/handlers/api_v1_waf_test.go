@@ -58,7 +58,7 @@ func TestAPIRouteUpdate_UpstreamSkipTLSVerify(t *testing.T) {
 		t.Fatal("flag not stored")
 	}
 	// Omitted = unchanged.
-	if rec := patchRoute7As(t, db, "super_admin", `{"websocket":true}`); rec.Code != http.StatusOK {
+	if rec := patchRoute7As(t, db, "admin", `{"websocket":true}`); rec.Code != http.StatusOK {
 		t.Fatalf("unrelated patch: %d", rec.Code)
 	}
 	if !stored() {
@@ -94,6 +94,16 @@ func TestAPIRouteUpdate_UpstreamSkipTLSVerify(t *testing.T) {
 	}
 	if stored() {
 		t.Fatal("disable not stored")
+	}
+	if rec := patchRoute7As(t, db, "admin", `{"upstream_skip_tls_verify":true,"websocket":true}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin enable with unrelated field: %d %s", rec.Code, rec.Body.String())
+	}
+	var websocket bool
+	if err := db.QueryRow("SELECT websocket FROM routes WHERE id = 7").Scan(&websocket); err != nil {
+		t.Fatal(err)
+	}
+	if stored() || websocket {
+		t.Fatal("refused request changed TLS verification or websocket settings")
 	}
 }
 

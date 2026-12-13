@@ -571,26 +571,19 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 	if !h.routeInScope(ctx, w, r, id) {
 		return
 	}
-	if !in.skipTLSAllowed(middleware.CallerFromContext(r.Context())) {
-		// Echoing back a value a super_admin already set (read-modify-write)
-		// changes nothing and stays allowed; turning it on does not.
-		var cur bool
-		if err := h.DB().QueryRowContext(ctx,
-			"SELECT COALESCE(upstream_skip_tls_verify,0) FROM routes WHERE id = ?", id).Scan(&cur); err != nil || !cur {
-			apiErr(w, http.StatusForbidden, "upstream_skip_tls_verify=true requires a super_admin key")
-			return
-		}
-	}
 	if h.Routes == nil {
 		apiErr(w, http.StatusServiceUnavailable, "route service not ready")
 		return
 	}
 	// One command validates the full resulting state against the current plan,
 	// so the API can no longer move a route somewhere create would refuse.
+	caller := middleware.CallerFromContext(r.Context())
 	changed, err := h.Routes.UpdateRoute(ctx, 0, id, routes.UpdateInput{
 		UpstreamPort: in.UpstreamPort, PathPrefix: in.PathPrefix,
 		SSL: in.SSLEnabled, WebSocket: in.WebSocket, ForceHTTPS: in.ForceHTTPS,
-		UpstreamScheme: in.UpstreamScheme, UpstreamSkipTLSVerify: in.UpstreamSkipTLS, WAFEnabled: in.WAFEnabled, WAFBlocking: in.WAFBlocking,
+		UpstreamScheme: in.UpstreamScheme, UpstreamSkipTLSVerify: in.UpstreamSkipTLS,
+		CanEnableUpstreamSkipTLSVerify: caller.Role == "super_admin",
+		WAFEnabled:                     in.WAFEnabled, WAFBlocking: in.WAFBlocking,
 		RateEnabled: in.RateLimitEnabled, RateWindow: in.RateLimitWindow,
 		RateMaxEvents: in.RateLimitMaxEvents, RateKey: in.RateLimitKey,
 	})
@@ -620,6 +613,8 @@ func apiRouteUpdateErr(w http.ResponseWriter, err error) {
 		apiErr(w, http.StatusNotFound, "not found")
 	case errors.Is(err, routes.ErrMTLSNeedsTLS):
 		apiErr(w, http.StatusBadRequest, "cannot disable ssl_enabled while require_client_cert is set")
+	case errors.Is(err, routes.ErrUpstreamSkipTLSVerifyForbidden):
+		apiErr(w, http.StatusForbidden, "upstream_skip_tls_verify=true requires a super_admin key")
 	case errors.Is(err, routes.ErrServiceNotYours):
 		apiErr(w, http.StatusForbidden, "forbidden")
 	case errors.Is(err, routes.ErrPortOutOfRange), errors.Is(err, routes.ErrPortInUse),

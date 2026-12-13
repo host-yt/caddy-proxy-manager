@@ -793,8 +793,9 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 		// Gating needs the node chosen by Create; undo the route if the node
 		// cannot take the policy so a rejected request leaves nothing behind.
 		if _, uerr := h.Routes.UpdateRoute(ctx, 0, id, routes.UpdateInput{
-			UpstreamSkipTLSVerify: in.UpstreamSkipTLS,
-			WAFEnabled:            in.WAFEnabled, WAFBlocking: in.WAFBlocking, RateEnabled: in.RateLimitEnabled,
+			UpstreamSkipTLSVerify:          in.UpstreamSkipTLS,
+			CanEnableUpstreamSkipTLSVerify: c != nil && c.Role == "super_admin",
+			WAFEnabled:                     in.WAFEnabled, WAFBlocking: in.WAFBlocking, RateEnabled: in.RateLimitEnabled,
 			RateWindow: in.RateLimitWindow, RateMaxEvents: in.RateLimitMaxEvents, RateKey: in.RateLimitKey,
 		}); uerr != nil {
 			_ = h.Routes.Delete(ctx, clientID, id)

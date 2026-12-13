@@ -19,6 +19,8 @@ import (
 var (
 	// ErrRouteNotFound: no routes row with that id.
 	ErrRouteNotFound = errors.New("route not found")
+	// ErrUpstreamSkipTLSVerifyForbidden: the caller cannot enable the TLS bypass.
+	ErrUpstreamSkipTLSVerifyForbidden = errors.New("cannot enable upstream TLS verification bypass")
 	// ErrPathNotInPlan / ErrSSLNotInPlan / ErrWebSocketNotInPlan: the requested
 	// state needs a plan capability this service's plan does not have.
 	ErrPathNotInPlan      = errors.New("plan does not permit path routing")
@@ -180,15 +182,16 @@ type UpdateInput struct {
 	ForceHTTPS   *bool
 	// Upstream scheme and per-route policy (nil = unchanged).
 	UpstreamScheme *string
-	// UpstreamSkipTLSVerify turns off backend certificate verification. The
-	// caller must gate enabling it (super_admin only); disabling is always safe.
-	UpstreamSkipTLSVerify *bool
-	WAFEnabled            *bool
-	WAFBlocking           *bool
-	RateEnabled           *bool
-	RateWindow            *string
-	RateMaxEvents         *int
-	RateKey               *string
+	// UpstreamSkipTLSVerify turns off backend certificate verification. Only
+	// callers with explicit authority may enable it; others may retain or clear it.
+	UpstreamSkipTLSVerify          *bool
+	CanEnableUpstreamSkipTLSVerify bool
+	WAFEnabled                     *bool
+	WAFBlocking                    *bool
+	RateEnabled                    *bool
+	RateWindow                     *string
+	RateMaxEvents                  *int
+	RateKey                        *string
 }
 
 // routePolicy is the scheme/WAF/rate-limit slice of a route row.
@@ -314,6 +317,11 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		return false, ErrServiceNotYours
 	}
 
+	retainSkipTLS := in.UpstreamSkipTLSVerify != nil && *in.UpstreamSkipTLSVerify && !in.CanEnableUpstreamSkipTLSVerify
+	if retainSkipTLS && !cur.SkipTLSVerify {
+		return false, ErrUpstreamSkipTLSVerifyForbidden
+	}
+
 	next := RouteState{
 		Kind: kind, External: external == 1, UpstreamPort: curPort, PathPrefix: curPath,
 		SSL: curSSL == 1, WebSocket: curWS == 1,
@@ -376,7 +384,14 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		return false, nil
 	}
 
+	// Omission preserves the value at write time. An unprivileged echo of true
+	// must also preserve it and may only succeed while the bypass is enabled.
+	skipTLSWrite := in.UpstreamSkipTLSVerify
 	where := "id=?"
+	if retainSkipTLS {
+		skipTLSWrite = nil
+		where += " AND COALESCE(upstream_skip_tls_verify, 0) = 1"
+	}
 	if !next.SSL {
 		where += " AND COALESCE(require_client_cert, 0) = 0"
 	}
@@ -391,24 +406,27 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	res, err := tx.ExecContext(ctx,
 		`UPDATE routes SET upstream_port=?, path_prefix=?, ssl_enabled=?, websocket=?,
 		        force_https=(? OR COALESCE(require_client_cert,0)), upstream_scheme=?,
-		        upstream_skip_tls_verify=?, waf_enabled=?, waf_blocking=?, rate_enabled=?, rate_window=?, rate_max_events=?, rate_key=?, updated_at=NOW()
+		        upstream_skip_tls_verify=COALESCE(?, upstream_skip_tls_verify), waf_enabled=?, waf_blocking=?, rate_enabled=?, rate_window=?, rate_max_events=?, rate_key=?, updated_at=NOW()
 		  WHERE `+where,
 		next.UpstreamPort, next.PathPrefix, next.SSL, next.WebSocket, nextForce, pol.Scheme,
-		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID)
+		skipTLSWrite, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID)
 	if err != nil {
 		return false, fmt.Errorf("route update: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		// Either the row went away or the mTLS guard held the write back; a
-		// re-read that fails still rejects.
-		var live int
+		// Distinguish a missing row, a rejected guard, and a no-op. Use a
+		// current read on MySQL even if the transaction has a snapshot.
+		var liveMTLS, liveSkipTLS bool
 		switch err := tx.QueryRowContext(ctx,
-			"SELECT COALESCE(require_client_cert,0) FROM routes WHERE id = ?", routeID).Scan(&live); {
+			"SELECT COALESCE(require_client_cert,0), COALESCE(upstream_skip_tls_verify,0) FROM routes WHERE id = ?"+store.ForUpdate(),
+			routeID).Scan(&liveMTLS, &liveSkipTLS); {
 		case errors.Is(err, sql.ErrNoRows):
 			return false, ErrRouteNotFound
 		case err != nil:
 			return false, fmt.Errorf("route update: %w", err)
-		case live == 1 && !next.SSL:
+		case retainSkipTLS && !liveSkipTLS:
+			return false, ErrUpstreamSkipTLSVerifyForbidden
+		case liveMTLS && !next.SSL:
 			return false, ErrMTLSNeedsTLS
 		}
 		// Row exists, guard did not fire: another writer already stored this
