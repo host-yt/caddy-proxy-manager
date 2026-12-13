@@ -1005,6 +1005,12 @@ func portalSafeBack(raw, host string) string {
 	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
 		return "/"
 	}
+	// The output is decoded and gets validated again on later legs (OAuth
+	// state, handoff). Browsers drop tab/CR/LF from a Location, so a decoded
+	// "/\t/evil.com" would become "//evil.com": refuse control characters.
+	if strings.ContainsFunc(u.Path, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
+		return "/"
+	}
 	out := u.Path
 	if u.RawQuery != "" {
 		out += "?" + u.RawQuery

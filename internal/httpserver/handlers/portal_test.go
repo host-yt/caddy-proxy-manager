@@ -33,6 +33,9 @@ func TestPortalSafeBack(t *testing.T) {
 		{"encoded slash", "/%2F/evil.com", "/"},
 		{"encoded slashes lowercase", "/%2f%2fevil.com/x", "/"},
 		{"encoded backslash", "/%5Cevil.com", "/"},
+		{"encoded tab", "/%09/evil.com", "/"},
+		{"encoded newline", "/a%0A/b", "/"},
+		{"encoded DEL", "/a%7F", "/"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -41,6 +44,21 @@ func TestPortalSafeBack(t *testing.T) {
 				t.Errorf("portalSafeBack(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
+	}
+}
+
+// The OAuth flow validates the same value three times (start, callback,
+// completion), each pass decoding once more. No pass may emit a path a browser
+// turns into a cross-origin reference.
+func TestPortalSafeBackRepeatedValidation(t *testing.T) {
+	for _, in := range []string{"/%252509/evil.com", "/%2509/evil.com", "/%25252F/evil.com"} {
+		back := in
+		for i := 0; i < 3; i++ {
+			back = portalSafeBack(back, "app.example.com")
+			if strings.ContainsAny(back, "\t\r\n") || strings.HasPrefix(back, "//") {
+				t.Fatalf("%q after pass %d = %q", in, i+1, back)
+			}
+		}
 	}
 }
 
