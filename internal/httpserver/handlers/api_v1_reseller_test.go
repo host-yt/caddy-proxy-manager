@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	_ "modernc.org/sqlite"
 )
@@ -34,7 +35,9 @@ func openResellerAPIDB(t *testing.T) *sql.DB {
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
-		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER)`,
+		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
+		`CREATE TABLE route_node_assignments (route_id INTEGER, node_id INTEGER)`,
+		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
 		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
 		`INSERT INTO resellers (id, status) VALUES (7, 'active'), (9, 'active')`,
 		`INSERT INTO users (id, reseller_id) VALUES (1, 7)`,
@@ -54,6 +57,7 @@ func newResellerAPIHandlers(db *sql.DB) *APIHandlers {
 		DB:         func() *sql.DB { return db },
 		AdminScope: adminscope.New(func() *sql.DB { return db }),
 		Logger:     slog.Default(),
+		Routes:     &routes.Service{DB: db, Logger: slog.Default()},
 	}
 }
 

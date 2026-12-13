@@ -170,17 +170,18 @@ func (h *APIHandlers) ServiceDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.serviceInScope(ctx, w, r, id) {
 		return
 	}
-	res, err := h.DB().ExecContext(ctx, "DELETE FROM services WHERE id = ?", id)
-	if err != nil {
-		if strings.Contains(err.Error(), "foreign key") {
-			apiErr(w, http.StatusConflict, "service has active routes")
+	if h.Routes == nil {
+		apiErr(w, http.StatusServiceUnavailable, "route service not ready")
+		return
+	}
+	// The schema cascades routes and streams; the domain delete also takes them
+	// off every node instead of leaving them deployed.
+	if err := h.Routes.DeleteService(ctx, id); err != nil {
+		if errors.Is(err, routes.ErrServiceNotFound) {
+			apiErr(w, http.StatusNotFound, "not found")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "delete failed")
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
 	uid := apiCallerID(r)
