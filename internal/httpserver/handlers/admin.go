@@ -3475,6 +3475,9 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ? WHERE id = ?",
 			fullName, email, role, isActive, id)
 	}
+	if execErr == nil && newPass != "" {
+		execErr = auth.InvalidateResetTokensTx(ctx, tx, id)
+	}
 	// Promotion to super_admin must drop the confinement in the SAME tx: the role
 	// alone would leave is_restricted/reseller_id/scope rows stamping the new
 	// session, and a confined super_admin cannot be repaired from the scope editor.

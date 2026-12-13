@@ -1321,7 +1321,11 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	db := h.DB()
-	userID, err := auth.ConsumeResetToken(ctx, db, token)
+	if db == nil {
+		h.renderReset(w, http.StatusServiceUnavailable, h.stampReset(r, resetViewData{Token: token, Error: "Server unavailable."}))
+		return
+	}
+	proof, err := auth.LookupResetProof(ctx, db, token)
 	if err != nil {
 		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "Reset link invalid or expired."}))
 		return
@@ -1331,12 +1335,22 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
 		return
 	}
-	// The password change, the epoch bump and the API-key revocation must
-	// commit together: a new password whose epoch bump failed would leave every
-	// stolen session and ticket valid while the UI reports success.
+	// Proof consumption and invalidation, password replacement, epoch bump
+	// and API key revocation must commit together.
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+	userID, err := proof.ConsumeTx(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		if errors.Is(err, auth.ErrResetTokenInvalid) {
+			h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "Reset link invalid or expired."}))
+		} else {
+			h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
+		}
 		return
 	}
 	// password_set=1 marks this as a real usable password (not an OIDC dummy hash).

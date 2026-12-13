@@ -12,9 +12,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
-// openTestDB opens a real DB via TEST_DB_DSN or skips. ConsumeResetToken
-// relies on MySQL-specific NOW()/FOR UPDATE, so this can't run against
-// sqlite - same TEST_DB_DSN convention as internal/wafevents and friends.
+// openTestDB opens a real DB via TEST_DB_DSN to exercise the MySQL locking path.
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("TEST_DB_DSN")
@@ -51,6 +49,26 @@ func insertResetTestUser(t *testing.T, db *sql.DB) (int64, func()) {
 	}
 }
 
+func completeTestReset(ctx context.Context, db *sql.DB, plain string) (int64, error) {
+	proof, err := LookupResetProof(ctx, db, plain)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	userID, err := proof.ConsumeTx(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = 'changed' WHERE id = ?", userID); err != nil {
+		return 0, err
+	}
+	return userID, tx.Commit()
+}
+
 // TestPasswordResetTokenSingleUseAndExpiry proves two invariants: a reset
 // token can be consumed exactly once (replay must fail), and an expired
 // token is rejected even though it was never consumed.
@@ -68,7 +86,7 @@ func TestPasswordResetTokenSingleUseAndExpiry(t *testing.T) {
 	}
 
 	// First consume must succeed and return the owning user.
-	gotUser, err := ConsumeResetToken(ctx, db, plain)
+	gotUser, err := completeTestReset(ctx, db, plain)
 	if err != nil {
 		t.Fatalf("first ConsumeResetToken: %v", err)
 	}
@@ -77,7 +95,7 @@ func TestPasswordResetTokenSingleUseAndExpiry(t *testing.T) {
 	}
 
 	// Replay of the same plaintext token must fail - single-use enforcement.
-	if _, err := ConsumeResetToken(ctx, db, plain); !errors.Is(err, ErrResetTokenInvalid) {
+	if _, err := completeTestReset(ctx, db, plain); !errors.Is(err, ErrResetTokenInvalid) {
 		t.Fatalf("replayed token: got err=%v, want ErrResetTokenInvalid", err)
 	}
 
@@ -87,12 +105,12 @@ func TestPasswordResetTokenSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("CreateResetToken(expired): %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
-		"UPDATE password_resets SET expires_at = ? WHERE user_id = ? AND used_at IS NULL",
-		time.Now().UTC().Add(-time.Minute), userID,
+		"UPDATE password_resets SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE user_id = ? AND used_at IS NULL",
+		userID,
 	); err != nil {
 		t.Fatalf("force-expire token: %v", err)
 	}
-	if _, err := ConsumeResetToken(ctx, db, expiredPlain); !errors.Is(err, ErrResetTokenInvalid) {
+	if _, err := completeTestReset(ctx, db, expiredPlain); !errors.Is(err, ErrResetTokenInvalid) {
 		t.Fatalf("expired token: got err=%v, want ErrResetTokenInvalid", err)
 	}
 }
@@ -119,7 +137,7 @@ func TestResetTokenSurvivesNonUTCServerTimezone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateResetToken: %v", err)
 	}
-	gotUser, err := ConsumeResetToken(ctx, db, plain)
+	gotUser, err := completeTestReset(ctx, db, plain)
 	if err != nil {
 		t.Fatalf("token issued on a UTC+5 server was not consumable: %v", err)
 	}
