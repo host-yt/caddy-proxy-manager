@@ -108,6 +108,16 @@ func (s *Service) resolveMode(ctx context.Context, adminUserID int64) (scopeMode
 	return scopeMode{all: true}, nil // unrestricted
 }
 
+// ProvisionScope returns the live owner for operations that create or manage
+// resources outside individual client assignments.
+func (s *Service) ProvisionScope(ctx context.Context, adminUserID int64) (resellerID int64, all bool, err error) {
+	m, err := s.resolveMode(ctx, adminUserID)
+	if err != nil || m.denied {
+		return 0, false, err
+	}
+	return m.resellerID, m.all, nil
+}
+
 // ClearConfinementTx drops every confinement marker of a user (is_restricted,
 // reseller binding and admin_client_scope rows) inside the caller's tx. Role and
 // confinement MUST move together: a promotion that leaves them behind logs the

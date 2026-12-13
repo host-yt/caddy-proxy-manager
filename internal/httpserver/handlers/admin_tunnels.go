@@ -894,16 +894,31 @@ func (h *AdminHandlers) authorizePlanForClient(ctx context.Context, sess *auth.S
 // not self-provision at all - the object would sit outside every client it may
 // see, i.e. outside its boundary.
 func (h *AdminHandlers) selfProvisionScope(ctx context.Context, sess *auth.Session) (tenantScoped, ok bool) {
+	rid, _, ok := h.provisionOwner(ctx, sess)
+	return rid > 0, ok
+}
+
+func (h *AdminHandlers) provisionOwner(ctx context.Context, sess *auth.Session) (rid int64, all, ok bool) {
 	if sess == nil {
-		return false, false
+		return 0, false, false
 	}
-	if _, all, sok := h.adminClientScope(ctx, sess); sok && all {
-		return false, true
+	if h.scopeExempt(sess) {
+		return 0, true, true
 	}
-	if sess.ResellerID > 0 {
-		return true, true
+	if h.AdminScope == nil {
+		return 0, false, false
 	}
-	return false, false
+	rid, all, err := h.AdminScope.ProvisionScope(ctx, sess.UserID)
+	if err != nil {
+		h.Logger.Warn("admin provisioning scope", "user_id", sess.UserID, "err", err)
+		return 0, false, false
+	}
+	// Callers of selfProvisionScope still use the session to stamp ownership.
+	// Deny if the live owner and session disagree.
+	if rid != sess.ResellerID {
+		return 0, false, false
+	}
+	return rid, all, all || rid > 0
 }
 
 // scopeCheckService resolves a service's owning client and defers to

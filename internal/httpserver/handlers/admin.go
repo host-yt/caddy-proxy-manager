@@ -2514,8 +2514,15 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	// A new client is owned by the creator's tenant (or the platform). A
 	// client-scoped admin owns neither, so its client would be a persistent
 	// platform-direct account outside its own boundary.
-	if _, ok := h.selfProvisionScope(ctx, middleware.SessionFromContext(r.Context())); !ok {
-		redirectWithFlash(w, r, "/admin/clients", "", "forbidden: your account is scoped to assigned clients")
+	rid, _, ok := h.provisionOwner(ctx, middleware.SessionFromContext(r.Context()))
+	if !ok {
+		redirectWithFlash(w, r, "/admin/clients", "", "forbidden: your account cannot create clients")
+		return
+	}
+	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
+	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
+	if cfErr != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
 		return
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -2524,14 +2531,16 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if !lockActiveReseller(ctx, tx, rid) {
+		redirectWithFlash(w, r, "/admin/clients", "", "forbidden: your account cannot create clients")
+		return
+	}
 	// Reseller aggregate quota: cap the number of clients under the reseller.
-	if h.Quota != nil {
-		if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
-			if qerr := h.Quota.CanCreateClient(ctx, tx, sess.ResellerID); qerr != nil {
-				h.Logger.Warn("client quota check failed", "err", qerr)
-				redirectWithFlash(w, r, "/admin/clients", "", "client quota reached or check failed")
-				return
-			}
+	if h.Quota != nil && rid > 0 {
+		if qerr := h.Quota.CanCreateClient(ctx, tx, rid); qerr != nil {
+			h.Logger.Warn("client quota check failed", "err", qerr)
+			redirectWithFlash(w, r, "/admin/clients", "", "client quota reached or check failed")
+			return
 		}
 	}
 
@@ -2549,13 +2558,6 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, _ := res.LastInsertId()
 
-	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
-	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
-	if cfErr != nil {
-		tx.Rollback() //nolint:errcheck
-		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
-		return
-	}
 	var extRef sql.NullString
 	if externalRef != "" {
 		extRef = sql.NullString{String: externalRef, Valid: true}
@@ -2563,8 +2565,8 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	// A reseller-admin's new clients are owned by their reseller (else the client
 	// would be platform-direct and invisible to its own creator).
 	var resellerCol any
-	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
-		resellerCol = sess.ResellerID
+	if rid > 0 {
+		resellerCol = rid
 	}
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO clients (user_id, display_name, external_ref, tag, category, custom_fields, reseller_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -2602,6 +2604,17 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, "/admin/clients", "Client created", "")
+}
+
+// lockActiveReseller holds the reseller row until the tenant write commits,
+// serializing it with suspension. SQLite uses the store's single connection.
+func lockActiveReseller(ctx context.Context, tx *sql.Tx, rid int64) bool {
+	if rid == 0 {
+		return true
+	}
+	var status string
+	err := tx.QueryRowContext(ctx, "SELECT status FROM resellers WHERE id=?"+store.ForUpdate(), rid).Scan(&status)
+	return err == nil && status == reseller.StatusActive
 }
 
 // randomInvitePassword returns a throwaway secret nobody knows.
@@ -2818,9 +2831,17 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	// Backend server dropdown: reseller-admins see global servers plus their own.
 	serverQ := "SELECT id, name, ip, external_ref FROM backend_servers"
 	var serverArgs []any
-	if srid, sall, sok := h.serverScope(ctx, middleware.SessionFromContext(r.Context())); sok && !sall {
+	srid, sall, sok := h.provisionOwner(ctx, sess)
+	switch {
+	case sok && sall:
+	case sok:
 		serverQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
 		serverArgs = append(serverArgs, srid)
+	case sess != nil && sess.ResellerID == 0 && sess.Role != "reseller" && scopeOK && len(scopeIDs) > 0:
+		// Client-scoped admins can pick a global server for assigned clients.
+		serverQ += " WHERE reseller_id IS NULL"
+	default:
+		serverQ += " WHERE 1=0"
 	}
 	serverQ += " ORDER BY name"
 	srows, err := db.QueryContext(ctx, serverQ, serverArgs...)

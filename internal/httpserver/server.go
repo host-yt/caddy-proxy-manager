@@ -409,7 +409,7 @@ func (s *Server) routes() {
 			// own-reseller plan; edit/delete gated by planManageable.
 			"/admin/plans*",
 			// Backend servers: reseller-admin sees global + own rows; create
-			// makes an own-reseller row; edit/delete gated by serverManageable.
+			// makes an own-reseller row; edits and deletes check live scope and ownership.
 			"/admin/servers*",
 			// Clients: list/export filtered by adminClientScope; every {id} op
 			// gated by scopeCheckClient; create stamps the reseller_id and is

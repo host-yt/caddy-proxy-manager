@@ -36,6 +36,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 	"github.com/host-yt/caddy-proxy-manager/internal/obs"
 	hpgoidc "github.com/host-yt/caddy-proxy-manager/internal/oidc"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/sms"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
@@ -527,6 +528,19 @@ func loadSessionClaims(ctx context.Context, db *sql.DB, userID int64) (sessionCl
 	c.Restricted = restrict != 0
 	if rid.Valid {
 		c.ResellerID = rid.Int64
+		if c.Role != "super_admin" {
+			var status string
+			err := db.QueryRowContext(ctx, "SELECT status FROM resellers WHERE id = ?", rid.Int64).Scan(&status)
+			if errors.Is(err, sql.ErrNoRows) {
+				return sessionClaims{}, errUserInactive
+			}
+			if err != nil {
+				return sessionClaims{}, err
+			}
+			if status != reseller.StatusActive {
+				return sessionClaims{}, errUserInactive
+			}
+		}
 	}
 	// An orphaned reseller (its row deleted, reseller_id nulled) must not read
 	// as a full platform admin. Confine it whatever the mutation path did.
