@@ -31,22 +31,15 @@ func TestBuildDSNKeepsFieldsAsData(t *testing.T) {
 	}
 }
 
-// DB_TLS=true is a floor: a saved TLS=false must not open a plaintext pool.
-func TestBuildDSNHonoursTLSFloor(t *testing.T) {
-	t.Cleanup(func() { RequireDBTLS = false })
-	st := DBState{Host: "db", Port: 3306, Name: "hpg", User: "u"}
-	for _, tc := range []struct {
-		saved, floor bool
-		want         string
-	}{{false, false, ""}, {true, false, "true"}, {false, true, "true"}} {
-		RequireDBTLS = tc.floor
-		st.TLS = tc.saved
-		cfg, err := mysql.ParseDSN(BuildDSN(st, "p"))
+// A saved TLS=true must yield verified TLS (tls=true), and false none.
+func TestBuildDSNHonoursSavedTLS(t *testing.T) {
+	for saved, want := range map[bool]string{false: "", true: "true"} {
+		cfg, err := mysql.ParseDSN(BuildDSN(DBState{Host: "db", Port: 3306, Name: "hpg", User: "u", TLS: saved}, "p"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.TLSConfig != tc.want {
-			t.Errorf("saved=%t floor=%t: tls=%q, want %q", tc.saved, tc.floor, cfg.TLSConfig, tc.want)
+		if cfg.TLSConfig != want {
+			t.Errorf("saved=%t: tls=%q, want %q", saved, cfg.TLSConfig, want)
 		}
 	}
 }

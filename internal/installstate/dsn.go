@@ -9,11 +9,6 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// RequireDBTLS is the deployment's DB_TLS floor, set once at startup. When
-// true every MySQL DSN built here uses verified TLS, whatever the wizard saved:
-// an unticked checkbox must not downgrade a deployment that requires TLS.
-var RequireDBTLS bool
-
 // BuildDSN constructs a go-sql-driver/mysql DSN from a DBState plus a
 // plaintext password (caller decrypts the cipher). Fields go through
 // mysql.Config so installer input stays data: a database name like
@@ -30,7 +25,7 @@ func BuildDSN(db DBState, password string) string {
 	// (traffic trend, error-rate series) compute keys in the server's local TZ
 	// and never match Go's UTC bucket keys -> empty/zeroed charts.
 	cfg.Params = map[string]string{"charset": "utf8mb4", "time_zone": "'+00:00'"}
-	if db.TLS || RequireDBTLS {
+	if db.TLS {
 		cfg.TLSConfig = "true"
 	}
 	return cfg.FormatDSN()

@@ -114,8 +114,7 @@ func main() {
 		if err != nil {
 			fail(err.Error())
 		}
-		installstate.RequireDBTLS = *dbTLS
-		dsn := installstate.BuildDSN(installstate.DBState{Host: *host, Port: *port, Name: *name, User: *user, TLS: savedTLS}, dbPass)
+		dsn := installstate.BuildDSN(installstate.DBState{Host: *host, Port: *port, Name: *name, User: *user, TLS: savedTLS || *dbTLS}, dbPass)
 		db, err = sql.Open("mysql", dsn)
 		if err != nil {
 			fail("db open: " + err.Error())
