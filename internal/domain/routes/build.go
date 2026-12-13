@@ -825,6 +825,13 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	// A tenant string Caddy would expand quarantines the route in BuildRoute;
 	// record the cause so the host list can say why it serves a 503.
 	for i, r := range built {
+		// A credential placeholder stored before saving it was refused is
+		// emptied at render (BuildRoute) so the site keeps serving.
+		r, fields := caddyapi.StripTenantCredentialPlaceholders(r)
+		if len(fields) > 0 {
+			s.Logger.Warn("credential placeholder removed from stored route config",
+				"route_id", ids[i], "fields", fields)
+		}
 		if reason := caddyapi.TenantTemplateQuarantine(r); reason != "" {
 			s.Logger.Error("route quarantined: unsafe placeholder in stored config",
 				"route_id", ids[i], "reason", reason)

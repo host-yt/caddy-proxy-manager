@@ -14,25 +14,29 @@ import (
 const tenantPlaceholderNS = "http.request."
 
 // allowedTenantPlaceholder reports whether Caddy may expand this key for a
-// tenant-supplied string. Inside the namespace, the request's credentials are
-// still off limits: header and cookie placeholders read the ORIGINAL request,
-// so the upstream strip of the portal cookie and the External gate bearer
-// would not apply to a copy made through them. Only the panel's own cookies
-// (hpg_portal*) are refused; the tenant's application cookies stay usable.
-// The check ignores case, which can only refuse more.
+// tenant-supplied string.
 func allowedTenantPlaceholder(key string) bool {
-	if !strings.HasPrefix(key, tenantPlaceholderNS) || len(key) == len(tenantPlaceholderNS) {
-		return false
-	}
+	return strings.HasPrefix(key, tenantPlaceholderNS) && len(key) > len(tenantPlaceholderNS) &&
+		!credentialPlaceholder(key)
+}
+
+// credentialPlaceholder reports a key inside the allowed namespace that still
+// reads the visitor's credentials. Header and cookie placeholders read the
+// ORIGINAL request, so the upstream strip of the portal cookie and the
+// External gate bearer would not apply to a copy made through them. Only the
+// panel's own cookies (hpg_portal*) count; the tenant's application cookies
+// stay usable. The check ignores case, which can only refuse more.
+func credentialPlaceholder(key string) bool {
 	k := strings.ToLower(key)
-	return !strings.HasPrefix(k, tenantPlaceholderNS+"cookie."+portalCookieName) &&
-		k != tenantPlaceholderNS+"header.cookie" &&
-		k != tenantPlaceholderNS+"header.authorization"
+	return strings.HasPrefix(k, tenantPlaceholderNS+"cookie."+portalCookieName) ||
+		k == tenantPlaceholderNS+"header.cookie" ||
+		k == tenantPlaceholderNS+"header.authorization"
 }
 
 // phSpan is one `{...}` run Caddy's replacer would treat as a placeholder.
 type phSpan struct {
 	start int    // index of '{'
+	end   int    // index just past the closing '}'
 	key   string // name before the ':' default separator
 }
 
@@ -59,7 +63,7 @@ func scanPlaceholderSpans(s string) []phSpan {
 		if c := strings.IndexByte(key, ':'); c >= 0 {
 			key = key[:c]
 		}
-		out = append(out, phSpan{start: i, key: strings.TrimSpace(key)})
+		out = append(out, phSpan{start: i, end: i + rel + 2, key: strings.TrimSpace(key)})
 		i += rel + 1
 	}
 	return out
@@ -104,6 +108,65 @@ func NeutralizeTenantTemplate(s string) string {
 	}
 	b.WriteString(s[prev:])
 	return b.String()
+}
+
+// stripCredentialPlaceholders removes every credential placeholder from s, so
+// it expands to nothing instead of the visitor's cookie or bearer.
+func stripCredentialPlaceholders(s string) string {
+	var b strings.Builder
+	prev := 0
+	for _, sp := range scanPlaceholderSpans(s) {
+		if credentialPlaceholder(sp.key) {
+			b.WriteString(s[prev:sp.start])
+			prev = sp.end
+		}
+	}
+	if prev == 0 {
+		return s
+	}
+	b.WriteString(s[prev:])
+	return b.String()
+}
+
+// StripTenantCredentialPlaceholders returns r with every credential
+// placeholder removed from the strings TenantTemplateQuarantine screens, and
+// the fields it changed. Saving such a value is refused; a row stored before
+// that rule keeps serving with the value emptied (a header whose name carried
+// one is dropped) instead of being quarantined.
+func StripTenantCredentialPlaceholders(r Route) (Route, []string) {
+	var changed []string
+	strip := func(what string, v *string) {
+		if out := stripCredentialPlaceholders(*v); out != *v {
+			*v = out
+			changed = append(changed, what)
+		}
+	}
+	strip("redirect_url", &r.RedirectURL)
+	strip("geo_redirect_url", &r.GeoRedirectURL)
+	strip("upstream_host_header", &r.UpstreamHostHeader)
+	strip("upstream_sni", &r.UpstreamSNI)
+	strip("upstream_path", &r.UpstreamPathPrefix)
+	if len(r.Headers) > 0 {
+		hdrs := make(map[string]string, len(r.Headers))
+		for k, v := range r.Headers {
+			if stripCredentialPlaceholders(k) != k {
+				changed = append(changed, "custom header "+k)
+				continue
+			}
+			strip("custom header "+k, &v)
+			hdrs[k] = v
+		}
+		r.Headers = hdrs
+	}
+	if len(r.LocationRules) > 0 {
+		rules := append([]LocationRule(nil), r.LocationRules...)
+		for i := range rules {
+			strip("location "+rules[i].Path+" redirect_url", &rules[i].RedirectURL)
+			strip("location "+rules[i].Path+" rewrite_uri", &rules[i].RewriteURI)
+		}
+		r.LocationRules = rules
+	}
+	return r, changed
 }
 
 // TenantTemplateQuarantine returns why a route's stored strings cannot be

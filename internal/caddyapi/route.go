@@ -429,6 +429,7 @@ func BuildRoute(r Route) map[string]any {
 }
 
 func buildRoute(r Route) map[string]any {
+	r, _ = StripTenantCredentialPlaceholders(r)
 	// mTLS is a property of the TLS handshake, and srv0 also listens on :80.
 	// Derive the cleartext redirect from the enforcement flag itself, not from
 	// the stored force_https: this is the one place every row (old, imported,

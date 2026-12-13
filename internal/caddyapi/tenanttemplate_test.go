@@ -90,6 +90,38 @@ func TestBuildRouteQuarantinesUnsafeRedirect(t *testing.T) {
 	}
 }
 
+// A credential placeholder stored before saving it was refused must not take
+// the site down: it is emptied at render, and the route keeps serving.
+func TestBuildRouteEmptiesStoredCredentialPlaceholder(t *testing.T) {
+	r := Route{
+		ID: "92", Hosts: []string{"c.example.com"}, Kind: "redirect",
+		RedirectURL: "https://x.example/{http.request.header.Cookie}{http.request.uri}",
+	}
+	s := mustJSON(r)
+	if strings.Contains(s, "X-Hpg-Quarantine") || !strings.Contains(s, `"Location"`) {
+		t.Errorf("route must keep serving its redirect\nfull: %s", s)
+	}
+	if strings.Contains(strings.ToLower(s), "header.cookie") {
+		t.Errorf("credential placeholder reached the emitted config\nfull: %s", s)
+	}
+
+	got, fields := StripTenantCredentialPlaceholders(Route{
+		Headers: map[string]string{
+			"X-Session":                    "a{http.request.cookie.hpg_portal:x}b",
+			"{http.request.header.Cookie}": "v",
+			"X-Lang":                       "{http.request.cookie.lang}",
+		},
+		LocationRules: []LocationRule{{Path: "/a", RewriteURI: "/b{http.request.header.Authorization}"}},
+	})
+	if got.Headers["X-Session"] != "ab" || got.Headers["X-Lang"] != "{http.request.cookie.lang}" ||
+		len(got.Headers) != 2 || got.LocationRules[0].RewriteURI != "/b" || len(fields) != 3 {
+		t.Errorf("strip: headers=%v rules=%v fields=%v", got.Headers, got.LocationRules, fields)
+	}
+	if TenantTemplateQuarantine(got) != "" {
+		t.Errorf("stripped route must pass the screen: %s", TenantTemplateQuarantine(got))
+	}
+}
+
 // Every other tenant string that ends up in a replacer-expanded position.
 func TestTenantTemplateQuarantineCoversAllSinks(t *testing.T) {
 	leak := "{file./etc/caddy/secrets.env}"
