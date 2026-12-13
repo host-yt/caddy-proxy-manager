@@ -210,10 +210,16 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	// different one (a public route on another node, or one Caddy's matcher
 	// never picked), so enforce the named route too. Never instead: a gate
 	// emitted before the header existed passes a client-sent copy through, so
-	// the header may only add a requirement.
+	// the header may only add a requirement. A named route that is gone or not
+	// live cannot be checked, so it denies: a stale gate must not fall through
+	// to a public sibling.
 	if id, perr := strconv.ParseInt(r.Header.Get(caddyapi.PortalRouteHeader), 10, 64); perr == nil && id > 0 && id != routeID {
 		named, nerr := h.Portal.RouteProtected(ctx, id)
-		if nerr != nil && !errors.Is(nerr, portal.ErrNoRoute) {
+		if errors.Is(nerr, portal.ErrNoRoute) {
+			h.denyVerify(w, r, host, id, 0, "unknown_route")
+			return
+		}
+		if nerr != nil {
 			h.denyVerify(w, r, host, id, 0, "lookup_error")
 			return
 		}
