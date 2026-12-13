@@ -63,7 +63,7 @@ func (t *InfraTargets) screenHTTP(ctx context.Context, host string, port int, re
 			return "", fmt.Errorf("port %d is reserved for the node admin API", port)
 		}
 	}
-	if t.Blocked(host) {
+	if t.blockedAt(host, port) {
 		return "", fmt.Errorf("%s is a managed node or control-plane address", host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
@@ -85,7 +85,7 @@ func (t *InfraTargets) screenHTTP(ctx context.Context, host string, port int, re
 		if security.IsDangerousProxyBackend(net.IP(a.Unmap().AsSlice())) {
 			return "", fmt.Errorf("host %s resolves to a blocked address", host)
 		}
-		if t.Blocked(lit) {
+		if t.blockedAt(lit, port) {
 			return "", fmt.Errorf("host %s resolves to %s, a managed node or control-plane address", host, lit)
 		}
 		if pin == "" || lit < pin {
@@ -98,8 +98,8 @@ func (t *InfraTargets) screenHTTP(ctx context.Context, host string, port int, re
 // addEnvInfra denies the control-plane services this process itself talks to.
 // They sit on the same bridge as the data plane, so a tenant route pointed at
 // them would turn Caddy into a proxy for the panel's own dependencies.
-func (t *InfraTargets) addEnvInfra() {
-	t.AddURLHost(os.Getenv("CADDY_ADMIN_URL"))
+func (t *InfraTargets) addEnvInfra(ctx context.Context) {
+	t.AddAdminURL(ctx, os.Getenv("CADDY_ADMIN_URL"))
 	t.Add(os.Getenv("APP_INTERNAL_HOST"))
 	// DB/Redis only by service name: on a single-box install their address can
 	// be a LAN IP that also hosts legitimate customer backends, and denying a

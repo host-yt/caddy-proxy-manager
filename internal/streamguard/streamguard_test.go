@@ -2,6 +2,7 @@ package streamguard
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"testing"
 )
@@ -98,5 +99,37 @@ func TestScreenAndPinDeniesAdminPort(t *testing.T) {
 	infra := testInfra(t)
 	if _, err := infra.ScreenAndPin(context.Background(), "192.0.2.10", 2019); err == nil {
 		t.Error("port 2019 must be denied everywhere")
+	}
+}
+
+// An admin endpoint named by hostname on a non-default port must not be
+// reachable by its address: the address is denied on that port only, so a
+// shared host keeps serving customer backends on its other ports.
+func TestAdminURLHostnameDeniedByAddressOnItsPort(t *testing.T) {
+	withResolver(t, func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host == "agent.internal" {
+			return []netip.Addr{netip.MustParseAddr("172.18.0.5")}, nil
+		}
+		return nil, errors.New("nxdomain")
+	})
+	infra := New()
+	ctx := context.Background()
+	infra.AddAdminURL(ctx, "https://agent.internal:8443")
+	infra.AddAdminURL(ctx, "http://unresolvable.internal:9000")
+
+	if _, err := infra.ScreenAndPin(ctx, "172.18.0.5", 8443); err == nil {
+		t.Error("admin endpoint address accepted on its port")
+	}
+	if _, err := infra.ScreenAndPin(ctx, "::ffff:172.18.0.5", 8443); err == nil {
+		t.Error("v4-mapped admin endpoint address accepted")
+	}
+	if err := infra.ScreenHTTPBackend(ctx, "172.18.0.5", 8443); err == nil {
+		t.Error("HTTP backend on the admin endpoint accepted")
+	}
+	if _, err := infra.ScreenAndPin(ctx, "172.18.0.5", 8080); err != nil {
+		t.Errorf("other port on the shared host refused: %v", err)
+	}
+	if !infra.Blocked("unresolvable.internal") || !infra.Blocked("agent.internal") {
+		t.Error("admin hostnames must stay denied by name")
 	}
 }

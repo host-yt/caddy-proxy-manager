@@ -77,7 +77,7 @@ func TestEnvInfraDeniesControlPlaneServices(t *testing.T) {
 	t.Setenv("DB_HOST", "mariadb")
 	t.Setenv("REDIS_ADDR", "redis:6379")
 	infra := New()
-	infra.addEnvInfra()
+	infra.addEnvInfra(context.Background())
 	for _, h := range []string{"caddy", "app", "mariadb", "redis"} {
 		if !infra.Blocked(h) {
 			t.Errorf("%q must be denied", h)
@@ -86,7 +86,7 @@ func TestEnvInfraDeniesControlPlaneServices(t *testing.T) {
 	// A DB on a shared LAN box must not take the whole host out of service.
 	t.Setenv("DB_HOST", "192.168.1.10")
 	shared := New()
-	shared.addEnvInfra()
+	shared.addEnvInfra(context.Background())
 	if shared.Blocked("192.168.1.10") {
 		t.Error("a bare DB IP must not deny the whole host")
 	}
