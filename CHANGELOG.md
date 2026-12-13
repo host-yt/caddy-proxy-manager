@@ -28,6 +28,10 @@ is deliberately left as published.
 - Customers can issue a fresh install link for their own tunnel from
   `/app/tunnels` ("New install link"), for example after a WireGuard key
   rotation spent the old one. Keys are unchanged; the action is rate limited.
+- With Trust `CF-Connecting-IP` on, the Cloudflare settings page and
+  `/app/server doctor` warn that the client IP can be spoofed by a Cloudflare
+  Worker on any account unless the origin sits behind Cloudflare Tunnel or
+  Authenticated Origin Pulls.
 
 ### Fixed
 
@@ -48,7 +52,6 @@ is deliberately left as published.
 - The node module preflight and the stats module-mismatch list read a
   `rate_limit_rpm` column that routes do not have; they now check the
   route's rate limit switch.
-
 - A stream that was fixed while a push was rendering its old config is no
   longer parked by that stale verdict; the quarantine only applies when the
   stream is unchanged since the config was rendered.
@@ -59,7 +62,6 @@ is deliberately left as published.
   serve (missing SSO/DNS/backend tunnel peer).
 - A route whose SSO or DNS tunnel peer is not on a node is no longer pushed to
   that node, where it fell back to public DNS for the IdP or backend name.
-
 - `sso-jump-gen` no longer echoes the shared secret typed at its prompt.
 - Deleting a service now removes its routes and the service row in a single
   transaction; a failure leaves the service whole instead of half-deleted.
@@ -73,7 +75,6 @@ is deliberately left as published.
 - Logout now logs a failed session delete and, when Redis cannot delete the
   session, bumps the account's auth epoch so the session stays dead once Redis
   returns. The cookie is cleared either way.
-
 - Narrowing a service's port range now also counts pool members and proxy
   location rules, not only each route's main port.
 - The admin AI chat loads the newest 200 messages of a session with a "Load
@@ -89,6 +90,10 @@ is deliberately left as published.
 - The remaining login, 2FA, portal and node rate-limit counters set their
   expiry atomically, so a Redis hiccup can no longer leave a counter without
   a TTL and lock its caller out for good.
+- New `DB_REQUIRE_TLS=true` refuses a plaintext connection to a MySQL/MariaDB
+  host that is not local (the panel, the install wizard, the backup drill and
+  `hpg-rotate-secret`). Without it such a connection still works and a
+  warning is logged on every connect.
 
 ### Upgrade notes
 
@@ -96,68 +101,37 @@ is deliberately left as published.
   for SMS and OIDC; a super_admin has to make those changes.
 - If Settings -> WireGuard holds an endpoint that is not plain `host:port`,
   node joins fail until it is corrected there.
-- SMS gateway URLs (SMSAPI base URL, webhook URL) must be `https://`. The
+- SMS: gateway URLs (SMSAPI base URL, webhook URL) must be `https://`. The
   settings form rejects `http://`, and a gateway already stored as `http://`
-  is refused at send time with a logged error instead of sending the token
-  and message in clear.
-- The panel refuses a plaintext connection to a MySQL/MariaDB host that is
-  not local; `DB_TLS=true` switches such a saved connection to verified TLS.
-  The backup drill and `hpg-rotate-secret` follow the same rule.
-- S3 backups ignore `HTTP_PROXY` / `HTTPS_PROXY`, so a proxy set in the
-  environment can no longer see backups or S3 credentials.
-- Host allow lists, the maintenance allow list and geo-block allow CIDRs
-  match the visitor's IP behind Cloudflare, like deny lists already did,
-  instead of the Cloudflare edge.
-
-- SMS: if Settings -> SMS holds an `http://` SMSAPI base URL or webhook URL,
-  SMS stops sending (the log says why) and the form will not save, even with
-  another provider selected. Change the URL to `https://`.
-- Database TLS: a MySQL/MariaDB host other than `localhost`, a loopback IP, a
-  socket path or a dot-free name such as the bundled `mariadb` service now
-  needs TLS, or the panel does not start. Private IPs (`10.x`, `172.x`,
-  `192.168.x`) and dotted names, including `host.docker.internal` and
-  Kubernetes service FQDNs, count as remote. Set `DB_TLS=true` to connect
-  with verified TLS, or `DB_ALLOW_PLAINTEXT=true` to keep a plaintext
-  connection (a warning is logged). Compose passes only the variables it
-  lists: take the updated compose file, or add `DB_TLS` and
-  `DB_ALLOW_PLAINTEXT` to the app service's `environment:` yourself.
-- S3 backups now connect to the endpoint directly. If the panel can reach
-  your S3 endpoint only through an HTTP proxy, backups to it fail; allow the
-  direct connection.
+  stops sending (the log says why) instead of sending the token and message
+  in clear, even with another provider selected. Change the URL to
+  `https://`.
+- S3 backups now connect to the endpoint directly and ignore `HTTP_PROXY` /
+  `HTTPS_PROXY`. If the panel can reach your S3 endpoint only through an HTTP
+  proxy, backups to it fail; allow the direct connection.
 - With Cloudflare IP trust on, allow lists (host access lists, maintenance
-  allow list, geo-block allow CIDRs) that listed Cloudflare ranges must list
-  the visitors' IPs instead: the Cloudflare ranges no longer let anyone in.
-- With Trust `CF-Connecting-IP` on, the Cloudflare settings page and
-  `/app/server doctor` now warn that the client IP can be spoofed by a
-  Cloudflare Worker on any account unless the origin sits behind Cloudflare
-  Tunnel or Authenticated Origin Pulls. Warning only; nothing changes.
-
+  allow list, geo-block allow CIDRs) match the visitor's IP, like deny lists
+  already did, instead of the Cloudflare edge. Lists that named Cloudflare
+  ranges must list the visitors' IPs instead.
 - Plans with a rate limit set now actually limit traffic. Routes on such a
   plan whose own limit is higher are clamped to the plan limit (as a 1-minute
   window) on the next config push; routes with no limit of their own get the
   plan limit. Set the plan to `0` for no cap. A changed plan limit reaches
   the nodes at the next drift check (within about 5 minutes); resync the
   nodes to apply it at once.
-- Automatic failover is off unless you turned it on. Until now the route
-  mover moved routes off down nodes regardless; after this upgrade, with
-  failover disabled, routes are no longer moved automatically. To keep that
-  behaviour, enable Admin -> Settings -> Failover (or set
-  `ENABLE_AUTO_FAILOVER=1` if the setting was never saved).
-
+- Automatic failover: the route mover now honours the failover switch.
+  Migration 00176 switches it on for an existing install that never saved
+  it, so routes keep moving off down nodes as before; a saved choice is kept,
+  and a fresh install starts with it off. If you had saved it off, routes on
+  a down node now stay put.
 - Routes that use an SSO or DNS-resolver tunnel peer and fan out to nodes
   that hold no peer of that tunnel are now skipped on those nodes (the same
   rule backend tunnel peers already followed). If such a copy was serving,
   give that node a peer in the same HA group or bind the route to a node that
   has one. Migration 00175 adds `stream_routes.revision`.
-- Changing a client's email through the REST API now bumps the account's
-- Changing a client's email (admin panel or REST API) now bumps the account's
-  authorization epoch, so a verification link sent to the old address can no
-  longer activate the account and the client's sessions end.
-
 - Changing a client's email, from the admin panel or the REST API, signs the
   client out everywhere and invalidates any pending verification link sent to
   the old address. Tell clients to expect a fresh login after an email change.
-
 - Logging out while Redis is failing signs the user out of all their sessions
   (auth epoch bump), not only the current one.
 - Narrowing a service's port range is now refused while a pool member or
