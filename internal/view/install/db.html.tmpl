@@ -81,9 +81,9 @@
       </div>
     </div>
     <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;" class="t-small">
-      <input name="tls" type="checkbox" value="1" {{if .Form.TLS}}checked{{end}}
+      <input name="tls" type="checkbox" value="1" {{if .Form.TLS}}checked{{end}} {{if .Form.RequireTLS}}disabled{{end}}
              style="accent-color:rgb(var(--accent));">
-      Use TLS (for managed cloud DBs)
+      {{if .Form.RequireTLS}}TLS required by deployment configuration{{else}}Use TLS (for managed cloud DBs){{end}}
     </label>
   </div>
 

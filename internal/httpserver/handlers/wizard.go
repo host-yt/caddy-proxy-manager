@@ -32,6 +32,8 @@ type Wizard struct {
 	Logger     *slog.Logger
 	Migrations embed.FS
 	MigDir     string
+	// RequireDBTLS is the deployment's minimum TLS policy for MySQL/MariaDB.
+	RequireDBTLS bool
 
 	// ResyncNode (optional) is invoked after CaddySubmit successfully
 	// inserts a node. The wizard itself does not own routing logic; this
@@ -75,7 +77,9 @@ func (w *Wizard) Connect(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		dsn = installstate.BuildDSN(*s.DB, password)
+		dbState := *s.DB
+		dbState.TLS = w.effectiveDBTLS(dbState.TLS)
+		dsn = installstate.BuildDSN(dbState, password)
 	}
 	db, err := store.Open(ctx, driver, dsn, 15*time.Second)
 	if err != nil {
@@ -182,7 +186,7 @@ func (w *Wizard) Index(rw http.ResponseWriter, r *http.Request) {
 				f.SQLitePath = "./data/hpg.db"
 			}
 		}
-		f = dbFormWithProfile(f, s.Profile)
+		f = w.prepareDBForm(f, s.Profile)
 		w.renderR(rw, r, step, w.view(step, f, ""))
 	case installstate.StepAdmin:
 		f := adminForm{}
@@ -285,8 +289,14 @@ type profileForm struct {
 	Selected string
 }
 
-// dbFormWithProfile attaches profile-derived DB recommendation to a dbForm.
-func dbFormWithProfile(f dbForm, profName string) dbForm {
+func (w *Wizard) effectiveDBTLS(selected bool) bool {
+	return w.RequireDBTLS || selected
+}
+
+// prepareDBForm applies the TLS policy and the profile's DB recommendation.
+func (w *Wizard) prepareDBForm(f dbForm, profName string) dbForm {
+	f.TLS = w.effectiveDBTLS(f.TLS)
+	f.RequireTLS = w.RequireDBTLS
 	p := deployment.Parse(profName)
 	db := p.DB()
 	f.ProfileName = string(p)
@@ -351,6 +361,7 @@ type dbForm struct {
 	User       string
 	Password   string
 	TLS        bool
+	RequireTLS bool
 	SQLitePath string // used when db_driver=sqlite3
 	// Profile context surfaced to the template for recommendation display.
 	ProfileName  string
@@ -374,7 +385,7 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 		Password: r.FormValue("password"),
 		TLS:      r.FormValue("tls") == "1",
 	}
-	form = dbFormWithProfile(form, st.Profile)
+	form = w.prepareDBForm(form, st.Profile)
 
 	driver := r.FormValue("db_driver")
 	if driver == "" {

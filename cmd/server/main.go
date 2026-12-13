@@ -168,11 +168,12 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 
 	wizard := &handlers.Wizard{
-		State:      state,
-		Templates:  installTpls,
-		Logger:     logger,
-		Migrations: proxygateway.MigrationsFS,
-		MigDir:     "migrations",
+		State:        state,
+		Templates:    installTpls,
+		Logger:       logger,
+		Migrations:   proxygateway.MigrationsFS,
+		MigDir:       "migrations",
+		RequireDBTLS: cfg.DB.TLS,
 	}
 
 	if s := state.Get(); s.DB != nil {
