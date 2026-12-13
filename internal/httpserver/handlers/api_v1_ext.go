@@ -580,6 +580,9 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusForbidden, "upstream_skip_tls_verify=true requires a super_admin key")
 			return
 		}
+		// The echo changes nothing, so do not write it: a write would race a
+		// super_admin turning the flag off after the read above.
+		in.UpstreamSkipTLS = nil
 	}
 	if h.Routes == nil {
 		apiErr(w, http.StatusServiceUnavailable, "route service not ready")
@@ -1135,6 +1138,25 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusCreated, map[string]any{"user_id": userID})
 }
 
+// errStaffClientLogin: staff self-provisioning (ensureAdminClient) links a
+// client row to an admin login for resource ownership only. Client
+// management must never rename, re-email or delete that login.
+var errStaffClientLogin = errors.New("client is linked to a staff login; manage it as a user")
+
+// clientLoginUserID returns the login behind a client record, refusing any
+// login whose role is not client.
+func clientLoginUserID(ctx context.Context, db *sql.DB, clientID int64) (int64, error) {
+	var userID int64
+	var role string
+	err := db.QueryRowContext(ctx,
+		"SELECT u.id, u.role FROM clients c JOIN users u ON u.id = c.user_id WHERE c.id = ?", clientID,
+	).Scan(&userID, &role)
+	if err == nil && role != "client" {
+		err = errStaffClientLogin
+	}
+	return userID, err
+}
+
 func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(r) {
 		apiErr(w, http.StatusForbidden, "admin role required")
@@ -1157,10 +1179,12 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT user_id FROM clients WHERE id = ?", id,
-	).Scan(&userID); err != nil {
+	userID, err := clientLoginUserID(ctx, h.DB(), id)
+	if errors.Is(err, errStaffClientLogin) {
+		apiErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -1189,7 +1213,7 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 			name = strings.TrimSpace(*in.Name)
 		}
 		if _, err := tx.ExecContext(ctx,
-			"UPDATE users SET email=?, full_name=? WHERE id=?", email, name, userID,
+			"UPDATE users SET email=?, full_name=? WHERE id=? AND role='client'", email, name, userID,
 		); err != nil {
 			if strings.Contains(err.Error(), "Duplicate entry") {
 				apiErr(w, http.StatusConflict, "email already exists")
@@ -1253,20 +1277,28 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT user_id FROM clients WHERE id = ?", id,
-	).Scan(&userID); err != nil {
+	userID, err := clientLoginUserID(ctx, h.DB(), id)
+	if errors.Is(err, errStaffClientLogin) {
+		apiErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	// Deleting the user cascades to the clients row.
-	if _, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	// Deleting the user cascades to the clients row. The role guard repeats
+	// the check in the statement so a concurrent promotion cannot slip by.
+	res, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		apiErr(w, http.StatusForbidden, errStaffClientLogin.Error())
 		return
 	}
 	uid := apiCallerID(r)
@@ -1609,12 +1641,46 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusOK, map[string]any{"id": id, "updated": true})
 }
 
+// errNodeHasRoutes: the node is still some route's primary; the FK refuses
+// the delete anyway, so do not touch the node's config.
+var errNodeHasRoutes = errors.New("node has routes; move or delete them first")
+
+// clearReplicaNode empties the Caddy config of a node about to be deleted
+// while it still carries secondary (fan-out) route copies. Deleting the row
+// cascades those assignments away, after which nothing would ever remove the
+// copies, so they would keep serving. A missing node is left to the delete.
+func clearReplicaNode(ctx context.Context, db *sql.DB, svc *routes.Service, nodeID int64) error {
+	var apiURL string
+	var primaries, replicas int
+	err := db.QueryRowContext(ctx,
+		`SELECT n.api_url,
+		        (SELECT COUNT(*) FROM routes WHERE caddy_node_id = n.id),
+		        (SELECT COUNT(*) FROM route_node_assignments WHERE node_id = n.id)
+		   FROM caddy_nodes n WHERE n.id = ?`, nodeID,
+	).Scan(&apiURL, &primaries, &replicas)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case primaries > 0:
+		return errNodeHasRoutes
+	case replicas == 0:
+		return nil
+	case svc == nil:
+		return errors.New("routes service not wired")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return svc.ClearNode(cctx, nodeID, apiURL)
+}
+
 func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.requireGlobalAPIAdmin(w, r) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
 	// Refuse deletion when the node still serves active routes.
@@ -1627,6 +1693,14 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if activeRoutes > 0 {
 		apiErr(w, http.StatusConflict, "node has "+strconv.Itoa(activeRoutes)+" active routes, reassign first")
+		return
+	}
+	if err := clearReplicaNode(ctx, h.DB(), h.Routes, id); err != nil {
+		if errors.Is(err, errNodeHasRoutes) {
+			apiErr(w, http.StatusConflict, "node is referenced by routes")
+			return
+		}
+		apiErr(w, http.StatusConflict, "node still serves replicated routes and could not be cleared ("+sanitizeErr(err)+"); retry, or decommission it from the panel")
 		return
 	}
 	res, err := h.DB().ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id=?", id)

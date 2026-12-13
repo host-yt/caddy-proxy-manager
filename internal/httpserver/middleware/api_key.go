@@ -94,6 +94,13 @@ func APIKeyAuth(db func() *sql.DB) func(http.Handler) http.Handler {
 				writeJSONErr(w, http.StatusUnauthorized, "invalid token")
 				return
 			}
+			// Support is read-only everywhere. The panel no longer lets support
+			// mint keys, but keys issued before a demotion (or before the
+			// panel restriction) still resolve to the live support role here.
+			if role == "support" && !safeMethod(r.Method) {
+				writeJSONErr(w, http.StatusForbidden, "support role is read-only")
+				return
+			}
 			if r.Body != nil {
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			}

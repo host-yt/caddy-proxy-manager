@@ -403,3 +403,34 @@ func TestAPIRouteGet_ReadBoundary(t *testing.T) {
 		t.Errorf("missing route: %d, want 404", c)
 	}
 }
+
+// A plain admin echoing upstream_skip_tls_verify=true must not re-enable it
+// when a super_admin turns it off between the handler's check and the write.
+func TestAPIRouteUpdate_SkipTLSEchoDoesNotRaceDisable(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE routes SET upstream_scheme='https', upstream_skip_tls_verify=1 WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	checked, disabled := false, false
+	setMTLSSQLHook(t, func(exec func(string) error, q string) error {
+		if strings.Contains(q, "SELECT COALESCE(upstream_skip_tls_verify,0)") {
+			checked = true
+			return nil
+		}
+		if checked && !disabled {
+			disabled = true
+			return exec("UPDATE routes SET upstream_skip_tls_verify=0 WHERE id = 7")
+		}
+		return nil
+	})
+	if rec := patchRoute7As(t, db, "admin", `{"upstream_skip_tls_verify":true,"websocket":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("echo patch: %d %s", rec.Code, rec.Body.String())
+	}
+	var v bool
+	if err := db.QueryRow("SELECT upstream_skip_tls_verify FROM routes WHERE id = 7").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if !disabled || v {
+		t.Fatalf("disabled=%v stored=%v: the echo re-enabled the bypass", disabled, v)
+	}
+}

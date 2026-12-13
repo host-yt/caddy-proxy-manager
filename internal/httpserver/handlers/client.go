@@ -1584,10 +1584,10 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/api-keys", "", "create failed")
 		return
 	}
-	if expiresDays > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET expires_at = ("+store.DateAddDaysParam()+") WHERE id = ?",
-			expiresDays, id)
+	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, 0); err != nil {
+		h.Logger.Error("client api key expiry", "err", err)
+		redirectWithFlash(w, r, "/app/api-keys", "", "create failed")
+		return
 	}
 	uid := sess.UserID
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

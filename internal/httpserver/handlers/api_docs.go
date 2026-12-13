@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -33,9 +34,13 @@ func (h *APIDocsHandler) public(ctx context.Context) bool {
 	qctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	var v string
-	_ = db.QueryRowContext(qctx,
+	err := db.QueryRowContext(qctx,
 		"SELECT value FROM settings WHERE `key` = 'apidocs.public_enabled' LIMIT 1").Scan(&v)
-	return v != "0"
+	if errors.Is(err, sql.ErrNoRows) {
+		return true // never set: the documented default
+	}
+	// A failed lookup must not override an operator who turned it off.
+	return err == nil && v != "0"
 }
 
 func (h *APIDocsHandler) allow(r *http.Request) bool {
