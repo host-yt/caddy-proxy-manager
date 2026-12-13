@@ -201,6 +201,41 @@ func dnsZones(s NodeSettings) []string {
 	return out
 }
 
+// mtlsHTTPRedirectRoute redirects cleartext requests for every hostname that
+// carries an mTLS route, ahead of all other routes. Client auth is a property
+// of the hostname's TLS policy, so it covers sibling routes on that hostname
+// too - but buildRoute only forces HTTPS on the mTLS route itself, which left
+// an unflagged sibling (another path, or a wildcard route covering the name)
+// serving the same hostname over plain HTTP. Hosts are the ones buildRoute
+// derives ForceHTTPS from; nil when no route requires a client certificate.
+func mtlsHTTPRedirectRoute(routes []Route) map[string]any {
+	var hosts []string
+	for _, r := range routes {
+		if !r.RequireClientCert {
+			continue
+		}
+		for _, h := range r.Hosts {
+			if h != "" && !slices.Contains(hosts, h) {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	if len(hosts) == 0 {
+		return nil
+	}
+	return map[string]any{
+		"match": []any{map[string]any{"protocol": "http", "host": hosts}},
+		"handle": []any{map[string]any{
+			"handler":     "static_response",
+			"status_code": 308,
+			"headers": map[string]any{
+				"Location": []string{"https://{http.request.host}{http.request.uri}"},
+			},
+		}},
+		"terminal": true,
+	}
+}
+
 // withWildcardHosts adds "*.zone" to the host matcher of routes whose zone
 // has a live DNS-01 policy. Copies, so the caller's routes stay untouched.
 func withWildcardHosts(routes []Route, zones []string) []Route {
@@ -301,7 +336,10 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 	// narrower sibling on the same host (it would shadow its auth/deny gate).
 	zones := dnsZones(s)
 	routes = SortRoutesForEmission(withWildcardHosts(routes, zones))
-	out := make([]any, 0, len(routes)+1)
+	out := make([]any, 0, len(routes)+2)
+	if rr := mtlsHTTPRedirectRoute(routes); rr != nil {
+		out = append(out, rr)
+	}
 	if s.PanelRoute != nil {
 		pr := *s.PanelRoute
 		pr.CacheModuleAvailable = s.CacheModuleAvailable

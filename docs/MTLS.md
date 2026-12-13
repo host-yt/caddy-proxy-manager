@@ -82,6 +82,15 @@ panel's display matches what the node serves. Migration `00145` backfills
 `force_https = 1` on every route that already had `require_client_cert = 1`
 before this change shipped.
 
+Because enforcement covers the whole hostname, so does the redirect: the node
+config starts with one route that answers plain-HTTP requests for every
+hostname carrying an mTLS route with a 308 to HTTPS, ahead of all other
+routes. A sibling route on that hostname without the flag (another path
+prefix, or a wildcard route covering the name) is therefore no longer reachable
+over plain HTTP either. A route that requires a client certificate is always
+deployed with a full config load, never as an incremental single-route update,
+so its TLS policy and this redirect go out together with it.
+
 The emitted server also pins `strict_sni_host` whenever any connection policy
 requires a client certificate, so a request cannot reach the enforced host by
 presenting a different, unenforced SNI and then sending the enforced host's
