@@ -915,6 +915,11 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 			}
 			return nil
 		}
+		// Client authentication and strict SNI are server settings. Publish
+		// them with the handler in one load, before the route can serve.
+		if built.RequireClientCert {
+			return s.pushNodeConfigLocked(ctx, nodeID)
+		}
 		obj := caddyapi.BuildRoute(built)
 		present, sharesHost, perr := s.routePresenceAndHostClash(ctx, client, routeID, built.Hosts)
 		switch {
