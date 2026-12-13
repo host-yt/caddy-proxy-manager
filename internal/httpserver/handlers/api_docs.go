@@ -26,15 +26,21 @@ type APIDocsHandler struct {
 }
 
 func (h *APIDocsHandler) public(ctx context.Context) bool {
+	if h.DB == nil {
+		return true // Legacy callers without a settings provider.
+	}
 	db := h.DB()
 	if db == nil {
-		return true
+		return false
 	}
 	qctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	var v string
-	_ = db.QueryRowContext(qctx,
+	err := db.QueryRowContext(qctx,
 		"SELECT value FROM settings WHERE `key` = 'apidocs.public_enabled' LIMIT 1").Scan(&v)
+	if err != nil {
+		return err == sql.ErrNoRows // Default to public only if the setting is absent.
+	}
 	return v != "0"
 }
 

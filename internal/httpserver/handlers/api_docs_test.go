@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	mw "github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	_ "modernc.org/sqlite"
 )
 
 // Node tokens are header-only; documenting a query form leaks them into logs.
@@ -67,7 +69,7 @@ func TestAPIDocsNoDuplicateKeys(t *testing.T) {
 // specPaths runs Spec for a given session and returns the path set + server URL.
 func specPaths(t *testing.T, sess *auth.Session) (map[string]bool, string) {
 	t.Helper()
-	hh := &APIDocsHandler{DB: func() *sql.DB { return nil }} // nil DB -> public docs
+	hh := &APIDocsHandler{} // Legacy handler without a settings provider.
 	req := httptest.NewRequest("GET", "http://panel.test/api-docs/openapi.json", nil)
 	if sess != nil {
 		req = req.WithContext(mw.ContextWithSession(req.Context(), sess))
@@ -142,4 +144,54 @@ func TestAPIDocsAudienceFilter(t *testing.T) {
 			t.Errorf("platform admin must see %s", p)
 		}
 	}
+}
+
+func TestAPIDocsVisibility(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	h := &APIDocsHandler{DB: func() *sql.DB { return db }}
+	check := func(name string, sess *auth.Session, want int) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			for path, serve := range map[string]http.HandlerFunc{
+				"/api-docs":              h.Page,
+				"/api-docs/openapi.json": h.Spec,
+			} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				if sess != nil {
+					req = req.WithContext(mw.ContextWithSession(req.Context(), sess))
+				}
+				rec := httptest.NewRecorder()
+				serve(rec, req)
+				if rec.Code != want {
+					t.Errorf("%s returned %d, want %d", path, rec.Code, want)
+				}
+			}
+		})
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+	check("missing setting", nil, http.StatusOK)
+	exec("INSERT INTO settings (key, value) VALUES ('apidocs.public_enabled', '1')")
+	check("enabled", nil, http.StatusOK)
+	exec("UPDATE settings SET value = '0' WHERE key = 'apidocs.public_enabled'")
+	check("disabled", nil, http.StatusNotFound)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check("lookup failure", nil, http.StatusNotFound)
+	check("lookup failure with session", &auth.Session{Role: "admin"}, http.StatusOK)
+	h.DB = func() *sql.DB { return nil }
+	check("database unavailable", nil, http.StatusNotFound)
 }
