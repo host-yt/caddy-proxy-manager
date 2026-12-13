@@ -365,13 +365,32 @@ func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
 		}
 		// Stamp both timestamp columns so key-age UX and alerts treat manual
 		// rotation the same as job-driven rotation.
-		if _, err := tx.ExecContext(ctx,
+		// status<>'revoked': a peer revoked after the caller picked it (the
+		// rotation job works from a snapshot) must stay revoked, not come
+		// back as 'pending' with a fresh install token.
+		res, err := tx.ExecContext(ctx,
 			`UPDATE customer_wg_peer
 			    SET pubkey=?, server_privkey_e2=?, psk_enc=?, status='pending',
 			        last_rotated_at=NOW(), last_key_rotation_at=NOW(),
 			        rotation_alert_sent_at=NULL
-			  WHERE id=?`,
-			kp.PublicKey, []byte(encPriv), encPSK, id); err != nil {
+			  WHERE id=? AND status<>'revoked'`,
+			kp.PublicKey, []byte(encPriv), encPSK, id)
+		if err != nil {
+			return "", err
+		}
+		if id == peerID {
+			if n, err := res.RowsAffected(); err != nil {
+				return "", err
+			} else if n == 0 {
+				return "", ErrPeerRevoked
+			}
+		}
+		// A bootstrap token names a peer, not a key generation: an unused
+		// one issued before this rotation would hand out the NEW keys.
+		// Consumed rows stay - they carry no secrets and the install script
+		// still reads transport metadata through them.
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM customer_wg_bootstrap WHERE peer_id=? AND consumed_at IS NULL`, id); err != nil {
 			return "", err
 		}
 	}
@@ -525,6 +544,10 @@ func (s *Service) encryptNewPSK() (any, error) {
 // .conf file. Returns ErrTokenInvalid if missing/expired/consumed.
 var ErrTokenInvalid = errors.New("wgpeer: bootstrap token invalid or expired")
 
+// ErrPeerRevoked is returned by RotateKey for a revoked peer: rotation must
+// never bring one back.
+var ErrPeerRevoked = errors.New("wgpeer: peer is revoked")
+
 type BootstrapResult struct {
 	Peer             Peer
 	ServerPrivkey    string // base64 (one-shot; caller MUST NOT persist)
@@ -587,7 +610,7 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 	)
 	if err := tx.QueryRowContext(ctx,
 		`SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
-		 FROM customer_wg_peer WHERE id=?`,
+		 FROM customer_wg_peer WHERE id=?`+store.ForUpdate(),
 		peerID).Scan(&clientID, &nodeID, &name, &pubkey, &encPriv, &assignedIP, &status, &peerGroup, &encPSK); err != nil {
 		return BootstrapResult{}, err
 	}
@@ -611,11 +634,17 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		listenPort               sql.NullInt64
 		transport                sql.NullString
 		wstunnelPort             sql.NullInt64
+		tunnelEnabled            bool
 	)
 	if err := tx.QueryRowContext(ctx,
-		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port FROM caddy_nodes WHERE id=?`,
-		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort); err != nil {
+		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port, tunnel_enabled FROM caddy_nodes WHERE id=?`,
+		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort, &tunnelEnabled); err != nil {
 		return BootstrapResult{}, err
+	}
+	// A disabled node tunnel releases no credentials. The rollback leaves the
+	// token unused, so it works again if the tunnel is re-enabled.
+	if !tunnelEnabled {
+		return BootstrapResult{}, ErrTokenInvalid
 	}
 	if !endpoint.Valid || !tunPub.Valid || !subnet.Valid {
 		return BootstrapResult{}, errors.New("wgpeer: node tunnel not configured")
@@ -636,7 +665,7 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 
 	// Flip peer to active (idempotent — re-consume after race would noop).
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE customer_wg_peer SET status='active', activated_at=COALESCE(activated_at, NOW()) WHERE id=?`,
+		`UPDATE customer_wg_peer SET status='active', activated_at=COALESCE(activated_at, NOW()) WHERE id=? AND status<>'revoked'`,
 		peerID); err != nil {
 		return BootstrapResult{}, err
 	}
@@ -747,11 +776,14 @@ type NodePeerSnapshot struct {
 // clear every live key. One caller-supplied decision drives both.
 // An agent that doesn't understand PresharedKey must never see one, because a
 // single unknown line makes `wg syncconf` drop every peer on the node.
+// A disabled node tunnel yields an empty set: the agent applies it with
+// `wg syncconf` and drops every live peer, while the rows stay for re-enable.
 func (s *Service) PeersForNode(ctx context.Context, nodeID int64, withPSK bool) ([]NodePeerSnapshot, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT p.pubkey, p.assigned_ip, p.status, p.psk_enc
 		   FROM customer_wg_peer p
-		  WHERE p.node_id=? AND p.pubkey IS NOT NULL`, nodeID)
+		   JOIN caddy_nodes n ON n.id = p.node_id
+		  WHERE p.node_id=? AND n.tunnel_enabled = 1 AND p.pubkey IS NOT NULL`, nodeID)
 	if err != nil {
 		return nil, err
 	}

@@ -352,7 +352,8 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 		// A failed count must not read as "no PSK peers": that is the one
 		// case where serving this agent drops tunnels.
 		if err := db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM customer_wg_peer WHERE node_id = ? AND psk_enc IS NOT NULL`, nodeID).Scan(&withPSK); err != nil {
+			`SELECT COUNT(*) FROM customer_wg_peer WHERE node_id = ? AND psk_enc IS NOT NULL
+			    AND EXISTS (SELECT 1 FROM caddy_nodes n WHERE n.id = customer_wg_peer.node_id AND n.tunnel_enabled = 1)`, nodeID).Scan(&withPSK); err != nil {
 			h.Logger.Error("could not count preshared-key peers for a pre-PSK node-agent", "node_id", nodeID, "err", err)
 			http.Error(w, "lookup failed", http.StatusInternalServerError)
 			return
