@@ -211,6 +211,10 @@ func startAdminProxy(ctx context.Context, log *slog.Logger, cfg adminProxyConfig
 		Addr:              cfg.Listen,
 		Handler:           adminProxyHandler(cfg, log),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Bounds the body too, including the drain net/http does after a
+		// rejected request; the panel's own admin client gives up at 10s.
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
