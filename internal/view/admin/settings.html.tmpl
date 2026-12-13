@@ -1282,8 +1282,10 @@
       <dt style="color:rgb(var(--muted))">Subject</dt><dd class="font-mono break-all">{{.CandidateSubj}}</dd>
       <dt style="color:rgb(var(--muted))">SHA-256</dt><dd class="font-mono break-all">{{.CandidateFP}}</dd>
     </dl>
+    {{if .CandidateNotCA}}<p class="t-small mb-3"><strong>This is the server's own certificate, not a CA.</strong> Pinning it works, but the connection breaks when the server renews it; paste the CA certificate instead if you have it.</p>{{end}}
     <form method="POST" action="/admin/settings/database/tls" class="space-y-3" autocomplete="off">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <input type="hidden" name="fingerprint" value="{{.CandidateFP}}">
       <label class="block t-caption" for="f-db-tls-password">Your password</label>
       <input id="f-db-tls-password" name="password" type="password" required class="r-input" autocomplete="current-password">
       <p class="t-caption" style="color:rgb(var(--muted))">The panel opens a test connection with TLS pinned to this CA. Only if it works is the setting saved; restart the panel container to switch. If the database certificate later changes and the panel cannot connect, set <code>DB_TLS_OFF=true</code> to start without TLS and pin the new CA here.</p>

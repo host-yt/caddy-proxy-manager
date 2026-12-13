@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ type databaseView struct {
 	PinnedFP       string
 	CandidateFP    string
 	CandidateSubj  string
+	CandidateNotCA bool
 	TLSOffEnv      bool
 	RequireTLSEnvd bool
 }
@@ -58,6 +60,8 @@ func (h *AdminHandlers) databaseView(ctx context.Context, db *sql.DB) databaseVi
 			if certs, err := installstate.ParseCAPEM(pemText); err == nil {
 				v.CandidateFP, _ = installstate.CAFingerprint(pemText)
 				v.CandidateSubj = certs[0].Subject.String()
+				_, isCA, _ := installstate.FirstCertPEM(pemText)
+				v.CandidateNotCA = !isCA
 			}
 		}
 	}
@@ -106,11 +110,12 @@ func (h *AdminHandlers) SettingsDatabaseCandidate(w http.ResponseWriter, r *http
 		}
 		pemText, source = fetched, "fetched"
 	}
-	fp, err := installstate.CAFingerprint(pemText)
+	pemText, _, err := installstate.FirstCertPEM(pemText)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "Not a PEM certificate: "+sanitizeErr(err))
 		return
 	}
+	fp, _ := installstate.CAFingerprint(pemText)
 	if err := h.saveSettings(ctx, db, map[string]string{dbTLSCandidateKey: pemText + "\n"}, false); err != nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "save failed")
 		return
@@ -155,6 +160,12 @@ func (h *AdminHandlers) SettingsDatabaseEnableTLS(w http.ResponseWriter, r *http
 		redirectWithFlash(w, r, "/admin/settings", "", "Stored certificate is invalid: "+sanitizeErr(err))
 		return
 	}
+	// Pin only the certificate whose fingerprint the operator reviewed: the
+	// candidate may have been replaced since the page was rendered.
+	if !strings.EqualFold(strings.TrimSpace(r.FormValue("fingerprint")), fp) {
+		redirectWithFlash(w, r, "/admin/settings", "", "The loaded certificate changed since you reviewed it; compare the fingerprint again.")
+		return
+	}
 
 	password, err := h.State.Decrypt(st.PasswordCipher)
 	if err != nil {
@@ -171,19 +182,16 @@ func (h *AdminHandlers) SettingsDatabaseEnableTLS(w http.ResponseWriter, r *http
 		return
 	}
 
-	s := h.State.Get()
-	if s.DB == nil {
-		redirectWithFlash(w, r, "/admin/settings", "", "database state changed, try again")
-		return
-	}
-	// Get shares the cached DB pointer: change a copy so a failed Save
-	// leaves the live state untouched.
-	nextDB := *s.DB
-	nextDB.TLS, nextDB.TLSCAPEM = true, pemText
-	s.DB = &nextDB
-	if err := h.State.Save(&s); err != nil {
+	err = h.State.Update(func(s *installstate.State) error {
+		if s.DB == nil {
+			return errors.New("database state changed, try again")
+		}
+		s.DB.TLS, s.DB.TLSCAPEM = true, pemText
+		return nil
+	})
+	if err != nil {
 		h.Logger.Error("save install state", "err", err)
-		redirectWithFlash(w, r, "/admin/settings", "", "saving the install state failed")
+		redirectWithFlash(w, r, "/admin/settings", "", "saving the install state failed: "+sanitizeErr(err))
 		return
 	}
 	if _, err := db.ExecContext(ctx, "DELETE FROM settings WHERE `key`=?", dbTLSCandidateKey); err != nil {

@@ -52,6 +52,17 @@ func ParseCAPEM(caPEM string) ([]*x509.Certificate, error) {
 	return certs, nil
 }
 
+// FirstCertPEM returns the first certificate of a bundle alone, as PEM, and
+// whether it is a CA (a server leaf pinned instead breaks on renewal).
+func FirstCertPEM(caPEM string) (string, bool, error) {
+	certs, err := ParseCAPEM(caPEM)
+	if err != nil {
+		return "", false, err
+	}
+	c := certs[0]
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})), c.IsCA || (c.Version < 3 && c.Subject.String() == c.Issuer.String()), nil
+}
+
 // CAFingerprint is the SHA-256 fingerprint of the first certificate, in the
 // colon-separated upper-case form openssl prints.
 func CAFingerprint(caPEM string) (string, error) {
@@ -78,10 +89,10 @@ func fingerprint(c *x509.Certificate) string {
 // pinnedTLSConfig returns a TLS config that accepts only a chain ending in
 // one of the pinned CA certificates.
 func pinnedTLSConfig(certs []*x509.Certificate) *tls.Config {
+	// Only the first certificate is pinned: it is the one whose fingerprint
+	// the operator compared.
 	pool := x509.NewCertPool()
-	for _, c := range certs {
-		pool.AddCert(c)
-	}
+	pool.AddCert(certs[0])
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		// Verification is done in VerifyConnection below, against the pinned

@@ -73,7 +73,7 @@ func TestSettingsRendersDatabasePane(t *testing.T) {
 }
 
 // Loading a pasted CA stores only a candidate; enabling TLS with a wrong
-// password leaves the saved connection untouched.
+// password or a fingerprint other than the reviewed one changes nothing.
 func TestDatabaseTLSFlowWrongPasswordChangesNothing(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -123,8 +123,13 @@ func TestDatabaseTLSFlowWrongPasswordChangesNothing(t *testing.T) {
 		t.Fatal("loading a candidate must not change the saved connection")
 	}
 
-	post(h.SettingsDatabaseEnableTLS, url.Values{"password": {"wrong"}})
-	if got := st.Get().DB; got.TLS || got.TLSCAPEM != "" {
-		t.Fatal("wrong password changed the saved connection")
+	for _, form := range []url.Values{
+		{"password": {"wrong"}, "fingerprint": {v.CandidateFP}},
+		{"password": {"right-password"}, "fingerprint": {"AA:BB"}}, // not the reviewed CA
+	} {
+		post(h.SettingsDatabaseEnableTLS, form)
+		if got := st.Get().DB; got.TLS || got.TLSCAPEM != "" {
+			t.Fatalf("form %v changed the saved connection", form)
+		}
 	}
 }
