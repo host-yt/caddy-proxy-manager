@@ -259,7 +259,7 @@ func (h *AdminHandlers) AlertsExport(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&id, &rule, &sev, &title, &detail, &firedAt); err != nil {
 			continue
 		}
-		_ = cw.Write(csvSafeRow([]string{strconv.FormatInt(id, 10), rule, sev, title, detail, firedAt}))
+		_ = cw.Write(csvSafeRowEscapingSemicolons([]string{strconv.FormatInt(id, 10), rule, sev, title, detail, firedAt}))
 	}
 	cw.Flush()
 }
