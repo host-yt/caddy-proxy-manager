@@ -32,6 +32,10 @@
 // Secrets go in env (or --db-pass-file), not flags: argv is visible to other
 // local users in process listings.
 //
+// The DB connection uses verified TLS when the saved install state has
+// db.tls, or when --db-tls (default: env DB_TLS) is set - the same policy the
+// panel connects with.
+//
 // The tool refuses to run when --old equals --new and prints a dry-run
 // summary unless --apply is passed.
 //
@@ -62,6 +66,8 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/hkdf"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 )
 
 func main() {
@@ -74,6 +80,7 @@ func main() {
 	user := flag.String("db-user", "", "MariaDB user")
 	pass := flag.String("db-pass", "", "DEPRECATED, visible in process listings: use env DB_PASSWORD or --db-pass-file")
 	passFile := flag.String("db-pass-file", "", "file holding the MariaDB password (default: env DB_PASSWORD)")
+	dbTLS := flag.Bool("db-tls", envTrue(os.Getenv("DB_TLS")), "require verified TLS to MariaDB (default: env DB_TLS; db.tls in --state also enables it)")
 	apply := flag.Bool("apply", false, "actually write (default: dry-run)")
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) {
@@ -103,8 +110,12 @@ func main() {
 		if err != nil {
 			fail(err.Error())
 		}
-		dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true&loc=UTC&charset=utf8mb4&multiStatements=true",
-			*user, dbPass, *host, *port, *name)
+		savedTLS, err := savedDBTLS(*statePath)
+		if err != nil {
+			fail(err.Error())
+		}
+		installstate.RequireDBTLS = *dbTLS
+		dsn := installstate.BuildDSN(installstate.DBState{Host: *host, Port: *port, Name: *name, User: *user, TLS: savedTLS}, dbPass)
 		db, err = sql.Open("mysql", dsn)
 		if err != nil {
 			fail("db open: " + err.Error())
@@ -136,6 +147,31 @@ func resolveDBPass(flagPass, file, env string) (string, error) {
 		return flagPass, nil
 	}
 	return env, nil
+}
+
+// savedDBTLS reads db.tls from the install state: the panel connects with TLS
+// when it is set, so the rotation must not fall back to plaintext.
+func savedDBTLS(statePath string) (bool, error) {
+	b, err := os.ReadFile(statePath)
+	if err != nil {
+		return false, fmt.Errorf("read state for db.tls: %w", err)
+	}
+	var st struct {
+		DB *installstate.DBState `json:"db"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return false, fmt.Errorf("parse state for db.tls: %w", err)
+	}
+	return st.DB != nil && st.DB.TLS, nil
+}
+
+// envTrue mirrors the panel's boolean env parsing (internal/config.envBool).
+func envTrue(v string) bool {
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // runRotation performs the full file+DB rotation protocol. It is a hard

@@ -271,7 +271,8 @@ own streams and cannot clear a quarantine without fixing the destination.
    command-line arguments are visible to other local users, and those flags
    now print a warning. `--apply` refuses to run without
    database access: most secrets live in the DB, and rotating only the state
-   file would leave them undecryptable.
+   file would leave them undecryptable. The tool connects with verified TLS
+   when the state file has `db.tls` or `--db-tls` (default: env `DB_TLS`) is set.
 4. Set the new `APP_SECRET` in `.env` (or the orchestrator's secret store) and
    start the panel.
 5. **Re-issue every API key.** Rotation revokes every live API key in the

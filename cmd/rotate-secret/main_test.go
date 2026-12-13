@@ -488,3 +488,24 @@ func TestResolveDBPass(t *testing.T) {
 		t.Fatal("missing password file must fail, not fall back silently")
 	}
 }
+
+// The rotation must connect the way the panel does: a saved db.tls means the
+// DB is reached over verified TLS, so the tool must not fall back to plaintext.
+func TestSavedDBTLS(t *testing.T) {
+	for _, tc := range []struct {
+		state map[string]any
+		want  bool
+	}{
+		{map[string]any{"db": map[string]any{"tls": true}}, true},
+		{map[string]any{"db": map[string]any{"tls": false}}, false},
+		{map[string]any{}, false},
+	} {
+		got, err := savedDBTLS(writeStateFile(t, t.TempDir(), tc.state))
+		if err != nil || got != tc.want {
+			t.Errorf("state %v: got (%t, %v), want %t", tc.state, got, err, tc.want)
+		}
+	}
+	if _, err := savedDBTLS(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Error("missing state file: want error")
+	}
+}
