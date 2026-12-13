@@ -130,15 +130,21 @@ while the first call could still fail its render and compensate back to the
 *old* key: the node would then hold the new key against a panel that had
 abandoned it, which is precisely the split the token TTL exists to prevent.
 
-So the script only rolls back on a *definite* `4xx`. On a `5xx`, a timeout or no
-answer at all it retries (5 attempts with backoff) and, if the outcome is still
-unknown, **keeps the new key** and tells you to re-run the same command.
-Re-running it is always safe.
+The script rolls back on a definitive rejection only if no earlier confirm
+had an ambiguous result. It retries on a `5xx`, `408`, `429`, or an unusable
+response (up to 5 attempts with backoff). If confirmation remains uncertain,
+including when a later retry is rejected after the token expires, the script
+**keeps the new key**. Check the mesh and the panel's node detail page. You can
+retry while the token is valid and the key is still staged. If the mesh stays
+down and you cannot retry, a panel admin can stage a fresh key with **Enable
+PSK** or **Rotate PSK** and run the script on the node with the new token.
+The script contacts the panel over public HTTPS, so recovery can run while
+the WireGuard mesh is down.
 
 Should the panel fail to render its own `wg0.conf` after promoting, it
 compensates - puts the previous active key back (pending and the token were
 never cleared, so restoring the old active key is the whole rollback),
-re-extends the token, and answers `500` so the script rolls the node back too.
+re-extends the token, and answers `500` so the script can retry.
 If even that fails it logs `node.psk.compensate.failed` in the audit log; that
 case needs **Clear PSK**.
 

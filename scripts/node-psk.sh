@@ -195,14 +195,19 @@ if ! wg syncconf "$IFACE" <(wg-quick strip "$IFACE"); then
   die "wg syncconf failed"
 fi
 
-# 3. Tell the panel to switch its own side. Until this returns the panel is
-#    still on the old key, so the mesh is only consistent again afterwards.
-#    Confirm is idempotent on the panel for the lifetime of the token, so a
-#    lost response is retried rather than rolled back: rolling back after the
-#    panel committed would split the mesh with no way to recover.
+# 3. Tell the panel to switch its own side. Once a confirm is sent, the
+#    panel may commit even if we never see its response. A later rejection
+#    (including token expiry) says nothing about that earlier attempt.
+confirm_unknown() {
+  warn "The panel may have committed the rekey. The node keeps the new key."
+  warn "Check the mesh and the panel's Mesh WireGuard PSK section before restoring the backup."
+  die "confirm outcome unknown - retry while the token and staged key are still available; if the mesh stays down, ask a panel admin to stage a fresh rotation and run this command with the new token"
+}
 log "Confirming with the panel"
+# An interruption while curl is in flight is also an unknown outcome.
+trap 'confirm_unknown' ERR INT TERM
 ok=0
-denied=0
+ambiguous=0
 code=000
 for attempt in 1 2 3 4 5; do
   code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST -K - \
@@ -210,25 +215,26 @@ for attempt in 1 2 3 4 5; do
   case "$code" in
     2??)          ok=1; break ;;
     408|429|5??)  warn "confirm attempt ${attempt}: HTTP ${code} - retrying" ;;
-    4??)          denied=1; break ;;
+    4??)
+      if [[ "$ambiguous" -eq 1 ]]; then
+        warn "confirm attempt ${attempt}: HTTP ${code} does not resolve an earlier attempt"
+        confirm_unknown
+      fi
+      if rollback; then
+        die "panel rejected the confirm (HTTP ${code}) - this node is back on its previous key, re-run with a fresh token"
+      fi
+      die "panel rejected the confirm (HTTP ${code}) AND the rollback could not finish - run the recovery command printed above before anything else"
+      ;;
     *)            warn "confirm attempt ${attempt}: no usable response (${code}) - retrying" ;;
   esac
+  ambiguous=1
   sleep $((attempt * 3))
 done
 
-if [[ "$denied" -eq 1 ]]; then
-  if rollback; then
-    die "panel rejected the confirm (HTTP ${code}) - this node is back on its previous key, re-run with a fresh token"
-  fi
-  die "panel rejected the confirm (HTTP ${code}) AND the rollback could not finish - run the recovery command printed above before anything else"
-fi
 trap - ERR INT TERM
 if [[ "$ok" -ne 1 ]]; then
-  # Unknown outcome: the panel may or may not have committed. Rolling back
-  # would brick the mesh in the "committed" case, so leave the node on the
-  # new key - re-running this exact command is safe and finishes the job.
-  warn "No definite answer from the panel (last HTTP ${code}). The node keeps the new key."
-  die "confirm outcome unknown - re-run this same command (confirm is idempotent) while the token is still valid"
+  warn "No definite answer from the panel (last HTTP ${code})."
+  confirm_unknown
 fi
 
 # 4. WireGuard keeps the current session until the next handshake (120 s), so
