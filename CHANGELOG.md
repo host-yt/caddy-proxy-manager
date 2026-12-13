@@ -23,10 +23,22 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-13
+
 ### Security
 
 - Caddy node image forces `github.com/klauspost/compress` v1.20.4 via xcaddy
   `--replace` (Caddy resolves v1.20.1): CVE-2026-116591 (HIGH, zstd DoS).
+- Access portal: the deny and logout redirects are now a host-relative
+  `/hpg-portal/login` URL and `back` must be a same-origin path. A
+  client-supplied `X-Forwarded-Host` no longer reaches the `Location` header
+  (open redirect).
+- Theme and language cookies get the `Secure` flag when the request came over
+  HTTPS.
+- `golang.org/x/net` bumped to v0.65.0 (with `x/crypto` v0.61.0, `x/sys`,
+  `x/text`) for the two advisories OSV reported against v0.63.0.
+- Dependabot automerge and Caddy pin sync only trust a PR whose head commit
+  was pushed by the Dependabot or host-yt-bot account (checked by numeric id).
 
 ## [1.16.0] - 2026-12-02
 
