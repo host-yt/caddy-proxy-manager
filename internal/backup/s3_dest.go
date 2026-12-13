@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -77,7 +78,9 @@ func newS3Dest(cfg map[string]string) (*s3Dest, error) {
 	// could re-resolve elsewhere between here and every later PutObject.
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = pinnedDialer(allowPrivate(cfg))
-	opts.Transport = tr
+	// Preserve MinIO's default: don't negotiate or automatically decode gzip.
+	tr.DisableCompression = true
+	opts.Transport = s3LocationTransport{tr}
 	cli, err := minio.New(endpoint, opts)
 	if err != nil {
 		return nil, fmt.Errorf("s3: new client: %w", err)
@@ -87,6 +90,34 @@ func newS3Dest(cfg map[string]string) (*s3Dest, error) {
 		bucket: bucket,
 		prefix: strings.TrimSpace(cfg["prefix"]),
 	}, nil
+}
+
+// A location response only carries a region name in an XML envelope.
+const maxS3LocationResponseBytes = 64 << 10
+
+type s3LocationTransport struct{ http.RoundTripper }
+
+func (t s3LocationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusOK || req.Method != http.MethodGet ||
+		!req.URL.Query().Has("location") {
+		return resp, err
+	}
+	// Bound the entire body before MinIO decodes it or drains it on close.
+	// Leave object downloads and provider error handling on MinIO's usual path.
+	defer resp.Body.Close()
+	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return nil, errors.New("s3: unsupported bucket location response encoding")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxS3LocationResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("s3: read bucket location response: %w", err)
+	}
+	if len(body) > maxS3LocationResponseBytes {
+		return nil, errors.New("s3: bucket location response too large")
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
 }
 
 func (d *s3Dest) keyWithPrefix(key string) string {
