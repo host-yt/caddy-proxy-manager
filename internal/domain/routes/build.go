@@ -608,7 +608,14 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		}
 		// An enabled auth gate that cannot be emitted must not silently vanish.
 		// mTLS respects the operator's mtls.fail_open; the portal never does.
-		portalReady := s.PanelInternalHost != "" && s.PanelInternalPort != 0
+		var portalToken string
+		if portalProtect {
+			scope := security.PortalGateScope{
+				Domain: domain, Aliases: aliases, AliasesVerified: aliasesVerified, PathPrefix: path,
+			}
+			portalToken = scope.Token(s.PortalGateKey, nodeID, id)
+		}
+		portalReady := s.portalDial() != "" && portalToken != ""
 		mtlsEnforceable := sslEnabled && mtlsCACertPEM != "" && caddyapi.MTLSCAUsable(mtlsCACertPEM)
 		if wafEnabled {
 			if clean, dropped := caddyapi.SanitizeWAFDirectives(wafDirectives); dropped {
@@ -668,6 +675,8 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			// cookie itself. Skipped entirely when PanelInternalHost is unset.
 			PortalProtect: portalProtect && portalReady && portalHasGrants,
 			PortalDial:    s.portalDial(),
+			PortalNodeID:  nodeID,
+			PortalToken:   portalToken,
 			// Portal is an explicit per-route opt-in: no verifier and no grantee
 			// both mean deny, never silently serve the backend to the public.
 			PortalDenyOnMisconfig: portalProtect && (!portalReady || !portalHasGrants),

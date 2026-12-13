@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -308,28 +309,51 @@ func (s *Service) IsAllowed(ctx context.Context, routeID, userID int64) (bool, e
 	return n > 0, nil
 }
 
+// ValidGate checks one protected route's current serving state, placement and
+// matcher configuration. The signed gate identifies the route Caddy selected;
+// no other route is a candidate, even when its matchers overlap.
+func (s *Service) ValidGate(ctx context.Context, key []byte, nodeID, routeID int64, host, token string) bool {
+	if len(key) == 0 || nodeID <= 0 || routeID <= 0 || host == "" || token == "" {
+		return false
+	}
+	db := s.db()
+	if db == nil {
+		return false
+	}
+	var scope security.PortalGateScope
+	err := db.QueryRowContext(ctx, `
+		SELECT r.domain, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''), COALESCE(r.path_prefix,'')
+		  FROM routes r
+		  JOIN services sv ON sv.id = r.service_id AND sv.status = 'active'
+		  JOIN caddy_nodes n ON n.id = ? AND n.is_enabled = 1
+		 WHERE r.id = ? AND r.portal_protect = 1 AND r.domain_verified = 1
+		   AND r.status IN ('dns_ok','active','pending_ssl')
+		   AND (r.expires_at IS NULL OR r.expires_at > `+store.Now()+`)
+		   AND (r.caddy_node_id = n.id OR EXISTS (
+		         SELECT 1 FROM route_node_assignments a WHERE a.route_id = r.id AND a.node_id = n.id
+		       ))`, nodeID, routeID).
+		Scan(&scope.Domain, &scope.Aliases, &scope.AliasesVerified, &scope.PathPrefix)
+	return err == nil && scope.Verify(key, nodeID, routeID, token) &&
+		hostServedBy(host, scope.Domain, scope.Aliases, scope.AliasesVerified)
+}
+
 // ErrNoRoute means no serving route matches the request. ErrAmbiguousRoute
 // means two equally specific routes do, so there is no single policy to apply.
-// Both are deny conditions for the verifier.
+// Both identify failed lookups for the login flow.
 var (
 	ErrNoRoute        = errors.New("portal: no route for request")
 	ErrAmbiguousRoute = errors.New("portal: ambiguous route for request")
 )
 
-// RouteForRequest resolves the EXACT route a request lands on, mirroring the
-// node's own matching: a proven host matcher plus the longest path prefix,
-// which is the order routes are emitted in. Host alone is not an identity -
-// several routes can share a hostname with different grants, and one of them
-// may be public.
+// RouteForRequest looks up the destination for the login flow using the
+// request host and longest path prefix. Forward authorization uses ValidGate
+// instead because only Caddy knows which route served the request.
 func (s *Service) RouteForRequest(ctx context.Context, host, path string) (routeID int64, portalProtect bool, err error) {
 	db := s.db()
 	if db == nil {
 		return 0, false, errors.New("portal: no db")
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
-	// Both halves of the identity come from the gate config the panel emits
-	// (Host + X-Forwarded-Uri, both "set"). Missing either one means the call
-	// did not come through a gate: refuse rather than guess a route.
 	if host == "" || !strings.HasPrefix(path, "/") {
 		return 0, false, ErrNoRoute
 	}

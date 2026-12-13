@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ type PortalHandlers struct {
 	RDB      *redis.Client
 	Logger   *slog.Logger
 	Portal   *portal.Service
+	GateKey  []byte
 	Metrics  metricsLoginEmitter
 	Secure   bool                  // cookie Secure flag, mirrors the panel auth cookie
 	SameSite http.SameSite         // mirrors the panel auth cookie SameSite
@@ -176,7 +178,7 @@ func (h *PortalHandlers) loadPortalSession(ctx context.Context, r *http.Request)
 }
 
 // Verify is the endpoint Caddy's forward_auth calls. It returns 2xx when the
-// portal session is valid AND allowed for the requested host, otherwise 302 to
+// portal session is valid AND allowed for the authenticated route, otherwise 302 to
 // the login page (browsers follow the redirect). Fail closed on every error.
 func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -186,23 +188,14 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 		h.denyVerify(w, r, host, 0, 0, "no_backend")
 		return
 	}
-	// Resource identity, not host identity: several routes can share a host
-	// with different grants, and one of them may be public.
-	path, ok := portalRequestPath(r)
-	if !ok {
-		// No trusted URI => the call did not come through the emitted gate.
-		h.denyVerify(w, r, host, 0, 0, "no_route_identity")
-		return
-	}
-	routeID, protect, err := h.Portal.RouteForRequest(ctx, host, path)
-	if err != nil || routeID == 0 {
-		// Unknown, ambiguous, or unreadable: deny (fail closed).
-		h.denyVerify(w, r, host, 0, 0, "unknown_route")
-		return
-	}
-	if !protect {
-		// Portal disabled for this route: nothing to enforce, allow through.
-		w.WriteHeader(http.StatusOK)
+	// Caddy has already matched the request to the route that owns this gate.
+	// Never choose a different policy based on the request URI.
+	routeID, routeErr := strconv.ParseInt(r.Header.Get(security.PortalGateHeaderRoute), 10, 64)
+	nodeID, nodeErr := strconv.ParseInt(r.Header.Get(security.PortalGateHeaderNode), 10, 64)
+	token := r.Header.Get(security.PortalGateHeaderToken)
+	if _, ok := portalRequestPath(r); !ok || routeErr != nil || nodeErr != nil ||
+		!h.Portal.ValidGate(ctx, h.GateKey, nodeID, routeID, host, token) {
+		h.denyVerify(w, r, host, 0, 0, "invalid_gate")
 		return
 	}
 	sess := h.loadPortalSession(ctx, r)
@@ -901,10 +894,8 @@ func portalRequestHost(r *http.Request) string {
 }
 
 // portalRequestPath returns the path of the originally-requested URL, and
-// whether it is usable as a resource identity. The gate config the panel emits
-// SETs X-Forwarded-Uri (overriding whatever the client sent), so this - never a
-// route id the browser hands us - is what the policy lookup is bound to.
-// Fails closed: absent or non-absolute means "no identity".
+// whether it is usable as a same-origin redirect target. The gate sets
+// X-Forwarded-Uri from Caddy's original request URI.
 func portalRequestPath(r *http.Request) (string, bool) {
 	raw := r.Header.Get("X-Forwarded-Uri")
 	if !strings.HasPrefix(raw, "/") {

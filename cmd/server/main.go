@@ -201,9 +201,15 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		mtlsRBACKey = nil
 	}
 
+	portalGateKey, err := state.DeriveKey(security.PortalGateKeyLabel)
+	if err != nil {
+		logger.Warn("portal gate key derivation failed; protected routes will be refused", "err", err)
+	}
+
 	routesSvc := &routes.Service{
 		DB:                       wizard.DB(),
 		MTLSRBACKey:              mtlsRBACKey,
+		PortalGateKey:            portalGateKey,
 		Quota:                    &quota.Service{DB: wizard.DB},
 		Logger:                   logger,
 		AskURL:                   buildAskURL(cfg),
@@ -537,6 +543,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	adminH.Portal = portalSvc
 	portalH := &handlers.PortalHandlers{
 		DB: wizard.DB, RDB: rdb, Logger: logger, Portal: portalSvc, Metrics: mtr,
+		GateKey:  portalGateKey,
 		Secure:   cfg.Security.SessionCookieSecure,
 		SameSite: handlers.ParseSameSite(cfg.Security.SessionCookieSameSite),
 		TTL:      sessionTTL,

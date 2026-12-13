@@ -1,14 +1,18 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/portal"
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 )
@@ -54,25 +58,104 @@ func verifyRequest(uri string) *http.Request {
 	return r
 }
 
-// HPG-002 regression: a protected path on a host that also serves a public
-// route used to be answered by whichever record the host lookup returned
-// first, so an anonymous request could get a 200. The decision must follow the
-// path to the exact route.
+func bindPortalGate(r *http.Request, key []byte, nodeID, routeID int64, prefix string) {
+	scope := security.PortalGateScope{Domain: "app.example", PathPrefix: prefix}
+	r.Header.Set(security.PortalGateHeaderRoute, strconv.FormatInt(routeID, 10))
+	r.Header.Set(security.PortalGateHeaderNode, strconv.FormatInt(nodeID, 10))
+	r.Header.Set(security.PortalGateHeaderToken, scope.Token(key, nodeID, routeID))
+}
+
 func TestVerifyBindsDecisionToExactRoute(t *testing.T) {
 	db := portalVerifyDB(t)
-	h := &PortalHandlers{DB: func() *sql.DB { return db }, Portal: portal.New(func() *sql.DB { return db })}
-
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id, name, api_url, is_enabled, node_group_id) VALUES (2, 'edge2', 'http://n2:2019', 1, 1)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, path_prefix, upstream_port, upstream_scheme,
+		   ssl_enabled, status, kind, domain_verified, portal_protect)
+		   VALUES (12, 1, 2, 'app.example', '/team-a/docs', 8080, 'http', 1, 'active', 'proxy', 1, 0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dbf := func() *sql.DB { return db }
+	h := &PortalHandlers{DB: dbf, Portal: portal.New(dbf), GateKey: []byte("portal-verifier-test-key"), Logger: slog.Default()}
+	req := func() *http.Request {
+		r := verifyRequest("/team-a/docs/page?x=1")
+		bindPortalGate(r, h.GateKey, 1, 11, "/team-a")
+		return r
+	}
 	rec := httptest.NewRecorder()
-	h.Verify(rec, verifyRequest("/team-a/secret?x=1"))
+	h.Verify(rec, req())
 	if rec.Code != http.StatusFound {
-		t.Errorf("anonymous request to the protected path: status = %d, want 302", rec.Code)
+		t.Fatalf("anonymous request to protected route with a public overlap on another node: status = %d, want 302", rec.Code)
 	}
 
-	rec = httptest.NewRecorder()
-	h.Verify(rec, verifyRequest("/public/page"))
-	if rec.Code != http.StatusOK {
-		t.Errorf("public sibling path: status = %d, want 200", rec.Code)
-	}
+	t.Run("session grants apply to the serving route", func(t *testing.T) {
+		h.RDB = portalTestRedis(t)
+		for _, q := range []string{
+			`INSERT INTO users (id, email, password_hash, role, is_active) VALUES (100, 'member@example.com', 'unused', 'client', 1)`,
+			`INSERT INTO access_groups (id, name, client_id) VALUES (100, 'team-a', 1)`,
+			`INSERT INTO access_group_members (group_id, user_id) VALUES (100, 100)`,
+			`INSERT INTO route_access_grants (route_id, group_id) VALUES (11, 100)`,
+			`INSERT INTO route_node_assignments (route_id, node_id) VALUES (11, 2)`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rec := httptest.NewRecorder()
+		if err := h.createPortalSession(context.Background(), rec, 100, "member@example.com", "Member", false); err != nil {
+			t.Fatal(err)
+		}
+		cookie := cookieNamed(rec, portalCookie)
+		if cookie == nil {
+			t.Fatal("portal session cookie missing")
+		}
+		t.Cleanup(func() { h.RDB.Del(context.Background(), portalSessPrefix+cookie.Value) })
+		check := func(r *http.Request, want int) {
+			t.Helper()
+			r = r.Clone(r.Context())
+			r.AddCookie(cookie)
+			rec := httptest.NewRecorder()
+			h.Verify(rec, r)
+			if rec.Code != want {
+				t.Fatalf("status = %d, want %d", rec.Code, want)
+			}
+			if want == http.StatusOK && rec.Header().Get("X-Forwarded-User") != "Member" {
+				t.Fatal("authorized verifier response is missing the user identity")
+			}
+		}
+		check(req(), http.StatusOK)
+		peer := req()
+		bindPortalGate(peer, h.GateKey, 2, 11, "/team-a")
+		check(peer, http.StatusOK)
+		for _, tc := range []struct {
+			header, value string
+		}{
+			{security.PortalGateHeaderToken, ""},
+			{security.PortalGateHeaderToken, "invalid"},
+			{security.PortalGateHeaderRoute, "12"},
+			{security.PortalGateHeaderNode, "2"},
+			{"X-Forwarded-Host", "other.example"},
+		} {
+			r := req()
+			r.Header.Set(tc.header, tc.value)
+			check(r, http.StatusFound)
+		}
+		change := func(q string) {
+			t.Helper()
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		change(`DELETE FROM route_node_assignments WHERE route_id = 11 AND node_id = 2`)
+		check(peer, http.StatusFound)
+		change(`UPDATE routes SET path_prefix = '/other' WHERE id = 11`)
+		check(req(), http.StatusFound)
+		change(`UPDATE routes SET path_prefix = '/team-a' WHERE id = 11`)
+		change(`DELETE FROM route_access_grants WHERE route_id = 11`)
+		check(req(), http.StatusFound)
+	})
 }
 
 // The resource identity comes from the gate config the panel emits. Without

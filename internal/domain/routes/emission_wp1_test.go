@@ -42,7 +42,7 @@ func TestPortalProtectWithNoGrantsDenies(t *testing.T) {
 	db := migratedSQLite(t)
 	id := seedWP1(t, db, ", portal_protect", ", 1")
 	svc := &Service{DB: db, Logger: slog.Default(),
-		PanelInternalHost: "panel", PanelInternalPort: 8080}
+		PanelInternalHost: "panel", PanelInternalPort: 8080, PortalGateKey: []byte("portal-builder-test-key")}
 
 	built, ids, err := svc.buildRoutesForNode(context.Background(), 1)
 	if err != nil {

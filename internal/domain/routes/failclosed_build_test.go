@@ -148,10 +148,17 @@ func TestBuildRoutesPortalFailClosed(t *testing.T) {
 	}
 	assertBackendUnreachable(t, r)
 
-	// Verifier configured -> normal gated route, no deny.
+	// A dial without a signing key still cannot emit an authenticated gate.
 	svc = &Service{DB: db, PanelInternalHost: "app", PanelInternalPort: 8080}
+	assertBackendUnreachable(t, findBuilt(t, svc, ctx, nodeID, routeID))
+
+	// Verifier and signing key configured -> normal gated route, no deny.
+	svc.PortalGateKey = []byte("portal-builder-test-key")
 	r = findBuilt(t, svc, ctx, nodeID, routeID)
 	if r.PortalDenyOnMisconfig || !r.PortalProtect {
 		t.Errorf("with a verifier: want protect=true deny=false, got protect=%v deny=%v", r.PortalProtect, r.PortalDenyOnMisconfig)
+	}
+	if r.PortalNodeID != nodeID || r.PortalToken == "" {
+		t.Fatal("protected route did not receive a signed gate for its node")
 	}
 }

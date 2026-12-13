@@ -450,6 +450,13 @@ func TestBuildRoutePortalForwardAuth(t *testing.T) {
 	on := base
 	on.PortalProtect = true
 	on.PortalDial = "app:8080"
+	on.PortalNodeID = 7
+	on.PortalToken = "test-token"
+	noToken := on
+	noToken.PortalToken = ""
+	if s := mustJSON(noToken); strings.Contains(s, "reverse_proxy") {
+		t.Errorf("unsigned portal route must deny\nfull: %s", s)
+	}
 	s = mustJSON(on)
 	for _, want := range []string{
 		`"/hpg-portal/*"`,
@@ -457,7 +464,7 @@ func TestBuildRoutePortalForwardAuth(t *testing.T) {
 		`"dial":"app:8080"`,
 		// The panel derives the authorization subject from these, and only
 		// from `set`: a `default`/`add` spelling makes the portal deny all.
-		`"set":{"Host":["{http.request.host}"],"X-Forwarded-Host":["{http.request.host}"],"X-Forwarded-Method":["{http.request.method}"],"X-Forwarded-Proto":["{http.request.scheme}"],"X-Forwarded-Uri":["{http.request.orig_uri}"],"X-Real-IP":["{http.request.client_ip}"]}`,
+		`"set":{"Host":["{http.request.host}"],"X-Forwarded-Host":["{http.request.host}"],"X-Forwarded-Method":["{http.request.method}"],"X-Forwarded-Proto":["{http.request.scheme}"],"X-Forwarded-Uri":["{http.request.orig_uri}"],"X-Hpg-Portal-Node":["7"],"X-Hpg-Portal-Route":["55"],"X-Hpg-Portal-Token":["test-token"],"X-Real-IP":["{http.request.client_ip}"]}`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("portal emission missing %q\nfull: %s", want, s)
@@ -537,6 +544,8 @@ func TestBuildRouteCacheSuppressedForAuthGates(t *testing.T) {
 	portal := base
 	portal.PortalProtect = true
 	portal.PortalDial = "app:8080"
+	portal.PortalNodeID = 1
+	portal.PortalToken = "test-token"
 	sso := base
 	sso.SSOProviderURL = "https://sso.example.com"
 	basic := base
@@ -629,7 +638,7 @@ func TestForwardAuthRequestBuffersBounded(t *testing.T) {
 	sso := Route{ID: "1", Hosts: []string{"s.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80,
 		SSOProviderURL: "https://sso.example.com"}
 	portal := Route{ID: "2", Hosts: []string{"p.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80,
-		PortalProtect: true, PortalDial: "app:8080"}
+		PortalProtect: true, PortalNodeID: 1, PortalToken: "test-token", PortalDial: "app:8080"}
 	rbac := Route{ID: "3", Hosts: []string{"m.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80,
 		PanelBaseURL: "http://app:8080", MTLSPathRules: []MTLSPathRule{{PathPattern: "/*", RequiredRole: "admin"}}}
 	want := `"request_buffers":10485760`

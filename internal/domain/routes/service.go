@@ -134,6 +134,8 @@ type Service struct {
 	// token embedded in each node's Caddy config. Derived from APP_SECRET by
 	// the caller; empty disables token issuance.
 	MTLSRBACKey []byte
+	// PortalGateKey signs each protected route's node-specific verifier call.
+	PortalGateKey []byte
 
 	// DecryptNodeSecret opens values encrypted with the panel's unscoped state
 	// key: today the per-node admin-proxy key written by the tunnel enable /

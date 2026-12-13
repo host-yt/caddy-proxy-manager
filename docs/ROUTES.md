@@ -455,25 +455,24 @@ distinction matters for anyone reasoning from the checkbox alone: enabling
 protection and forgetting to grant a group takes the route down, it does not
 leave it open.
 
-### How a request is matched to a route
+<!-- coderabbit-ai-generated:v1 -->
 
-The verifier does not trust anything the request claims about itself; it
-looks the request up the same way the node does when it builds config
-(`RouteForRequest`):
+<!-- coderabbit-ai-generated-section:v1:bbabd823bb76cf0a195627b72397c9eb304995ad384b23c4397ccd38c6ae3587 -->
 
-- **Host**: the primary domain, or any alias whose ownership is proven -
-  the same set described in [Alias verification](#2-alias-verification).
-- **Path**: the longest `path_prefix` under that host the request path
-  starts with (a route with no prefix is the host's catch-all).
-- Only routes with `domain_verified = 1` and status `dns_ok`, `active` or
-  `pending_ssl` are candidates - the same set the node actually serves.
-- Two routes on the host tying on prefix length is an **ambiguous** match,
-  and an ambiguous match is denied. There is no "probably right" route for
-  an access check.
+### How the verifier identifies a route
 
-Both the host and the path used for this lookup come from the gate config
-the panel itself wrote into the route's Caddy handler chain (forwarded
-`Host` and `X-Forwarded-Uri`); a check missing either is refused outright.
+Caddy selects the route using its host and path matchers. The portal gate
+presents a token signed by the panel for that exact route, the serving node,
+and the route's host and path settings. The verifier checks that the route is
+still protected, eligible to serve, and assigned to that node, including
+fan-out assignments. It checks the session and grants for that route only.
+
+Public routes do not send a gate check. Requests with a missing or invalid
+token are denied. When upgrading the panel, refresh the Caddy configuration
+on every node serving a protected route. Until refreshed, an older gate
+cannot authorize protected requests.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Public paths are explicit and opt-in
 

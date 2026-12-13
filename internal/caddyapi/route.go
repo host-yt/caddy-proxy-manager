@@ -318,6 +318,8 @@ type Route struct {
 	// that dial. Empty PortalDial cannot serve the route at all: BuildRoute
 	// denies it rather than falling through to the naked upstream.
 	PortalProtect bool
+	PortalNodeID  int64
+	PortalToken   string
 	PortalDial    string // panel host:port reachable from the node
 	PortalTLS     bool   // dial the panel over https
 	PortalSNI     string // SNI for the panel TLS handshake (panel public host)
@@ -465,9 +467,8 @@ func buildRoute(r Route) map[string]any {
 
 	// Fail closed: an auth gate the operator enabled could not be emitted, so
 	// the domain resolves to a 503 error page instead of the naked upstream.
-	// PortalProtect without a dial target is the same condition even if the
-	// caller forgot to flag it - the gate cannot be built, so nothing serves.
-	if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig || (r.PortalProtect && r.PortalDial == "") || WAFUnenforceable(r) {
+	portalMissingGate := r.PortalProtect && (r.PortalDial == "" || r.PortalNodeID <= 0 || r.PortalToken == "")
+	if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig || portalMissingGate || WAFUnenforceable(r) {
 		return map[string]any{
 			"@id":    "route_" + r.ID,
 			"match":  []any{match},
@@ -1147,13 +1148,8 @@ func buildRoute(r Route) map[string]any {
 		handlers = append(handlers, forwardAuthGate(fwd, "/outpost.goauthentik.io/auth/caddy", ssoMatchers))
 	}
 
-	// Built-in forward-auth portal. Same Caddy forward_auth mechanism as the
-	// external-SSO block above, but the verifier is the panel itself. Fail
-	// closed: when PortalProtect is on but no panel dial is reachable we skip
-	// emission rather than serve the route unprotected with a stale config -
-	// the route stays gated only if the verifier exists (callers must not set
-	// PortalProtect without PortalDial).
-	if r.PortalProtect && r.PortalDial != "" {
+	// Missing portal gate configuration is handled by the early deny above.
+	if r.PortalProtect {
 		handlers = append(handlers, buildPortalForwardAuth(r)...)
 	}
 
@@ -2141,14 +2137,9 @@ func ssoCopyHeadersHandle(hdrs []string) []any {
 // buildPortalForwardAuth emits the Caddy handler chain for the built-in
 // access portal: a passthrough subroute so /hpg-portal/* (login UI + verify)
 // reaches the panel un-gated, then a forward_auth subroute that calls the
-// panel's verify endpoint on every GET/HEAD document load. The panel returns
-// 2xx when the portal session is allowed for this host, 401/302 otherwise.
-//
-// Mirrors the external-SSO emission: original Host is preserved so the panel
-// knows which protected host is being requested, and X-Forwarded-* carry the
-// original method/uri/proto for the redirect-back handshake. Static assets +
-// XHR are skipped (same rationale as SSO) so a hard refresh doesn't stampede
-// the verifier and so cross-origin XHR redirects don't break SPAs.
+// panel's verify endpoint except on explicitly public paths for GET/HEAD.
+// The panel returns 2xx when the portal session is allowed for this route.
+// The original host and URI are forwarded for the redirect-back handshake.
 func buildPortalForwardAuth(r Route) []any {
 	mkRP := func(extra map[string]any) map[string]any {
 		rp := map[string]any{
@@ -2169,7 +2160,8 @@ func buildPortalForwardAuth(r Route) []any {
 	}
 	hostPreserve := map[string]any{
 		"request": map[string]any{
-			"set": map[string]any{"Host": []string{"{http.request.host}"}},
+			"set":    map[string]any{"Host": []string{"{http.request.host}"}},
+			"delete": []string{security.PortalGateHeaderRoute, security.PortalGateHeaderNode, security.PortalGateHeaderToken},
 		},
 	}
 
@@ -2198,12 +2190,15 @@ func buildPortalForwardAuth(r Route) []any {
 		"headers": map[string]any{
 			"request": map[string]any{
 				"set": map[string]any{
-					"Host":               []string{"{http.request.host}"},
-					"X-Forwarded-Method": []string{"{http.request.method}"},
-					"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
-					"X-Forwarded-Host":   []string{"{http.request.host}"},
-					"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
-					"X-Real-IP":          []string{"{http.request.client_ip}"},
+					"Host":                         []string{"{http.request.host}"},
+					"X-Forwarded-Method":           []string{"{http.request.method}"},
+					"X-Forwarded-Uri":              []string{"{http.request.orig_uri}"},
+					"X-Forwarded-Host":             []string{"{http.request.host}"},
+					"X-Forwarded-Proto":            []string{"{http.request.scheme}"},
+					"X-Real-IP":                    []string{"{http.request.client_ip}"},
+					security.PortalGateHeaderRoute: []string{r.ID},
+					security.PortalGateHeaderNode:  []string{strconv.FormatInt(r.PortalNodeID, 10)},
+					security.PortalGateHeaderToken: []string{r.PortalToken},
 				},
 				"delete": []string{"Content-Length"},
 			},

@@ -161,7 +161,7 @@ func TestErrorPageBrandingIsNotAnInjectionPoint(t *testing.T) {
 func TestForwardAuthKeepsDownstreamMethod(t *testing.T) {
 	for name, r := range map[string]Route{
 		"portal": {ID: "94", Hosts: []string{"p.example.com"}, UpstreamIP: "10.0.0.9",
-			UpstreamPort: 8080, PortalProtect: true, PortalDial: "app:8080"},
+			UpstreamPort: 8080, PortalProtect: true, PortalNodeID: 1, PortalToken: "test-token", PortalDial: "app:8080"},
 		"external sso": {ID: "95", Hosts: []string{"s.example.com"}, UpstreamIP: "10.0.0.9",
 			UpstreamPort: 8080, SSOProviderURL: "https://idp.example.com", SSOStrictMode: true},
 	} {

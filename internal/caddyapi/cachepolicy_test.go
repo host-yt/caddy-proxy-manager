@@ -117,7 +117,7 @@ func TestGatedWinsAtEqualSpecificity(t *testing.T) {
 	routes := []Route{
 		{ID: "1", Hosts: []string{"y.example.com"}, PathPrefix: "/app", UpstreamIP: "10.0.0.1", UpstreamPort: 80},
 		{ID: "2", Hosts: []string{"y.example.com"}, PathPrefix: "/abc", UpstreamIP: "10.0.0.2", UpstreamPort: 80,
-			PortalProtect: true, PortalDial: "127.0.0.1:8080"},
+			PortalProtect: true, PortalNodeID: 1, PortalToken: "test-token", PortalDial: "127.0.0.1:8080"},
 	}
 	sorted := SortRoutesForEmission(routes)
 	if !RouteAuthGated(sorted[0]) {
