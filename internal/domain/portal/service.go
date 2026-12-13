@@ -330,7 +330,10 @@ func (s *Service) RouteForRequest(ctx context.Context, host, path string) (route
 	// Both halves of the identity come from the gate config the panel emits
 	// (Host + X-Forwarded-Uri, both "set"). Missing either one means the call
 	// did not come through a gate: refuse rather than guess a route.
-	if host == "" || !strings.HasPrefix(path, "/") {
+	// A request host must be a concrete ASCII name, with no wildcard or
+	// syntax that would change under matcher normalization.
+	if strings.Contains(host, "*") || !caddyapi.ValidHostMatcher(host) ||
+		caddyapi.NormalizeHost(host) != host || !strings.HasPrefix(path, "/") {
 		return 0, false, ErrNoRoute
 	}
 	// Prefilter in SQL, decide in Go: alias lists and wildcard labels cannot be
@@ -342,8 +345,8 @@ func (s *Service) RouteForRequest(ctx context.Context, host, path string) (route
 		  WHERE COALESCE(domain_verified,0) = 1
 		    AND status IN ('dns_ok','active','pending_ssl')
 		    AND (LOWER(domain) = ? OR domain LIKE '%*%'
-		         OR LOWER(COALESCE(aliases,'')) LIKE ? OR COALESCE(aliases,'') LIKE '%*%')`,
-		host, "%"+host+"%")
+		         OR LOWER(COALESCE(aliases,'')) LIKE ? `+store.LikeEscapeBackslash()+` OR COALESCE(aliases,'') LIKE '%*%')`,
+		host, store.LikeContains(host))
 	if err != nil {
 		return 0, false, fmt.Errorf("portal: route for request: %w", err)
 	}
@@ -401,7 +404,7 @@ func (s *Service) RouteForRequest(ctx context.Context, host, path string) (route
 // hostServedBy mirrors buildRoutesForNode's host matchers: the primary domain
 // always, plus only aliases whose ownership was proven.
 func hostServedBy(host, domain, aliases, aliasesVerified string) bool {
-	if caddyapi.HostsOverlap(domain, host) {
+	if matchesRequestHost(host, domain) {
 		return true
 	}
 	proven := map[string]bool{}
@@ -409,11 +412,22 @@ func hostServedBy(host, domain, aliases, aliasesVerified string) bool {
 		proven[a] = true
 	}
 	for _, a := range splitHosts(aliases) {
-		if proven[a] && caddyapi.HostsOverlap(a, host) {
+		if proven[a] && matchesRequestHost(host, a) {
 			return true
 		}
 	}
 	return false
+}
+
+// matchesRequestHost compares a validated, concrete host against a stored
+// route hostname. The route write paths only allow a wildcard as "*.<zone>".
+// Like Caddy, that wildcard consumes exactly one label.
+func matchesRequestHost(host, matcher string) bool {
+	if zone, wildcard := strings.CutPrefix(matcher, "*."); wildcard {
+		_, suffix, hasLabel := strings.Cut(host, ".")
+		return hasLabel && strings.EqualFold(suffix, zone)
+	}
+	return strings.EqualFold(host, matcher)
 }
 
 // hostExact: host is the domain or a proven alias verbatim, not via a wildcard.

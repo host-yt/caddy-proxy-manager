@@ -244,3 +244,41 @@ func TestRouteForRequestExactBeatsWildcard(t *testing.T) {
 		t.Errorf("wildcard host: got route %d, %v; want 44", id, err)
 	}
 }
+
+func TestRouteForRequestRequiresConcreteHostMatch(t *testing.T) {
+	db := migratedSQLite(t)
+	baseFixture(t, db)
+	insertRoute(t, db, 46, "primary.example", "", 1)
+	exec(t, db, `UPDATE routes SET aliases = '*.shop.example,alias.example', aliases_verified = '*.shop.example,alias.example' WHERE id = 46`)
+	// Even if an unsupported legacy matcher gets into the candidate set, it
+	// cannot supply a policy for a host it does not serve.
+	insertRoute(t, db, 47, "legacy.example", "/private", 0)
+	exec(t, db, `UPDATE routes SET aliases = 'bad*.shop.example', aliases_verified = 'bad*.shop.example' WHERE id = 47`)
+
+	svc := New(func() *sql.DB { return db })
+	for _, tc := range []struct {
+		host  string
+		match bool
+	}{
+		{"PRIMARY.example", true},
+		{"ALIAS.example", true},
+		{"store.shop.example", true},
+		{"shop.example", false},
+		{"nested.store.shop.example", false},
+		{"store.shop.example.", false},
+		{"*.shop.example", false},
+		{"bad%.shop.example", false},
+		{"unrelated.example", false},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			id, protect, err := svc.RouteForRequest(context.Background(), tc.host, "/private")
+			if tc.match {
+				if err != nil || id != 46 || !protect {
+					t.Fatalf("got (%d, %v, %v), want protected route 46", id, protect, err)
+				}
+			} else if !errors.Is(err, ErrNoRoute) {
+				t.Fatalf("got (%d, %v, %v), want ErrNoRoute", id, protect, err)
+			}
+		})
+	}
+}
