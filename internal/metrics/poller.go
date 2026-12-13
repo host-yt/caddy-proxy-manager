@@ -60,7 +60,14 @@ func New(db func() *sql.DB, logger *slog.Logger) *Poller {
 		DB:       db,
 		Logger:   logger,
 		Interval: 60 * time.Second,
-		HC:       &http.Client{Timeout: 5 * time.Second},
+		HC: &http.Client{
+			Timeout: 5 * time.Second,
+			// Scrape only the configured node's metrics endpoint. A node
+			// must not be able to redirect the panel to another endpoint.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
