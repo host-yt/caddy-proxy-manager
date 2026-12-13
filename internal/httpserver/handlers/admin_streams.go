@@ -613,17 +613,29 @@ func streamShareKey(matchMode string, port int, prefixes []string) string {
 var rdpLoginRe = regexp.MustCompile(`^[a-z0-9._@/-]{1,16}$`)
 
 // rdpLoginPrefixes normalises the login prefixes of an RDP stream: lowercase,
-// trimmed, deduplicated. Empty means the stream takes every login.
+// trimmed, deduplicated. Empty means the stream takes every login. The joined
+// list must fit share_key (VARCHAR(255) behind "rdp:"), which also bounds the
+// work here and in rdpPrefixClash.
 func rdpLoginPrefixes(in []string) ([]string, error) {
+	const maxJoined = 255 - len("rdp:")
 	var out []string
+	seen := make(map[string]struct{})
+	joined := -1 // no leading comma
 	for _, v := range in {
 		v = strings.ToLower(strings.TrimSpace(v))
-		if v == "" || slices.Contains(out, v) {
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
 			continue
 		}
 		if !rdpLoginRe.MatchString(v) {
 			return nil, fmt.Errorf("login prefix %q: use 1-16 of a-z 0-9 . _ @ / -", v)
 		}
+		if joined += 1 + len(v); joined > maxJoined {
+			return nil, fmt.Errorf("too many login prefixes: at most %d characters in total", maxJoined)
+		}
+		seen[v] = struct{}{}
 		out = append(out, v)
 	}
 	return out, nil
