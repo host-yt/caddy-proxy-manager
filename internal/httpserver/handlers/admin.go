@@ -863,7 +863,7 @@ type nodesData struct {
 	Groups       []nodeGroup
 	NewJoinToken string // one-shot plaintext shown on the page immediately after mint
 	NewJoinTTL   string // ISO timestamp
-	AppURL       string // for rendering the one-liner curl command
+	JoinCommand  string
 	// TunnelCreds is non-nil right after a tunnel enable/rotate; the
 	// template renders a modal with copy buttons. The stash key is
 	// deleted on read so refresh hides it.
@@ -872,11 +872,6 @@ type nodesData struct {
 
 func (h *AdminHandlers) Nodes(w http.ResponseWriter, r *http.Request) {
 	d := nodesData{baseAdminData: h.base(r, "Caddy nodes")}
-	if h.State != nil {
-		if st := h.State.Get(); st.App != nil {
-			d.AppURL = st.App.URL
-		}
-	}
 	h.populateNodesData(r.Context(), &d)
 	if nonce := r.URL.Query().Get("show_creds"); nonce != "" {
 		d.TunnelCreds = h.fetchTunnelCreds(r.Context(), nonce)
@@ -5758,7 +5753,7 @@ func (h *AdminHandlers) NodesJoinToken(w http.ResponseWriter, r *http.Request) {
 	d := nodesData{baseAdminData: h.base(r, "Caddy nodes")}
 	d.NewJoinToken = tk.Plain
 	d.NewJoinTTL = tk.ExpiresAt.Format(time.RFC3339)
-	d.AppURL = appURLFromInstallState(h.State)
+	d.JoinCommand = nodeScriptCommand(appURLFromInstallState(h.State), "node.sh", "--manager")
 	h.populateNodesData(r.Context(), &d)
 	h.render(w, "nodes", d)
 }

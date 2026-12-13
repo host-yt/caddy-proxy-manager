@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hostyt Proxy Gateway - remote Caddy node bootstrap.
 #
-#   curl -fsSL https://panel.example.com/install/node.sh | sudo bash -s -- \
+#   curl -q -fsSL --proto '=https' https://panel.example.com/install/node.sh | sudo bash -s -- \
 #     --manager https://panel.example.com
 #
 # The join token is prompted for on the terminal (or read from
@@ -48,6 +48,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+[[ "${MANAGER,,}" == https://?* ]] || { echo "--manager must be an https:// URL" >&2; exit 2; }
 
 if [[ -n "$TOKEN_FILE" ]]; then
   TOKEN=$(tr -d '[:space:]' < "$TOKEN_FILE") || { echo "cannot read --token-file $TOKEN_FILE" >&2; exit 2; }
@@ -107,7 +109,7 @@ payload=$(HPG_JOIN_TOKEN="$TOKEN" jq -n \
   '{token:env.HPG_JOIN_TOKEN, public_hostname:$h, public_ip:$i, supports_psk:true}')
 # No -f: the error body says why a join was refused. The status code rides on
 # the last line (--fail-with-body needs curl 7.76+).
-resp=$(curl -sS --max-time 30 -w '\n%{http_code}' \
+resp=$(curl -q -sS --proto '=https' --globoff --max-time 30 -w '\n%{http_code}' \
   -H 'Content-Type: application/json' \
   -X POST "$MANAGER/api/v1/nodes/join" \
   --data-binary @- <<<"$payload") || die "could not reach the manager at $MANAGER"

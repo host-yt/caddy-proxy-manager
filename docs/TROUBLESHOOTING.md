@@ -310,7 +310,7 @@ side.
    the token's 30-minute lifetime, so re-running finishes the job:
 
    ```bash
-   curl -fsSL https://panel.example.com/install/node-psk.sh | sudo bash -s -- \
+   curl -q -fsSL --proto '=https' https://panel.example.com/install/node-psk.sh | sudo bash -s -- \
      --panel https://panel.example.com
    ```
 

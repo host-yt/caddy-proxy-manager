@@ -148,7 +148,7 @@ install_step start   "install_token=$INSTALL_TOKEN"
 install_step profile "profile=advanced"
 install_step db      "host=mariadb&port=3306&name=$DB_NAME&user=hpg&password=hpgpskpw&db_driver=mysql"
 install_step admin   "full_name=PSK+Admin&email=$ADMIN_EMAIL&password=$ADMIN_PASSWORD&password_confirm=$ADMIN_PASSWORD"
-install_step app     "url=http%3A%2F%2Fpanel%3A8080"
+install_step app     "url=https%3A%2F%2F127.0.0.1%3A9443"
 install_step smtp    "skip=1"
 # The wizard insists on a first node; park it on an unreachable URL. It has
 # no wg_public_key so the config writer ignores it.
@@ -171,6 +171,45 @@ poll_until "sidecar brought wg0 up in the panel netns" 60 \
 GID=$(sqlq "SELECT id FROM node_groups LIMIT 1;")
 [[ -n "$GID" ]] || fail "no node_group"
 
+# Give each test node a local TLS frontend with a trusted, disposable CA.
+# The second listener exercises rollback after an authenticated 403.
+start_tls_proxy() {
+	cc exec -T "$1" bash -ec '
+export XDG_DATA_HOME=/tmp/psk-tls
+cat > /tmp/psk.Caddyfile <<EOF
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+https://127.0.0.1:9443 {
+	tls internal
+	reverse_proxy panel:8080
+}
+https://127.0.0.1:9999 {
+	tls internal
+	handle /api/node/psk/confirm {
+		respond "denied by the e2e harness" 403
+	}
+	handle {
+		reverse_proxy panel:8080
+	}
+}
+EOF
+nohup caddy run --config /tmp/psk.Caddyfile --adapter caddyfile >/var/log/psk-tls.log 2>&1 </dev/null &
+export CURL_CA_BUNDLE=/tmp/psk-tls/caddy/pki/authorities/local/root.crt
+for attempt in {1..30}; do
+	if curl -qfsS https://127.0.0.1:9443/healthz >/dev/null 2>&1; then exit 0; fi
+	sleep 1
+done
+cat /var/log/psk-tls.log >&2
+exit 1'
+}
+start_tls_proxy node-a
+start_tls_proxy node-b
+NODE_PANEL=https://127.0.0.1:9443
+NODE_TLS_ENV='export CURL_CA_BUNDLE=/tmp/psk-tls/caddy/pki/authorities/local/root.crt'
+
 # join_node CONTAINER NAME IP OLD_SCRIPT -> echoes the new node id
 join_node() {
 	local svc="$1" name="$2" ip="$3" old="$4" tok html sed_expr
@@ -182,9 +221,10 @@ join_node() {
 	sed_expr="s/, supports_psk:true//"
 	[[ "$old" == "old" ]] || sed_expr="s/^$//"
 	cc exec -T "$svc" bash -c "
-		curl -fsS http://panel:8080/install/node.sh -o /tmp/join.sh
+		$NODE_TLS_ENV
+		curl -fsS $NODE_PANEL/install/node.sh -o /tmp/join.sh
 		sed -i '$sed_expr' /tmp/join.sh
-		bash /tmp/join.sh --manager http://panel:8080 --token $tok \
+		bash /tmp/join.sh --manager $NODE_PANEL --token $tok \
 			--public-hostname $name.psk.test --public-ip $ip" >/dev/null \
 		|| fail "node-join.sh failed on $svc"
 	# The joined api_url is Caddy's plain admin API on :2019 and these nodes
@@ -261,7 +301,7 @@ TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_A" 
 	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
 [[ -n "$TOKEN" ]] || fail "node detail page printed no rekey token"
 cc exec -T node-a bash -c \
-	"umask 077; echo $TOKEN > /root/psk-token; curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://panel:8080 --token-file /root/psk-token" \
+	"$NODE_TLS_ENV; umask 077; echo $TOKEN > /root/psk-token; curl -q -fsSL --proto =https $NODE_PANEL/install/node-psk.sh | bash -s -- --panel $NODE_PANEL --token-file /root/psk-token" \
 	|| fail "node-psk.sh failed"
 T1=$(date +%s)
 NEW_A=$(cc exec -T node-a sed -n 's/^PresharedKey = //p' /etc/wireguard/wg0.conf | tr -d '\r')
@@ -288,32 +328,17 @@ log "SCENARIO 3: confirm denied -> rollback"
 # A reverse proxy on the node that passes the fetch through and answers 403
 # to the confirm: a definite 4xx, which is the only thing the script treats
 # as "roll back" (5xx/timeouts are retried on purpose).
-deny_proxy() {
-	cc exec -T "$1" bash -c 'cat > /tmp/deny.Caddyfile <<EOF
-{
-	admin off
-}
-:9999 {
-	handle /api/node/psk/confirm {
-		respond "denied by the e2e harness" 403
-	}
-	handle {
-		reverse_proxy panel:8080
-	}
-}
-EOF
-nohup caddy run --config /tmp/deny.Caddyfile --adapter caddyfile >/var/log/deny.log 2>&1 &
-sleep 3'
-}
-deny_proxy node-a
 BEFORE_ACTIVE=$(sqlq "SELECT SHA2(wg_psk_enc,256) FROM caddy_nodes WHERE id=$NODE_A;")
 admin_post "admin/nodes/$NODE_A/psk/rotate" "" >/dev/null
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_A" \
 	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
-if cc exec -T node-a bash -c \
-	"curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://127.0.0.1:9999 --token $TOKEN"; then
+if rekey_output=$(cc exec -T node-a bash -o pipefail -c \
+	"$NODE_TLS_ENV; curl -q -fsSL --proto =https $NODE_PANEL/install/node-psk.sh | bash -s -- --panel https://127.0.0.1:9999 --token $TOKEN" 2>&1); then
 	fail "node-psk.sh reported success against a 403 confirm"
 fi
+[[ "$rekey_output" == *"panel rejected the confirm (HTTP 403)"* ]] \
+	|| fail "expected the script to reach the confirm endpoint and receive HTTP 403"
+
 [[ "$(cc exec -T node-a sed -n 's/^PresharedKey = //p' /etc/wireguard/wg0.conf | tr -d '\r')" == "$NEW_A" ]] \
 	|| fail "rollback did not restore the previous key in wg0.conf"
 pass "rollback restored the previous key in the node's wg0.conf"
@@ -381,14 +406,16 @@ poll_until "mesh to node-a is consistent and up after the clear" 90 mesh_up 10.6
 # `wg syncconf` silently keeps the staged key on the interface.
 
 log "SCENARIO 6: denied confirm on a FIRST-TIME enable (node-b, no prior key)"
-deny_proxy node-b
 admin_post "admin/nodes/$NODE_B/psk/enable" "" >/dev/null
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_B" \
 	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
-if cc exec -T node-b bash -c \
-	"curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://127.0.0.1:9999 --token $TOKEN"; then
+if rekey_output=$(cc exec -T node-b bash -o pipefail -c \
+	"$NODE_TLS_ENV; curl -q -fsSL --proto =https $NODE_PANEL/install/node-psk.sh | bash -s -- --panel https://127.0.0.1:9999 --token $TOKEN" 2>&1); then
 	fail "node-psk.sh reported success against a 403 confirm"
 fi
+[[ "$rekey_output" == *"panel rejected the confirm (HTTP 403)"* ]] \
+	|| fail "expected the script to reach the confirm endpoint and receive HTTP 403"
+
 evidence node-b "after the rolled-back first-time enable"
 if cc exec -T node-b grep -q '^PresharedKey' /etc/wireguard/wg0.conf; then
 	fail "rollback left a PresharedKey line in node-b's wg0.conf"

@@ -2,7 +2,7 @@
 # Hostyt Proxy Gateway - install the mesh WireGuard preshared key on a node
 # that joined before preshared keys existed.
 #
-#   curl -fsSL https://panel.example.com/install/node-psk.sh | sudo bash -s -- \
+#   curl -q -fsSL --proto '=https' https://panel.example.com/install/node-psk.sh | sudo bash -s -- \
 #     --panel https://panel.example.com
 #
 # The rekey token (node detail page) is prompted for on the terminal, or read
@@ -45,6 +45,8 @@ log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mERR\033[0m %s\n' "$*" >&2; exit 1; }
 
+[[ "${PANEL,,}" == https://?* ]] || die "--panel must be an https:// URL"
+
 if [[ -n "$TOKEN_FILE" ]]; then
   TOKEN=$(tr -d '[:space:]' < "$TOKEN_FILE") || die "cannot read --token-file $TOKEN_FILE"
 elif [[ -z "$TOKEN" ]] && { exec 3</dev/tty; } 2>/dev/null; then
@@ -75,7 +77,7 @@ log "Fetching the staged preshared key from $PANEL"
 # auth_header feeds the header to curl on stdin (-K -): an -H argument would
 # put the token back into curl's own argv.
 auth_header() { printf 'header = "Authorization: Bearer %s"\n' "$TOKEN"; }
-resp=$(curl -fsS --max-time 30 -K - "${PANEL}/api/node/psk" < <(auth_header)) \
+resp=$(curl -q -fsS --proto '=https' --globoff --max-time 30 -K - "${PANEL}/api/node/psk" < <(auth_header)) \
   || die "panel refused the token (bad, expired, or already confirmed)"
 psk=$(printf '%s' "$resp" | jq -r '.psk // ""')
 peer_pub=$(printf '%s' "$resp" | jq -r '.peer_public_key // ""')
@@ -205,7 +207,7 @@ ok=0
 denied=0
 code=000
 for attempt in 1 2 3 4 5; do
-  code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST -K - \
+  code=$(curl -q -sS --proto '=https' --globoff --max-time 30 -o /dev/null -w '%{http_code}' -X POST -K - \
            "${PANEL}/api/node/psk/confirm" < <(auth_header) 2>/dev/null) || code=000
   case "$code" in
     2??)          ok=1; break ;;

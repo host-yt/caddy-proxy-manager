@@ -154,7 +154,7 @@ and can only be used once.
 The UI displays the `curl | sudo bash` command and, separately, the token:
 
 ```bash
-curl -fsSL https://panel.example.com/install/node.sh | sudo bash -s -- \
+curl -q -fsSL --proto '=https' https://panel.example.com/install/node.sh | sudo bash -s -- \
   --manager https://panel.example.com
 ```
 
@@ -1102,7 +1102,7 @@ existing key.
 2. Run the printed command **on the node**:
 
    ```bash
-   curl -fsSL https://panel.example.com/install/node-psk.sh | sudo bash -s -- \
+   curl -q -fsSL --proto '=https' https://panel.example.com/install/node-psk.sh | sudo bash -s -- \
      --panel https://panel.example.com
    ```
 

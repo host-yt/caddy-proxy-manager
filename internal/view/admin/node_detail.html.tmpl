@@ -255,8 +255,12 @@
     </p>
     {{if .PSK.Token}}
     <div class="mb-3">
+      {{if .PSK.Command}}
       <p class="t-caption mb-1">Run this on the node within 30 minutes. The current key stays active until the node confirms:</p>
-      <pre class="r-card text-xs font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--bg));border-color:rgb(var(--warning)/0.3)">curl -fsSL {{.PSK.PanelURL}}/install/node-psk.sh | sudo bash -s -- --panel {{.PSK.PanelURL}}</pre>
+      <pre class="r-card text-xs font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--bg));border-color:rgb(var(--warning)/0.3)">{{.PSK.Command}}</pre>
+      {{else}}
+      <p class="t-caption mb-1">Configure an HTTPS panel URL to show the rekey command.</p>
+      {{end}}
       <p class="t-caption mt-2 mb-1">Paste this token when the script prompts for it (or use <code>--token-file PATH</code>):</p>
       <pre class="r-card text-xs font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--bg));border-color:rgb(var(--warning)/0.3)">{{.PSK.Token}}</pre>
     </div>

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -26,16 +25,16 @@ const pskTokenTTLMinutes = 30
 
 // nodePSKView is the mesh-PSK state of one node as the detail page shows it.
 type nodePSKView struct {
-	Active   bool
-	Pending  bool
-	Token    string // plaintext, only while the rekey token is unexpired
-	PanelURL string
+	Active  bool
+	Pending bool
+	Token   string // plaintext, only while the rekey token is unexpired
+	Command string
 }
 
 // loadNodePSK reads the PSK state for the node detail page. Errors degrade to
 // "no PSK" - this is a status panel, not an authorization decision.
 func (h *AdminHandlers) loadNodePSK(ctx context.Context, db *sql.DB, id int64) nodePSKView {
-	v := nodePSKView{PanelURL: strings.TrimRight(appURLFromInstallState(h.State), "/")}
+	v := nodePSKView{Command: nodeScriptCommand(appURLFromInstallState(h.State), "node-psk.sh", "--panel")}
 	var active, pending, tokenLive sql.NullInt64
 	var tokenEnc sql.NullString
 	if err := db.QueryRowContext(ctx,
