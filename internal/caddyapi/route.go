@@ -253,13 +253,12 @@ type Route struct {
 	HealthFailDurationSecs int
 	HealthMaxFails         int
 
-	// Rate limiting (mholt/caddy-ratelimit, non-stock). Emitted only when
-	// RateLimitEnabled AND RateLimitModuleAvailable, else stock Caddy rejects
-	// the unknown handler and the node goes offline.
+	// Optional route limit (mholt/caddy-ratelimit). Omitted on stock Caddy.
 	RateLimitEnabled         bool
 	RateLimitWindow          string // Go duration, default "1m"
 	RateLimitMaxEvents       int    // default 100
 	RateLimitKey             string // Caddy placeholder, default per client IP
+	PlanRateLimitRPM         int    // required per client IP when positive
 	RateLimitModuleAvailable bool
 
 	// WAF (corazawaf/coraza-caddy, non-stock). Emitted only when WAFEnabled AND
@@ -463,11 +462,11 @@ func buildRoute(r Route) map[string]any {
 		}
 	}
 
-	// Fail closed: an auth gate the operator enabled could not be emitted, so
+	// Fail closed: a required control could not be emitted, so
 	// the domain resolves to a 503 error page instead of the naked upstream.
 	// PortalProtect without a dial target is the same condition even if the
 	// caller forgot to flag it - the gate cannot be built, so nothing serves.
-	if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig || (r.PortalProtect && r.PortalDial == "") || WAFUnenforceable(r) {
+	if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig || (r.PortalProtect && r.PortalDial == "") || WAFUnenforceable(r) || planRateLimitUnenforceable(r) {
 		return map[string]any{
 			"@id":    "route_" + r.ID,
 			"match":  []any{match},
@@ -534,7 +533,7 @@ func buildRoute(r Route) map[string]any {
 		return map[string]any{
 			"@id":      "route_" + r.ID,
 			"match":    []any{match},
-			"handle":   handlers,
+			"handle":   withPlanRateLimit(r, handlers),
 			"terminal": true,
 		}
 	}
@@ -1263,9 +1262,32 @@ func buildRoute(r Route) map[string]any {
 	return map[string]any{
 		"@id":      "route_" + r.ID,
 		"match":    []any{match},
-		"handle":   handlers,
+		"handle":   withPlanRateLimit(r, handlers),
 		"terminal": true,
 	}
+}
+
+func planRateLimitUnenforceable(r Route) bool {
+	return r.PlanRateLimitRPM > 0 && !r.RateLimitModuleAvailable
+}
+
+// Keep the plan in its own zone so the route's key, window, and event
+// count cannot weaken it. Run it before branches that can finish a request,
+// including HTTPS redirects, early locations, cache hits and maintenance.
+func withPlanRateLimit(r Route, handlers []any) []any {
+	if r.PlanRateLimitRPM <= 0 {
+		return handlers
+	}
+	return append([]any{map[string]any{
+		"handler": "rate_limit",
+		"rate_limits": map[string]any{
+			"plan_cap_route_" + r.ID: map[string]any{
+				"key":        "{http.request.client_ip}",
+				"window":     "1m",
+				"max_events": r.PlanRateLimitRPM,
+			},
+		},
+	}}, handlers...)
 }
 
 // credentialledMatch matches a request carrying caller credentials. Such a
@@ -1424,8 +1446,8 @@ func WAFUnenforceable(r Route) bool {
 	return r.WAFEnabled && r.WAFBlocking && !r.WAFModuleAvailable && !r.WAFFailOpen
 }
 
-// misconfigDenyHandler is the fail-closed response for a route whose enabled
-// auth gate could not be emitted. 503 (not 403) so it reads as "server side
+// misconfigDenyHandler is the fail-closed response for a route whose required
+// control could not be emitted. 503 (not 403) so it reads as "server side
 // broken", and no-store so nothing caches the denial.
 func misconfigDenyHandler(r Route) map[string]any {
 	reason := "client certificate enforcement is unavailable"
@@ -1437,6 +1459,9 @@ func misconfigDenyHandler(r Route) map[string]any {
 		if r.PortalNoGrants {
 			reason = "access portal protection is on but nobody has been granted access"
 		}
+	}
+	if planRateLimitUnenforceable(r) {
+		reason = "the Caddy rate limit module required by the service plan is unavailable"
 	}
 	return map[string]any{
 		"handler":     "static_response",

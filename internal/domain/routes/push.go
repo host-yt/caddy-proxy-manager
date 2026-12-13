@@ -644,6 +644,10 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 // node, so the gap shows in logs and not only on the node page.
 func (s *Service) logModuleGaps(nodeID int64, built []caddyapi.Route, st caddyapi.NodeSettings) {
 	for _, r := range built {
+		if r.PlanRateLimitRPM > 0 && !st.RateLimitModuleAvailable {
+			s.Logger.Error("rate limit module missing on node: route answers 503 because its service plan requires a rate limit",
+				"node_id", nodeID, "route_id", r.ID)
+		}
 		if r.WAFEnabled && r.WAFBlocking && !st.WAFModuleAvailable {
 			if st.WAFFailOpen {
 				s.Logger.Warn("WAF module missing on node: blocking-mode route served WITHOUT the WAF (waf.fail_open=1)",

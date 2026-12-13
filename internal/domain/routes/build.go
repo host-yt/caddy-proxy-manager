@@ -283,6 +283,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	        COALESCE(r.health_passive_enabled,0), COALESCE(r.health_passive_fail_dur,30), COALESCE(r.health_passive_max_fail,3),
 	        COALESCE(r.lb_try_duration_ms,5000), COALESCE(r.lb_try_interval_ms,250),
 	        COALESCE(r.rate_enabled,0), COALESCE(r.rate_window,''), COALESCE(r.rate_max_events,0), COALESCE(r.rate_key,''),
+	        COALESCE(pl.rate_limit_rpm,0),
 	        COALESCE(r.waf_enabled,0), COALESCE(r.waf_blocking,0), COALESCE(r.waf_directives,''),
 	        COALESCE(r.geo_mode,'off'), COALESCE(r.geo_countries,''),
 	        COALESCE(r.geo_response_code,403), COALESCE(r.geo_fail_closed,0), COALESCE(r.geo_allow_cidrs,''),
@@ -409,6 +410,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		var hPassiveFailDur, hPassiveMaxFail int
 		var lbTryDurationMs, lbTryIntervalMs int
 		var rateEnabled bool
+		var planRateLimitRPM int
 		var rateWindow, rateKey string
 		var rateMaxEvents int
 		var wafEnabled, wafBlocking bool
@@ -448,7 +450,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			&hActiveURI, &hActiveInterval, &hActiveTimeout, &hActiveStatus, &hActiveFails,
 			&hPassiveEnabled, &hPassiveFailDur, &hPassiveMaxFail,
 			&lbTryDurationMs, &lbTryIntervalMs,
-			&rateEnabled, &rateWindow, &rateMaxEvents, &rateKey,
+			&rateEnabled, &rateWindow, &rateMaxEvents, &rateKey, &planRateLimitRPM,
 			&wafEnabled, &wafBlocking, &wafDirectives,
 			&geoMode, &geoCountries,
 			&geoResponseCode, &geoFailClosed, &geoAllowCIDRs,
@@ -706,6 +708,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			RateLimitWindow:          rateWindow,
 			RateLimitMaxEvents:       rateMaxEvents,
 			RateLimitKey:             rateKey,
+			PlanRateLimitRPM:         planRateLimitRPM,
 			RateLimitModuleAvailable: s.RateLimitModuleAvailable,
 			WAFEnabled:               wafEnabled,
 			WAFBlocking:              wafBlocking,

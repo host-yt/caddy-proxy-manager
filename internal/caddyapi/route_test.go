@@ -376,6 +376,49 @@ func TestBuildRouteRateLimitGated(t *testing.T) {
 	}
 }
 
+func TestBuildRoutePlanRateLimit(t *testing.T) {
+	base := Route{ID: "11", Hosts: []string{"r.example.com"}, UpstreamIP: "10.0.0.5", UpstreamPort: 30000,
+		PlanRateLimitRPM: 25, RateLimitModuleAvailable: true, ForceHTTPS: true, CacheEnabled: true}
+	for _, tc := range []struct {
+		name   string
+		change func(*Route)
+	}{
+		{"route limit off", func(r *Route) {}},
+		{"route limit on", func(r *Route) {
+			r.RateLimitEnabled = true
+			r.RateLimitKey = "static"
+			r.RateLimitWindow = "30s"
+			r.RateLimitMaxEvents = 100
+		}},
+		{"maintenance allowlist", func(r *Route) {
+			r.MaintenanceMode = true
+			r.MaintenanceAllow = []string{"192.0.2.10/32"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := base
+			tc.change(&r)
+			handlers := BuildRoute(r)["handle"].([]any)
+			first, _ := json.Marshal(handlers[0])
+			for _, want := range []string{`"handler":"rate_limit"`, `"plan_cap_route_11"`, `"window":"1m"`, `"max_events":25`, `"key":"{http.request.client_ip}"`} {
+				if !strings.Contains(string(first), want) {
+					t.Errorf("first handler missing %q: %s", want, first)
+				}
+			}
+			s := mustJSON(r)
+			if r.RateLimitEnabled && !strings.Contains(s, `"route_11":{"key":"static","max_events":100,"window":"30s"}`) {
+				t.Errorf("optional route policy was not preserved: %s", s)
+			}
+			r.RateLimitModuleAvailable = false
+			s = mustJSON(r)
+			if !strings.Contains(s, `"status_code":503`) || !strings.Contains(s, "required by the service plan") ||
+				strings.Contains(s, "reverse_proxy") || strings.Contains(s, `"handler":"rate_limit"`) {
+				t.Errorf("missing module must deny the route without using the module: %s", s)
+			}
+		})
+	}
+}
+
 func TestBuildRouteWAFGated(t *testing.T) {
 	base := Route{ID: "13", Hosts: []string{"w.example.com"}, UpstreamIP: "10.0.0.5", UpstreamPort: 30000, WAFEnabled: true, WebSocket: true}
 	// Gate OFF: no handler.
