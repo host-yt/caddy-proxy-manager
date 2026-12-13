@@ -25,6 +25,7 @@ func TestScreenHTTPSetDropsInfraAndMalformedSSO(t *testing.T) {
 		return host, nil
 	}
 	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2, 3, 4, 5}, pin)
+	out, ids = served(t, out, ids)
 	if len(out) != 2 || ids[0] != 1 || ids[1] != 5 {
 		t.Fatalf("want routes 1 and 5 kept, got %v", ids)
 	}

@@ -341,6 +341,10 @@ type Route struct {
 	// (SSL off / no active CA / unparsable PEM) and mtls.fail_open=0 - deny
 	// instead of serving the upstream with no client-cert requirement.
 	MTLSDenyOnMisconfig bool
+	// TargetRejected: a dial target this route needs (primary backend or SSO
+	// provider) failed emission-time screening. The route still claims its
+	// host/path with a 503 so a broader route cannot serve it instead.
+	TargetRejected bool
 	// MTLSRevokedFingerprints: SHA-256 (hex) of this CA's revoked, unexpired
 	// leaves; requests presenting one get a 403.
 	MTLSRevokedFingerprints []string
@@ -425,6 +429,7 @@ func BuildRoute(r Route) map[string]any {
 }
 
 func buildRoute(r Route) map[string]any {
+	r, _ = StripTenantCredentialPlaceholders(r)
 	// mTLS is a property of the TLS handshake, and srv0 also listens on :80.
 	// Derive the cleartext redirect from the enforcement flag itself, not from
 	// the stored force_https: this is the one place every row (old, imported,
@@ -462,6 +467,17 @@ func buildRoute(r Route) map[string]any {
 			"@id":      "route_" + r.ID,
 			"match":    []any{match},
 			"handle":   []any{quarantineDenyHandler("placeholder")},
+			"terminal": true,
+		}
+	}
+
+	// Fail closed: the target was refused, and dropping the route would let a
+	// catch-all on the same host serve this path without its policy.
+	if r.TargetRejected {
+		return map[string]any{
+			"@id":      "route_" + r.ID,
+			"match":    []any{match},
+			"handle":   []any{quarantineDenyHandler("target")},
 			"terminal": true,
 		}
 	}
@@ -930,13 +946,20 @@ func buildRoute(r Route) map[string]any {
 		// proxies to https://sso.example.com, the default rewrite changes Host to
 		// "sso.example.com" → no Provider matches → IdP returns a 404 page.
 		// Preserving the original Host is mandatory for both subroutes.
-		hostPreserve := map[string]any{
-			"request": map[string]any{
-				"set": map[string]any{
-					"Host": []string{"{http.request.host}"},
-				},
-			},
+		// The IdP is a tenant-configured target like any backend, so it gets
+		// the same credential strip: the portal cookie and an External gate
+		// bearer stay on the node, the IdP's own cookies go through.
+		ssoRequest := func(set map[string]any, del ...string) map[string]any {
+			req := upstreamRequestHeaders(r)
+			req["set"] = set
+			if d, _ := req["delete"].([]string); len(d) > 0 || len(del) > 0 {
+				req["delete"] = append(append([]string{}, d...), del...)
+			}
+			return map[string]any{"request": req}
 		}
+		hostPreserve := ssoRequest(map[string]any{
+			"Host": []string{"{http.request.host}"},
+		})
 
 		// (1) Outpost passthrough - let the IdP serve /outpost.goauthentik.io/*
 		// (login page, callback, assets) directly without any auth gate.
@@ -997,23 +1020,18 @@ func buildRoute(r Route) map[string]any {
 		// on Proxmox /api2/extjs/...). Bounded, not -1: this runs pre-auth.
 		fwd := mkRP(map[string]any{
 			"request_buffers": authRequestBodyMaxBytes,
-			"headers": map[string]any{
-				"request": map[string]any{
-					"set": map[string]any{
-						"Host":               []string{"{http.request.host}"},
-						"X-Forwarded-Method": []string{"{http.request.method}"},
-						"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
-						"X-Forwarded-Host":   []string{"{http.request.host}"},
-						"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
-						"X-Real-IP":          []string{"{http.request.client_ip}"},
-					},
-					// Drop Content-Length on the auth subrequest - the IdP
-					// doesn't need the body. Caddy still streams the raw
-					// body bytes; this header strip prevents the IdP from
-					// blocking on an unexpected payload size.
-					"delete": []string{"Content-Length"},
-				},
-			},
+			// Content-Length is dropped on the auth subrequest - the IdP
+			// doesn't need the body. Caddy still streams the raw body bytes;
+			// this header strip prevents the IdP from blocking on an
+			// unexpected payload size.
+			"headers": ssoRequest(map[string]any{
+				"Host":               []string{"{http.request.host}"},
+				"X-Forwarded-Method": []string{"{http.request.method}"},
+				"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
+				"X-Forwarded-Host":   []string{"{http.request.host}"},
+				"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
+				"X-Real-IP":          []string{"{http.request.client_ip}"},
+			}, "Content-Length"),
 			"handle_response": hrHandlers,
 		})
 		// Forward-auth ONLY runs on safe methods (GET, HEAD). Caddy's

@@ -20,6 +20,13 @@ func TestScreenTenantTemplateAllowList(t *testing.T) {
 		"{http.error.status_code}",
 		"{http.request.}",
 		"{}",
+		"X-Session: {http.request.header.Cookie}",
+		"{http.request.header.cookie}",
+		"{http.request.header.Authorization}",
+		"{http.request.cookie.hpg_portal}",
+		"{http.request.Cookie.hpg_portal_csrf:fallback}",
+		"{header.Cookie}",
+		"{cookie.hpg_portal}",
 	} {
 		if err := ScreenTenantTemplate(bad); err == nil {
 			t.Errorf("ScreenTenantTemplate(%q) = nil, want rejection", bad)
@@ -30,6 +37,8 @@ func TestScreenTenantTemplateAllowList(t *testing.T) {
 		"https://{http.request.host}{http.request.uri}",
 		"/app{http.request.uri.path}",
 		"{http.request.header.X-Forwarded-For}",
+		"{http.request.header.Cookie-Policy}",
+		"{http.request.cookie.lang}",
 		"{http.request.remote.host}",
 		`literal \{env.APP_SECRET} stays escaped`,
 		"unterminated { brace",
@@ -78,6 +87,38 @@ func TestBuildRouteQuarantinesUnsafeRedirect(t *testing.T) {
 	ok.RedirectURL = "https://example.com/{http.request.uri}"
 	if s := mustJSON(ok); !strings.Contains(s, `"Location"`) {
 		t.Errorf("allow-listed redirect must still emit\nfull: %s", s)
+	}
+}
+
+// A credential placeholder stored before saving it was refused must not take
+// the site down: it is emptied at render, and the route keeps serving.
+func TestBuildRouteEmptiesStoredCredentialPlaceholder(t *testing.T) {
+	r := Route{
+		ID: "92", Hosts: []string{"c.example.com"}, Kind: "redirect",
+		RedirectURL: "https://x.example/{http.request.header.Cookie}{http.request.uri}",
+	}
+	s := mustJSON(r)
+	if strings.Contains(s, "X-Hpg-Quarantine") || !strings.Contains(s, `"Location"`) {
+		t.Errorf("route must keep serving its redirect\nfull: %s", s)
+	}
+	if strings.Contains(strings.ToLower(s), "header.cookie") {
+		t.Errorf("credential placeholder reached the emitted config\nfull: %s", s)
+	}
+
+	got, fields := StripTenantCredentialPlaceholders(Route{
+		Headers: map[string]string{
+			"X-Session":                    "a{http.request.cookie.hpg_portal:x}b",
+			"{http.request.header.Cookie}": "v",
+			"X-Lang":                       "{http.request.cookie.lang}",
+		},
+		LocationRules: []LocationRule{{Path: "/a", RewriteURI: "/b{http.request.header.Authorization}"}},
+	})
+	if got.Headers["X-Session"] != "ab" || got.Headers["X-Lang"] != "{http.request.cookie.lang}" ||
+		len(got.Headers) != 2 || got.LocationRules[0].RewriteURI != "/b" || len(fields) != 3 {
+		t.Errorf("strip: headers=%v rules=%v fields=%v", got.Headers, got.LocationRules, fields)
+	}
+	if TenantTemplateQuarantine(got) != "" {
+		t.Errorf("stripped route must pass the screen: %s", TenantTemplateQuarantine(got))
 	}
 }
 

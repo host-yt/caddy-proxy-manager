@@ -569,8 +569,9 @@ What that means in practice:
   emits a `route.failover` webhook. `failover.auto_enabled` does **not** gate
   this path.
 - **Alert-driven failover - opt-in.** When `failover.auto_enabled` is set
-  (`Admin → Settings → Failover`; `ENABLE_AUTO_FAILOVER=1` is the default when
-  the setting was never saved), the alert evaluator also moves active routes
+  (`Admin → Settings → Failover`; until the setting is first saved, the
+  `ENABLE_AUTO_FAILOVER` environment variable decides, and only `1` turns it
+  on), the alert evaluator also moves active routes
   from a dead node to a healthy sibling in the same `mode=failover` node group
   and triggers a Caddy resync on the sibling. Each route it moves is recorded
   in the audit log as `node.failover.route_moved`.

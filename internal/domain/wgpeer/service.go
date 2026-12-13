@@ -394,10 +394,16 @@ func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
 			return "", err
 		}
 	}
+	// Issued in the same transaction: a failure here must also keep the
+	// old keys and the old install link, not leave the peer with neither.
+	token, err := issueBootstrap(ctx, tx, peerID)
+	if err != nil {
+		return "", err
+	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	return issueBootstrap(ctx, s.DB, peerID)
+	return token, nil
 }
 
 // rotationTargets lists the peer rows one rotation must cover: the peer
@@ -576,6 +582,9 @@ const (
 	bootstrapPeerSQL = `SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
 		 FROM customer_wg_peer WHERE id=?`
 	bootstrapPeerLockSQL = bootstrapPeerSQL + ` FOR UPDATE`
+
+	bootstrapNodeSQL     = `SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port, tunnel_enabled FROM caddy_nodes WHERE id=?`
+	bootstrapNodeLockSQL = bootstrapNodeSQL + ` FOR UPDATE`
 )
 
 func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (BootstrapResult, error) {
@@ -646,8 +655,11 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		wstunnelPort             sql.NullInt64
 		tunnelEnabled            bool
 	)
-	if err := tx.QueryRowContext(ctx,
-		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port, tunnel_enabled FROM caddy_nodes WHERE id=?`,
+	nodeQuery := bootstrapNodeSQL
+	if store.ForUpdate() != "" {
+		nodeQuery = bootstrapNodeLockSQL
+	}
+	if err := tx.QueryRowContext(ctx, nodeQuery,
 		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort, &tunnelEnabled); err != nil {
 		return BootstrapResult{}, err
 	}
@@ -687,7 +699,7 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		rows, err := tx.QueryContext(ctx,
 			`SELECT p.assigned_ip, n.tunnel_endpoint, n.tunnel_pubkey, n.tunnel_subnet, n.tunnel_listen_port, p.psk_enc
 			   FROM customer_wg_peer p JOIN caddy_nodes n ON n.id = p.node_id
-			  WHERE p.peer_group_id = ? AND p.id <> ? AND p.status <> 'revoked'`,
+			  WHERE p.peer_group_id = ? AND p.id <> ? AND p.status <> 'revoked' AND n.tunnel_enabled = 1`,
 			peerGroup.String, peerID)
 		// The token survives a failure now, so an incomplete failover set
 		// fails the download instead of shipping a degraded .conf.
@@ -776,6 +788,7 @@ type NodePeerSnapshot struct {
 	AssignedIP   string // already includes /32 suffix when used in AllowedIPs
 	Status       string
 	PresharedKey string // "" unless the peer has a PSK and this node can apply it
+	HasPSK       bool   // the peer has a PSK, whether or not it is included
 }
 
 // PeersForNode returns the peer set a node-agent should apply. withPSK is the
@@ -807,6 +820,7 @@ func (s *Service) PeersForNode(ctx context.Context, nodeID int64, withPSK bool) 
 		if err := rows.Scan(&p.Pubkey, &p.AssignedIP, &p.Status, &encPSK); err != nil {
 			return nil, err
 		}
+		p.HasPSK = encPSK.Valid
 		if withPSK {
 			psk, derr := s.decryptPSK(encPSK)
 			if derr != nil {

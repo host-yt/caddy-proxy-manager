@@ -346,15 +346,15 @@ func TestNodePeersPull_CapabilityFlippedBetweenWriteAndPeerQuery(t *testing.T) {
 	}
 }
 
-// The downgrade branch asks how many peers would lose their key. A failed
-// count is not "none": serving a pre-PSK agent on that answer is the exact
-// syncconf that drops every such tunnel.
-func TestNodePeersPull_RefusesWhenPSKPeerCountFails(t *testing.T) {
+// The downgrade branch decides from the peer set it would serve. A failed
+// lookup is not "no PSK peers": serving a pre-PSK agent on that answer is
+// the exact syncconf that drops every such tunnel.
+func TestNodePeersPull_RefusesWhenPeerLookupFails(t *testing.T) {
 	db, token := pskHookDB(t, 1)
 	h := pskTestHandler(db)
 	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
-		if strings.HasPrefix(query, "SELECT COUNT(*) FROM customer_wg_peer WHERE node_id") {
-			return errors.New("injected count failure")
+		if strings.HasPrefix(query, "SELECT p.pubkey") {
+			return errors.New("injected lookup failure")
 		}
 		return nil
 	})
@@ -364,6 +364,33 @@ func TestNodePeersPull_RefusesWhenPSKPeerCountFails(t *testing.T) {
 		t.Fatalf("status %d, want 500; body %s", rec.Code, rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), `"peers"`) {
-		t.Errorf("served a peer set on a failed count: %s", rec.Body.String())
+		t.Errorf("served a peer set on a failed lookup: %s", rec.Body.String())
+	}
+}
+
+// A tunnel re-enabled while a pre-PSK agent pulls must not slip its PSK
+// peers past the downgrade guard: the refusal has to come from the same
+// read that would serve them.
+func TestNodePeersPull_RefusesDowngradeWhenTunnelReEnabledMidPull(t *testing.T) {
+	db, token := pskHookDB(t, 1)
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled = 0 WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	h := pskTestHandler(db)
+	var once sync.Once
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if strings.HasPrefix(query, "SELECT p.pubkey") {
+			once.Do(func() {
+				if err := exec("UPDATE caddy_nodes SET tunnel_enabled = 1 WHERE id = 1"); err != nil {
+					t.Errorf("interleaved re-enable failed: %v", err)
+				}
+			})
+		}
+		return nil
+	})
+
+	rec := pullRec(h, token, false)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status %d, want 409 - serving this agent would strip live PSKs; body %s", rec.Code, rec.Body.String())
 	}
 }

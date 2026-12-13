@@ -345,25 +345,6 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "capability write failed", http.StatusInternalServerError)
 		return
 	}
-	if !capable {
-		var withPSK int
-		// A failed count must not read as "no PSK peers": that is the one
-		// case where serving this agent drops tunnels.
-		if err := db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM customer_wg_peer WHERE node_id = ? AND psk_enc IS NOT NULL
-			    AND EXISTS (SELECT 1 FROM caddy_nodes n WHERE n.id = customer_wg_peer.node_id AND n.tunnel_enabled = 1)`, nodeID).Scan(&withPSK); err != nil {
-			h.Logger.Error("could not count preshared-key peers for a pre-PSK node-agent", "node_id", nodeID, "err", err)
-			http.Error(w, "lookup failed", http.StatusInternalServerError)
-			return
-		}
-		if withPSK > 0 {
-			h.Logger.Error("node-agent does not support preshared keys but this node has peers that use them; refusing to serve a peer set that would drop them",
-				"node_id", nodeID, "psk_peers", withPSK)
-			http.Error(w, "node-agent predates preshared-key support; upgrade it, or rotate these peers' keys to drop their PSKs", http.StatusConflict)
-			return
-		}
-	}
-
 	// `capable` decides both what this snapshot contains and what it claims:
 	// keys are included exactly when psk_managed is stated. The stored flag
 	// is never read back here, so nothing that writes it (a stats report from
@@ -372,6 +353,23 @@ func (h *WGBootstrapHandler) NodePeersPull(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		http.Error(w, "lookup failed", http.StatusInternalServerError)
 		return
+	}
+	// Decided from the same peer set that is served: a separate count could
+	// see the node disabled (no peers) and miss PSK peers that the fetch
+	// returns once it is re-enabled.
+	if !capable {
+		withPSK := 0
+		for _, p := range peers {
+			if p.HasPSK {
+				withPSK++
+			}
+		}
+		if withPSK > 0 {
+			h.Logger.Error("node-agent does not support preshared keys but this node has peers that use them; refusing to serve a peer set that would drop them",
+				"node_id", nodeID, "psk_peers", withPSK)
+			http.Error(w, "node-agent predates preshared-key support; upgrade it, or rotate these peers' keys to drop their PSKs", http.StatusConflict)
+			return
+		}
 	}
 	// JSON: { "psk_managed": true, "peers": [ { "pubkey": "...", "allowed_ip": "100.96.5.42/32", "status": "active" } ] }
 	var b strings.Builder

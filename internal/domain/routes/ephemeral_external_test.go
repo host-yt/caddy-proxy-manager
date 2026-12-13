@@ -236,7 +236,8 @@ func TestScreenHTTPSet_ExternalWildcardPinnedPublic(t *testing.T) {
 		UpstreamIP: "vps1.console.example", UpstreamPort: 443, UpstreamScheme: "https"}
 	pinTo := func(addr string) pinFunc { return func(string, int) (string, error) { return addr, nil } }
 
-	out, _, drops := screenHTTPSet(streamguard.New(), []caddyapi.Route{r}, []int64{1}, pinTo("10.0.0.5"))
+	out, ids, drops := screenHTTPSet(streamguard.New(), []caddyapi.Route{r}, []int64{1}, pinTo("10.0.0.5"))
+	out, _ = served(t, out, ids)
 	if len(out) != 0 || len(drops) != 1 {
 		t.Fatalf("rebound to private must drop: out=%d drops=%v", len(out), drops)
 	}
