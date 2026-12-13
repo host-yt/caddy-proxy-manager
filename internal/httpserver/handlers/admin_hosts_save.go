@@ -949,14 +949,18 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	var prevRequireClientCert bool
 	var prevDNSSteeringEnabled bool
 	var prevSSOStrict bool
+	var prevRateEnabled bool
+	var prevRateWindow string
+	var prevRateMax int
 	if err := h.DB().QueryRowContext(ctx,
 		`SELECT r.caddy_node_id, r.service_id, s.backend_ip, r.backend_ip_override,
 		        COALESCE(r.require_client_cert, 0), COALESCE(r.dns_steering_enabled, 0),
-		        COALESCE(r.sso_strict_mode, 0)
+		        COALESCE(r.sso_strict_mode, 0),
+		        COALESCE(r.rate_enabled, 0), COALESCE(r.rate_window, ''), COALESCE(r.rate_max_events, 0)
 		 FROM routes r JOIN services s ON s.id = r.service_id
 		 WHERE r.id = ?`, id,
 	).Scan(&nodeID, &serviceID, &currentBackendIP, &prevOverride, &prevRequireClientCert, &prevDNSSteeringEnabled,
-		&prevSSOStrict); err != nil {
+		&prevSSOStrict, &prevRateEnabled, &prevRateWindow, &prevRateMax); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "route not found")
 		return
 	}
@@ -970,6 +974,14 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
 		return
+	}
+	// Plan rate_limit_rpm caps the route limiter. Checked only when the limiter
+	// changes, so an older over-cap route (clamped at build time) stays editable.
+	if rateEnabled != prevRateEnabled || rateWindow != prevRateWindow || rateMaxEvents != prevRateMax {
+		if err := h.Routes.CheckPlanRate(ctx, serviceID, rateEnabled, rateWindow, rateMaxEvents); err != nil {
+			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit#tab=ratelimit", "", sanitizeErr(err))
+			return
+		}
 	}
 	if err := h.checkChildPorts(ctx, sess, id, serviceID, kind, external, newUpstreams, newLocationRules); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))

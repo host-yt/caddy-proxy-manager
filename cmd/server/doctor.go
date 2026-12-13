@@ -72,6 +72,7 @@ func runDoctor() int {
 	checks = append(checks, doctorPorts(rawCfg)...)
 	checks = append(checks, doctorNodes(ctx, db, rawCfg)...)
 	checks = append(checks, doctorSSORoutes(ctx, db)...)
+	checks = append(checks, doctorCloudflareTrust(ctx, db)...)
 	checks = append(checks, doctorStoredRoutesInventory(ctx, db)...)
 	checks = append(checks, doctorWireGuardHost()...)
 
@@ -115,6 +116,27 @@ func doctorSSORoutes(ctx context.Context, db *sql.DB) []check {
 	return []check{{"routes: SSO strict mode", statusWarn, fmt.Sprintf(
 		"%d SSO route(s) gate GET/HEAD only: %s - upgrading moves them to strict, so requests with other methods will need authentication. Review these applications first; strict can be turned off per route afterwards",
 		len(names), strings.Join(shown, ", "))}}
+}
+
+// doctorCloudflareTrust warns while CF-Connecting-IP is trusted: any
+// Cloudflare account's Worker can set it unless the origin sits behind
+// Cloudflare Tunnel or Authenticated Origin Pulls, which HPG cannot see.
+func doctorCloudflareTrust(ctx context.Context, db *sql.DB) []check {
+	if db == nil {
+		return nil
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var v string
+	err := db.QueryRowContext(qCtx, "SELECT value FROM settings WHERE `key` = 'cloudflare.trust_connecting_ip'").Scan(&v)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil // pre-install or unreachable; doctorDB already reports it
+	}
+	if v != "1" {
+		return []check{{"cloudflare: trusted client IP", statusPass, "CF-Connecting-IP not trusted"}}
+	}
+	return []check{{"cloudflare: trusted client IP", statusWarn,
+		"CF-Connecting-IP is trusted: a Cloudflare Worker on any account can spoof it unless the origin is behind Cloudflare Tunnel or Authenticated Origin Pulls - see docs/CLOUDFLARE.md#spoofing"}}
 }
 
 func doctorConfigCheck(err error) check {

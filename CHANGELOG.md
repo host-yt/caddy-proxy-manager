@@ -80,6 +80,39 @@ is deliberately left as published.
 - With Cloudflare IP trust on, allow lists (host access lists, maintenance
   allow list, geo-block allow CIDRs) that listed Cloudflare ranges must list
   the visitors' IPs instead: the Cloudflare ranges no longer let anyone in.
+- With Trust `CF-Connecting-IP` on, the Cloudflare settings page and
+  `/app/server doctor` now warn that the client IP can be spoofed by a
+  Cloudflare Worker on any account unless the origin sits behind Cloudflare
+  Tunnel or Authenticated Origin Pulls. Warning only; nothing changes.
+
+### Fixed
+
+- A service plan's rate limit (`rate_limit_rpm`) was stored but never
+  enforced. It now caps every route of the plan's services, in requests per
+  minute per visitor IP: a route without its own rate limit gets the plan
+  limit, and saving a route limit above it is rejected. Needs the
+  caddy-ratelimit module on the node, like any route rate limit.
+- The route mover that shifts routes off a node down for more than 5 minutes
+  ran even with automatic failover switched off. It now obeys
+  `failover.auto_enabled` (and `ENABLE_AUTO_FAILOVER` until that is saved),
+  like the alert-driven failover already did.
+- The node module preflight and the stats module-mismatch list read a
+  `rate_limit_rpm` column that routes do not have; they now check the
+  route's rate limit switch.
+
+### Upgrade notes
+
+- Plans with a rate limit set now actually limit traffic. Routes on such a
+  plan whose own limit is higher are clamped to the plan limit (as a 1-minute
+  window) on the next config push; routes with no limit of their own get the
+  plan limit. Set the plan to `0` for no cap. A changed plan limit reaches
+  the nodes at the next drift check (within about 5 minutes); resync the
+  nodes to apply it at once.
+- Automatic failover is off unless you turned it on. Until now the route
+  mover moved routes off down nodes regardless; after this upgrade, with
+  failover disabled, routes are no longer moved automatically. To keep that
+  behaviour, enable Admin -> Settings -> Failover (or set
+  `ENABLE_AUTO_FAILOVER=1` if the setting was never saved).
 
 ## [1.17.0] - 2026-12-13
 

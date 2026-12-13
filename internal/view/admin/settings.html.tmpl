@@ -907,7 +907,8 @@
           <span></span>
           Trust <code class="text-xs" style="background:rgb(var(--surface-2));padding:.1rem .3rem;border-radius:.25rem">CF-Connecting-IP</code> header (only when this app sits behind Cloudflare)
         </label>
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Applies to the panel <em>and</em> to every proxy node: Caddy trusts the published Cloudflare edge ranges and takes the real client IP from <code class="text-xs">CF-Connecting-IP</code> for access logs, geo/rate-limit matching and upstream <code class="text-xs">X-Forwarded-For</code>. Requests arriving from outside those ranges are unaffected, so the header cannot be spoofed by a direct client. Saving re-pushes the config to all nodes.</p>
+        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Applies to the panel <em>and</em> to every proxy node: Caddy trusts the published Cloudflare edge ranges and takes the real client IP from <code class="text-xs">CF-Connecting-IP</code> for access logs, geo/rate-limit matching and upstream <code class="text-xs">X-Forwarded-For</code>. Requests arriving from outside those ranges are unaffected, so a direct client cannot spoof the header. Saving re-pushes the config to all nodes.</p>
+        {{if .Cloudflare.TrustConnectingIP}}<p class="t-caption mt-2" style="color:rgb(var(--warning))"><strong>Spoofable without Cloudflare Tunnel or Authenticated Origin Pulls.</strong> Cloudflare's edge ranges are shared by every Cloudflare customer: a Worker on another account can fetch a host directly (DNS-only/grey-cloud hosts most easily) and choose the <code class="text-xs">CF-Connecting-IP</code> that IP allow/deny lists, per-IP rate limits and login lockout see. HPG cannot tell whether your origin is behind Tunnel or Authenticated Origin Pulls, so this warning always shows while trust is on. <a class="underline" href="https://github.com/host-yt/caddy-proxy-manager/blob/main/docs/CLOUDFLARE.md#spoofing" target="_blank" rel="noopener">Details</a></p>{{end}}
       </div>
       <div class="sm:col-span-2 flex justify-end">
         <button class="r-btn-primary">Verify token &amp; save</button>
@@ -1262,7 +1263,7 @@
         <span></span>
         Enable automatic route failover
       </label>
-      <p class="t-small" style="color:rgb(var(--muted))">When enabled, routes on a dead node move to a healthy sibling in the same failover node group. Requires node groups with mode=failover.</p>
+      <p class="t-small" style="color:rgb(var(--muted))">When enabled, routes on a node that has been down for more than 5 minutes move to a healthy node in the same node group (any mode), and the alert evaluator also fails over mode=failover groups. When disabled, routes are never moved automatically.</p>
       <div class="flex justify-end">
         <button type="submit" class="r-btn-primary cursor-pointer">Save</button>
       </div>

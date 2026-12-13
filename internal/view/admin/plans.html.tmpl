@@ -152,7 +152,7 @@
           <label class="flex items-center gap-2 cursor-pointer t-small"><input type="checkbox" name="allow_egress_ip" value="1" class="rounded"> Allow custom egress IP (fixed/random)</label>
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">Rate limit (req/min, 0 = none)</label>
+          <label class="t-eyebrow block mb-1.5">Per-host rate limit cap (req/min per visitor IP, 0 = none)</label>
           <input name="rate_limit_rpm" type="number" min="0" value="0" class="r-input w-full font-mono">
         </div>
         <div>

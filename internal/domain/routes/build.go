@@ -299,7 +299,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	        COALESCE(r.error_override,0), COALESCE(r.error_html,''), COALESCE(r.error_logo_url,''),
 	        COALESCE(r.error_brand,''), COALESCE(r.error_bg_color,''),
 	        COALESCE(r.outbound_ip_mode,'default'), COALESCE(r.outbound_ip,''),
-	        COALESCE(pl.allow_egress_ip, 0),
+	        COALESCE(pl.allow_egress_ip, 0), COALESCE(pl.rate_limit_rpm, 0),
 	        COALESCE(r.dns_resolver_ip,''), COALESCE(dns_peer.assigned_ip,''),
 	        COALESCE(r.dns_address_family,'any'),
 	        COALESCE(r.require_client_cert,0), COALESCE(mca.cert_pem,''),
@@ -428,6 +428,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		var errHTML, errLogo, errBrand, errBg string
 		var outboundIPMode, outboundIP string
 		var planAllowEgress bool
+		var planRateRPM int
 		var dnsResolverIP, dnsResolverPeerIP, dnsAddressFamily string
 		var requireClientCert bool
 		var mtlsCACertPEM string
@@ -459,7 +460,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			&geoResponseCode, &geoFailClosed, &geoAllowCIDRs,
 			&geoContinents, &geoBlockCIDRs,
 			&errOverride, &errHTML, &errLogo, &errBrand, &errBg,
-			&outboundIPMode, &outboundIP, &planAllowEgress,
+			&outboundIPMode, &outboundIP, &planAllowEgress, &planRateRPM,
 			&dnsResolverIP, &dnsResolverPeerIP, &dnsAddressFamily,
 			&requireClientCert, &mtlsCACertPEM, &tlsPQOnly,
 			&dialTimeoutMs, &responseHeaderTimeoutMs,
@@ -471,6 +472,12 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			outboundIPMode = "default"
 			outboundIP = ""
 		}
+		// The plan's rate_limit_rpm caps the route limiter at build time, so
+		// lowering it also clamps routes saved before the cap existed.
+		if planRateRPM > 0 && !rateEnabled {
+			rateKey = "" // plan-applied limit buckets per client IP
+		}
+		rateEnabled, rateWindow, rateMaxEvents = PlanRateLimit(rateEnabled, rateWindow, rateMaxEvents, planRateRPM)
 		var ssoCopyHeaders []string
 		for _, h := range strings.FieldsFunc(ssoCopyHeadersRaw, func(r rune) bool { return r == '\n' || r == '\r' || r == ',' }) {
 			if v := strings.TrimSpace(h); v != "" {

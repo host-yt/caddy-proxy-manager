@@ -74,7 +74,11 @@ User accounts with role `client`. Linked to a `services` record (plan + node gro
 Named quota sets defining:
 - `max_domains` - maximum active routes
 - `max_ports` - maximum L4 stream endpoints
-- `rate_limit_rpm` - default RPM cap applied to client API keys
+- `rate_limit_rpm` - per-host rate limit cap, requests per minute per visitor
+  IP (`0`/unset = unlimited). Every route of the plan's services is limited
+  to it: a route without its own limiter gets this limit, a route limiter
+  above it is rejected on save and clamped at config build. Needs the
+  caddy-ratelimit module on the node; elsewhere it is not emitted
 - Route type permissions (`restricted` vs `npm`)
 
 ### Resellers

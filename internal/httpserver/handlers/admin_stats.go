@@ -369,7 +369,7 @@ func (h *AdminHandlers) Stats(w http.ResponseWriter, r *http.Request) {
 		        CASE
 		          WHEN COALESCE(r.waf_enabled,0)=1 AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_waf END, ?)=0 THEN "WAF"
 		          WHEN COALESCE(r.geo_mode,"off")!="off" AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_geoip END, ?)=0 THEN "GeoIP"
-		          WHEN COALESCE(r.rate_limit_rpm,0)>0 AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_rate_limit END, ?)=0 THEN "Rate limit"
+		          WHEN COALESCE(r.rate_enabled,0)=1 AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_rate_limit END, ?)=0 THEN "Rate limit"
 		        END AS feature
 		 FROM routes r
 		 JOIN caddy_nodes n ON n.id = r.caddy_node_id
@@ -377,7 +377,7 @@ func (h *AdminHandlers) Stats(w http.ResponseWriter, r *http.Request) {
 		   AND (
 		     (COALESCE(r.waf_enabled,0)=1 AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_waf END, ?)=0)
 		     OR (COALESCE(r.geo_mode,"off")!="off" AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_geoip END, ?)=0)
-		     OR (COALESCE(r.rate_limit_rpm,0)>0 AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_rate_limit END, ?)=0)
+		     OR (COALESCE(r.rate_enabled,0)=1 AND COALESCE(CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_rate_limit END, ?)=0)
 		   )
 		 LIMIT 50`,
 		b2i(envWAF), b2i(envGeo), b2i(envRate), b2i(envWAF), b2i(envGeo), b2i(envRate))

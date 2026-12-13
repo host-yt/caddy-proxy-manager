@@ -78,6 +78,10 @@ type Service struct {
 	WAFModuleAvailable       bool
 	DNS01ModuleAvailable     bool
 
+	// AutoFailoverEnabled is the ENABLE_AUTO_FAILOVER default for the
+	// failover switch; a saved failover.auto_enabled setting overrides it.
+	AutoFailoverEnabled bool
+
 	// GeoModuleAvailable gates per-route geo blocking (caddy-maxmind-geolocation).
 	// Env GEOIP_AVAILABLE=1; same never-flip-early footgun as WAF/DNS01.
 	GeoModuleAvailable bool

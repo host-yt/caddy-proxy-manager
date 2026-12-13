@@ -557,21 +557,22 @@ What that means in practice:
 - To pre-warm a peer before a planned failover, resolve the host to that node
   and complete one HTTPS request against it.
 
-**Automatic failover** runs on two independent paths:
+**Automatic failover** is off by default and controlled by one switch,
+`failover.auto_enabled` (`Admin → Settings → Failover`; until the setting is
+first saved, the `ENABLE_AUTO_FAILOVER` environment variable decides, and only
+`1` turns it on). With the switch off, no route is moved automatically - not
+even off a node that has been down for hours; move them by hand (bulk move on
+the hosts list, or node migrate). With it on, two paths run:
 
-- **Route mover - always on.** Every 2 minutes the leader moves serving
+- **Route mover.** Every 2 minutes the leader moves serving
   routes (`active`, `dns_ok`, `pending_ssl`) off any node that has been
   `down` for more than 5 minutes, in node groups of every mode. A route that
   already has a copy on a healthy peer moves there; otherwise it goes to the
   least-loaded healthy node in its group that still has capacity. Routes
   bound to a WireGuard tunnel are skipped and reported
   (`route.failover.skipped` webhook plus a customer notification). Each move
-  emits a `route.failover` webhook. `failover.auto_enabled` does **not** gate
-  this path.
-- **Alert-driven failover - opt-in.** When `failover.auto_enabled` is set
-  (`Admin → Settings → Failover`; until the setting is first saved, the
-  `ENABLE_AUTO_FAILOVER` environment variable decides, and only `1` turns it
-  on), the alert evaluator also moves active routes
+  emits a `route.failover` webhook.
+- **Alert-driven failover.** The alert evaluator also moves active routes
   from a dead node to a healthy sibling in the same `mode=failover` node group
   and triggers a Caddy resync on the sibling. Each route it moves is recorded
   in the audit log as `node.failover.route_moved`.
