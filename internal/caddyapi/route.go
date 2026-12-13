@@ -97,7 +97,9 @@ type Route struct {
 	MaintenanceMessage string // optional plain-text shown inside the page
 
 	// AccessAllow / AccessDeny build a per-route IP allow/deny list using
-	// Caddy's remote_ip matcher. Each entry is a CIDR or single IP. Deny
+	// Caddy's IP matchers. Each entry is a CIDR or single IP. Deny matches
+	// client_ip (the visitor behind a trusted proxy such as Cloudflare); allow
+	// still matches remote_ip, the connection peer. Deny
 	// is evaluated first (denies short-circuit with 403); allow then
 	// gates the remainder (empty allow = allow all not denied). Mirrors
 	// NPM's access-list feature, just driven from JSON config instead of
@@ -1156,7 +1158,7 @@ func buildRoute(r Route) map[string]any {
 		if len(r.AccessDeny) > 0 {
 			acl = append(acl, map[string]any{
 				"match": []any{map[string]any{
-					"remote_ip": map[string]any{"ranges": r.AccessDeny},
+					"client_ip": map[string]any{"ranges": r.AccessDeny},
 				}},
 				"handle":   []any{deny403},
 				"terminal": true,
@@ -1968,6 +1970,9 @@ func buildGeoBlock(r Route) map[string]any {
 
 // buildCIDRBlock returns a subroute that always blocks requests from specific
 // IPs/CIDRs, regardless of geo mode. Fires before geo country/continent check.
+// client_ip, not remote_ip: behind Cloudflare the peer is the edge, so a ban
+// must test the visitor address resolved through trusted_proxies (it equals
+// the peer when no trusted proxy is configured).
 func buildCIDRBlock(r Route) map[string]any {
 	ranges := splitCIDRList(r.GeoBlockCIDRs, false)
 	if len(ranges) == 0 {
@@ -1977,7 +1982,7 @@ func buildCIDRBlock(r Route) map[string]any {
 		"handler": "subroute",
 		"routes": []any{map[string]any{
 			"match": []any{map[string]any{
-				"remote_ip": map[string]any{"ranges": ranges},
+				"client_ip": map[string]any{"ranges": ranges},
 			}},
 			"handle":   []any{geoBlockResponse(r)},
 			"terminal": true,
