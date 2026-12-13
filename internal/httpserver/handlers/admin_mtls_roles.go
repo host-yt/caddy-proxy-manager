@@ -201,6 +201,11 @@ func (h *AdminHandlers) MTLSPathRuleCreate(w http.ResponseWriter, r *http.Reques
 		redirectWithFlash(w, r, page, "", "create rule failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
 	}
+	// A route with no rules is emitted without the RBAC callback, so the first
+	// rule is unenforced until every serving node gets a fresh config.
+	if h.Routes != nil {
+		h.Routes.SchedulePushForRoute(ctx, id)
+	}
 	redirectWithFlash(w, r, page, "Path rule added.", "")
 }
 
@@ -234,6 +239,9 @@ func (h *AdminHandlers) MTLSPathRuleDelete(w http.ResponseWriter, r *http.Reques
 		"DELETE FROM mtls_path_rules WHERE id=? AND route_id=?", ruleID, id); err != nil {
 		redirectWithFlash(w, r, page, "", "delete rule failed: "+sanitizeErr(err))
 		return
+	}
+	if h.Routes != nil {
+		h.Routes.SchedulePushForRoute(ctx, id)
 	}
 	redirectWithFlash(w, r, page, "Path rule removed.", "")
 }
