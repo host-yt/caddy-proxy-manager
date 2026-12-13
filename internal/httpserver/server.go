@@ -291,6 +291,7 @@ func (s *Server) routes() {
 
 	// Auth.
 	r.Route("/auth", func(r chi.Router) {
+		r.Use(mw.RejectCrossSite)
 		r.Get("/login", s.deps.Auth.LoginPage)
 		r.Post("/login", s.deps.Auth.LoginSubmit)
 		r.Get("/register", s.deps.Auth.RegisterPage)
