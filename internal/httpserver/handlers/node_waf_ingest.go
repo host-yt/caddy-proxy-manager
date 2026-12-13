@@ -313,7 +313,8 @@ func splitVerifiedAliases(s string) []string {
 	})
 }
 
-// loadRouteIndex loads every served route (accesslog.ServedRouteFilter) on nodeID in one query:
+// loadRouteIndex loads every served route (serving status + verified domain, as
+// in accesslog.LoadNodeRouteIndex) on nodeID in one query:
 // the anchor placement plus every active-active fan-out peer. nodeID-scoped so
 // a node can never attribute events to another node's routes, and fan-out aware
 // so a peer serving the route does not lose attribution (events would otherwise
@@ -329,7 +330,9 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 		  FROM routes r
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
-		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`+accesslog.ServedRouteFilter, nodeID, nodeID)
+		                    WHERE rna.route_id = r.id AND rna.node_id = ?))
+		   AND r.status IN ('dns_ok','active','pending_ssl')
+		   AND COALESCE(r.domain_verified, 0) = 1`, nodeID, nodeID)
 	if err != nil {
 		return nil, err
 	}
