@@ -153,6 +153,7 @@ func (h *PasskeyHandlers) RegisterFinish(w http.ResponseWriter, r *http.Request)
 	}
 	h.Metrics.PasskeyOp("register", "success")
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "passkey.register", Entity: "user",
 		EntityID: fmt.Sprintf("%d", uid),
@@ -238,6 +239,7 @@ func (h *PasskeyHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "passkey.delete", Entity: "user",
 		EntityID: fmt.Sprintf("%d", uid),

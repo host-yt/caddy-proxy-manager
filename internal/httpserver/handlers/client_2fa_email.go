@@ -107,6 +107,7 @@ func (h *ClientHandlers) EmailOTPConfirm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.email.enroll.complete", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
 	})
@@ -127,6 +128,7 @@ func (h *ClientHandlers) EmailOTPDisable(w http.ResponseWriter, r *http.Request)
 		"UPDATE users SET email_otp_enabled = 0, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
 		sess.UserID)
 	uid := sess.UserID
+	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.email.disable", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
 	})

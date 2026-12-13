@@ -264,12 +264,41 @@
       })
       .then(function(data){
         renderThread(data.messages || []);
+        setOlder(id, data);
         setComposerEnabled(true);
         composer.focus();
       })
       .catch(function(e){
         showStreamError('Could not load session: '+e.message);
       });
+  }
+
+  // "Load older messages" link: pages backwards from the oldest rendered id.
+  var olderEl = null;
+  function setOlder(id, data){
+    if (olderEl){ olderEl.remove(); olderEl = null; }
+    var msgs = data.messages || [];
+    if (!data.has_more || !msgs.length) return;
+    var first = msgs[0].id;
+    olderEl = document.createElement('button');
+    olderEl.type = 'button';
+    olderEl.className = 'text-xs underline mx-auto block my-2';
+    olderEl.textContent = 'Load older messages';
+    olderEl.onclick = function(){
+      fetch('/admin/ai/chat/sessions/'+id+'?before='+first, {credentials:'same-origin', headers:{Accept:'application/json'}})
+        .then(function(r){ if (!r.ok){ throw new Error('status '+r.status); } return r.json(); })
+        .then(function(d){
+          if (id !== activeSessionID) return;
+          var anchor = threadEl.querySelector('[data-msg]');
+          (d.messages || []).forEach(function(m){
+            appendBubble(m.role, m.content, false);
+            threadEl.insertBefore(threadEl.lastChild, anchor);
+          });
+          setOlder(id, d);
+        })
+        .catch(function(e){ showStreamError('Could not load older messages: '+e.message); });
+    };
+    threadEl.insertBefore(olderEl, threadEl.firstChild);
   }
 
   function deleteSession(id){
@@ -298,6 +327,7 @@
   function renderThread(messages){
     // Remove message bubbles only
     Array.from(threadEl.querySelectorAll('[data-msg]')).forEach(function(el){ el.remove(); });
+    if (olderEl){ olderEl.remove(); olderEl = null; }
     clearStreamError();
 
     if (!messages.length){

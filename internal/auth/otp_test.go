@@ -48,3 +48,33 @@ func TestVerifyOTPSingleUseUnderConcurrency(t *testing.T) {
 		}
 	}
 }
+
+// A code issued before InvalidateUserOTPs must not verify; one issued after must.
+func TestInvalidateUserOTPsVoidsEarlierCodes(t *testing.T) {
+	addr := os.Getenv("HPG_TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("HPG_TEST_REDIS_ADDR not set")
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	defer rdb.Close()
+	ctx := context.Background()
+	m := &Manager{rdb: rdb}
+	old, _ := StoreSMSOTP(ctx, rdb, 77, "111111")
+	m.InvalidateUserOTPs(ctx, nil, 77)
+	if _, err := VerifySMSOTP(ctx, rdb, old, "111111"); err == nil {
+		t.Fatal("code issued before the change still verifies")
+	}
+	fresh, _ := StoreSMSOTP(ctx, rdb, 77, "222222")
+	if uid, err := VerifySMSOTP(ctx, rdb, fresh, "222222"); err != nil || uid != 77 {
+		t.Fatalf("code issued after the change: uid=%d err=%v", uid, err)
+	}
+}
+
+func TestParseOTPValue(t *testing.T) {
+	if u, h, ts, ok := parseOTPValue(otpValue(5, "abc")); !ok || u != 5 || h != "abc" || ts == 0 {
+		t.Fatalf("round trip: %d %q %d %v", u, h, ts, ok)
+	}
+	if u, h, ts, ok := parseOTPValue("5:abc"); !ok || u != 5 || h != "abc" || ts != 0 {
+		t.Fatalf("legacy value: %d %q %d %v", u, h, ts, ok)
+	}
+}

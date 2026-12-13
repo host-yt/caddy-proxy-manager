@@ -110,16 +110,25 @@ func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64,
 	return nil
 }
 
-// RoutesOutsidePorts counts the service's dialing routes (same rule as
-// checkRouteState) whose port falls outside [start,end]. A range change must
-// not leave them live on ports the service no longer owns. Run it on the tx that
-// holds LockServicePortRange so no route write slips in before the range UPDATE.
+// RoutesOutsidePorts counts the service's dialing targets (same rule as
+// checkRouteState) whose port falls outside [start,end]: each route's primary
+// port plus its pool members and proxy location rules, which are gated by the
+// same range on write. A range change must not leave them live on ports the
+// service no longer owns. Run it on the tx that holds LockServicePortRange so no
+// route write slips in before the range UPDATE.
 func RoutesOutsidePorts(ctx context.Context, tx *sql.Tx, serviceID int64, start, end int) (int, error) {
+	const q = `SELECT
+	  (SELECT COUNT(*) FROM routes WHERE service_id = ? AND kind <> 'redirect'
+	      AND COALESCE(upstream_external,0) = 0 AND (upstream_port < ? OR upstream_port > ?))
+	+ (SELECT COUNT(*) FROM route_upstreams u JOIN routes r ON r.id = u.route_id
+	    WHERE r.service_id = ? AND r.kind <> 'redirect' AND COALESCE(r.upstream_external,0) = 0
+	      AND (u.port < ? OR u.port > ?))
+	+ (SELECT COUNT(*) FROM route_location_rules l JOIN routes r ON r.id = l.route_id
+	    WHERE r.service_id = ? AND r.kind <> 'redirect' AND l.action = 'proxy'
+	      AND l.upstream_port IS NOT NULL AND (l.upstream_port < ? OR l.upstream_port > ?))`
 	var n int
-	err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM routes WHERE service_id = ? AND kind <> 'redirect'
-		    AND COALESCE(upstream_external,0) = 0 AND (upstream_port < ? OR upstream_port > ?)`,
-		serviceID, start, end).Scan(&n)
+	err := tx.QueryRowContext(ctx, q,
+		serviceID, start, end, serviceID, start, end, serviceID, start, end).Scan(&n)
 	return n, err
 }
 

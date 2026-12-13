@@ -161,6 +161,26 @@ is deliberately left as published.
   can no longer inherit another route's events.
 - Upgrading a node agent to one that sends WAF transaction ids no longer
   re-ingests events the previous version already shipped.
+- One-time codes sent before an email change or a 2FA factor change (TOTP,
+  SMS, email, passkey add/remove, admin 2FA reset) no longer work: pending
+  enrollment codes are cleared and login codes issued earlier are rejected.
+- Logout now logs a failed session delete and, when Redis cannot delete the
+  session, bumps the account's auth epoch so the session stays dead once Redis
+  returns. The cookie is cleared either way.
+
+### Fixed
+
+- Narrowing a service's port range now also counts pool members and proxy
+  location rules, not only each route's main port.
+- The admin AI chat loads the newest 200 messages of a session with a "Load
+  older messages" link instead of the whole transcript.
+
+### Upgrade notes
+
+- Logging out while Redis is failing signs the user out of all their sessions
+  (auth epoch bump), not only the current one.
+- Narrowing a service's port range is now refused while a pool member or
+  location rule uses a port outside the new range; move or delete them first.
 
 ## [1.17.0] - 2026-12-13
 

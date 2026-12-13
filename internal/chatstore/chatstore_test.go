@@ -88,6 +88,9 @@ func TestAppendOwnerBoundAndTailLimit(t *testing.T) {
 	if _, all, err := st.GetSession(ctx, 2, reused, 0); err != nil || len(all) != 3 {
 		t.Fatalf("full read: got %d msgs, %v; want 3", len(all), err)
 	}
+	if _, older, err := st.GetSessionBefore(ctx, 2, reused, 5, msgs[0].ID); err != nil || len(older) != 1 || older[0].Content != "a" {
+		t.Fatalf("page before %d: got %+v, %v; want [a]", msgs[0].ID, older, err)
+	}
 }
 
 // New must return a non-nil Store even when given a nil DB; the nil DB will

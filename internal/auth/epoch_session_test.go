@@ -244,6 +244,21 @@ func TestDestroyAllForUser_DeleteFailureReportedAndSessionUnusable(t *testing.T)
 	}
 }
 
+// Destroy reports a failed Redis delete (so logout can bump the epoch) and still
+// clears the cookie.
+func TestDestroyReportsDeleteFailureAndClearsCookie(t *testing.T) {
+	f := newFakeRedis()
+	m := testManager(f)
+	f.delErr = errors.New("redis blip")
+	rec := httptest.NewRecorder()
+	if err := m.Destroy(context.Background(), rec, reqWithSession("sid")); err == nil {
+		t.Fatal("want the delete error returned")
+	}
+	if c := rec.Result().Cookies(); len(c) == 0 || c[0].MaxAge >= 0 {
+		t.Fatalf("cookie not cleared: %+v", c)
+	}
+}
+
 // sequencedRedis answers the first GET with a session blob and fails the rest.
 type sequencedRedis struct {
 	*fakeRedis
