@@ -2473,6 +2473,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	var newEpoch int64
 	userID, err := clientLoginUserID(ctx, tx, id)
 	staff := errors.Is(err, errStaffClientLogin)
 	if err != nil && !staff {
@@ -2488,14 +2489,26 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 			redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; change its email under Users")
 			return
 		}
-	} else if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET email = ?, full_name = ? WHERE id = ? AND role = 'client'", email, displayName, userID); err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
-			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
+	} else {
+		var oldEmail string
+		_ = tx.QueryRowContext(ctx, "SELECT email FROM users WHERE id = ?", userID).Scan(&oldEmail)
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE users SET email = ?, full_name = ? WHERE id = ? AND role = 'client'", email, displayName, userID); err != nil {
+			if strings.Contains(err.Error(), "Duplicate entry") {
+				redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
+				return
+			}
+			redirectWithFlash(w, r, "/admin/clients", "", "user update failed")
 			return
 		}
-		redirectWithFlash(w, r, "/admin/clients", "", "user update failed")
-		return
+		// A changed address voids sessions and any pending verification link
+		// sent to the old one (activation requires auth_epoch = 0).
+		if !strings.EqualFold(email, oldEmail) {
+			if newEpoch, err = auth.BumpEpochTx(ctx, tx, userID); err != nil {
+				redirectWithFlash(w, r, "/admin/clients", "", "user update failed")
+				return
+			}
+		}
 	}
 	var extRef sql.NullString
 	if externalRef != "" {
@@ -2520,6 +2533,9 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(); err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "commit failed")
 		return
+	}
+	if newEpoch != 0 && h.Sessions != nil {
+		h.Sessions.PublishEpoch(ctx, userID, newEpoch)
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),

@@ -1199,16 +1199,18 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	var newEpoch int64
 	if in.Email != nil || in.Name != nil {
 		// Load current values FIRST so a partial update (e.g. name-only) does not
 		// deref a nil pointer or blank the other column on a stale read.
-		var email, name string
+		var email, name, oldEmail string
 		if err := tx.QueryRowContext(ctx,
 			"SELECT email, COALESCE(full_name,'') FROM users WHERE id=?", userID,
 		).Scan(&email, &name); err != nil && err != sql.ErrNoRows {
 			apiErr(w, http.StatusInternalServerError, "user fetch failed")
 			return
 		}
+		oldEmail = email
 		if in.Email != nil {
 			email = strings.ToLower(strings.TrimSpace(*in.Email))
 		}
@@ -1224,6 +1226,16 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			apiErr(w, http.StatusInternalServerError, "user update failed")
 			return
+		}
+		// A changed address voids sessions and any pending verification link
+		// sent to the old one (activation requires auth_epoch = 0).
+		if email != oldEmail {
+			ep, err := auth.BumpEpochTx(ctx, tx, userID)
+			if err != nil {
+				apiErr(w, http.StatusInternalServerError, "user update failed")
+				return
+			}
+			newEpoch = ep
 		}
 	}
 	if in.ExternalRef != nil {
@@ -1255,6 +1267,9 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(); err != nil {
 		apiErr(w, http.StatusInternalServerError, "commit failed")
 		return
+	}
+	if newEpoch != 0 && h.Sessions != nil {
+		h.Sessions.PublishEpoch(ctx, userID, newEpoch)
 	}
 	uid := apiCallerID(r)
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{

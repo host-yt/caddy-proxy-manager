@@ -141,6 +141,26 @@ is deliberately left as published.
   rule backend tunnel peers already followed). If such a copy was serving,
   give that node a peer in the same HA group or bind the route to a node that
   has one. Migration 00175 adds `stream_routes.revision`.
+- Changing a client's email through the REST API now bumps the account's
+- Changing a client's email (admin panel or REST API) now bumps the account's
+  authorization epoch, so a verification link sent to the old address can no
+  longer activate the account and the client's sessions end.
+
+### Upgrade notes
+
+- Changing a client's email, from the admin panel or the REST API, signs the
+  client out everywhere and invalidates any pending verification link sent to
+  the old address. Tell clients to expect a fresh login after an email change.
+
+### Fixed
+
+- `sso-jump-gen` no longer echoes the shared secret typed at its prompt.
+- Deleting a service now removes its routes and the service row in a single
+  transaction; a failure leaves the service whole instead of half-deleted.
+- Deleting a route unlinks its WAF event history, so a reused route id (SQLite)
+  can no longer inherit another route's events.
+- Upgrading a node agent to one that sends WAF transaction ids no longer
+  re-ingests events the previous version already shipped.
 
 ## [1.17.0] - 2026-12-13
 

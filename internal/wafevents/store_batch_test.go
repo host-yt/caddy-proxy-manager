@@ -43,7 +43,7 @@ func TestInsertBatchIfNewDedup(t *testing.T) {
 		}
 	})
 
-	first, err := st.InsertBatchIfNew(ctx, events, keys)
+	first, err := st.InsertBatchIfNew(ctx, events, keys, make([]string, len(keys)))
 	if err != nil {
 		t.Fatalf("first batch: %v", err)
 	}
@@ -54,13 +54,33 @@ func TestInsertBatchIfNewDedup(t *testing.T) {
 	}
 
 	// Full replay: every key already in the ledger, nothing may re-insert.
-	second, err := st.InsertBatchIfNew(ctx, events, keys)
+	second, err := st.InsertBatchIfNew(ctx, events, keys, make([]string, len(keys)))
 	if err != nil {
 		t.Fatalf("second batch: %v", err)
 	}
 	for i, ok := range second {
 		if ok {
 			t.Errorf("second[%d] = true, want false (replay must dedup)", i)
+		}
+	}
+
+	// Key format upgrade: new keys, but the legacy key is already in the ledger.
+	newKeys := make([]string, len(keys))
+	for i, k := range keys {
+		newKeys[i] = "n" + k[1:]
+	}
+	t.Cleanup(func() {
+		for _, k := range newKeys {
+			_, _ = db.ExecContext(ctx, "DELETE FROM waf_seen_events WHERE event_hash = ?", k)
+		}
+	})
+	third, err := st.InsertBatchIfNew(ctx, events, newKeys, keys)
+	if err != nil {
+		t.Fatalf("third batch: %v", err)
+	}
+	for i, ok := range third {
+		if ok {
+			t.Errorf("third[%d] = true, want false (legacy key must dedup)", i)
 		}
 	}
 

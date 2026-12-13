@@ -58,3 +58,23 @@ func TestSuspendDropsServiceStreams(t *testing.T) {
 		t.Errorf("streams after resume = %d, want 1 (the disabled one stays off)", n)
 	}
 }
+
+// DeleteService runs in one transaction and unlinks the routes' WAF history so
+// a reused SQLite route id cannot inherit it.
+func TestDeleteServiceDetachesWAFEvents(t *testing.T) {
+	db := lifecycleDB(t)
+	if _, err := db.Exec(`INSERT INTO waf_events (route_id, ts, severity, rule_id, action) VALUES (10, '2026-01-01 00:00:00', 'low', 'r', 'detected')`); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	if err := svc.DeleteService(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	var routes, linked int
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM routes), (SELECT COUNT(*) FROM waf_events WHERE route_id IS NOT NULL)`).Scan(&routes, &linked); err != nil {
+		t.Fatal(err)
+	}
+	if routes != 0 || linked != 0 {
+		t.Errorf("routes=%d linked waf events=%d, want 0/0", routes, linked)
+	}
+}

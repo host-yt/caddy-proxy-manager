@@ -24,6 +24,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 )
 
 func main() {
@@ -43,11 +45,16 @@ func main() {
 		os.Exit(1)
 	}
 	if *secret == "" {
-		if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-			fmt.Fprintln(os.Stderr, "reading the shared secret from stdin (one line):")
+		if term.IsTerminal(int(os.Stdin.Fd())) {
+			// No echo: the secret must not land in the terminal scrollback.
+			fmt.Fprint(os.Stderr, "shared secret (input hidden): ")
+			b, _ := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+			*secret = strings.TrimSpace(string(b))
+		} else {
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			*secret = strings.TrimSpace(line)
 		}
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		*secret = strings.TrimSpace(line)
 	}
 	if *secret == "" {
 		fmt.Fprintln(os.Stderr, usage)
