@@ -112,6 +112,10 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 		}
 		conn = bindConn(ctx, conn)
 		isControl := controlDialed.CompareAndSwap(false, true)
+		if isControl {
+			// Below TLS, so it also covers the plaintext explicit-FTPS greeting.
+			conn = &cappedReadConn{Conn: conn, left: ftpControlMaxBytes}
+		}
 		if d.tlsMode == "implicit" || (!isControl && d.tlsMode == "explicit") {
 			return tls.Client(conn, tlsCfg), nil
 		}
@@ -138,6 +142,31 @@ func (d *ftpDest) dial(ctx context.Context) (*ftp.ServerConn, error) {
 		return nil, fmt.Errorf("ftp: login: %w", err)
 	}
 	return c, nil
+}
+
+// ftpControlMaxBytes caps everything read on the control connection. It only
+// carries short replies (file data uses separate data connections), yet the
+// FTP client buffers a reply line, or a multiline reply, without any limit.
+const ftpControlMaxBytes = 1 << 20
+
+var errFTPControlTooLarge = errors.New("ftp: control connection sent too much data")
+
+// cappedReadConn fails reads once its byte budget is spent.
+type cappedReadConn struct {
+	net.Conn
+	left int64
+}
+
+func (c *cappedReadConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errFTPControlTooLarge
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.Conn.Read(p)
+	c.left -= int64(n)
+	return n, err
 }
 
 func (d *ftpDest) Upload(ctx context.Context, key string, body io.Reader, _ int64) error {

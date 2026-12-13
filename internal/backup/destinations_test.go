@@ -1,8 +1,11 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -195,4 +198,26 @@ func TestBindConnEndsStalledIO(t *testing.T) {
 	stalledRead(dctx, nil)
 	cctx, ccancel := context.WithCancel(context.Background())
 	stalledRead(cctx, ccancel)
+}
+
+// An FTP server streaming an endless reply is cut off at the control cap
+// instead of being buffered into memory by the protocol parser.
+func TestFTPControlReplyCapped(t *testing.T) {
+	c, peer := net.Pipe()
+	defer peer.Close()
+	go func() {
+		_, _ = peer.Write([]byte("220-"))
+		chunk := bytes.Repeat([]byte("a"), 64<<10)
+		for {
+			if _, err := peer.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	capped := &cappedReadConn{Conn: c, left: ftpControlMaxBytes}
+	defer capped.Close()
+	_, _, err := textproto.NewConn(capped).ReadResponse(220)
+	if !errors.Is(err, errFTPControlTooLarge) {
+		t.Fatalf("got %v, want control size error", err)
+	}
 }
