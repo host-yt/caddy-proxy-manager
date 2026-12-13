@@ -2,9 +2,11 @@ package backup
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // insecureTransportAllowed must deny (return false) unless APP_ENV is
@@ -163,4 +165,34 @@ func TestValidateDestinationLocalDoesNotTouchDisk(t *testing.T) {
 			t.Errorf("local path %q accepted", p)
 		}
 	}
+}
+
+// A silent FTP/SFTP peer must not outlive the operation's context: reads
+// on a bound conn end at the deadline and on cancellation.
+func TestBindConnEndsStalledIO(t *testing.T) {
+	stalledRead := func(ctx context.Context, cancel func()) {
+		t.Helper()
+		c, peer := net.Pipe()
+		defer peer.Close()
+		bound := bindConn(ctx, c)
+		defer bound.Close()
+		done := make(chan error, 1)
+		go func() { _, err := bound.Read(make([]byte, 1)); done <- err }()
+		if cancel != nil {
+			cancel()
+		}
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("read returned no error")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("read still blocked after the context ended")
+		}
+	}
+	dctx, dcancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer dcancel()
+	stalledRead(dctx, nil)
+	cctx, ccancel := context.WithCancel(context.Background())
+	stalledRead(cctx, ccancel)
 }

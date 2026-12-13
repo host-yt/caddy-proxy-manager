@@ -90,6 +90,28 @@ func pinnedAddr(ctx context.Context, addr string, lan bool) (string, error) {
 	return net.JoinHostPort(ip.String(), port), nil
 }
 
+// bindConn ties an established socket to ctx: its I/O stops at ctx's
+// deadline and the socket is closed as soon as ctx is cancelled. Wrap the
+// raw TCP conn, below TLS/SSH, so a peer that goes silent mid-handshake or
+// mid-transfer cannot hold the caller (and the backup scheduler) forever.
+func bindConn(ctx context.Context, conn net.Conn) net.Conn {
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return &ctxConn{Conn: conn, stop: stop}
+}
+
+type ctxConn struct {
+	net.Conn
+	stop func() bool
+}
+
+func (c *ctxConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
+}
+
 // Uploader is the destination-side write interface backups speak.
 // Implementations must:
 //   - Upload(): create or overwrite `key` with the given body. Total body
