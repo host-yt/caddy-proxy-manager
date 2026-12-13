@@ -299,7 +299,13 @@ is deliberately left as published.
   minutes for verification).
 - An SSO identity whose stored subject or issuer differs from what the
   provider sends only by letter case, accents or trailing spaces no longer
-  signs in; remove the link and sign in again to re-link it.
+  signs in. To re-link it, sign in another way (password or passkey), remove
+  the old entry under Account -> Linked login providers, then link the
+  provider again from that page. Do not just sign in with SSO after removing
+  it: an unlinked SSO sign-in matches accounts by email. An account that only
+  signs in through SSO needs a password first (Forgot password); while
+  SSO-only mode is on, only admins can sign in with a password, so turn it off
+  in Settings -> OIDC until those users have re-linked.
 - Recovering a host quarantined for its custom handler chain needs a platform
   admin to save it.
 - SMTP settings can now be changed or tested only by a super_admin, and

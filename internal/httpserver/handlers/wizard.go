@@ -408,6 +408,10 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		form.SQLitePath = clean
+		if err := installstate.CheckSQLitePath(form.SQLitePath); err != nil {
+			w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form, "Invalid SQLite path: must not contain %, ? or #"))
+			return
+		}
 		sqliteDSN := installstate.BuildSQLiteDSN(form.SQLitePath)
 		if err := store.Ping(ctx, "sqlite3", sqliteDSN); err != nil {
 			w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form, "SQLite open failed: "+sanitizeErr(err)))

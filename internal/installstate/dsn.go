@@ -1,6 +1,7 @@
 package installstate
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -31,13 +32,23 @@ func BuildDSN(db DBState, password string) string {
 	return cfg.FormatDSN()
 }
 
+// CheckSQLitePath refuses a new SQLite path the driver would not open
+// literally: it opens the DSN as a URI, which percent-decodes the path and
+// ends it at '?' or '#', so such a path names a different file than the one
+// validated.
+func CheckSQLitePath(path string) error {
+	if strings.ContainsAny(path, "%?#") {
+		return fmt.Errorf("sqlite path %q must not contain %%, ? or #", path)
+	}
+	return nil
+}
+
 // BuildSQLiteDSN returns the modernc/sqlite DSN for the given file path. The
-// driver opens it as a SQLite URI, which percent-decodes the path and ends it
-// at '?' or '#'; escaping those keeps the file the one the caller validated.
+// path is not escaped: a path saved by an older install keeps opening the file
+// it always opened. New paths go through CheckSQLitePath first.
 func BuildSQLiteDSN(path string) string {
 	if path == "" {
 		path = "./data/hpg.db"
 	}
-	path = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
 	return "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
 }

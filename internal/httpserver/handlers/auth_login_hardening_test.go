@@ -85,6 +85,14 @@ func TestLinkedIdentityOwnerRequiresExactMatch(t *testing.T) {
 	if _, err := linkedIdentityOwner(ctx, db, "oidc", iss, "unknown-subject"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("unknown subject: got %v, want sql.ErrNoRows", err)
 	}
+	// Linking a collation-equal subject hits the existing row; reporting it as
+	// linked would promise a login that the exact check above refuses.
+	if err := SaveIdentity(ctx, db, id, "oidc", strings.ToLower(subj), "", iss); !errors.Is(err, errIdentityNotExact) {
+		t.Errorf("collation-equal link: got %v, want errIdentityNotExact", err)
+	}
+	if err := SaveIdentity(ctx, db, id, "oidc", subj, "", iss); err != nil {
+		t.Errorf("exact re-link: %v", err)
+	}
 }
 
 // The dedicated /auth/sms-otp and /auth/email-otp completions must refuse a

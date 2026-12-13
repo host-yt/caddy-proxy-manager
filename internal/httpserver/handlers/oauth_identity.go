@@ -277,13 +277,11 @@ func SaveIdentity(ctx context.Context, db identityDB, userID int64, provider, su
 	// MySQL returns rowsAffected: 1 for a fresh insert, 2 when an existing row
 	// was updated, 0 when it matched but nothing changed. On any duplicate (0/2)
 	// confirm the row belongs to this user; if not, the identity is owned by
-	// someone else and we must not pretend the link/login succeeded.
+	// someone else and we must not pretend the link/login succeeded. A row
+	// that only collation-matched is a different identity that login would
+	// never accept, so it is not reported as linked either.
 	if n, _ := res.RowsAffected(); n != 1 {
-		var owner int64
-		qerr := db.QueryRowContext(ctx,
-			`SELECT user_id FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
-			provider, issuer, subject,
-		).Scan(&owner)
+		owner, qerr := linkedIdentityOwner(ctx, db, provider, issuer, subject)
 		if qerr != nil {
 			return qerr
 		}

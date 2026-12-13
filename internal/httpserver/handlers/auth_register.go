@@ -146,13 +146,18 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A taken address gets the same redirect as a new one, so the form does
-	// not reveal which accounts exist. Only the mailbox owner learns why.
-	var existing int64
-	_ = db.QueryRowContext(ctx, "SELECT id FROM users WHERE email = ? LIMIT 1", email).Scan(&existing)
+	// not reveal which accounts exist. Only the mailbox owner learns why: MySQL
+	// matches email case- and accent-insensitively, so the notice goes to the
+	// stored address, never the typed one.
+	var (
+		existing    int64
+		storedEmail string
+	)
+	_ = db.QueryRowContext(ctx, "SELECT id, email FROM users WHERE email = ? LIMIT 1", email).Scan(&existing, &storedEmail)
 	if existing != 0 {
 		if h.Mailer != nil {
 			loginURL := strings.TrimRight(h.AppURL, "/") + "/auth/login"
-			if serr := h.Mailer.Send(ctx, email, "Hostyt Proxy sign-up attempt", "notice", map[string]any{
+			if serr := h.Mailer.Send(ctx, storedEmail, "Hostyt Proxy sign-up attempt", "notice", map[string]any{
 				"Subject": "You already have an account",
 				"Body": "Someone tried to register a new account with this email address, which already has one. " +
 					"If it was you, sign in or reset your password at:\n\n" + loginURL + "\n\nOtherwise you can ignore this email.",

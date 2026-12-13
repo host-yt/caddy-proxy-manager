@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,11 +254,13 @@ func TestRunRotationRevokesAPIKeys(t *testing.T) {
 		}
 		return token
 	}
-	rotate := func(apply bool) {
+	rotate := func(apply bool) string {
 		t.Helper()
-		if err := runRotation(path, oldSecret, newSecret, deriveStateKey(oldSecret), deriveStateKey(newSecret), db, apply, io.Discard); err != nil {
+		var out strings.Builder
+		if err := runRotation(path, oldSecret, newSecret, deriveStateKey(oldSecret), deriveStateKey(newSecret), db, apply, &out); err != nil {
 			t.Fatal(err)
 		}
+		return out.String()
 	}
 	verify := func(token string) error {
 		_, _, _, _, err := auth.VerifyAPIKey(ctx, db, token, "")
@@ -271,7 +274,9 @@ func TestRunRotationRevokesAPIKeys(t *testing.T) {
 	legacy := issue("legacy") // Argon2id only, no HMAC
 	auth.SetHMACKey([]byte("hpg/apikey/v1:" + oldSecret))
 
-	rotate(false)
+	if out := rotate(false); !strings.Contains(out, "api_keys_to_revoke: 2") {
+		t.Errorf("dry run must report the keys it would revoke, got %q", out)
+	}
 	if err := verify(current); err != nil {
 		t.Fatalf("dry run invalidated a key: %v", err)
 	}
@@ -322,6 +327,11 @@ func TestRunRotationResumesAfterDBCommit(t *testing.T) {
 	if _, err := rotateDB(db, oldKey, newKey, true); err != nil {
 		t.Fatalf("simulated DB rotation: %v", err)
 	}
+	// A journal left by an older tool, which only nulled key_hmac, may still
+	// have live keys behind it: the resume must revoke them.
+	if _, err := db.Exec("INSERT INTO api_keys (user_id, name, key_prefix, key_hash, scopes, auth_epoch) VALUES (1, 'old', 'abcd1234', 'x', 'admin:read', 0)"); err != nil {
+		t.Fatal(err)
+	}
 	jPath := journalPath(path)
 	if err := writeJournal(jPath, rotateJournal{OldHash: secretHash(oldSecret), NewHash: secretHash(newSecret), Stage: stageDBDone}); err != nil {
 		t.Fatal(err)
@@ -330,6 +340,10 @@ func TestRunRotationResumesAfterDBCommit(t *testing.T) {
 
 	if err := runRotation(path, oldSecret, newSecret, oldKey, newKey, db, true, io.Discard); err != nil {
 		t.Fatalf("resume run failed: %v", err)
+	}
+	var live int
+	if err := db.QueryRow("SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL").Scan(&live); err != nil || live != 0 {
+		t.Fatalf("resume left %d live API keys (err %v)", live, err)
 	}
 
 	data, _ := os.ReadFile(path)

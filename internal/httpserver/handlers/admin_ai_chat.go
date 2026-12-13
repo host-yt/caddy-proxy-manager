@@ -279,10 +279,11 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 		// AI-02: audit every AI tool query (the actions that read tenant data) so
 		// a cross-tenant fetch via the assistant leaves a trail. Written as soon
 		// as the loop returns, before any exit below (failed loop, failed save),
-		// and with a Background ctx so a disconnected client still records it.
+		// with a non-cancelling request ctx so a disconnected client still records
+		// it and the impersonator stays on the entry.
 		if len(used) > 0 {
 			actor := uid
-			auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 			audit.Write(auditCtx, h.DB(), h.Logger, r, audit.Entry{
 				UserID: &actor, ActorType: audit.ActorUser,
 				Action: "ai.tool_query", Entity: "ai_chat", EntityID: strconv.FormatInt(id, 10),
