@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
@@ -60,6 +61,71 @@ func getHostEditRec(h *AdminHandlers) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.HostsEdit(rec, req.WithContext(ctx))
 	return rec
+}
+
+func TestHostsList_StatusCountsRespectClientScope(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, stmt := range []string{
+		`INSERT INTO resellers (id, name, slug) VALUES (7, 'Own reseller', 'own')`,
+		`UPDATE clients SET reseller_id = 7 WHERE id = 1`,
+		`INSERT INTO users (id, email, password_hash, role, is_restricted, reseller_id) VALUES
+		   (2, 'restricted@example.test', 'x', 'admin', 1, NULL),
+		   (3, 'reseller@example.test', 'x', 'admin', 0, 7),
+		   (4, 'unassigned@example.test', 'x', 'admin', 1, NULL),
+		   (5, 'foreign@example.test', 'x', 'client', 0, NULL)`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 1)`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 5, 'Foreign')`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		   VALUES (2, 2, 'foreign', '10.9.9.10', 10000, 20000, 1, 1)`,
+		`INSERT INTO routes (service_id, caddy_node_id, domain, upstream_port, status) VALUES
+		   (2, 1, 'foreign-active.example.test', 10001, 'active'),
+		   (2, 1, 'foreign-failed.example.test', 10002, 'failed'),
+		   (1, 1, 'deleted.example.test', 10003, 'deleted')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+	h := editFormHandlers(t, db)
+	h.AdminScope = adminscope.New(h.DB)
+
+	for _, tc := range []struct {
+		name         string
+		session      auth.Session
+		want, absent []string
+	}{
+		{"restricted", auth.Session{UserID: 2, Role: "admin", Restricted: true},
+			[]string{`>1</span> all`, `>1</span> active`}, []string{`>1</span> failed`}},
+		{"reseller", auth.Session{UserID: 3, Role: "admin", ResellerID: 7},
+			[]string{`>1</span> all`, `>1</span> active`}, []string{`>1</span> failed`}},
+		{"unassigned", auth.Session{UserID: 4, Role: "admin", Restricted: true},
+			nil, []string{`</span> all`, `</span> active`, `</span> failed`}},
+		{"platform", auth.Session{UserID: 6, Role: "super_admin"},
+			[]string{`>3</span> all`, `>2</span> active`, `>1</span> failed`}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Filters that match no list rows must leave the authorized chips intact.
+			req := httptest.NewRequest(http.MethodGet, "/admin/hosts?q=no-match&status=disabled&page=9", nil)
+			ctx := middleware.ContextWithSession(req.Context(), &tc.session)
+			rec := httptest.NewRecorder()
+			h.HostsList(rec, req.WithContext(ctx))
+
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || strings.Contains(body, "Could not load the hosts list") {
+				t.Fatalf("hosts list failed: status %d, body %s", rec.Code, body)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing status chip %q", want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(body, absent) {
+					t.Errorf("unexpected status chip %q", absent)
+				}
+			}
+		})
+	}
 }
 
 // HPG-022: a route absent from CompileResults (never compiled since upgrade)

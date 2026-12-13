@@ -198,27 +198,30 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "r.group_id = ?")
 		args = append(args, d.GroupFilter)
 	}
-	// Scope: non-super_admins see only routes owned by their assigned clients.
+	// Share the client scope across the list, pagination, and status summary.
+	scopeSQL := "1=1"
+	var scopeArgs []any
 	if allowed, all, ok := h.adminClientScope(ctx, middleware.SessionFromContext(r.Context())); !ok || !all {
-		if len(allowed) == 0 {
-			where = append(where, "1=0")
+		if !ok || len(allowed) == 0 {
+			scopeSQL = "1=0"
 		} else {
-			ids := make([]int64, 0, len(allowed))
+			scopeSQL = "s.client_id IN (" + placeholders(len(allowed)) + ")"
 			for id := range allowed {
-				ids = append(ids, id)
-			}
-			where = append(where, "c.id IN ("+placeholders(len(ids))+")")
-			for _, id := range ids {
-				args = append(args, id)
+				scopeArgs = append(scopeArgs, id)
 			}
 		}
 	}
-	whereSQL := strings.Join(where, " AND ")
+	whereSQL := strings.Join(append(where, scopeSQL), " AND ")
+	args = append(args, scopeArgs...)
 
-	// Aggregate counts per status across ALL non-deleted routes (no filter).
+	// Count all authorized non-deleted routes, independent of list filters and pagination.
 	d.StatusCounts = make(map[string]int)
 	scRows, err := db.QueryContext(ctx,
-		`SELECT status, COUNT(*) FROM routes WHERE status NOT IN ('deleted') GROUP BY status`)
+		`SELECT r.status, COUNT(*)
+		   FROM routes r
+		   JOIN services s ON s.id = r.service_id
+		   WHERE r.status <> 'deleted' AND `+scopeSQL+`
+		   GROUP BY r.status`, scopeArgs...)
 	if err == nil {
 		for scRows.Next() {
 			var st string
