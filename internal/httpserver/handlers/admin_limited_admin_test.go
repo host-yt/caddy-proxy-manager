@@ -86,6 +86,28 @@ func TestSelfProvisionScopeDeniesRestrictedAdmin(t *testing.T) {
 	}
 }
 
+func TestSelfProvisionScopeRequiresCurrentActiveReseller(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+	}{
+		{"suspended", `UPDATE resellers SET status='suspended' WHERE id=7`},
+		{"missing", `DELETE FROM resellers WHERE id=7`},
+		{"released", `UPDATE users SET reseller_id=NULL, is_restricted=0 WHERE id=2`},
+		{"reassigned", `UPDATE users SET reseller_id=9 WHERE id=2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openLimitedAdminDB(t)
+			h := limitedAdminHandlers(db)
+			if _, err := db.Exec(tc.change); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := h.selfProvisionScope(context.Background(), resellerSess); ok {
+				t.Fatal("self-provisioning requires a current binding to the session's active reseller")
+			}
+		})
+	}
+}
+
 // FINDING 1: the client create surface is reachable through the boundary
 // allow-list, so the handler itself must refuse a client-scoped admin.
 func TestClientsCreateDeniedForRestrictedAdmin(t *testing.T) {

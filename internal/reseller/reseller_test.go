@@ -28,7 +28,7 @@ func openDB(t *testing.T) func() *sql.DB {
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE, password_hash TEXT,
 			password_set INTEGER, role TEXT, full_name TEXT, is_active INTEGER, reseller_id INTEGER,
-			is_restricted INTEGER DEFAULT 0)`,
+			is_restricted INTEGER DEFAULT 0, auth_epoch INTEGER NOT NULL DEFAULT 0)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (100, NULL), (101, NULL)`,
 		`INSERT INTO plans (id, reseller_id) VALUES (200, NULL)`,
 		`INSERT INTO users (id, reseller_id) VALUES (1, NULL)`,
@@ -224,26 +224,46 @@ func TestDeleteConfinesBoundUsers(t *testing.T) {
 	ctx := context.Background()
 	id, _ := s.Create(ctx, Reseller{Name: "Acme", Slug: "acme"})
 	if _, err := dbf().Exec(
-		`INSERT INTO users (id, email, role, is_active, reseller_id, is_restricted) VALUES (50,'ra@x','admin',1,?,0)`,
-		id); err != nil {
-		t.Fatalf("insert bound admin: %v", err)
+		`INSERT INTO users (id, email, role, is_active, reseller_id, is_restricted, auth_epoch)
+		 VALUES (50,'ra@x','reseller',1,?,0,3), (51,'c@x','client',1,?,0,9)`, id, id); err != nil {
+		t.Fatalf("insert bound users: %v", err)
+	}
+	if _, err := dbf().Exec(`CREATE TRIGGER reject_reseller_delete BEFORE DELETE ON resellers
+		BEGIN SELECT RAISE(ABORT, 'reject delete'); END`); err != nil {
+		t.Fatal(err)
+	}
+	assertUser := func(userID int64, wantRole string, wantRestricted int, wantReseller sql.NullInt64, wantEpoch int64) {
+		t.Helper()
+		var role string
+		var restricted int
+		var resellerID sql.NullInt64
+		var epoch int64
+		if err := dbf().QueryRow(`SELECT role, is_restricted, reseller_id, auth_epoch FROM users WHERE id=?`, userID).
+			Scan(&role, &restricted, &resellerID, &epoch); err != nil {
+			t.Fatalf("read user: %v", err)
+		}
+		if role != wantRole || restricted != wantRestricted || resellerID != wantReseller || epoch != wantEpoch {
+			t.Errorf("user %d: role=%q restricted=%d reseller=%+v epoch=%d; want %q, %d, %+v, %d",
+				userID, role, restricted, resellerID, epoch, wantRole, wantRestricted, wantReseller, wantEpoch)
+		}
+	}
+	if err := s.Delete(ctx, id); err == nil {
+		t.Fatal("expected delete to fail")
+	}
+	bound := sql.NullInt64{Int64: id, Valid: true}
+	assertUser(50, "reseller", 0, bound, 3)
+	assertUser(51, "client", 0, bound, 9)
+	if _, err := dbf().Exec(`DROP TRIGGER reject_reseller_delete`); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.Delete(ctx, id); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	var role string
-	var restricted int
-	var resellerID sql.NullInt64
-	if err := dbf().QueryRow(`SELECT role, is_restricted, reseller_id FROM users WHERE id=50`).
-		Scan(&role, &restricted, &resellerID); err != nil {
-		t.Fatalf("read user: %v", err)
-	}
-	if restricted != 1 {
-		t.Errorf("orphaned reseller admin must be restricted, got role=%q restricted=%d", role, restricted)
-	}
-	// HPG-016: cleared explicitly by Delete, not by a FK this schema doesn't have.
-	if resellerID.Valid {
-		t.Errorf("users.reseller_id left dangling at %d after reseller delete", resellerID.Int64)
+	assertUser(50, "admin", 1, sql.NullInt64{}, 4)
+	assertUser(51, "client", 0, sql.NullInt64{}, 10)
+	var unrelatedEpoch int64
+	if err := dbf().QueryRow(`SELECT auth_epoch FROM users WHERE id=1`).Scan(&unrelatedEpoch); err != nil || unrelatedEpoch != 0 {
+		t.Fatalf("unrelated user's epoch = %d, err = %v", unrelatedEpoch, err)
 	}
 }
 

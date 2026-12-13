@@ -232,7 +232,8 @@ func (s *Store) SetStatus(ctx context.Context, id int64, status string) error {
 // SQLite installs never got the ON DELETE SET NULL this used to rely on and
 // would otherwise leave reseller_id pointing at a deleted row. Doing it here
 // instead makes MySQL and SQLite behave identically and stops depending on
-// the FK at all.
+// the FK at all. The users' auth epochs advance in the same transaction so
+// old credentials are rejected even if session cleanup fails.
 func (s *Store) Delete(ctx context.Context, id int64) error {
 	db := s.db()
 	if db == nil {
@@ -253,7 +254,7 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 	for _, stmt := range []string{
 		`UPDATE clients SET reseller_id = NULL WHERE reseller_id = ?`,
 		`UPDATE plans SET reseller_id = NULL WHERE reseller_id = ?`,
-		`UPDATE users SET reseller_id = NULL WHERE reseller_id = ?`,
+		`UPDATE users SET reseller_id = NULL, auth_epoch = auth_epoch + 1 WHERE reseller_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, id); err != nil {
 			_ = tx.Rollback()

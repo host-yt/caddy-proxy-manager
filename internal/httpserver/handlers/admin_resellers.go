@@ -276,9 +276,8 @@ func (h *AdminHandlers) ResellersUpdate(w http.ResponseWriter, r *http.Request) 
 	redirectWithFlash(w, r, "/admin/resellers", "Reseller updated", "")
 }
 
-// ResellersDelete handles POST /admin/resellers/{id}/delete. FK ON DELETE SET
-// NULL returns owned clients/users to platform-direct; we revoke the sessions of
-// the freed reseller-admins so their cached scope does not linger.
+// ResellersDelete handles POST /admin/resellers/{id}/delete. The store clears
+// ownership and revokes credentials atomically; purging sessions is cleanup.
 func (h *AdminHandlers) ResellersDelete(w http.ResponseWriter, r *http.Request) {
 	sess := h.guardSuperAdmin(w, r)
 	if sess == nil {
@@ -294,7 +293,7 @@ func (h *AdminHandlers) ResellersDelete(w http.ResponseWriter, r *http.Request) 
 		redirectWithFlash(w, r, "/admin/resellers", "", "could not delete reseller")
 		return
 	}
-	_ = h.revokeUsers(ctx, freed)
+	h.purgeResellerUserSessions(ctx, freed)
 	h.auditReseller(r, sess, "reseller.deleted", strconv.FormatInt(id, 10), nil)
 	redirectWithFlash(w, r, "/admin/resellers", "Reseller deleted", "")
 }
@@ -471,12 +470,19 @@ func (h *AdminHandlers) revokeUsers(ctx context.Context, ids []int64) error {
 		h.Logger.Error("reseller epoch bump", "count", len(ids), "err", err)
 		return err
 	}
+	h.purgeResellerUserSessions(ctx, ids)
+	return nil
+}
+
+func (h *AdminHandlers) purgeResellerUserSessions(ctx context.Context, ids []int64) {
+	if h.Sessions == nil {
+		return
+	}
 	for _, id := range ids {
 		if _, err := h.Sessions.PurgeUserSessions(ctx, id); err != nil {
 			h.Logger.Error("reseller session purge", "user", id, "err", err)
 		}
 	}
-	return nil
 }
 
 func (h *AdminHandlers) auditReseller(r *http.Request, sess *auth.Session, action, entityID string, meta map[string]any) {

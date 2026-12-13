@@ -79,6 +79,7 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 		`CREATE TABLE users (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) UNIQUE,
 			password_hash VARCHAR(255), password_set TINYINT(1), role VARCHAR(32), full_name VARCHAR(255),
 			is_active TINYINT(1), is_restricted TINYINT(1) NOT NULL DEFAULT 0, reseller_id BIGINT UNSIGNED NULL,
+			auth_epoch BIGINT NOT NULL DEFAULT 0,
 			CONSTRAINT fk_users_reseller FOREIGN KEY (reseller_id) REFERENCES resellers(id) ON DELETE SET NULL) ENGINE=InnoDB`,
 		`INSERT INTO clients (id) VALUES (100)`,
 		`INSERT INTO plans (id) VALUES (200)`,
@@ -100,6 +101,10 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 		t.Fatalf("seed plan ownership: %v", err)
 	}
 
+	if _, err := db.ExecContext(ctx, `INSERT INTO users (id, role, reseller_id, auth_epoch) VALUES (50, 'reseller', ?, 3)`, id); err != nil {
+		t.Fatalf("seed bound user: %v", err)
+	}
+
 	if err := s.Delete(ctx, id); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -116,5 +121,13 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 	}
 	if planReseller.Valid {
 		t.Errorf("plans.reseller_id left dangling at %d after reseller delete", planReseller.Int64)
+	}
+	var userReseller sql.NullInt64
+	var epoch int64
+	if err := db.QueryRowContext(ctx, `SELECT reseller_id, auth_epoch FROM users WHERE id=50`).Scan(&userReseller, &epoch); err != nil {
+		t.Fatalf("read user: %v", err)
+	}
+	if userReseller.Valid || epoch != 4 {
+		t.Errorf("user reseller = %+v, epoch = %d; want no reseller and epoch 4", userReseller, epoch)
 	}
 }

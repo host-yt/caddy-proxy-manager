@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -897,13 +898,32 @@ func (h *AdminHandlers) selfProvisionScope(ctx context.Context, sess *auth.Sessi
 	if sess == nil {
 		return false, false
 	}
+	if sess.ResellerID > 0 && !isSuperAdmin(sess) {
+		if h.DB == nil {
+			return false, false
+		}
+		db := h.DB()
+		if db == nil {
+			return false, false
+		}
+		if !activeResellerBinding(ctx, db, sess, "") {
+			return false, false
+		}
+		return true, true
+	}
 	if _, all, sok := h.adminClientScope(ctx, sess); sok && all {
 		return false, true
 	}
-	if sess.ResellerID > 0 {
-		return true, true
-	}
 	return false, false
+}
+
+// activeResellerBinding verifies the session's tenant against current ownership.
+func activeResellerBinding(ctx context.Context, db rowQuerier, sess *auth.Session, lock string) bool {
+	var status string
+	err := db.QueryRowContext(ctx, `SELECT r.status FROM users u
+		JOIN resellers r ON r.id = u.reseller_id
+		WHERE u.id = ? AND r.id = ?`+lock, sess.UserID, sess.ResellerID).Scan(&status)
+	return err == nil && status == reseller.StatusActive
 }
 
 // scopeCheckService resolves a service's owning client and defers to

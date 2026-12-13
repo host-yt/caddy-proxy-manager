@@ -284,24 +284,15 @@ func (h *APIHandlers) ResellerUpdate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusOK, h.apiResellerOut(r, rs, false))
 }
 
-// ResellerDelete handles DELETE /api/v1/resellers/{id}. FK ON DELETE SET NULL
-// returns owned rows to platform-direct; freed users' sessions are revoked.
+// ResellerDelete handles DELETE /api/v1/resellers/{id}. The store clears
+// ownership and revokes credentials atomically; purging sessions is cleanup.
 func (h *APIHandlers) ResellerDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireSuperAPIAdmin(w, r) || !h.resellerStoreOK(w) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx := r.Context()
-	var freed []int64
-	if rows, err := h.DB().QueryContext(ctx, `SELECT id FROM users WHERE reseller_id=?`, id); err == nil {
-		for rows.Next() {
-			var uid int64
-			if rows.Scan(&uid) == nil {
-				freed = append(freed, uid)
-			}
-		}
-		rows.Close()
-	}
+	freed, _ := reseller.UserIDsFor(ctx, h.DB(), id)
 	if err := h.Resellers.Delete(ctx, id); err != nil {
 		if errors.Is(err, reseller.ErrNotFound) {
 			apiErr(w, http.StatusNotFound, "not found")
@@ -310,10 +301,7 @@ func (h *APIHandlers) ResellerDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
-	if h.Sessions != nil && len(freed) > 0 {
-		if err := bumpEpochsTx(ctx, h.DB(), freed); err != nil {
-			h.Logger.Error("reseller delete: epoch bump", "count", len(freed), "err", err)
-		}
+	if h.Sessions != nil {
 		for _, uid := range freed {
 			if _, rerr := h.Sessions.PurgeUserSessions(ctx, uid); rerr != nil {
 				h.Logger.Error("reseller delete: session purge", "user", uid, "err", rerr)

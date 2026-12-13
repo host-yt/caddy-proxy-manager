@@ -2514,7 +2514,9 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	// A new client is owned by the creator's tenant (or the platform). A
 	// client-scoped admin owns neither, so its client would be a persistent
 	// platform-direct account outside its own boundary.
-	if _, ok := h.selfProvisionScope(ctx, middleware.SessionFromContext(r.Context())); !ok {
+	sess := middleware.SessionFromContext(r.Context())
+	tenantScoped, ok := h.selfProvisionScope(ctx, sess)
+	if !ok {
 		redirectWithFlash(w, r, "/admin/clients", "", "forbidden: your account is scoped to assigned clients")
 		return
 	}
@@ -2524,9 +2526,16 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck
-	// Reseller aggregate quota: cap the number of clients under the reseller.
-	if h.Quota != nil {
-		if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
+	// Recheck inside the write transaction so a concurrent reseller change
+	// cannot invalidate the earlier decision before the insert.
+	var resellerCol any
+	if tenantScoped {
+		if !activeResellerBinding(ctx, tx, sess, store.ForUpdate()) {
+			redirectWithFlash(w, r, "/admin/clients", "", "forbidden: no active reseller")
+			return
+		}
+		resellerCol = sess.ResellerID
+		if h.Quota != nil {
 			if qerr := h.Quota.CanCreateClient(ctx, tx, sess.ResellerID); qerr != nil {
 				h.Logger.Warn("client quota check failed", "err", qerr)
 				redirectWithFlash(w, r, "/admin/clients", "", "client quota reached or check failed")
@@ -2559,12 +2568,6 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	var extRef sql.NullString
 	if externalRef != "" {
 		extRef = sql.NullString{String: externalRef, Valid: true}
-	}
-	// A reseller-admin's new clients are owned by their reseller (else the client
-	// would be platform-direct and invisible to its own creator).
-	var resellerCol any
-	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
-		resellerCol = sess.ResellerID
 	}
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO clients (user_id, display_name, external_ref, tag, category, custom_fields, reseller_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
