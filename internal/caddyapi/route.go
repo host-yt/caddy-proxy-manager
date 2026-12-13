@@ -2156,11 +2156,7 @@ func buildPortalForwardAuth(r Route) []any {
 			"upstreams": []any{map[string]any{"dial": r.PortalDial}},
 		}
 		if r.PortalTLS {
-			tls := map[string]any{}
-			if r.PortalSNI != "" {
-				tls["server_name"] = r.PortalSNI
-			}
-			rp["transport"] = map[string]any{"protocol": "http", "tls": tls}
+			rp["transport"] = panelTLSTransport(r.PortalSNI)
 		}
 		for k, v := range extra {
 			rp[k] = v
@@ -2275,11 +2271,24 @@ func authHeaders(r Route, certSubjectPlaceholder string) map[string]any {
 	return h
 }
 
-// buildMTLSRBAC returns a subroute handler that calls the panel's internal
-// RBAC endpoint for path-based role checks on mTLS routes. Nil when disabled.
+// buildMTLSRBAC builds the path-role gate. It returns nil when there are no
+// rules and denies access when the panel callback cannot be configured.
 func buildMTLSRBAC(r Route) map[string]any {
-	if len(r.MTLSPathRules) == 0 || r.PanelBaseURL == "" {
+	if len(r.MTLSPathRules) == 0 {
 		return nil
+	}
+	u, err := url.Parse(r.PanelBaseURL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		// An unavailable verifier must not let the request reach the backend.
+		return quarantineDenyHandler("mtls-rbac")
+	}
+	host := u.Hostname()
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
 	}
 	routeID := strconv.FormatInt(0, 10)
 	if id, err := strconv.ParseInt(r.ID, 10, 64); err == nil {
@@ -2289,6 +2298,52 @@ func buildMTLSRBAC(r Route) map[string]any {
 
 	// Caddy placeholder for client cert subject DN (available when TLS policy requires client cert).
 	const certSubjectPlaceholder = "{http.request.tls.client.subject}"
+
+	// forward_auth pattern: reverse_proxy rewritten to the check endpoint.
+	// Bounded request_buffers preserves POST/PUT/PATCH bodies for the
+	// backend without unbounded pre-auth buffering. Non-2xx = 403.
+	fwd := map[string]any{
+		"handler":         "reverse_proxy",
+		"upstreams":       []any{map[string]any{"dial": net.JoinHostPort(host, port)}},
+		"request_buffers": authRequestBodyMaxBytes,
+		"headers": map[string]any{
+			"request": map[string]any{
+				"set":    authHeaders(r, certSubjectPlaceholder),
+				"delete": []string{"Content-Length"},
+			},
+		},
+		"rewrite": map[string]any{
+			"method": "GET",
+			"uri":    checkPath,
+		},
+		"handle_response": []any{
+			// 2xx: auth passed - continue to next handler.
+			map[string]any{
+				"match": map[string]any{"status_code": []int{2}},
+			},
+			// non-2xx: block with 403.
+			map[string]any{
+				"routes": []any{
+					map[string]any{
+						"handle": []any{
+							map[string]any{
+								"handler":     "static_response",
+								"status_code": 403,
+								"body":        "Forbidden\n",
+							},
+						},
+						"terminal": true,
+					},
+				},
+			},
+		},
+	}
+	if u.Scheme == "https" {
+		// Use the callback host for certificate verification. IPv6 zone IDs
+		// identify a local interface and are not part of a certificate name.
+		serverName, _, _ := strings.Cut(host, "%")
+		fwd["transport"] = panelTLSTransport(serverName)
+	}
 
 	return map[string]any{
 		"handler": "subroute",
@@ -2304,67 +2359,20 @@ func buildMTLSRBAC(r Route) map[string]any {
 							},
 						},
 					},
-					// forward_auth pattern: reverse_proxy rewritten to the check endpoint.
-					// Bounded request_buffers preserves POST/PUT/PATCH bodies for the
-					// backend without unbounded pre-auth buffering. Non-2xx = 403.
-					map[string]any{
-						"handler":         "reverse_proxy",
-						"upstreams":       []any{map[string]any{"dial": panelDial(r.PanelBaseURL)}},
-						"request_buffers": authRequestBodyMaxBytes,
-						"headers": map[string]any{
-							"request": map[string]any{
-								"set":    authHeaders(r, certSubjectPlaceholder),
-								"delete": []string{"Content-Length"},
-							},
-						},
-						"rewrite": map[string]any{
-							"method": "GET",
-							"uri":    checkPath,
-						},
-						"handle_response": []any{
-							// 2xx: auth passed - continue to next handler.
-							map[string]any{
-								"match": map[string]any{"status_code": []int{2}},
-							},
-							// non-2xx: block with 403.
-							map[string]any{
-								"routes": []any{
-									map[string]any{
-										"handle": []any{
-											map[string]any{
-												"handler":     "static_response",
-												"status_code": 403,
-												"body":        "Forbidden\n",
-											},
-										},
-										"terminal": true,
-									},
-								},
-							},
-						},
-					},
+					fwd,
 				},
 			},
 		},
 	}
 }
 
-// panelDial extracts the host:port dial target from a panel base URL.
-func panelDial(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		return "127.0.0.1:8080"
+// panelTLSTransport uses Caddy's default trust roots and certificate verification.
+func panelTLSTransport(serverName string) map[string]any {
+	tls := map[string]any{}
+	if serverName != "" {
+		tls["server_name"] = serverName
 	}
-	host := u.Hostname()
-	port := u.Port()
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	return net.JoinHostPort(host, port)
+	return map[string]any{"protocol": "http", "tls": tls}
 }
 
 // pathRewriteHandlers maps /<PathPrefix>/rest to /<UpstreamPathPrefix>/rest

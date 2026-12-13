@@ -972,6 +972,54 @@ func TestBuildMTLSRBAC_CarriesNodeToken(t *testing.T) {
 	}
 }
 
+func TestBuildMTLSRBAC_CallbackTransport(t *testing.T) {
+	for _, tc := range []struct {
+		url, dial, serverName string
+	}{
+		{url: "http://app", dial: "app:80"},
+		{url: "http://app:8080", dial: "app:8080"},
+		{url: "https://panel.example.com", dial: "panel.example.com:443", serverName: "panel.example.com"},
+		{url: "https://[2001:db8::1]:8443", dial: "[2001:db8::1]:8443", serverName: "2001:db8::1"},
+		{url: "https://[fe80::1%25eth0]", dial: "[fe80::1%eth0]:443", serverName: "fe80::1"},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			gate := buildMTLSRBAC(Route{
+				ID: "42", PanelBaseURL: tc.url,
+				MTLSPathRules: []MTLSPathRule{{PathPattern: "/*", RequiredRole: "admin"}},
+			})
+			blob, err := json.Marshal(gate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			js := string(blob)
+			if !strings.Contains(js, `"dial":"`+tc.dial+`"`) {
+				t.Fatalf("wrong callback dial: %s", js)
+			}
+			if tc.serverName == "" {
+				if strings.Contains(js, `"transport"`) {
+					t.Fatalf("HTTP callback must keep the default transport: %s", js)
+				}
+			} else if !strings.Contains(js, `"transport":{"protocol":"http","tls":{"server_name":"`+tc.serverName+`"}}`) {
+				t.Fatalf("HTTPS callback must use certificate-verified TLS for %s: %s", tc.serverName, js)
+			}
+		})
+	}
+}
+
+func TestBuildMTLSRBAC_InvalidCallbackDenies(t *testing.T) {
+	for _, rawURL := range []string{"", "https://", "https://panel.example.com:bad", "ftp://panel.example.com"} {
+		t.Run(rawURL, func(t *testing.T) {
+			gate := buildMTLSRBAC(Route{
+				ID: "42", PanelBaseURL: rawURL,
+				MTLSPathRules: []MTLSPathRule{{PathPattern: "/*", RequiredRole: "admin"}},
+			})
+			if gate["handler"] != "static_response" || gate["status_code"] != 503 {
+				t.Fatalf("invalid callback must stop access with 503: %v", gate)
+			}
+		})
+	}
+}
+
 // TestSSOPermissiveModeIgnoresSecFetchDest is the regression for HPG-SEC-003:
 // permissive/document-only SSO used to skip the auth gate for any GET/HEAD
 // whose Sec-Fetch-Dest claimed a subresource kind - entirely client-supplied,
