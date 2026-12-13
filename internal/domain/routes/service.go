@@ -335,6 +335,11 @@ type CreateInput struct {
 	// when it is off (an anchor with no enforcement is dead state).
 	RequireClientCert bool
 	MTLSCAID          int64
+
+	// Disabled stores the route as status='disabled' and never advances it:
+	// nothing is published until an operator enables it. Used by importers
+	// for hosts whose source protection could not be carried over.
+	Disabled bool
 }
 
 // Validation errors exposed to handlers.

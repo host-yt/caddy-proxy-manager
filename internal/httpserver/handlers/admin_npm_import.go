@@ -303,6 +303,14 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 		if scheme != "https" {
 			scheme = "http"
 		}
+		// Access lists are not translated. Publishing the host without them
+		// would expose what NPM protected, so it lands disabled until the
+		// operator recreates the protection and enables it.
+		held := ph.AccessListID > 0
+		heldNote := ""
+		if held {
+			heldNote = " (disabled: recreate the access list, then enable)"
+		}
 
 		var serviceID int64
 		if !dryRun {
@@ -327,7 +335,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 					continue
 				}
 				result.add(kind, domain, npmActionImported,
-					fmt.Sprintf("would proxy to %s://%s:%d", scheme, ph.ForwardHost, ph.ForwardPort))
+					fmt.Sprintf("would proxy to %s://%s:%d%s", scheme, ph.ForwardHost, ph.ForwardPort, heldNote))
 				continue
 			}
 			in := routes.CreateInput{
@@ -340,6 +348,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				WebSocket:      true, // safe default; can be toggled later
 				Kind:           "proxy",
 				Tag:            "npm-import",
+				Disabled:       held,
 			}
 			if _, err := h.Routes.Create(ctx, 0, in); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
@@ -347,7 +356,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				continue
 			}
 			result.add(kind, domain, npmActionImported,
-				fmt.Sprintf("proxy to %s://%s:%d", scheme, ph.ForwardHost, ph.ForwardPort))
+				fmt.Sprintf("proxy to %s://%s:%d%s", scheme, ph.ForwardHost, ph.ForwardPort, heldNote))
 		}
 	}
 }
@@ -445,7 +454,7 @@ func proxyHostNotes(ph npmProxyHost) []string {
 		out = append(out, fmt.Sprintf("has %d location rule(s) - recreate them as path-prefixed routes or location rules", len(ph.Locations)))
 	}
 	if ph.AccessListID > 0 {
-		out = append(out, "protected by an NPM access list - recreate as basic auth, an IP allow-list or the access portal")
+		out = append(out, "protected by an NPM access list - imported disabled; recreate it as basic auth, an IP allow-list or the access portal, then enable the host")
 	}
 	if certID := strings.TrimSpace(ph.CertificateID.String()); certID != "" && certID != "0" {
 		out = append(out, "used a specific NPM certificate - the panel issues its own via ACME; import the key pair under Manual certs if it must be reused")

@@ -141,6 +141,22 @@ func TestNpmImport_ReportsUnsupportedSections(t *testing.T) {
 	}
 }
 
+// An access-list host has no translated protection: the report must say it
+// lands disabled, so the operator knows it is not serving yet.
+func TestNpmImport_AccessListHostImportedDisabled(t *testing.T) {
+	db := newNpmTestDB(t)
+	res := npmDryRun(t, db, npmBackup{ProxyHosts: []npmProxyHost{
+		{DomainNames: []string{"guarded.example"}, ForwardHost: "10.9.9.9", ForwardPort: 8080, Enabled: 1, AccessListID: 3},
+		{DomainNames: []string{"open.example"}, ForwardHost: "10.9.9.9", ForwardPort: 8080, Enabled: 1},
+	}})
+	if it := findItem(res.Items, "guarded.example", npmActionImported); it == nil || !strings.Contains(it.Detail, "disabled") {
+		t.Errorf("access-list host not reported as imported disabled: %+v", res.Items)
+	}
+	if it := findItem(res.Items, "open.example", npmActionImported); it == nil || strings.Contains(it.Detail, "disabled") {
+		t.Errorf("plain host wrongly held: %+v", res.Items)
+	}
+}
+
 // Per-host NPM settings the importer cannot carry over become manual lines.
 func TestNpmImport_ProxyHostNotes(t *testing.T) {
 	notes := proxyHostNotes(npmProxyHost{

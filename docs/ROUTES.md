@@ -319,6 +319,9 @@ Imported automatically:
 
 - **proxy hosts** - one route per domain, forwarding scheme/host/port, `ssl_forced`
   mapped to SSL + force-HTTPS. One service per distinct backend, tagged `npm-import`.
+  A proxy host protected by an NPM access list is imported **disabled**: the
+  list is not translated, so the host stays off until you recreate the
+  protection and enable it.
 - **redirection hosts** - as redirect routes, keeping the NPM status code
   (301/302/307/308; anything else becomes 301). NPM's `auto` scheme becomes
   `https`, because the panel emits a fixed `Location`.
@@ -326,7 +329,8 @@ Imported automatically:
 Reported as `manual`, never guessed at:
 
 - **streams** - recreate as L4 streams (needs the caddy-l4 module).
-- **access lists** - recreate as basic auth, an IP allow-list, or the access portal.
+- **access lists** - recreate as basic auth, an IP allow-list, or the access portal,
+  then enable the hosts that used them (they are imported disabled).
 - **custom certificates** - `letsencrypt` ones need nothing (the panel issues its
   own); anything else has to be imported under Manual certs.
 - **404 hosts** - recreate as a route in maintenance mode, or a redirect.
