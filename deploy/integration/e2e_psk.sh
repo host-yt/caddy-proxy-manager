@@ -245,6 +245,27 @@ pass "panel -> node-a stayed reachable right after the syncconfs"
 # ---- 2. rekey, happy path --------------------------------------------------
 
 log "SCENARIO 2: staged rotation + the real node-psk.sh"
+run_rekey() {
+	printf '%s\n' "$TOKEN" | cc exec -T "$1" bash -euo pipefail -c '
+		umask 077
+		token_file=$(mktemp /root/psk-token.XXXXXX)
+		trap '\''rm -f "$token_file"'\'' EXIT
+		cat > "$token_file"
+		curl -fsSL http://panel:8080/install/node-psk.sh |
+			bash -s -- --panel "$1" --token-file "$token_file"
+	' bash "$2"
+}
+
+expect_rekey_rollback() {
+	local output
+	if output=$(run_rekey "$1" http://127.0.0.1:9999 2>&1); then
+		fail "node-psk.sh reported success against a 403 confirm"
+	fi
+	printf '%s\n' "$output"
+	[[ "$output" == *"panel rejected the confirm (HTTP 403) - this node is back on its previous key"* ]] \
+		|| fail "node-psk.sh did not reach the expected 403 rollback"
+}
+
 OLD_PSK=$(cc exec -T node-a sed -n 's/^PresharedKey = //p' /etc/wireguard/wg0.conf | tr -d '\r')
 # 1 Hz prober inside the panel netns for the whole rekey window.
 cc exec -T -d wg-panel sh -c 'rm -f /tmp/probe.log; while true; do
@@ -260,9 +281,7 @@ pass "staging left the panel's live key untouched"
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_A" \
 	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
 [[ -n "$TOKEN" ]] || fail "node detail page printed no rekey token"
-cc exec -T node-a bash -c \
-	"umask 077; echo $TOKEN > /root/psk-token; curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://panel:8080 --token-file /root/psk-token" \
-	|| fail "node-psk.sh failed"
+run_rekey node-a http://panel:8080 || fail "node-psk.sh failed"
 T1=$(date +%s)
 NEW_A=$(cc exec -T node-a sed -n 's/^PresharedKey = //p' /etc/wireguard/wg0.conf | tr -d '\r')
 NEW_P=$(cc exec -T wg-panel sed -n 's/^PresharedKey = //p' /config/wg0.conf | tr -d '\r')
@@ -310,10 +329,7 @@ BEFORE_ACTIVE=$(sqlq "SELECT SHA2(wg_psk_enc,256) FROM caddy_nodes WHERE id=$NOD
 admin_post "admin/nodes/$NODE_A/psk/rotate" "" >/dev/null
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_A" \
 	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
-if cc exec -T node-a bash -c \
-	"curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://127.0.0.1:9999 --token $TOKEN"; then
-	fail "node-psk.sh reported success against a 403 confirm"
-fi
+expect_rekey_rollback node-a
 [[ "$(cc exec -T node-a sed -n 's/^PresharedKey = //p' /etc/wireguard/wg0.conf | tr -d '\r')" == "$NEW_A" ]] \
 	|| fail "rollback did not restore the previous key in wg0.conf"
 pass "rollback restored the previous key in the node's wg0.conf"
@@ -385,10 +401,7 @@ deny_proxy node-b
 admin_post "admin/nodes/$NODE_B/psk/enable" "" >/dev/null
 TOKEN=$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" "$PANEL/admin/nodes/$NODE_B" \
 	| { grep -oE '>[0-9a-f]{64}</pre>' || true; } | head -1 | sed -E 's|^>([0-9a-f]{64})</pre>$|\1|')
-if cc exec -T node-b bash -c \
-	"curl -fsSL http://panel:8080/install/node-psk.sh | bash -s -- --panel http://127.0.0.1:9999 --token $TOKEN"; then
-	fail "node-psk.sh reported success against a 403 confirm"
-fi
+expect_rekey_rollback node-b
 evidence node-b "after the rolled-back first-time enable"
 if cc exec -T node-b grep -q '^PresharedKey' /etc/wireguard/wg0.conf; then
 	fail "rollback left a PresharedKey line in node-b's wg0.conf"

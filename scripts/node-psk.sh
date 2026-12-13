@@ -30,8 +30,9 @@ WG_LISTEN_PORT="51820"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --panel)     PANEL="$2"; shift 2 ;;
-    --token)     TOKEN="$2"; shift 2
-                 echo "[!] --token is deprecated: it is visible in the process list; use --token-file or the prompt" >&2 ;;
+    --token|--token=*)
+      echo "--token is no longer supported; use --token-file or the prompt" >&2
+      exit 2 ;;
     --token-file) TOKEN_FILE="$2"; shift 2 ;;
     --interface) IFACE="$2"; shift 2 ;;
     -h|--help)
@@ -47,7 +48,7 @@ die()  { printf '\033[1;31mERR\033[0m %s\n' "$*" >&2; exit 1; }
 
 if [[ -n "$TOKEN_FILE" ]]; then
   TOKEN=$(tr -d '[:space:]' < "$TOKEN_FILE") || die "cannot read --token-file $TOKEN_FILE"
-elif [[ -z "$TOKEN" ]] && { exec 3</dev/tty; } 2>/dev/null; then
+elif { exec 3</dev/tty; } 2>/dev/null; then
   # stdin is this script (curl | bash), so prompt on the terminal itself.
   read -rsp "Rekey token: " TOKEN <&3 || true
   echo >&2
@@ -149,8 +150,13 @@ chmod 600 "$tmp"
 # Sections are buffered so a block can be identified by its PublicKey before
 # anything is emitted. Inside the manager's block: drop any existing
 # PresharedKey (idempotent re-run) and emit a fresh one after PublicKey.
-# The key is compared as a literal string - base64 '+' would be a regex quantifier.
-if ! awk -v psk="$psk" -v pub="$peer_pub" '
+# The public key is compared literally; base64 "+" would be a regex quantifier.
+# Read the secret from a pipe on fd 3 to keep it out of process arguments.
+if ! awk -v pub="$peer_pub" '
+  BEGIN {
+    if ((getline psk < "/dev/fd/3") != 1) exit 1
+    close("/dev/fd/3")
+  }
   function flush(   i) {
     for (i = 1; i <= n; i++) {
       if (mine && buf[i] ~ /^[[:space:]]*PresharedKey[[:space:]]*=/) continue
@@ -170,7 +176,7 @@ if ! awk -v psk="$psk" -v pub="$peer_pub" '
     }
   }
   END { flush(); if (!done) exit 1 }
-' "$backup" > "$tmp"; then
+' "$backup" 3< <(printf '%s\n' "$psk") > "$tmp"; then
   rm -f "$tmp"
   die "no [Peer] block with the manager public key $peer_pub in $CONF"
 fi
