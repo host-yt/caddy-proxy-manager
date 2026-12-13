@@ -557,13 +557,26 @@ What that means in practice:
 - To pre-warm a peer before a planned failover, resolve the host to that node
   and complete one HTTPS request against it.
 
-**Automatic failover** is implemented. When `failover.auto_enabled` is set
-(`Admin → Settings → Failover`), the alert evaluator moves active routes from
-a dead node to a healthy sibling in the same `mode=failover` node group and
-triggers a Caddy resync on the sibling. Each moved route is recorded in the
-audit log as `node.failover.route_moved`. A dry-run preview of what would be
-moved is available at `GET /admin/nodes/{id}/failover-preview` (shown on the
-node detail page).
+**Automatic failover** runs on two independent paths:
+
+- **Route mover - always on.** Every 2 minutes the leader moves serving
+  routes (`active`, `dns_ok`, `pending_ssl`) off any node that has been
+  `down` for more than 5 minutes, in node groups of every mode. A route that
+  already has a copy on a healthy peer moves there; otherwise it goes to the
+  least-loaded healthy node in its group that still has capacity. Routes
+  bound to a WireGuard tunnel are skipped and reported
+  (`route.failover.skipped` webhook plus a customer notification). Each move
+  emits a `route.failover` webhook. `failover.auto_enabled` does **not** gate
+  this path.
+- **Alert-driven failover - opt-in.** When `failover.auto_enabled` is set
+  (`Admin → Settings → Failover`; `ENABLE_AUTO_FAILOVER=1` is the default when
+  the setting was never saved), the alert evaluator also moves active routes
+  from a dead node to a healthy sibling in the same `mode=failover` node group
+  and triggers a Caddy resync on the sibling. Each route it moves is recorded
+  in the audit log as `node.failover.route_moved`.
+
+A dry-run preview of what would be moved is available at
+`GET /admin/nodes/{id}/failover-preview` (shown on the node detail page).
 
 **Key rotation covers the whole peer group, not one row.** An HA tunnel
 (`active_active` or `failover`) is several `customer_wg_peer` rows sharing one
