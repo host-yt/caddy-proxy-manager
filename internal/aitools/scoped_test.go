@@ -2,6 +2,7 @@ package aitools
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -118,15 +119,34 @@ func TestScopedServicesSQLHasClientFilter(t *testing.T) {
 	}
 }
 
-// Verify scoped audit log filters by user_id (from the client's user account).
-func TestScopedAuditLogSQLHasUserFilter(t *testing.T) {
-	in, _, ok := inPlaceholders([]int64{3, 5})
-	if !ok {
-		t.Fatal("expected ok")
+// Scoped audit returns the in-scope client users' events only - never those of
+// an admin who merely owns an in-scope "admin self" client.
+func TestScopedAuditLogOnlyClientActors(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
 	}
-	q := "WHERE al.user_id IN (SELECT user_id FROM clients WHERE id IN " + in + ")"
-	if !strings.Contains(q, "SELECT user_id FROM clients WHERE id IN") {
-		t.Fatalf("scoped audit log SQL missing user_id subquery: %q", q)
+	defer db.Close()
+	for _, s := range []string{
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT)`,
+		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER)`,
+		`CREATE TABLE audit_log (user_id INTEGER, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, created_at TEXT)`,
+		`INSERT INTO users VALUES (7, 'admin'), (9, 'client')`,
+		`INSERT INTO clients VALUES (10, 7), (30, 9)`,
+		`INSERT INTO audit_log VALUES
+			(7, 'route.delete', 'route', '99', '192.0.2.1', '2026-07-15 08:04:05'),
+			(9, 'route.create', 'route', '5', '192.0.2.3', '2026-07-15 08:04:01')`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("exec %q: %v", s, err)
+		}
+	}
+	out, err := New(db).CallScoped(context.Background(), Scope{ClientIDs: []int64{10, 30}}, "get_audit_log", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"count":1`) || !strings.Contains(out, "route.create") || strings.Contains(out, "route.delete") {
+		t.Fatalf("scoped audit must hold only the client user's event: %s", out)
 	}
 }
 
