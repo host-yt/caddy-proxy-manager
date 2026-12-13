@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -46,6 +47,15 @@ func (s *sqliteFS) build() {
 		b, err := fs.ReadFile(s.base, n)
 		if err != nil {
 			s.err = fmt.Errorf("sqlite plan: read %s: %w", n, err)
+			return
+		}
+		// A matching .sqlite.sql.in file supplies native SQLite SQL. Goose reads
+		// the .sql file on MariaDB and ignores the other extension.
+		if native, err := fs.ReadFile(s.base, strings.TrimSuffix(n, ".sql")+".sqlite.sql.in"); err == nil {
+			s.plan[n] = tracker.apply(string(native))
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			s.err = fmt.Errorf("sqlite plan: read override for %s: %w", n, err)
 			return
 		}
 		s.plan[n] = tracker.apply(TransformForSQLite(string(b)))

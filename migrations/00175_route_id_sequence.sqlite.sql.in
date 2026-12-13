@@ -1,0 +1,14 @@
+-- +goose Up
+-- Keep the high-water mark in a regular table so logical backups preserve it.
+CREATE TABLE route_id_sequence (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  last_id INTEGER NOT NULL
+);
+
+INSERT INTO route_id_sequence (singleton, last_id)
+SELECT 1, MAX(COALESCE((SELECT MAX(id) FROM routes), 0),
+              COALESCE((SELECT MAX(route_id) FROM waf_events), 0));
+
+-- Legacy numeric references cannot distinguish route generations. Keep the
+-- telemetry in the global view, with no route that a scoped caller can read.
+UPDATE waf_events SET route_id = NULL WHERE route_id IS NOT NULL;

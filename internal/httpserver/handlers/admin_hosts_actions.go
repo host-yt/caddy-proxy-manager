@@ -20,6 +20,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -206,7 +207,7 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 			selectExprs = append(selectExprs, c)
 		}
 	}
-	cloneSQL := "INSERT INTO routes (" + strings.Join(insertCols, ",") + ") SELECT " +
+	cloneSQL := "INSERT INTO routes (id," + strings.Join(insertCols, ",") + ") SELECT ?," +
 		strings.Join(selectExprs, ",") + " FROM routes WHERE id=?"
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -228,7 +229,12 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	res, err := tx.ExecContext(ctx, cloneSQL, id)
+	explicitID, err := store.AllocateRouteID(ctx, tx)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	res, err := tx.ExecContext(ctx, cloneSQL, explicitID, id)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return

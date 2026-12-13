@@ -2,6 +2,7 @@
 // Events are kept in waf_events; attributed rows are trimmed to maxPerRoute per
 // route by PruneRoute, which the ingest caller runs once per batch (not per
 // insert - see InsertIfNew).
+// Route-scoped reads rely on route creation never reusing an allocated ID.
 package wafevents
 
 import (

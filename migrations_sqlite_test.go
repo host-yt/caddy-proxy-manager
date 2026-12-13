@@ -111,6 +111,54 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 }
 
+func TestMigrationSQLiteDetachesLegacyWAFRouteReferences(t *testing.T) {
+	prev := store.Driver()
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := context.Background()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 174); err != nil {
+		t.Fatal(err)
+	}
+	// Include an event pointing at a route now in use, and another with
+	// an ID higher than any live route.
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'c@example.com', 'h', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'tenant')`,
+		`INSERT INTO node_groups (id, name, mode) VALUES (1, 'default', 'single')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id) VALUES (1, 'edge', 'http://edge:2019', 1)`,
+		`INSERT INTO plans (id, name, node_group_id) VALUES (1, 'basic', 1)`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		  VALUES (1, 1, 'svc', '10.0.0.5', 1, 65535, 1, 1)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port)
+		  VALUES (5, 1, 1, 'current.example', 8080)`,
+		`INSERT INTO waf_events (route_id, ts) VALUES (5, CURRENT_TIMESTAMP), (99, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var domain string
+	if err := db.QueryRowContext(ctx, `SELECT domain FROM routes WHERE id = 5`).Scan(&domain); err != nil || domain != "current.example" {
+		t.Fatalf("live route: %q, %v", domain, err)
+	}
+	var total, linked int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(route_id) FROM waf_events`).Scan(&total, &linked); err != nil || total != 2 || linked != 0 {
+		t.Fatalf("legacy events: total=%d linked=%d err=%v", total, linked, err)
+	}
+	var lastID int64
+	if err := db.QueryRowContext(ctx, `SELECT last_id FROM route_id_sequence WHERE singleton = 1`).Scan(&lastID); err != nil || lastID != 99 {
+		t.Fatalf("sequence: last ID=%d err=%v", lastID, err)
+	}
+}
+
 // The 1.6.0 backfill moves every SSO-protected route to strict mode. It runs
 // against live rows, so it is exercised the way an upgrade meets them: schema
 // at the migration before it, real routes, then the migration on top.

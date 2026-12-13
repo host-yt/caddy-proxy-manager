@@ -379,8 +379,12 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// only decides what they get once they do. Existing rows are untouched -
 	// this is an INSERT-time default, not a migration/backfill.
 	// geo_fail_closed = 1 explicitly: SQLite drops the 00170 DEFAULT change.
+	explicitID, err := store.AllocateRouteID(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO routes (service_id, caddy_node_id, domain, path_prefix, upstream_port, upstream_scheme,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, path_prefix, upstream_port, upstream_scheme,
 		   ssl_enabled, websocket, force_https, http2_enabled, http3_enabled, status,
 		   kind, redirect_url, redirect_code, tag,
 		   backend_ip_override, upstream_external, upstream_host_header, proxy_secret_enc,
@@ -389,9 +393,9 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		   require_client_cert, mtls_ca_id,
 		   domain_verified, verify_token, sso_strict_mode, geo_fail_closed, backend_resolve_node_side,
 		   strip_path_prefix, upstream_path, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'pending_dns', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, ''), ?, ?, ?, NULLIF(?, 0), ?, ?, 1, 1, ?,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'pending_dns', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, ''), ?, ?, ?, NULLIF(?, 0), ?, ?, 1, 1, ?,
 		   ?, NULLIF(?, ''), CASE WHEN ? > 0 THEN `+store.DateAddSecondsParam()+` END)`,
-		in.ServiceID, nodeID, domain, pathPrefix, in.UpstreamPort, scheme,
+		explicitID, in.ServiceID, nodeID, domain, pathPrefix, in.UpstreamPort, scheme,
 		in.SSL, in.WebSocket, in.ForceHTTPS,
 		kind, redirURL, redirCode, tagVal,
 		backendOverride, extFlag, hostHeader, secretEnc,
