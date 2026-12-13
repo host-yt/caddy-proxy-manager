@@ -3,6 +3,9 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
@@ -77,5 +80,32 @@ func TestAPIScopeBareAdminAndSuper(t *testing.T) {
 	// Any client allowed for an unrestricted caller.
 	if !h.apiAllowClient(ctx, &middleware.APICaller{UserID: 3, Role: "admin"}, 200) {
 		t.Fatal("bare admin must reach any client")
+	}
+}
+
+func TestAPIRouteMutationsDenyReadOnlyOwner(t *testing.T) {
+	h := &APIHandlers{}
+	for _, tc := range []struct {
+		name, method, body string
+		handler            http.HandlerFunc
+	}{
+		{"create", http.MethodPost, `{}`, h.RouteCreate},
+		{"delete", http.MethodDelete, "", h.RouteDelete},
+		{"verify DNS", http.MethodPost, "", h.RouteVerifyDNS},
+		{"retry SSL", http.MethodPost, "", h.RouteRetrySSL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, role := range []string{"support", "unknown"} {
+				r := httptest.NewRequest(tc.method, "/", strings.NewReader(tc.body))
+				r = r.WithContext(middleware.ContextWithAPICaller(r.Context(), &middleware.APICaller{
+					UserID: 1, Role: role, Scopes: []string{"routes"},
+				}))
+				w := httptest.NewRecorder()
+				middleware.RequireCustomerResourceScope("routes")(tc.handler).ServeHTTP(w, r)
+				if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "route write role required") {
+					t.Errorf("role %q: got %d %s, want route write denial", role, w.Code, w.Body.String())
+				}
+			}
+		})
 	}
 }

@@ -174,6 +174,23 @@ func requireAdmin(r *http.Request) bool {
 	return c.Role == "admin" || c.Role == "super_admin" || c.Role == "reseller"
 }
 
+// requireRouteWriter checks the key owner's role separately from resource
+// scope and tenant visibility. Support can view routes but cannot change them.
+func requireRouteWriter(w http.ResponseWriter, r *http.Request) *middleware.APICaller {
+	c := middleware.CallerFromContext(r.Context())
+	if c == nil {
+		apiErr(w, http.StatusUnauthorized, "auth required")
+		return nil
+	}
+	switch c.Role {
+	case "client", "api", "admin", "super_admin", "reseller":
+		return c
+	default:
+		apiErr(w, http.StatusForbidden, "route write role required")
+		return nil
+	}
+}
+
 // clientIDForUserStrict returns the caller's `clients.id` or an error.
 // Unlike the legacy pattern `_ = QueryRowContext(...).Scan(&clientID)`
 // (which silently set clientID=0 on error, and `0` was overloaded as
@@ -648,6 +665,10 @@ func (h *APIHandlers) ServiceRoutes(w http.ResponseWriter, r *http.Request) {
 // ---- Routes ------------------------------------------------------------
 
 func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
+	c := requireRouteWriter(w, r)
+	if c == nil {
+		return
+	}
 	var in struct {
 		ServiceID    int64  `json:"service_id"`
 		UpstreamPort int    `json:"upstream_port"`
@@ -685,11 +706,6 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 	// Client role: scope to their client_id (strict - fail closed on lookup
 	// error so a missing/broken clients row never escalates to admin scope).
 	var clientID int64
-	c := middleware.CallerFromContext(r.Context())
-	if c == nil {
-		apiErr(w, http.StatusUnauthorized, "auth required")
-		return
-	}
 	if c.Role == "client" {
 		if ext != nil {
 			apiErr(w, http.StatusForbidden, "upstream_url requires an admin key")
@@ -812,15 +828,14 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *APIHandlers) RouteDelete(w http.ResponseWriter, r *http.Request) {
+	c := requireRouteWriter(w, r)
+	if c == nil {
+		return
+	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	var clientID int64
-	c := middleware.CallerFromContext(r.Context())
-	if c == nil {
-		apiErr(w, http.StatusUnauthorized, "auth required")
-		return
-	}
 	if c.Role == "client" {
 		cid, lerr := clientIDForUserStrict(ctx, h.DB(), c.UserID)
 		if lerr != nil {
@@ -856,15 +871,14 @@ func (h *APIHandlers) RouteDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *APIHandlers) RouteVerifyDNS(w http.ResponseWriter, r *http.Request) {
+	c := requireRouteWriter(w, r)
+	if c == nil {
+		return
+	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	var clientID int64
-	c := middleware.CallerFromContext(r.Context())
-	if c == nil {
-		apiErr(w, http.StatusUnauthorized, "auth required")
-		return
-	}
 	if c.Role == "client" {
 		cid, lerr := clientIDForUserStrict(ctx, h.DB(), c.UserID)
 		if lerr != nil {
