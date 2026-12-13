@@ -357,3 +357,23 @@ func TestScreenHTTPSetScreensSSOProvider(t *testing.T) {
 		t.Errorf("unpinned provider name still dialed: %s", js)
 	}
 }
+
+// When screening empties the pool the renderer falls back to the single
+// backend field, so that primary is live again and must be pinned - or the
+// route dropped - instead of handing the node an unscreened name.
+func TestScreenHTTPSetPinsPrimaryWhenPoolEmpties(t *testing.T) {
+	infra := screenTestInfra(t)
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443,
+			Upstreams: []caddyapi.Upstream{{Host: "rebound.tenant.example", Port: 8443}}},
+		{ID: "2", UpstreamIP: "rebound.tenant.example", UpstreamPort: 443,
+			Upstreams: []caddyapi.Upstream{{Host: "127.0.0.1", Port: 2019}}},
+	}
+	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2}, fakePin)
+	if len(out) != 1 || ids[0] != 1 {
+		t.Fatalf("route 2 has no safe destination left and must drop: out=%v drops=%d", ids, len(drops))
+	}
+	if out[0].UpstreamIP != "198.51.100.10" || out[0].PinnedSNI != "app.tenant.example" || len(out[0].Upstreams) != 0 {
+		t.Errorf("fallback primary must be pinned: %+v", out[0])
+	}
+}

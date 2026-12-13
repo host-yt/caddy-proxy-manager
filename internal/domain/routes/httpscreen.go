@@ -192,6 +192,17 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			ups = append(ups, u)
 		}
 		r.Upstreams = ups
+		if poolActive && len(ups) == 0 {
+			// Every member dropped: the renderer falls back to the single
+			// dial, so the primary is dialed after all and must be pinned
+			// like any other live target, not just deny-set screened.
+			addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, modePin)
+			if err != nil {
+				drops = append(drops, httpDrop{r, "primary backend", err})
+				continue
+			}
+			r.UpstreamIP, r.PinnedSNI = addr, sni
+		}
 		if poolActive && poolSNI != "" {
 			r.PinnedSNI = poolSNI
 		}
