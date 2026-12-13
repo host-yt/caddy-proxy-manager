@@ -42,6 +42,7 @@
     // Now split into lines for block-level processing
     var lines = remaining.split('\n');
     var output = [];
+    var headingPattern = /^(#{1,3})\s+(.+)$/;
     var i = 0;
 
     while (i < lines.length) {
@@ -56,7 +57,7 @@
       }
 
       // Headings (h1-h3 only)
-      var hm = line.match(/^(#{1,3})\s+(.+)$/);
+      var hm = line.match(headingPattern);
       if (hm) {
         var hlevel = hm[1].length;
         output.push('<h' + hlevel + '>' + inlineTransform(hm[2]) + '</h' + hlevel + '>');
@@ -112,20 +113,18 @@
 
       // Paragraph: accumulate consecutive non-special lines
       var paraLines = [];
-      while (
+      do {
+        paraLines.push(inlineTransform(lines[i]));
+        i++;
+      } while (
         i < lines.length &&
         lines[i].trim() !== '' &&
-        !/^#{1,3}\s/.test(lines[i]) &&
+        !headingPattern.test(lines[i]) &&
         !/^[-*+]\s+/.test(lines[i]) &&
         !/^\d+\.\s+/.test(lines[i]) &&
         !/^\x00CODE\d+\x00$/.test(lines[i].trim())
-      ) {
-        paraLines.push(inlineTransform(lines[i]));
-        i++;
-      }
-      if (paraLines.length) {
-        output.push('<p>' + paraLines.join('<br>') + '</p>');
-      }
+      );
+      output.push('<p>' + paraLines.join('<br>') + '</p>');
     }
 
     return output.join('\n');
