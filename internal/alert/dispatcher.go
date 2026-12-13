@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"sort"
@@ -88,15 +89,7 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 		}
 	}
 	if cfg.TelegramBotToken != "" && cfg.TelegramChatID != "" {
-		sev := "ℹ️"
-		switch a.Severity {
-		case SeverityWarning:
-			sev = "⚠️"
-		case SeverityCritical:
-			sev = "🔴"
-		}
-		msg := fmt.Sprintf("%s <b>[HPG Alert]</b> %s\n%s", sev, a.Title, a.Detail)
-		if err := sendTelegram(ctx, cfg.TelegramBotToken, cfg.TelegramChatID, msg); err != nil && e.Logger != nil {
+		if err := sendTelegram(ctx, cfg.TelegramBotToken, cfg.TelegramChatID, telegramText(a)); err != nil && e.Logger != nil {
 			e.Logger.Warn("telegram alert failed", "rule", a.RuleID, "err", err)
 		}
 	}
@@ -142,6 +135,19 @@ func (e *Evaluator) pruneLog(ctx context.Context, db *sql.DB) {
 	_, _ = db.ExecContext(ctx,
 		`DELETE FROM alert_log WHERE fired_at < (`+store.DateSubParam("DAY")+`)`,
 		e.Cfg.RetentionDays)
+}
+
+// telegramText renders a for parse_mode=HTML. Title and detail can carry
+// customer-chosen names (e.g. a stale tunnel's), so they are escaped.
+func telegramText(a Alert) string {
+	sev := "ℹ️"
+	switch a.Severity {
+	case SeverityWarning:
+		sev = "⚠️"
+	case SeverityCritical:
+		sev = "🔴"
+	}
+	return fmt.Sprintf("%s <b>[HPG Alert]</b> %s\n%s", sev, html.EscapeString(a.Title), html.EscapeString(a.Detail))
 }
 
 // sendTelegram posts a message to a Telegram chat via the Bot API.
