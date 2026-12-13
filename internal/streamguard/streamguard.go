@@ -57,13 +57,25 @@ const adminLookupTimeout = 2 * time.Second
 func (t *InfraTargets) AddAdminURL(ctx context.Context, raw string) {
 	t.AddURLHost(raw)
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" || u.Port() == "" {
+	if err != nil || u.Hostname() == "" {
 		return
 	}
 	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
 		return // already denied on every port
 	}
-	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	portStr := u.Port()
+	if portStr == "" {
+		// The scheme's default port is what the admin client dials.
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			portStr = "80"
+		case "https":
+			portStr = "443"
+		default:
+			return
+		}
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
 	if err != nil || port == 0 {
 		return
 	}

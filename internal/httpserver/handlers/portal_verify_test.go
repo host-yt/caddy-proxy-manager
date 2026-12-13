@@ -79,7 +79,8 @@ func TestVerifyBindsDecisionToExactRoute(t *testing.T) {
 // A gate names the route it guards, and that route is enforced even when
 // host+path resolves to a public sibling (e.g. one placed on another node).
 // The header can only add a requirement: an old gate passes a client-sent
-// copy through, which must never unlock a protected path.
+// copy through, which must never unlock a protected path. A named route that
+// is gone or not live denies rather than falling through to a public sibling.
 func TestVerifyEnforcesRouteNamedByGate(t *testing.T) {
 	db := portalVerifyDB(t)
 	h := &PortalHandlers{DB: func() *sql.DB { return db }, Portal: portal.New(func() *sql.DB { return db })}
@@ -91,7 +92,8 @@ func TestVerifyEnforcesRouteNamedByGate(t *testing.T) {
 		{"11", "/team-a/../x", http.StatusFound},    // same, via an uncleaned path
 		{"10", "/team-a/secret", http.StatusFound},  // forged public id cannot unlock a protected path
 		{"999", "/team-a/secret", http.StatusFound}, // unknown id: host+path still applies
-		{"999", "/public/page", http.StatusOK},      // unknown id adds nothing
+		{"999", "/public/page", http.StatusFound},   // gone or non-live named route: deny
+		{"10", "/public/page", http.StatusOK},       // named route is the resolved one
 		{"", "/public/page", http.StatusOK},         // no header: host+path only
 		{"abc", "/team-a/secret", http.StatusFound}, // junk ignored
 	} {

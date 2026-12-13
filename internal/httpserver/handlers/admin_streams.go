@@ -445,7 +445,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if msg, err := lockedPortClash(ctx, tx, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); err != nil || msg != "" {
+	if msg, err := lockedPortClash(ctx, tx, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
 			msg = "could not save the stream: " + sanitizeErr(err)
 		}
@@ -670,15 +670,43 @@ type streamQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+const (
+	streamPortSQL       = `SELECT listen_port FROM stream_routes WHERE id = ?`
+	streamPortLockSQL   = streamPortSQL + ` FOR UPDATE`
+	streamRDPRowSQL     = `SELECT id FROM stream_rdp_lock WHERE id = 1`
+	streamRDPRowLockSQL = streamRDPRowSQL + ` FOR UPDATE`
+)
+
 // lockedPortClash re-runs streamPortClash inside the write transaction,
 // holding the stream_rdp_lock row. Neither check is backed by a unique key
 // ("both" overlaps tcp and udp; RDP prefixes span every node), so without the
 // lock two concurrent saves could both pass and both commit; the lock row
 // serialises every listener reservation. SQLite needs no lock: its pool is a
 // single connection.
-func lockedPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64, portChanged bool) (string, error) {
+//
+// excludeID is the stream being edited (0 on create). Whether its port
+// changes is decided from its row read here under a row lock, not from the
+// handler's earlier read, which a concurrent edit may have made stale. A
+// stream keeping the port it owns right now, off the shared RDP ports, needs
+// no listener check and skips the global lock.
+func lockedPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
+	portQuery, rdpQuery := streamPortSQL, streamRDPRowSQL
+	if store.ForUpdate() != "" {
+		portQuery, rdpQuery = streamPortLockSQL, streamRDPRowLockSQL
+	}
+	portChanged := true
+	if excludeID != 0 {
+		var stored int
+		if err := tx.QueryRowContext(ctx, portQuery, excludeID).Scan(&stored); err != nil {
+			return "", err
+		}
+		portChanged = stored != port
+	}
+	if !portChanged && (matchMode != "rdp" || (port != 80 && port != 443)) {
+		return streamPortClash(ctx, tx, nodeID, protocol, port, matchMode, prefixes, excludeID, false), nil
+	}
 	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM stream_rdp_lock WHERE id = 1`+store.ForUpdate()).Scan(&one); err != nil {
+	if err := tx.QueryRowContext(ctx, rdpQuery).Scan(&one); err != nil {
 		return "", err
 	}
 	return streamPortClash(ctx, tx, nodeID, protocol, port, matchMode, prefixes, excludeID, portChanged), nil
@@ -893,7 +921,7 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		ProxyProtoIn: ppIn, ProxyProtoOut: ppOut, ProxyProtoTrusted: joinCSV(ppTrusted),
 		CIDRAllow: joinCSV(cidrAllow), CIDRDeny: joinCSV(cidrDeny),
 		Dest: dest, ServiceBackendIP: cur.serviceBackendIP, ListenPort: listenPort, NodeID: cur.nodeID,
-		Protocol: cur.protocol, PortChanged: listenPort != cur.listenPort,
+		Protocol: cur.protocol,
 	}
 	// Screening runs inside the save, so a quarantine can only lift together
 	// with a destination that actually passes it.
@@ -1053,7 +1081,6 @@ type streamUpdate struct {
 	ListenPort        int
 	NodeID            int64
 	Protocol          string // the stream's own; edits never change it
-	PortChanged       bool   // listen port differs from the stored one
 	// ServiceBackendIP is services.backend_ip; the per-stream override is only
 	// stored when the destination differs, so shared services stay untouched.
 	ServiceBackendIP string
@@ -1161,7 +1188,7 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 		return fmt.Errorf("begin tx: %s", sanitizeErr(err))
 	}
 	defer func() { _ = tx.Rollback() }()
-	if msg, err := lockedPortClash(ctx, tx, u.NodeID, u.Protocol, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id, u.PortChanged); err != nil {
+	if msg, err := lockedPortClash(ctx, tx, u.NodeID, u.Protocol, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
 		return fmt.Errorf("update failed: %s", sanitizeErr(err))
 	} else if msg != "" {
 		return errors.New(msg)

@@ -77,8 +77,10 @@ func TestNodeCreateSendsEnablement(t *testing.T) {
 			if ok != tc.wantField || (ok && got != tc.enabled) {
 				t.Fatalf("create body is_enabled = %v (present %v), want %v (present %v)", got, ok, tc.enabled, tc.wantField)
 			}
-			if (patch != nil) != tc.wantPatched || (patch != nil && patch["is_enabled"] != false) {
-				t.Fatalf("patch = %v, want patched=%v with is_enabled=false", patch, tc.wantPatched)
+			// The disable PATCH carries the flag alone: replaying other fields
+			// could be rejected and leave the node enabled.
+			if (patch != nil) != tc.wantPatched || (patch != nil && (patch["is_enabled"] != false || len(patch) != 1)) {
+				t.Fatalf("patch = %v, want patched=%v with only is_enabled=false", patch, tc.wantPatched)
 			}
 		})
 	}

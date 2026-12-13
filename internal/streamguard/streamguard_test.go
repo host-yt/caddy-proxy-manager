@@ -107,8 +107,13 @@ func TestScreenAndPinDeniesAdminPort(t *testing.T) {
 // shared host keeps serving customer backends on its other ports.
 func TestAdminURLHostnameDeniedByAddressOnItsPort(t *testing.T) {
 	withResolver(t, func(_ context.Context, host string) ([]netip.Addr, error) {
-		if host == "agent.internal" {
+		switch host {
+		case "agent.internal":
 			return []netip.Addr{netip.MustParseAddr("172.18.0.5")}, nil
+		case "caddy":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.6")}, nil
+		case "caddy-tls":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.7")}, nil
 		}
 		return nil, errors.New("nxdomain")
 	})
@@ -116,6 +121,8 @@ func TestAdminURLHostnameDeniedByAddressOnItsPort(t *testing.T) {
 	ctx := context.Background()
 	infra.AddAdminURL(ctx, "https://agent.internal:8443")
 	infra.AddAdminURL(ctx, "http://unresolvable.internal:9000")
+	infra.AddAdminURL(ctx, "http://caddy")
+	infra.AddAdminURL(ctx, "HTTPS://caddy-tls")
 
 	if _, err := infra.ScreenAndPin(ctx, "172.18.0.5", 8443); err == nil {
 		t.Error("admin endpoint address accepted on its port")
@@ -128,6 +135,18 @@ func TestAdminURLHostnameDeniedByAddressOnItsPort(t *testing.T) {
 	}
 	if _, err := infra.ScreenAndPin(ctx, "172.18.0.5", 8080); err != nil {
 		t.Errorf("other port on the shared host refused: %v", err)
+	}
+	// No port in the URL: the scheme default (80/443) is the one dialed.
+	for _, ap := range []struct {
+		ip   string
+		port int
+	}{{"172.18.0.6", 80}, {"172.18.0.7", 443}} {
+		if _, err := infra.ScreenAndPin(ctx, ap.ip, ap.port); err == nil {
+			t.Errorf("admin endpoint %s accepted on its default port %d", ap.ip, ap.port)
+		}
+	}
+	if _, err := infra.ScreenAndPin(ctx, "172.18.0.6", 8080); err != nil {
+		t.Errorf("other port on the default-port admin host refused: %v", err)
 	}
 	if !infra.Blocked("unresolvable.internal") || !infra.Blocked("agent.internal") {
 		t.Error("admin hostnames must stay denied by name")

@@ -30,8 +30,11 @@ func TestAPINodeDeleteClearsReplicaNode(t *testing.T) {
 		`INSERT INTO caddy_nodes (id, name, api_url, public_hostname, node_group_id, max_routes, is_enabled, allow_unauthenticated_admin)
 		   VALUES (2, 'down', 'http://127.0.0.1:1', 'down.example', 1, 10, 1, 1),
 		          (3, 'up', '` + caddy.URL + `', 'up.example', 1, 10, 1, 1),
-		          (4, 'idle', 'http://127.0.0.1:1', 'idle.example', 1, 10, 1, 1)`,
-		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (7, 2), (7, 3)`,
+		          (4, 'idle', 'http://127.0.0.1:1', 'idle.example', 1, 10, 1, 1),
+		          (5, 'streams', '` + caddy.URL + `', 'streams.example', 1, 10, 1, 1)`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (7, 2), (7, 3), (7, 5)`,
+		`INSERT INTO stream_routes (service_id, caddy_node_id, protocol, listen_port, upstream_port)
+		   SELECT service_id, 5, 'tcp', 5000, 22 FROM routes WHERE id = 7`,
 	} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatal(err)
@@ -57,6 +60,11 @@ func TestAPINodeDeleteClearsReplicaNode(t *testing.T) {
 
 	if got := del(2); got != http.StatusConflict || !exists(2) {
 		t.Errorf("unreachable replica node: status %d, kept=%v; want 409 and kept", got, exists(2))
+	}
+	// A stream still on the node blocks the delete (its FK has no cascade),
+	// so the node's config must not be wiped first.
+	if got := del(5); got != http.StatusConflict || !exists(5) || loads.Load() != 0 {
+		t.Errorf("node with a stream: status %d, kept=%v, loads=%d; want 409, kept, no clear", got, exists(5), loads.Load())
 	}
 	if got := del(3); got != http.StatusOK || exists(3) || loads.Load() != 1 {
 		t.Errorf("reachable replica node: status %d, kept=%v, loads=%d; want 200, deleted, one clear", got, exists(3), loads.Load())

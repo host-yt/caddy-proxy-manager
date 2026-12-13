@@ -258,6 +258,69 @@ is deliberately left as published.
   saved for.
 - The services form no longer offers other tenants' backend servers to
   client-scoped or suspended-reseller admins.
+- Custom headers, redirect and rewrite targets can no longer copy the
+  access-portal cookies or the Cookie/Authorization headers with request
+  placeholders. Saving such a value is refused; a route that already stores
+  one keeps serving with that placeholder emptied, and the panel logs a
+  warning.
+- Requests to a route's SSO provider no longer carry the access-portal session
+  cookie or an External route's access token.
+- Approving a legacy alias or proving an alias by TXT no longer serves a
+  hostname another tenant's verified route already serves. An alias removed
+  while its proof was being checked stays removed.
+- Alert-driven failover no longer moves a route to a sibling that lacks the
+  client's SSO or DNS tunnel peer, or whose tunnel is disabled.
+- An HA tunnel download no longer includes the leg or preshared key of a node
+  whose tunnel is disabled. A failed key rotation keeps the old keys and
+  install link.
+- Re-enabling a node tunnel while an older agent syncs can no longer hand it
+  peers without their preshared keys.
+- Stream and backend screening blocks the admin API address on port 80/443
+  when `CADDY_ADMIN_URL` has no explicit port.
+- The SMTP test send checks and uses the saved password from one settings
+  read. Saving with a blank password always checks that the server and account
+  are unchanged.
+- The backup drill replays dumps without multi-statement execution.
+- Portal verification denies when the route a gate protects is deleted or not
+  live.
+- The existing-account sign-up notice goes to the stored address.
+- Panel client edit and delete only act on client logins.
+
+### Fixed
+
+- A route or location rule whose target is refused by screening answers
+  503/403 instead of being served by a broader route or the main backend.
+- A spread route with an SSO tunnel in an HA group uses the node's own group
+  member.
+- A pooled self-service route is no longer dropped because its unused service
+  backend is foreign.
+- Concurrent domain re-checks report "already verified".
+  `route.active`/`route.failed` no longer fire for a route disabled
+  mid-activation.
+- Concurrent route deletes no longer lower node counters twice. Resume can no
+  longer revive a service terminated at the same moment. The reseller quota
+  uses the client's current reseller.
+- Two simultaneous stream edits can no longer keep overlapping listen ports,
+  and ordinary stream edits no longer wait on each other.
+- Deleting a node that still has streams is refused before its config is
+  wiped.
+- Decommission and rekey warn when the manager WireGuard config could not be
+  rewritten.
+- An IPv4-mapped control IP with an IPv6-sized prefix is refused with a clear
+  error.
+- New SQLite paths containing `%`, `?` or `#` are refused. Existing installs
+  keep opening their database file.
+- `hpg-rotate-secret` dry run prints counts, and resuming an older version's
+  rotation revokes the remaining API keys.
+- The bundled `docker-compose.yml` passes `DB_TLS`.
+- Linking an SSO identity that differs only by case, accents or trailing
+  spaces now fails instead of reporting success.
+- AI tool-query audit entries record the impersonating admin.
+- Long whitespace runs in AI chat markdown no longer freeze the page.
+- The Terraform provider disables a new node on older panels with the flag
+  alone.
+- The multi-node guide states that alert-driven failover is off unless
+  `ENABLE_AUTO_FAILOVER=1`.
 
 ### Upgrade notes
 

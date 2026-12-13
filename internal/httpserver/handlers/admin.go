@@ -2466,7 +2466,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
+		"UPDATE users SET email = ?, full_name = ? WHERE id = ? AND role = 'client'", email, displayName, userID); err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
 			return
@@ -2661,6 +2661,11 @@ func (h *AdminHandlers) appURL() string {
 	return ""
 }
 
+// redirectStaffClient refuses a client action whose login is a staff account.
+func redirectStaffClient(w http.ResponseWriter, r *http.Request) {
+	redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+}
+
 func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -2678,7 +2683,7 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 
 	userID, err := clientLoginUserID(ctx, db, id)
 	if errors.Is(err, errStaffClientLogin) {
-		redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
+		redirectStaffClient(w, r)
 		return
 	}
 	if err != nil {
@@ -2687,12 +2692,17 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// ON DELETE CASCADE will remove the clients row when we delete the user.
 	// role='client' again in the DELETE so a concurrent promotion cannot slip in.
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID); err != nil {
+	res, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
 		}
 		redirectWithFlash(w, r, "/admin/clients", "", "delete failed")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		redirectStaffClient(w, r)
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
