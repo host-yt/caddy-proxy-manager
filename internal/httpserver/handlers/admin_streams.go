@@ -271,6 +271,16 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no session", http.StatusUnauthorized)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	// Streams bind a port on a shared node under the caller's own client - a
+	// client-scoped admin has no such surface and must not create one.
+	if _, ok := h.selfProvisionScope(ctx, sess); !ok {
+		redirectWithFlash(w, r, "/admin/streams", "", "forbidden: your account is scoped to assigned clients")
+		return
+	}
+
 	_ = r.ParseForm()
 	form := streamForm{
 		Protocol:          strings.TrimSpace(r.FormValue("protocol")),
@@ -280,7 +290,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		NodeID:            strings.TrimSpace(r.FormValue("node_id")),
 		Tag:               strings.TrimSpace(r.FormValue("tag")),
 		MatchMode:         strings.TrimSpace(r.FormValue("match_mode")),
-		MatchValues:       strings.TrimSpace(r.FormValue("match_values")),
+		MatchValues:       r.FormValue("match_values"),
 		LBPolicy:          strings.TrimSpace(r.FormValue("lb_policy")),
 		ProxyProtoIn:      strings.TrimSpace(r.FormValue("proxy_proto_in")),
 		ProxyProtoOut:     strings.TrimSpace(r.FormValue("proxy_proto_out")),
@@ -348,30 +358,14 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
-	matchValues := parseCSVList(form.MatchValues)
-	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
-	if form.MatchMode == "rdp" {
-		if matchValues, err = rdpLoginPrefixes(matchValues); err != nil {
-			redirectWithFlash(w, r, "/admin/streams", "", err.Error())
-			return
-		}
-	} else if form.MatchMode != "any" && len(matchValues) == 0 {
-		redirectWithFlash(w, r, "/admin/streams", "", "match_values required when match_mode is "+form.MatchMode)
+	matchValues, err := parseStreamMatchValues(ctx, form.MatchMode, form.MatchValues)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
 	extraUpstreams, upErr := parseUpstreamsRaw(form.UpstreamsRaw)
 	if upErr != "" {
 		redirectWithFlash(w, r, "/admin/streams", "", upErr)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-
-	// Streams bind a port on a shared node under the caller's own client - a
-	// client-scoped admin has no such surface and must not create one.
-	if _, ok := h.selfProvisionScope(ctx, sess); !ok {
-		redirectWithFlash(w, r, "/admin/streams", "", "forbidden: your account is scoped to assigned clients")
 		return
 	}
 
@@ -587,6 +581,8 @@ func reservedListenPortMsg(port int, matchMode, protocol, ppIn string) string {
 	return ""
 }
 
+const rdpShareKeyPrefix = "rdp:"
+
 // streamShareKey is the stored share_key: ” for a stream that owns its
 // port, else what tells RDP streams on one shared port apart. The unique
 // index (node, port, protocol, share_key) is the DB-level backstop for the
@@ -596,11 +592,11 @@ func streamShareKey(matchMode string, port int, prefixes []string) string {
 		return ""
 	}
 	if len(prefixes) == 0 {
-		return "rdp:*"
+		return rdpShareKeyPrefix + "*"
 	}
 	p := slices.Clone(prefixes)
 	slices.Sort(p)
-	return "rdp:" + strings.Join(p, ",")
+	return rdpShareKeyPrefix + strings.Join(p, ",")
 }
 
 // rdpLoginRe is the login-prefix charset: what RDP clients put in the
@@ -608,19 +604,56 @@ func streamShareKey(matchMode string, port int, prefixes []string) string {
 // Caddy placeholder could read as syntax.
 var rdpLoginRe = regexp.MustCompile(`^[a-z0-9._@/-]{1,16}$`)
 
+func parseStreamMatchValues(ctx context.Context, mode, raw string) ([]string, error) {
+	if mode == "rdp" {
+		return rdpLoginPrefixes(ctx, raw)
+	}
+	values := parseCSVList(raw)
+	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
+	if mode != "any" && len(values) == 0 {
+		return nil, fmt.Errorf("match_values required when match_mode is %s", mode)
+	}
+	return values, nil
+}
+
 // rdpLoginPrefixes normalises the login prefixes of an RDP stream: lowercase,
 // trimmed, deduplicated. Empty means the stream takes every login.
-func rdpLoginPrefixes(in []string) ([]string, error) {
+func rdpLoginPrefixes(ctx context.Context, raw string) ([]string, error) {
+	// Migration 00174 stores the comma-joined ASCII prefixes after "rdp:"
+	// in share_key VARCHAR(255). This also bounds the number of unique prefixes.
+	const maxCSVBytes = 255 - len(rdpShareKeyPrefix)
 	var out []string
-	for _, v := range in {
+	seen := make(map[string]struct{})
+	csvBytes := 0
+	for v := range strings.FieldsFuncSeq(raw, func(r rune) bool { return r == ',' || r == '\n' }) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		v = strings.ToLower(strings.TrimSpace(v))
-		if v == "" || slices.Contains(out, v) {
+		if v == "" {
+			continue
+		}
+		if len(v) > 16 {
+			return nil, errors.New("login prefixes must be at most 16 characters")
+		}
+		if _, ok := seen[v]; ok {
 			continue
 		}
 		if !rdpLoginRe.MatchString(v) {
 			return nil, fmt.Errorf("login prefix %q: use 1-16 of a-z 0-9 . _ @ / -", v)
 		}
+		if len(out) > 0 {
+			csvBytes++ // comma
+		}
+		csvBytes += len(v)
+		if csvBytes > maxCSVBytes {
+			return nil, fmt.Errorf("RDP login prefixes must fit within %d comma-separated characters", maxCSVBytes)
+		}
+		seen[v] = struct{}{}
 		out = append(out, v)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -806,15 +839,9 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
 		return
 	}
-	matchValues := parseCSVList(r.FormValue("match_values"))
-	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
-	if matchMode == "rdp" {
-		if matchValues, err = rdpLoginPrefixes(matchValues); err != nil {
-			redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
-			return
-		}
-	} else if matchMode != "any" && len(matchValues) == 0 {
-		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", "match_values required when match_mode is "+matchMode)
+	matchValues, err := parseStreamMatchValues(r.Context(), matchMode, r.FormValue("match_values"))
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
 		return
 	}
 	extraUpstreams, upErr := parseUpstreamsRaw(strings.TrimSpace(r.FormValue("upstreams_raw")))

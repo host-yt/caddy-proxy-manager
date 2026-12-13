@@ -118,7 +118,8 @@ func TestStreamsCreateDeniedForRestrictedAdmin(t *testing.T) {
 	h := limitedAdminHandlers(db)
 	h.Routes = &routes.Service{Layer4ModuleAvailable: true}
 
-	body := "protocol=tcp&listen_port=9001&upstream_port=9001&backend_ip=10.1.2.3&node_id=1"
+	// Invalid prefixes must not be validated before the provisioning check.
+	body := "protocol=tcp&listen_port=443&upstream_port=3389&backend_ip=10.1.2.3&node_id=1&match_mode=rdp&match_values=%28.%2A%29"
 	r := httptest.NewRequest("POST", "/admin/streams", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r = r.WithContext(middleware.ContextWithSession(r.Context(), restrictedSess))

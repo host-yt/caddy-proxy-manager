@@ -43,10 +43,10 @@ func TestStreamsRDPSharedPort(t *testing.T) {
 	h.Routes.Layer4ModuleAvailable = true
 	ctx := middleware.ContextWithSession(context.Background(), &auth.Session{UserID: 1, Role: "super_admin"})
 
-	create := func(port, mode, proto string) string {
+	create := func(port, mode, proto, prefixes string) string {
 		form := url.Values{
 			"protocol": {proto}, "listen_port": {port}, "upstream_port": {"3389"},
-			"backend_ip": {"10.0.0.10"}, "node_id": {"1"}, "match_mode": {mode},
+			"backend_ip": {"10.0.0.10"}, "node_id": {"1"}, "match_mode": {mode}, "match_values": {prefixes},
 		}
 		req := httptest.NewRequest(http.MethodPost, "/admin/streams", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -62,28 +62,37 @@ func TestStreamsRDPSharedPort(t *testing.T) {
 		return n
 	}
 
-	if loc := create("443", "any", "tcp"); !strings.Contains(loc, "err=") || count(443) != 0 {
+	if loc := create("443", "any", "tcp", ""); !strings.Contains(loc, "err=") || count(443) != 0 {
 		t.Fatalf("plain stream took 443: %s", loc)
 	}
-	if loc := create("443", "rdp", "udp"); !strings.Contains(loc, "err=") || count(443) != 0 {
+	if loc := create("443", "rdp", "udp", ""); !strings.Contains(loc, "err=") || count(443) != 0 {
 		t.Fatalf("udp rdp took 443: %s", loc)
 	}
-	if loc := create("443", "rdp", "tcp"); strings.Contains(loc, "err=") || count(443) != 1 {
+	if loc := create("443", "rdp", "tcp", ""); strings.Contains(loc, "err=") || count(443) != 1 {
 		t.Fatalf("rdp on 443 rejected: %s", loc)
 	}
-	if loc := create("443", "rdp", "tcp"); !strings.Contains(loc, "err=") || count(443) != 1 {
+	if loc := create("443", "rdp", "tcp", ""); !strings.Contains(loc, "err=") || count(443) != 1 {
 		t.Fatalf("second rdp on the same node+port accepted: %s", loc)
 	}
-	if loc := create("80", "rdp", "tcp"); strings.Contains(loc, "err=") || count(80) != 1 {
+	if loc := create("80", "rdp", "tcp", ""); strings.Contains(loc, "err=") || count(80) != 1 {
 		t.Fatalf("rdp on 80 rejected: %s", loc)
+	}
+
+	var longPrefixes []string
+	for i := range 16 {
+		longPrefixes = append(longPrefixes, fmt.Sprintf("prefix%010d", i))
+	}
+	oversized := strings.Join(longPrefixes, ",")
+	if loc := create("443", "rdp", "tcp", oversized); !strings.Contains(loc, "251") || count(443) != 1 {
+		t.Fatalf("oversized RDP list was not rejected on create: %s", loc)
 	}
 
 	var id string
 	if err := db.QueryRow(`SELECT id FROM stream_routes WHERE listen_port = 443`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	update := func(mode string) string {
-		form := url.Values{"match_mode": {mode}}
+	update := func(mode, prefixes string) string {
+		form := url.Values{"match_mode": {mode}, "match_values": {prefixes}}
 		req := httptest.NewRequest(http.MethodPost, "/admin/streams/"+id+"/edit", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rctx := chi.NewRouteContext()
@@ -99,21 +108,28 @@ func TestStreamsRDPSharedPort(t *testing.T) {
 		}
 		return m
 	}
-	if loc := update("any"); !strings.Contains(loc, "err=") || mode() != "rdp" {
+	if loc := update("any", ""); !strings.Contains(loc, "err=") || mode() != "rdp" {
 		t.Fatalf("mode change kept port 443: %s (mode %s)", loc, mode())
 	}
-	if loc := update("rdp"); strings.Contains(loc, "err=") {
+	if loc := update("rdp", ""); strings.Contains(loc, "err=") {
 		t.Fatalf("saving an unchanged rdp stream on 443 failed: %s", loc)
+	}
+	if loc := update("rdp", oversized); !strings.Contains(loc, "251") {
+		t.Fatalf("oversized RDP list was not rejected on update: %s", loc)
+	}
+	var saved string
+	if err := db.QueryRow(`SELECT match_values FROM stream_routes WHERE id = ?`, id).Scan(&saved); err != nil || saved != "" {
+		t.Fatalf("rejected update changed the stored prefixes: %q, %v", saved, err)
 	}
 }
 
 func TestRDPLoginPrefixes(t *testing.T) {
-	got, err := rdpLoginPrefixes([]string{" WW ", "ww", "corp/ab", ""})
+	got, err := rdpLoginPrefixes(t.Context(), " WW ,ww\r\ncorp/ab, ,")
 	if err != nil || fmt.Sprint(got) != "[ww corp/ab]" {
 		t.Fatalf("got %v %v", got, err)
 	}
 	for _, bad := range []string{"w{x}", "a b", "(.*)", "abcdefghijklmnopq"} {
-		if _, err := rdpLoginPrefixes([]string{bad}); err == nil {
+		if _, err := rdpLoginPrefixes(t.Context(), bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
@@ -122,6 +138,27 @@ func TestRDPLoginPrefixes(t *testing.T) {
 	}
 	if alt := freeLoginPrefix("w", []string{"w", "a"}); alt != "b" {
 		t.Errorf("suggestion = %q", alt)
+	}
+}
+
+func TestRDPLoginPrefixBudget(t *testing.T) {
+	var prefixes []string
+	for i := range 14 {
+		prefixes = append(prefixes, fmt.Sprintf("prefix%010d", i))
+	}
+	prefixes = append(prefixes, "abcdefghijklm") // 14*17 + 13 = 251 CSV bytes.
+	raw := strings.Join(prefixes, ",")
+	got, err := rdpLoginPrefixes(t.Context(), raw+"\nPREFIX0000000000")
+	if err != nil || strings.Join(got, ",") != raw || len(streamShareKey("rdp", 443, got)) != 255 {
+		t.Fatalf("list at the key budget with a duplicate: %v, %v", got, err)
+	}
+	if got, err := rdpLoginPrefixes(t.Context(), raw+"n"); err == nil || got != nil {
+		t.Fatalf("list one byte over the budget returned %v, %v", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := rdpLoginPrefixes(ctx, raw); err != context.Canceled || got != nil {
+		t.Fatalf("cancelled parse returned %v, %v", got, err)
 	}
 }
 
