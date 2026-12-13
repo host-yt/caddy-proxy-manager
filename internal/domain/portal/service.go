@@ -316,6 +316,25 @@ var (
 	ErrAmbiguousRoute = errors.New("portal: ambiguous route for request")
 )
 
+// RouteProtected reports the portal flag of the route a gate names by id,
+// requiring the same live state RouteForRequest does. ErrNoRoute when the
+// route is gone or not live.
+func (s *Service) RouteProtected(ctx context.Context, routeID int64) (bool, error) {
+	db := s.db()
+	if db == nil {
+		return false, errors.New("portal: no db")
+	}
+	var protect bool
+	err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(portal_protect,0) FROM routes
+		  WHERE id = ? AND COALESCE(domain_verified,0) = 1
+		    AND status IN ('dns_ok','active','pending_ssl')`, routeID).Scan(&protect)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNoRoute
+	}
+	return protect, err
+}
+
 // RouteForRequest resolves the EXACT route a request lands on, mirroring the
 // node's own matching: a proven host matcher plus the longest path prefix,
 // which is the order routes are emitted in. Host alone is not an identity -

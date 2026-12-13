@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/portal"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
@@ -200,30 +202,51 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 		h.denyVerify(w, r, host, 0, 0, "unknown_route")
 		return
 	}
-	if !protect {
+	var guarded []int64
+	if protect {
+		guarded = append(guarded, routeID)
+	}
+	// The gate also names the route it guards. Host+path can resolve to a
+	// different one (a public route on another node, or one Caddy's matcher
+	// never picked), so enforce the named route too. Never instead: a gate
+	// emitted before the header existed passes a client-sent copy through, so
+	// the header may only add a requirement.
+	if id, perr := strconv.ParseInt(r.Header.Get(caddyapi.PortalRouteHeader), 10, 64); perr == nil && id > 0 && id != routeID {
+		named, nerr := h.Portal.RouteProtected(ctx, id)
+		if nerr != nil && !errors.Is(nerr, portal.ErrNoRoute) {
+			h.denyVerify(w, r, host, id, 0, "lookup_error")
+			return
+		}
+		if named {
+			guarded = append(guarded, id)
+		}
+	}
+	if len(guarded) == 0 {
 		// Portal disabled for this route: nothing to enforce, allow through.
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 	sess := h.loadPortalSession(ctx, r)
 	if sess == nil {
-		h.denyVerify(w, r, host, routeID, 0, "no_session")
+		h.denyVerify(w, r, host, guarded[0], 0, "no_session")
 		return
 	}
-	allowed, aerr := h.Portal.IsAllowed(ctx, routeID, sess.UserID)
-	if aerr != nil {
-		// Query error => deny.
-		h.denyVerify(w, r, host, routeID, sess.UserID, "lookup_error")
-		return
-	}
-	if !allowed {
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &sess.UserID, ActorType: audit.ActorUser, Action: "portal.access.deny",
-			Entity: "route", EntityID: itoa64(routeID),
-			Meta: map[string]any{"host": host, "email": sess.Email},
-		})
-		h.denyVerify(w, r, host, routeID, sess.UserID, "not_member")
-		return
+	for _, routeID := range guarded {
+		allowed, aerr := h.Portal.IsAllowed(ctx, routeID, sess.UserID)
+		if aerr != nil {
+			// Query error => deny.
+			h.denyVerify(w, r, host, routeID, sess.UserID, "lookup_error")
+			return
+		}
+		if !allowed {
+			audit.Write(ctx, db, h.Logger, r, audit.Entry{
+				UserID: &sess.UserID, ActorType: audit.ActorUser, Action: "portal.access.deny",
+				Entity: "route", EntityID: itoa64(routeID),
+				Meta: map[string]any{"host": host, "email": sess.Email},
+			})
+			h.denyVerify(w, r, host, routeID, sess.UserID, "not_member")
+			return
+		}
 	}
 	// Allowed: surface identity headers so Caddy can forward them upstream.
 	user := sess.Username
