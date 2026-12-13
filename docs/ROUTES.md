@@ -312,12 +312,12 @@ Every entry in the backup ends up in the report under one of three actions:
 | Action | Meaning |
 |--------|---------|
 | `imported` | A route was created (dry run: would be created). |
-| `skipped` | Nothing to do: disabled in NPM, no forward host, a domain this panel already serves, or a forward host rejected by SSRF screening. |
+| `skipped` | No route is created: disabled in NPM, protected by an NPM access list, no forward host, a domain this panel already serves, or a forward host rejected by SSRF screening. |
 | `manual` | Recognised, but the panel has no automatic equivalent. Carry it over yourself. |
 
 Imported automatically:
 
-- **proxy hosts** - one route per domain, forwarding scheme/host/port, `ssl_forced`
+- **proxy hosts without access lists** - one route per domain, forwarding scheme/host/port, `ssl_forced`
   mapped to SSL + force-HTTPS. One service per distinct backend, tagged `npm-import`.
 - **redirection hosts** - as redirect routes, keeping the NPM status code
   (301/302/307/308; anything else becomes 301). NPM's `auto` scheme becomes
@@ -326,7 +326,7 @@ Imported automatically:
 Reported as `manual`, never guessed at:
 
 - **streams** - recreate as L4 streams (needs the caddy-l4 module).
-- **access lists** - recreate as basic auth, an IP allow-list, or the access portal.
+- **access lists** - recreate as basic auth, an IP allow-list, or the access portal, as appropriate for the original policy. Recreate skipped hosts with equivalent protection before publishing them.
 - **custom certificates** - `letsencrypt` ones need nothing (the panel issues its
   own); anything else has to be imported under Manual certs.
 - **404 hosts** - recreate as a route in maintenance mode, or a redirect.

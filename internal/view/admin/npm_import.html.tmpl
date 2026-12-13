@@ -5,7 +5,8 @@
     <h2 class="t-eyebrow mb-1">Import from Nginx Proxy Manager</h2>
     <p class="t-small mb-5" style="color:rgb(var(--muted))">
       Upload your own NPM JSON backup (<code>Full Backup</code> export).
-      Enabled <strong>proxy hosts</strong> and <strong>redirection hosts</strong> are imported.
+      Enabled <strong>proxy hosts without access lists</strong> and <strong>redirection hosts</strong> are imported.
+      Proxy hosts with access lists are skipped. Recreate them with equivalent access controls before publishing.
       Streams, access lists, custom certificates, 404 hosts, location rules and
       <code>advanced_config</code> blocks cannot be reproduced automatically - they are listed
       as <em>manual</em> so you can carry them over yourself.

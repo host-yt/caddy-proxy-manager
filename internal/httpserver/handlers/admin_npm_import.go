@@ -274,7 +274,7 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 	return result
 }
 
-// importProxyHosts imports (or, in a dry run, plans) every enabled proxy host.
+// importProxyHosts imports (or, in a dry run, plans) eligible enabled proxy hosts.
 func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result *npmImportResult,
 	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "proxy host"
@@ -282,6 +282,12 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 		name := strings.Join(ph.DomainNames, ", ")
 		if ph.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
+			continue
+		}
+		// Access lists are not translated. Skip the entire host even if its
+		// referenced list is missing from the backup.
+		if ph.AccessListID > 0 {
+			result.add(kind, name, npmActionSkipped, "protected by an NPM access list - recreate the host with equivalent access controls before publishing")
 			continue
 		}
 		if ph.ForwardHost == "" || ph.ForwardPort <= 0 {
@@ -443,9 +449,6 @@ func proxyHostNotes(ph npmProxyHost) []string {
 	}
 	if len(ph.Locations) > 0 {
 		out = append(out, fmt.Sprintf("has %d location rule(s) - recreate them as path-prefixed routes or location rules", len(ph.Locations)))
-	}
-	if ph.AccessListID > 0 {
-		out = append(out, "protected by an NPM access list - recreate as basic auth, an IP allow-list or the access portal")
 	}
 	if certID := strings.TrimSpace(ph.CertificateID.String()); certID != "" && certID != "0" {
 		out = append(out, "used a specific NPM certificate - the panel issues its own via ACME; import the key pair under Manual certs if it must be reused")

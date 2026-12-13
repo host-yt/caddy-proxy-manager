@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,19 +142,44 @@ func TestNpmImport_ReportsUnsupportedSections(t *testing.T) {
 	}
 }
 
+func TestNpmImport_SkipsAccessListProtectedHost(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		t.Run("dry_run="+strconv.FormatBool(dryRun), func(t *testing.T) {
+			// The preview fixture has no service tables: any attempt to
+			// provision a service in the real import would report an error.
+			db := newNpmTestDB(t)
+			h := &AdminHandlers{Routes: &routes.Service{DB: db}, Logger: slog.Default()}
+			host := npmProxyHost{
+				DomainNames: []string{"protected.example", "alias.example"},
+				ForwardHost: "10.9.9.9", ForwardPort: 8080, Enabled: 1,
+				AccessListID: 3,
+			}
+			res := npmImportResult{DryRun: dryRun}
+			h.importProxyHosts(context.Background(), db, &res, []npmProxyHost{host}, 1, 1, 1, dryRun)
+
+			if res.Imported != 0 || res.Skipped != 1 || len(res.Errors) != 0 {
+				t.Fatalf("protected host should be skipped without provisioning: %+v", res)
+			}
+			item := findItem(res.Items, strings.Join(host.DomainNames, ", "), npmActionSkipped)
+			if item == nil || !strings.Contains(item.Detail, "access list") {
+				t.Fatalf("report should explain why both domains were skipped: %+v", res.Items)
+			}
+		})
+	}
+}
+
 // Per-host NPM settings the importer cannot carry over become manual lines.
 func TestNpmImport_ProxyHostNotes(t *testing.T) {
 	notes := proxyHostNotes(npmProxyHost{
 		AdvancedConfig: "proxy_set_header X-Foo bar;",
 		Locations:      []npmLocation{{Path: "/api"}},
-		AccessListID:   3,
 		CertificateID:  "12",
 		CachingEnabled: true,
 		BlockExploits:  true,
 		HSTSEnabled:    true,
 	})
-	if len(notes) != 7 {
-		t.Fatalf("got %d notes, want 7: %v", len(notes), notes)
+	if len(notes) != 6 {
+		t.Fatalf("got %d notes, want 6: %v", len(notes), notes)
 	}
 	if n := proxyHostNotes(npmProxyHost{CertificateID: "0"}); len(n) != 0 {
 		t.Errorf("plain host produced notes: %v", n)
