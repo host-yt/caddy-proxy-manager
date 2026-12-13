@@ -74,6 +74,30 @@ func TestClientCRUD(t *testing.T) {
 	}
 }
 
+func TestClientRefusesCrossOriginRedirect(t *testing.T) {
+	leaked := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = true
+	}))
+	defer other.Close()
+	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/clients" {
+			http.Redirect(w, r, "/api/v1/clients/", http.StatusPermanentRedirect)
+			return
+		}
+		http.Redirect(w, r, other.URL+"/steal", http.StatusPermanentRedirect)
+	}))
+	defer panel.Close()
+
+	err := NewClient(panel.URL, "k").Post(context.Background(), "/clients", map[string]string{"password": "p"}, nil)
+	if err == nil {
+		t.Error("cross-origin redirect followed without error")
+	}
+	if leaked {
+		t.Error("request body replayed to another origin")
+	}
+}
+
 func TestValidateEndpoint(t *testing.T) {
 	ok := map[string]string{
 		"https://panel.example.com/":    "https://panel.example.com",
