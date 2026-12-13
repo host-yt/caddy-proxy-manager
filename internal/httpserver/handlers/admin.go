@@ -1996,6 +1996,13 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/plans", "", "name, limits, and node group are required")
 		return
 	}
+	// The internal admin plan name is platform-owned (see ensureAdminPlan).
+	if name == internalAdminPlanName {
+		if _, all, _ := h.planScope(r.Context(), middleware.SessionFromContext(r.Context())); !all {
+			redirectWithFlash(w, r, "/admin/plans", "", "plan name is reserved")
+			return
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
@@ -2082,6 +2089,11 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 
 	if name == "" || maxDomains <= 0 || maxPorts <= 0 || groupID == 0 {
 		redirectWithFlash(w, r, "/admin/plans", "", "name, limits, and node group are required")
+		return
+	}
+	// The internal admin plan name is platform-owned (see ensureAdminPlan).
+	if name == internalAdminPlanName && !planAll {
+		redirectWithFlash(w, r, "/admin/plans", "", "plan name is reserved")
 		return
 	}
 

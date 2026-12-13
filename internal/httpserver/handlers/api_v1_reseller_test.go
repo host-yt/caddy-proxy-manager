@@ -196,3 +196,31 @@ func TestResellerAPIRequiresSuperAdmin(t *testing.T) {
 		}
 	}
 }
+
+// ensureAdminPlan must never adopt a reseller-authored plan that squats the
+// internal name: its settings (SSL off, ...) would apply to platform hosts.
+func TestEnsureAdminPlanIgnoresResellerOwnedName(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, s := range []string{
+		`CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, max_domains INTEGER,
+		   max_ports INTEGER, ssl_enabled INTEGER, path_routing_enabled INTEGER, wildcard_enabled INTEGER,
+		   websocket_enabled INTEGER, node_group_id INTEGER, reseller_id INTEGER)`,
+		`INSERT INTO plans (id, name, kind, ssl_enabled, node_group_id, reseller_id)
+		   VALUES (50, '` + internalAdminPlanName + `', 'npm', 0, 1, 7)`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := ensureAdminPlan(context.Background(), db, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == 50 {
+		t.Fatal("adopted the reseller-owned plan")
+	}
+}

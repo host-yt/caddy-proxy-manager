@@ -283,9 +283,13 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 	// the first call wins and subsequent groups silently inherit the wrong
 	// node_group - services then get placed against routes the wrong
 	// caddy node owns and the resync loop fights itself.
+	// Platform-owned rows only: a reseller-authored plan under this name would
+	// otherwise hand its settings (SSL off, ...) to every admin-created host.
+	// Such a row now makes the INSERT below fail (plans.name is unique)
+	// instead of being adopted.
 	var id int64
 	err := db.QueryRowContext(ctx,
-		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? LIMIT 1",
+		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? AND reseller_id IS NULL LIMIT 1",
 		internalAdminPlanName, nodeGroupID).Scan(&id)
 	if err == nil {
 		return id, nil
