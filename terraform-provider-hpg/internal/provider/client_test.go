@@ -96,6 +96,13 @@ func TestClientRefusesCrossOriginRedirect(t *testing.T) {
 	if leaked {
 		t.Error("request body replayed to another origin")
 	}
+
+	// Same host, https -> http: would keep the bearer key.
+	from, _ := http.NewRequest(http.MethodGet, "https://panel.example.com/api/v1/x", nil)
+	to, _ := http.NewRequest(http.MethodGet, "http://panel.example.com/api/v1/x", nil)
+	if NewClient("https://panel.example.com", "k").http.CheckRedirect(to, []*http.Request{from}) == nil {
+		t.Error("https -> http redirect allowed")
+	}
 }
 
 func TestValidateEndpoint(t *testing.T) {
