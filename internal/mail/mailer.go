@@ -20,6 +20,7 @@ import (
 	gomail "github.com/wneessen/go-mail"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 //go:embed templates/*.html.tmpl
@@ -127,13 +128,17 @@ func (m *Mailer) sendWith(ctx context.Context, cfg Config, to, subject, template
 	return nil
 }
 
-// SendTestWith sends the test message through cfg without persisting it, so a
-// failed test never replaces the live SMTP settings. Blank password = stored one.
+// SendTestWith sends the test message through cfg without persisting it.
 func (m *Mailer) SendTestWith(ctx context.Context, cfg Config, to string) error {
 	if cfg.Password == "" {
-		if cur, err := m.loadConfig(ctx); err == nil {
-			cfg.Password = cur.Password
+		cur, err := m.loadCurrentConfig(ctx)
+		if err != nil {
+			return fmt.Errorf("load smtp config: %w", err)
 		}
+		if err := cur.checkPasswordReuse(cfg); err != nil {
+			return err
+		}
+		cfg.Password = cur.password(m.State)
 	}
 	if cfg.FromName == "" {
 		cfg.FromName = "Hostyt Proxy"
@@ -143,12 +148,95 @@ func (m *Mailer) SendTestWith(ctx context.Context, cfg Config, to string) error 
 	})
 }
 
-func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
-	c := Config{Port: 587, Encryption: "tls", FromName: "Hostyt Proxy"}
-	if m.DB == nil {
-		return c, nil
+// SaveConfig checks blank-password reuse and saves the entire SMTP config in
+// one transaction so concurrent saves can't pair a password with another server.
+func SaveConfig(ctx context.Context, db *sql.DB, state *installstate.Manager, cfg Config) error {
+	m := Mailer{State: state}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
 	}
-	rows, err := m.DB.QueryContext(ctx,
+	defer tx.Rollback()
+
+	password, encrypted := cfg.Password, false
+	if password == "" {
+		cur, err := m.loadStoredConfig(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := cur.checkPasswordReuse(cfg); err != nil {
+			return err
+		}
+		password, encrypted = cur.Password, cur.passwordEncrypted
+	} else {
+		if state == nil {
+			return errors.New("SMTP password encryption unavailable")
+		}
+		password, err = state.Encrypt(password)
+		if err != nil {
+			return fmt.Errorf("encrypt SMTP password: %w", err)
+		}
+		encrypted = true
+	}
+	for _, field := range []struct{ key, value string }{
+		{"host", cfg.Host}, {"port", strconv.Itoa(cfg.Port)}, {"encryption", cfg.Encryption},
+		{"username", cfg.Username}, {"from_email", cfg.FromEmail}, {"from_name", cfg.FromName},
+	} {
+		if _, err := tx.ExecContext(ctx, store.UpsertSettingSQL(), "smtp."+field.key, field.value, false); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, store.UpsertSettingSQL(), "smtp.password", password, encrypted); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type storedConfig struct {
+	Config
+	passwordEncrypted bool
+}
+
+func (c storedConfig) checkPasswordReuse(next Config) error {
+	if c.Password != "" && (c.Host != next.Host || c.Port != next.Port ||
+		c.Encryption != next.Encryption || c.Username != next.Username) {
+		return errors.New("enter the SMTP password when changing the host, port, encryption, or username")
+	}
+	return nil
+}
+
+func (c storedConfig) password(state *installstate.Manager) string {
+	if !c.passwordEncrypted {
+		return c.Password
+	}
+	if state != nil {
+		if dec, err := state.Decrypt(c.Password); err == nil {
+			return dec
+		}
+	}
+	return ""
+}
+
+func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
+	cur, err := m.loadCurrentConfig(ctx)
+	cur.Config.Password = cur.password(m.State)
+	return cur.Config, err
+}
+
+func (m *Mailer) loadCurrentConfig(ctx context.Context) (storedConfig, error) {
+	if m.DB == nil {
+		return storedConfig{Config: Config{Port: 587, Encryption: "tls", FromName: "Hostyt Proxy"}}, nil
+	}
+	return m.loadStoredConfig(ctx, m.DB)
+}
+
+type configReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (m *Mailer) loadStoredConfig(ctx context.Context, db configReader) (storedConfig, error) {
+	c := storedConfig{Config: Config{Port: 587, Encryption: "tls", FromName: "Hostyt Proxy"}}
+	rows, err := db.QueryContext(ctx,
 		"SELECT `key`, value, is_encrypted FROM settings WHERE `key` LIKE 'smtp.%'")
 	if err != nil {
 		return c, err
@@ -158,9 +246,9 @@ func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
 		var k, v string
 		var enc bool
 		if err := rows.Scan(&k, &v, &enc); err != nil {
-			continue
+			return c, err
 		}
-		if enc && m.State != nil {
+		if k != "smtp.password" && enc && m.State != nil {
 			if dec, err := m.State.Decrypt(v); err == nil {
 				v = dec
 			} else {
@@ -179,7 +267,7 @@ func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
 		case "smtp.username":
 			c.Username = v
 		case "smtp.password":
-			c.Password = v
+			c.Password, c.passwordEncrypted = v, enc
 		case "smtp.from_email":
 			c.FromEmail = v
 		case "smtp.from_name":
@@ -188,7 +276,10 @@ func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
 			}
 		}
 	}
-	// Fall back to install state if settings rows missing (post-install).
+	if err := rows.Err(); err != nil {
+		return c, err
+	}
+	// Fall back to the wizard's connection settings and credential together.
 	if c.Host == "" && m.State != nil {
 		if st := m.State.Get(); st.SMTP != nil {
 			c.Host = st.SMTP.Host
@@ -199,11 +290,7 @@ func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
 			if st.SMTP.FromName != "" {
 				c.FromName = st.SMTP.FromName
 			}
-			if st.SMTP.PasswordCipher != "" {
-				if dec, err := m.State.Decrypt(st.SMTP.PasswordCipher); err == nil {
-					c.Password = dec
-				}
-			}
+			c.Password, c.passwordEncrypted = st.SMTP.PasswordCipher, true
 		}
 	}
 	return c, nil

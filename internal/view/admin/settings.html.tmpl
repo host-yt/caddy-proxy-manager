@@ -619,6 +619,7 @@
       <div>
         <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-password">Password {{if .SMTP.HasPassword}}<span class="r-pill r-pill-success" style="font-size:.6rem">saved</span>{{end}}</label>
         <input id="f-password" name="password" type="password" autocomplete="new-password" placeholder="{{if .SMTP.HasPassword}}leave blank to keep{{end}}" class="r-input">
+        {{if .SMTP.HasPassword}}<p class="t-caption mt-1" style="color:rgb(var(--muted))">Enter the password again if you change the host, port, encryption, or username.</p>{{end}}
       </div>
       <div>
         <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-from_email">From email</label>

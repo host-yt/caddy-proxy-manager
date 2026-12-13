@@ -4401,6 +4401,8 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 	fromName := strings.TrimSpace(r.FormValue("from_name"))
 	action := r.FormValue("action")
 
+	cfg := mail.Config{Host: host, Port: port, Encryption: encryption, Username: username,
+		Password: password, FromEmail: fromEmail, FromName: fromName}
 	if action == "test" {
 		if h.Mailer == nil {
 			redirectWithFlash(w, r, "/admin/settings", "", "Mailer not initialized")
@@ -4420,8 +4422,6 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx2, cancel2 := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel2()
-		cfg := mail.Config{Host: host, Port: port, Encryption: encryption, Username: username,
-			Password: password, FromEmail: fromEmail, FromName: fromName}
 		if err := h.Mailer.SendTestWith(ctx2, cfg, to); err != nil {
 			redirectWithFlash(w, r, "/admin/settings", "", "Test failed: "+sanitizeErr(err))
 			return
@@ -4432,28 +4432,9 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	pairs := map[string]string{
-		"smtp.host":       host,
-		"smtp.port":       strconv.Itoa(port),
-		"smtp.encryption": encryption,
-		"smtp.username":   username,
-		"smtp.from_email": fromEmail,
-		"smtp.from_name":  fromName,
-	}
-	if err := h.saveSettings(ctx, db, pairs, false); err != nil {
+	if err := mail.SaveConfig(ctx, db, h.State, cfg); err != nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+sanitizeErr(err))
 		return
-	}
-	if password != "" {
-		ct, err := h.encryptSetting(password)
-		if err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "encrypt failed")
-			return
-		}
-		if err := h.saveSettings(ctx, db, map[string]string{"smtp.password": ct}, true); err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "password save failed")
-			return
-		}
 	}
 	sess := middleware.SessionFromContext(r.Context())
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
