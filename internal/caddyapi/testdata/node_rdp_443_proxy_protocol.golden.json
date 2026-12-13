@@ -402,6 +402,22 @@
                 {
                   "flush_interval": -1,
                   "handler": "reverse_proxy",
+                  "headers": {
+                    "request": {
+                      "replace": {
+                        "Cookie": [
+                          {
+                            "replace": "",
+                            "search_regexp": ";[ \\t]*hpg_portal[ \\t]*=[^;]*"
+                          },
+                          {
+                            "replace": "",
+                            "search_regexp": "^[ \\t]*hpg_portal[ \\t]*=[^;]*(?:;[ \\t]*|$)"
+                          }
+                        ]
+                      }
+                    }
+                  },
                   "stream_close_delay": "30s",
                   "transport": {
                     "dial_timeout": "10s",

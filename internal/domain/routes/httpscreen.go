@@ -170,8 +170,10 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		}
 		r.UpstreamIP, r.PinnedSNI = addr, sni
 		// The panel picked the address, so a stored resolver decides nothing:
-		// drop it rather than emit a dynamic upstream that is ignored.
-		if !nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil {
+		// drop it rather than emit a dynamic upstream that is ignored. With a
+		// pool the resolver would instead override the pool and dial the
+		// deny-set-only primary name, so it goes there too.
+		if !nodeResolves(r) && (poolActive || net.ParseIP(r.UpstreamIP) != nil) {
 			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
 		}
 		ups := r.Upstreams[:0:0]
@@ -192,6 +194,17 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			ups = append(ups, u)
 		}
 		r.Upstreams = ups
+		if poolActive && len(ups) == 0 {
+			// Every member dropped: the renderer falls back to the single
+			// dial, so the primary is dialed after all and must be pinned
+			// like any other live target, not just deny-set screened.
+			addr, sni, err := screen(r.UpstreamIP, r.UpstreamPort, modePin)
+			if err != nil {
+				drops = append(drops, httpDrop{r, "primary backend", err})
+				continue
+			}
+			r.UpstreamIP, r.PinnedSNI = addr, sni
+		}
 		if poolActive && poolSNI != "" {
 			r.PinnedSNI = poolSNI
 		}
@@ -218,13 +231,19 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 // skipped only where an operator accepted that nothing screens the answer:
 // the super_admin node-side waiver and allow-listed external origins.
 func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc) func(host string, port int, mode screenMode) (string, string, error) {
-	nodeResolved := nodeResolves(r)
+	// The super_admin waiver covers the whole route. An allow-listed external
+	// origin covers only that origin: location and SSO targets on the same
+	// route were never approved, so they are pinned like any other name.
+	waivedOrigin := ""
+	if nodeResolves(r) && !r.ResolveNodeSide {
+		waivedOrigin = strings.TrimSpace(r.UpstreamIP)
+	}
 	return func(host string, port int, mode screenMode) (string, string, error) {
 		host = strings.TrimSpace(host)
 		if host == "" {
 			return host, "", nil
 		}
-		if nodeResolved {
+		if r.ResolveNodeSide || (waivedOrigin != "" && strings.EqualFold(host, waivedOrigin)) {
 			mode = modeLiteral
 		}
 		if mode == modeLiteral || net.ParseIP(host) != nil {

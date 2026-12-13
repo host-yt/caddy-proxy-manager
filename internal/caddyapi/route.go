@@ -91,13 +91,15 @@ type Route struct {
 	CacheModuleAvailable bool
 
 	// MaintenanceMode short-circuits all traffic with a 503 + HTML body so
-	// the operator can take a backend down without dropping the route. When
-	// set it overrides Kind (no proxy / no redirect).
+	// the operator can take a backend down without dropping the route. Only
+	// MaintenanceAllow addresses get past the page (see maintenanceWrap).
 	MaintenanceMode    bool
 	MaintenanceMessage string // optional plain-text shown inside the page
 
 	// AccessAllow / AccessDeny build a per-route IP allow/deny list using
-	// Caddy's remote_ip matcher. Each entry is a CIDR or single IP. Deny
+	// Caddy's IP matchers. Each entry is a CIDR or single IP. Deny matches
+	// client_ip (the visitor behind a trusted proxy such as Cloudflare); allow
+	// still matches remote_ip, the connection peer. Deny
 	// is evaluated first (denies short-circuit with 403); allow then
 	// gates the remainder (empty allow = allow all not denied). Mirrors
 	// NPM's access-list feature, just driven from JSON config instead of
@@ -105,8 +107,9 @@ type Route struct {
 	AccessAllow    []string
 	AccessDeny     []string
 	AccessBlockAll bool
-	// MaintenanceAllow: IPs that see the real backend even when
-	// Kind=maintenance. Empty = everyone gets the maintenance page.
+	// MaintenanceAllow: IPs that skip the maintenance page and run the
+	// route's regular handler chain (every gate included). Empty = everyone
+	// gets the maintenance page.
 	MaintenanceAllow []string
 	// BasicAuthUser + BasicAuthBcrypt drive Caddy's basic_auth handler.
 	// Empty means no auth gate. Hash format must be bcrypt (cost ≥ 10).
@@ -478,66 +481,6 @@ func buildRoute(r Route) map[string]any {
 	}
 
 	var primary map[string]any
-	if r.MaintenanceMode {
-		msg := r.MaintenanceMessage
-		if msg == "" {
-			msg = "We are performing scheduled maintenance. Please check back shortly."
-		}
-		maintenancePage := map[string]any{
-			"handler":     "static_response",
-			"status_code": 503,
-			"headers": map[string]any{
-				"Content-Type":  []string{"text/html; charset=utf-8"},
-				"Retry-After":   []string{"60"},
-				"Cache-Control": []string{"no-store"},
-			},
-			"body": routeMaintenanceBody(r, msg),
-		}
-		var handlers []any
-		if len(r.MaintenanceAllow) > 0 {
-			// Allow-listed IPs see the real backend; everyone else gets the
-			// 503 page. Build a minimal reverse_proxy primary (no cache, no
-			// headers - maintenance is a fault state, keep it boring).
-			rp := map[string]any{
-				"handler":   "reverse_proxy",
-				"upstreams": []any{map[string]any{"dial": dial(r.UpstreamIP, r.UpstreamPort)}},
-			}
-			if r.UpstreamScheme == "https" {
-				tlsBlock := map[string]any{}
-				if r.UpstreamSkipTLSVerify {
-					tlsBlock["insecure_skip_verify"] = true
-				}
-				rp["transport"] = map[string]any{"protocol": "http", "tls": tlsBlock}
-			}
-			handlers = []any{map[string]any{
-				"handler": "subroute",
-				"routes": []any{
-					map[string]any{
-						"match": []any{map[string]any{
-							"remote_ip": map[string]any{"ranges": r.MaintenanceAllow},
-						}},
-						"handle":   []any{rp},
-						"terminal": true,
-					},
-					map[string]any{
-						"handle":   []any{maintenancePage},
-						"terminal": true,
-					},
-				},
-			}}
-		} else {
-			handlers = []any{maintenancePage}
-		}
-		if r.ForceHTTPS {
-			handlers = forceHTTPSWrap(handlers, r.Hosts)
-		}
-		return map[string]any{
-			"@id":      "route_" + r.ID,
-			"match":    []any{match},
-			"handle":   handlers,
-			"terminal": true,
-		}
-	}
 	switch r.Kind {
 	case "redirect":
 		code := r.RedirectCode
@@ -686,15 +629,9 @@ func buildRoute(r Route) map[string]any {
 				set["Host"] = []string{host}
 			}
 		}
-		request := map[string]any{}
+		request := upstreamRequestHeaders(r)
 		if len(set) > 0 {
 			request["set"] = set
-		}
-		if r.External {
-			// Strip the inbound gate bearer before forwarding: it authenticates
-			// the caller to the node, not to the origin. Leaving it on makes the
-			// upstream reject the request as a bad token of its own.
-			request["delete"] = []string{"Authorization"}
 		}
 		if len(request) > 0 {
 			primary["headers"] = map[string]any{"request": request}
@@ -914,7 +851,7 @@ func buildRoute(r Route) map[string]any {
 	// disables WS for this route, prepend a matcher on the Upgrade
 	// header that short-circuits to 426 Upgrade Required so the
 	// request never reaches the upstream. Skip for non-proxy kinds.
-	if !r.WebSocket && r.Kind != "redirect" && !r.MaintenanceMode {
+	if !r.WebSocket && r.Kind != "redirect" {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -1197,7 +1134,7 @@ func buildRoute(r Route) map[string]any {
 	// Location rules match the client's path; only the fallback to the
 	// external origin gets the rewrite.
 	rewrites := pathRewriteHandlers(r)
-	if len(r.LocationRules) > 0 && r.Kind != "redirect" && !r.MaintenanceMode {
+	if len(r.LocationRules) > 0 && r.Kind != "redirect" {
 		primary = buildLocationSubroute(r, primary, rewrites)
 		rewrites = nil
 	}
@@ -1221,7 +1158,7 @@ func buildRoute(r Route) map[string]any {
 		if len(r.AccessDeny) > 0 {
 			acl = append(acl, map[string]any{
 				"match": []any{map[string]any{
-					"remote_ip": map[string]any{"ranges": r.AccessDeny},
+					"client_ip": map[string]any{"ranges": r.AccessDeny},
 				}},
 				"handle":   []any{deny403},
 				"terminal": true,
@@ -1253,6 +1190,10 @@ func buildRoute(r Route) map[string]any {
 			"handler": "subroute",
 			"routes":  append(acl, map[string]any{"handle": inner, "terminal": true}),
 		}}
+	}
+
+	if r.MaintenanceMode {
+		handlers = maintenanceWrap(r, handlers)
 	}
 
 	// Force HTTPS: redirect cleartext traffic on the same host.
@@ -1480,6 +1421,43 @@ func quarantineDenyHandler(kind string) map[string]any {
 	}
 }
 
+// maintenanceWrap serves the maintenance page to everyone outside
+// MaintenanceAllow. Allow-listed clients run the route's regular chain, so the
+// exemption skips only the 503 page: auth gates, ACLs, geo and the screened
+// backend dial all still apply, and a redirect route still only redirects.
+func maintenanceWrap(r Route, inner []any) []any {
+	msg := r.MaintenanceMessage
+	if msg == "" {
+		msg = "We are performing scheduled maintenance. Please check back shortly."
+	}
+	page := map[string]any{
+		"handler":     "static_response",
+		"status_code": 503,
+		"headers": map[string]any{
+			"Content-Type":  []string{"text/html; charset=utf-8"},
+			"Retry-After":   []string{"60"},
+			"Cache-Control": []string{"no-store"},
+		},
+		"body": routeMaintenanceBody(r, msg),
+	}
+	if len(r.MaintenanceAllow) == 0 {
+		return []any{page}
+	}
+	return []any{map[string]any{
+		"handler": "subroute",
+		"routes": []any{
+			map[string]any{
+				"match": []any{map[string]any{
+					"remote_ip": map[string]any{"ranges": r.MaintenanceAllow},
+				}},
+				"handle":   inner,
+				"terminal": true,
+			},
+			map[string]any{"handle": []any{page}, "terminal": true},
+		},
+	}}
+}
+
 // forceHTTPSWrap returns a single-element subroute that 308s cleartext
 // requests to https:// and otherwise delegates to the supplied handler
 // chain. Shared between proxy/redirect/maintenance paths so the upgrade
@@ -1647,7 +1625,7 @@ func isHTTPSProvider(raw string) bool {
 }
 
 func buildEarlyLocationSubroute(r Route) map[string]any {
-	if r.Kind == "redirect" || r.MaintenanceMode {
+	if r.Kind == "redirect" {
 		return nil
 	}
 	routes := make([]any, 0, len(r.LocationRules))
@@ -1678,6 +1656,12 @@ func buildLocationSubroute(r Route, defaultPrimary map[string]any, fallbackPre [
 		}
 		entry, ok := buildLocationRuleRoute(rule, defaultPrimary)
 		if ok {
+			// A location backend is an application upstream like the primary.
+			if rp, _ := entry["handle"].([]any)[0].(map[string]any); rp["handler"] == "reverse_proxy" {
+				if req := upstreamRequestHeaders(r); len(req) > 0 {
+					rp["headers"] = map[string]any{"request": req}
+				}
+			}
 			routes = append(routes, entry)
 		}
 	}
@@ -1986,6 +1970,9 @@ func buildGeoBlock(r Route) map[string]any {
 
 // buildCIDRBlock returns a subroute that always blocks requests from specific
 // IPs/CIDRs, regardless of geo mode. Fires before geo country/continent check.
+// client_ip, not remote_ip: behind Cloudflare the peer is the edge, so a ban
+// must test the visitor address resolved through trusted_proxies (it equals
+// the peer when no trusted proxy is configured).
 func buildCIDRBlock(r Route) map[string]any {
 	ranges := splitCIDRList(r.GeoBlockCIDRs, false)
 	if len(ranges) == 0 {
@@ -1995,7 +1982,7 @@ func buildCIDRBlock(r Route) map[string]any {
 		"handler": "subroute",
 		"routes": []any{map[string]any{
 			"match": []any{map[string]any{
-				"remote_ip": map[string]any{"ranges": ranges},
+				"client_ip": map[string]any{"ranges": ranges},
 			}},
 			"handle":   []any{geoBlockResponse(r)},
 			"terminal": true,
@@ -2138,6 +2125,35 @@ func ssoCopyHeadersHandle(hdrs []string) []any {
 	}
 }
 
+// portalCookieName is the panel's access-portal session cookie
+// (handlers.portalCookie).
+const portalCookieName = "hpg_portal"
+
+// upstreamRequestHeaders strips the node's own credentials from a request
+// crossing into an application backend (primary or location proxy). These
+// ops act on the proxied copy only; the auth gates earlier in the chain still
+// see the original request.
+//   - The portal session cookie is a global bearer for every route granted to
+//     the user, so a backend must never see it. Other cookies are kept.
+//   - An External route's gate bearer authenticates the caller to the node,
+//     not to any origin.
+func upstreamRequestHeaders(r Route) map[string]any {
+	req := map[string]any{}
+	if !r.IsPanelSelfRoute {
+		// Applied in order to each Cookie value: non-leading pairs first, then
+		// a leading one, so adjacent duplicates all go.
+		pair := `[ \t]*` + portalCookieName + `[ \t]*=[^;]*`
+		req["replace"] = map[string]any{"Cookie": []any{
+			map[string]any{"search_regexp": ";" + pair, "replace": ""},
+			map[string]any{"search_regexp": "^" + pair + `(?:;[ \t]*|$)`, "replace": ""},
+		}}
+	}
+	if r.External {
+		req["delete"] = []string{"Authorization"}
+	}
+	return req
+}
+
 // buildPortalForwardAuth emits the Caddy handler chain for the built-in
 // access portal: a passthrough subroute so /hpg-portal/* (login UI + verify)
 // reaches the panel un-gated, then a forward_auth subroute that calls the
@@ -2242,20 +2258,9 @@ func forwardAuthGate(fwd map[string]any, checkURI string, match []any) map[strin
 	return map[string]any{"handler": "subroute", "routes": []any{route}}
 }
 
-// itoa avoids strconv dep in this hot path; ports are 1..65535.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [6]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
-}
+// itoa formats ports, TTLs and counters. Not just ports: a fixed-size buffer
+// here once panicked the whole node build on a seven-digit cache TTL.
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // authHeaders builds the header set the forward_auth subrequest carries to the
 // panel: the client-cert identity (serial + fingerprint; subject is display only) plus, when the control plane issued one, the
@@ -2290,6 +2295,54 @@ func buildMTLSRBAC(r Route) map[string]any {
 	// Caddy placeholder for client cert subject DN (available when TLS policy requires client cert).
 	const certSubjectPlaceholder = "{http.request.tls.client.subject}"
 
+	// forward_auth pattern: reverse_proxy rewritten to the check endpoint.
+	// Bounded request_buffers preserves POST/PUT/PATCH bodies for the
+	// backend without unbounded pre-auth buffering. Non-2xx = 403.
+	check := map[string]any{
+		"handler":         "reverse_proxy",
+		"upstreams":       []any{map[string]any{"dial": panelDial(r.PanelBaseURL)}},
+		"request_buffers": authRequestBodyMaxBytes,
+		"headers": map[string]any{
+			"request": map[string]any{
+				"set":    authHeaders(r, certSubjectPlaceholder),
+				"delete": []string{"Content-Length"},
+			},
+		},
+		"rewrite": map[string]any{
+			"method": "GET",
+			"uri":    checkPath,
+		},
+		"handle_response": []any{
+			// 2xx: auth passed - continue to next handler.
+			map[string]any{
+				"match": map[string]any{"status_code": []int{2}},
+			},
+			// non-2xx: block with 403.
+			map[string]any{
+				"routes": []any{
+					map[string]any{
+						"handle": []any{
+							map[string]any{
+								"handler":     "static_response",
+								"status_code": 403,
+								"body":        "Forbidden\n",
+							},
+						},
+						"terminal": true,
+					},
+				},
+			},
+		},
+	}
+	// An https panel URL must be dialed over verified TLS: the callback
+	// carries the route token, and its 2xx is the authorization decision.
+	if u, err := url.Parse(r.PanelBaseURL); err == nil && u.Scheme == "https" {
+		check["transport"] = map[string]any{
+			"protocol": "http",
+			"tls":      map[string]any{"server_name": u.Hostname()},
+		}
+	}
+
 	return map[string]any{
 		"handler": "subroute",
 		"routes": []any{
@@ -2304,45 +2357,7 @@ func buildMTLSRBAC(r Route) map[string]any {
 							},
 						},
 					},
-					// forward_auth pattern: reverse_proxy rewritten to the check endpoint.
-					// Bounded request_buffers preserves POST/PUT/PATCH bodies for the
-					// backend without unbounded pre-auth buffering. Non-2xx = 403.
-					map[string]any{
-						"handler":         "reverse_proxy",
-						"upstreams":       []any{map[string]any{"dial": panelDial(r.PanelBaseURL)}},
-						"request_buffers": authRequestBodyMaxBytes,
-						"headers": map[string]any{
-							"request": map[string]any{
-								"set":    authHeaders(r, certSubjectPlaceholder),
-								"delete": []string{"Content-Length"},
-							},
-						},
-						"rewrite": map[string]any{
-							"method": "GET",
-							"uri":    checkPath,
-						},
-						"handle_response": []any{
-							// 2xx: auth passed - continue to next handler.
-							map[string]any{
-								"match": map[string]any{"status_code": []int{2}},
-							},
-							// non-2xx: block with 403.
-							map[string]any{
-								"routes": []any{
-									map[string]any{
-										"handle": []any{
-											map[string]any{
-												"handler":     "static_response",
-												"status_code": 403,
-												"body":        "Forbidden\n",
-											},
-										},
-										"terminal": true,
-									},
-								},
-							},
-						},
-					},
+					check,
 				},
 			},
 		},

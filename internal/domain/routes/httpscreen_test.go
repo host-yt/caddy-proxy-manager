@@ -357,3 +357,75 @@ func TestScreenHTTPSetScreensSSOProvider(t *testing.T) {
 		t.Errorf("unpinned provider name still dialed: %s", js)
 	}
 }
+
+// When screening empties the pool the renderer falls back to the single
+// backend field, so that primary is live again and must be pinned - or the
+// route dropped - instead of handing the node an unscreened name.
+func TestScreenHTTPSetPinsPrimaryWhenPoolEmpties(t *testing.T) {
+	infra := screenTestInfra(t)
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443,
+			Upstreams: []caddyapi.Upstream{{Host: "rebound.tenant.example", Port: 8443}}},
+		{ID: "2", UpstreamIP: "rebound.tenant.example", UpstreamPort: 443,
+			Upstreams: []caddyapi.Upstream{{Host: "127.0.0.1", Port: 2019}}},
+	}
+	out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2}, fakePin)
+	if len(out) != 1 || ids[0] != 1 {
+		t.Fatalf("route 2 has no safe destination left and must drop: out=%v drops=%d", ids, len(drops))
+	}
+	if out[0].UpstreamIP != "198.51.100.10" || out[0].PinnedSNI != "app.tenant.example" || len(out[0].Upstreams) != 0 {
+		t.Errorf("fallback primary must be pinned: %+v", out[0])
+	}
+}
+
+// A stored resolver would make the renderer emit dynamic_upstreams on the
+// primary name and ignore the pool, so the deny-set-only primary would be
+// dialed unpinned. With a pool the panel picks the addresses: the resolver
+// goes and the screened pool is what gets dialed.
+func TestScreenHTTPSetPoolDropsResolverOverride(t *testing.T) {
+	infra := screenTestInfra(t)
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "rebound.tenant.example", UpstreamPort: 80, DNSResolverIP: "192.0.2.53",
+			Upstreams: []caddyapi.Upstream{{Host: "pool-a.tenant.example", Port: 80}}},
+	}
+	out, _, _ := screenHTTPSet(infra, built, []int64{1}, fakePin)
+	if len(out) != 1 {
+		t.Fatal("route with a clean pool must survive")
+	}
+	js, _ := json.Marshal(caddyapi.BuildRoute(out[0]))
+	if strings.Contains(string(js), "dynamic_upstreams") || !strings.Contains(string(js), `"dial":"198.51.100.20:80"`) {
+		t.Errorf("pool must be dialed, not the resolver-backed primary: %s", js)
+	}
+}
+
+// An allow-listed external origin is resolved on the node, but that waiver
+// belongs to the origin alone: location and SSO targets on the same route are
+// still pinned, and a rebound one still drops.
+func TestScreenHTTPSetExternalWaiverCoversOriginOnly(t *testing.T) {
+	infra := screenTestInfra(t)
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443, UpstreamScheme: "https", External: true,
+			SSOProviderURL: "https://sso.tenant.example",
+			LocationRules: []caddyapi.LocationRule{
+				{Path: "/api", Action: "proxy", UpstreamHost: "api.tenant.example", UpstreamPort: 8443, UpstreamScheme: "https"},
+				{Path: "/bad", Action: "proxy", UpstreamHost: "rebound.tenant.example", UpstreamPort: 80},
+			}},
+	}
+	out, _, drops := screenHTTPSet(infra, built, []int64{1}, fakePin)
+	if len(out) != 1 {
+		t.Fatalf("route must survive: %d drops", len(drops))
+	}
+	r := out[0]
+	if r.UpstreamIP != "app.tenant.example" || r.PinnedSNI != "" {
+		t.Errorf("allow-listed origin keeps node-side resolution: dial=%q sni=%q", r.UpstreamIP, r.PinnedSNI)
+	}
+	if len(r.LocationRules) != 1 || r.LocationRules[0].UpstreamHost != "198.51.100.11" {
+		t.Errorf("location target must be pinned and the rebound one dropped: %+v", r.LocationRules)
+	}
+	if r.SSOResolver != "198.51.100.30" {
+		t.Errorf("SSO provider must be pinned, got %q", r.SSOResolver)
+	}
+	if len(drops) != 1 || drops[0].part != "location rule" {
+		t.Errorf("want exactly the rebound location rule dropped, got %d", len(drops))
+	}
+}
