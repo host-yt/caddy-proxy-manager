@@ -23,6 +23,11 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Security
+
+- Caddy node image forces `github.com/klauspost/compress` v1.20.4 via xcaddy
+  `--replace` (Caddy resolves v1.20.1): CVE-2026-116591 (HIGH, zstd DoS).
+
 ## [1.16.0] - 2026-12-02
 
 ### Added
