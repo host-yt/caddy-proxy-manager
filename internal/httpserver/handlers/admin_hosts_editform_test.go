@@ -194,18 +194,12 @@ func TestHostsEdit_BasicAuthRemovalKeyedByID(t *testing.T) {
 	}
 	remove("42") // belongs to route 8
 	remove("41")
-	var left []int64
-	rows, err := db.Query(`SELECT id FROM route_basic_auth_users ORDER BY id`)
-	if err != nil {
+	var own, other int
+	if err := db.QueryRow(`SELECT COUNT(CASE WHEN id = 41 THEN 1 END), COUNT(CASE WHEN id = 42 THEN 1 END)
+		FROM route_basic_auth_users`).Scan(&own, &other); err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		_ = rows.Scan(&id)
-		left = append(left, id)
-	}
-	if len(left) != 1 || left[0] != 42 {
-		t.Fatalf("remaining accounts = %v, want [42]", left)
+	if own != 0 || other != 1 {
+		t.Fatalf("accounts left (route 7, route 8) = (%d, %d), want (0, 1)", own, other)
 	}
 }
