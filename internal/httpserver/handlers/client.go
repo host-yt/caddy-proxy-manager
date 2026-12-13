@@ -441,7 +441,8 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = r.ParseForm()
 	backendIP := strings.TrimSpace(r.FormValue("backend_ip"))
-	if net.ParseIP(backendIP) == nil {
+	ip := net.ParseIP(backendIP)
+	if ip == nil {
 		redirectWithFlash(w, r, "/app/services", "", "backend IP invalid")
 		return
 	}
@@ -452,13 +453,23 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed: "+sanitizeErr(err))
 		return
 	}
+	conflict, err := wgpeer.ServiceBackendConflicts(ctx, db, id, clientID, ip)
+	if err != nil {
+		h.Logger.Warn("client service edit: check tunnel ownership", "id", id, "err", err)
+		redirectWithFlash(w, r, "/app/services", "", "backend IP ownership check unavailable")
+		return
+	}
+	if conflict {
+		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed")
+		return
+	}
 	// Hard rule #2: the allowed port range is the security boundary, NOT
 	// client data. A client must never widen it (routes.Create validates the
 	// chosen port against this range, so widening it to 1..65535 would let the
 	// client proxy to any backend port). Only backend_ip is self-service here;
 	// the admin-assigned range is left untouched.
 	if _, err := db.ExecContext(ctx,
-		"UPDATE services SET backend_ip = ?, updated_at = NOW() WHERE id = ?",
+		"UPDATE services SET backend_ip = ?, updated_at = "+store.Now()+" WHERE id = ?",
 		backendIP, id); err != nil {
 		h.Logger.Warn("client service edit", "id", id, "err", err)
 		redirectWithFlash(w, r, "/app/services", "", "update failed")
@@ -482,7 +493,8 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 				`SELECT caddy_node_id FROM routes WHERE service_id = ? AND caddy_node_id IS NOT NULL
 				 UNION
 				 SELECT rna.node_id FROM route_node_assignments rna
-				   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?`, serviceID, serviceID)
+				   JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?
+				 UNION SELECT caddy_node_id FROM stream_routes WHERE service_id = ?`, serviceID, serviceID, serviceID)
 			if err != nil {
 				return
 			}

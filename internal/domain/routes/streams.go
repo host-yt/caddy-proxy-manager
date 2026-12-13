@@ -3,25 +3,31 @@ package routes
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 // buildStreamsForNode reads the stream_routes table for one node and
 // returns caddyapi.StreamRoute values ready for the L4 builder. Joins on
-// services for the backend_ip (admin-only; stream routes never expose this
-// to the customer). Also loads stream_upstreams and advanced columns added
+// services for the backend_ip, which npm clients can edit on shared services. Also loads stream_upstreams and advanced columns added
 // in migration 00061. Every destination is re-screened here, so a row stored
 // before a target became control-plane infrastructure cannot be re-emitted.
 func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]caddyapi.StreamRoute, error) {
+	owners, err := wgpeer.BackendOwners(ctx, s.DB, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("stream backend ownership: %w", err)
+	}
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT sr.id, sr.protocol, sr.listen_port, sr.upstream_port,
 		        COALESCE(NULLIF(sr.backend_ip_override,''), sv.backend_ip),
+		        CASE WHEN pl.kind = 'npm' AND NULLIF(sr.backend_ip_override, '') IS NULL THEN sv.client_id END,
 		        COALESCE(sr.match_mode,'any'),
 		        COALESCE(sr.match_values,''),
 		        COALESCE(sr.lb_policy,'round_robin'),
@@ -31,6 +37,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 		        COALESCE(sr.cidr_deny,''),
 		        COALESCE(sr.proxy_proto_trusted,'')
 		 FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
+		 LEFT JOIN plans pl ON pl.id = sv.plan_id
 		 WHERE sr.caddy_node_id = ? AND sr.status = 'active' AND sr.quarantined_at IS NULL
 		 ORDER BY sr.listen_port ASC, sr.id ASC`, nodeID)
 	if err != nil {
@@ -40,14 +47,19 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 	var out []caddyapi.StreamRoute
 	for rows.Next() {
 		var r caddyapi.StreamRoute
+		var editableBackendOwner sql.NullInt64
 		var matchValuesCSV, cidrAllow, cidrDeny, ppTrusted string
 		if err := rows.Scan(
-			&r.ID, &r.Protocol, &r.ListenPort, &r.UpstreamPort, &r.UpstreamIP,
+			&r.ID, &r.Protocol, &r.ListenPort, &r.UpstreamPort, &r.UpstreamIP, &editableBackendOwner,
 			&r.MatchMode, &matchValuesCSV, &r.LBPolicy,
 			&r.ProxyProtoIn, &r.ProxyProtoOut,
 			&cidrAllow, &cidrDeny, &ppTrusted,
 		); err != nil {
 			return nil, fmt.Errorf("stream route scan: %w", err)
+		}
+		if editableBackendOwner.Valid && wgpeer.ForeignBackend(owners, r.UpstreamIP, editableBackendOwner.Int64) {
+			s.Logger.Warn("skipping stream with unauthorized service backend", "stream_route_id", r.ID)
+			continue
 		}
 		r.MatchValues = splitCSV(matchValuesCSV)
 		r.CIDRAllow = splitCSV(cidrAllow)
