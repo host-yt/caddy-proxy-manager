@@ -304,33 +304,25 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		 LEFT JOIN clients cl ON cl.id = sv.client_id
 		 LEFT JOIN plans pl ON pl.id = sv.plan_id
 		 LEFT JOIN mtls_cas mca ON mca.id = r.mtls_ca_id AND mca.status = 'active'
+		 -- A tunnel peer is only usable when it belongs to the service's client
+		 -- and lives on THIS node: every node allocates from the same default
+		 -- subnet, so another node's peer address can be a different tenant's
+		 -- peer here. HA routes use their group member on this node.
 		 LEFT JOIN customer_wg_peer p_base
-		   ON p_base.id = r.via_wg_peer_id
-		 LEFT JOIN customer_wg_peer p_use ON (
-		     (p_base.peer_group_id IS NOT NULL
-		         AND p_use.peer_group_id = p_base.peer_group_id
-		         AND p_use.node_id = ?
-		         AND p_use.status <> 'revoked')
-		     OR (p_base.peer_group_id IS NULL
-		         AND p_use.id = r.via_wg_peer_id
-		         AND p_use.status <> 'revoked')
-		 )
+		   ON p_base.id = r.via_wg_peer_id AND p_base.client_id = sv.client_id
+		 LEFT JOIN customer_wg_peer p_use
+		   ON p_use.node_id = ? AND p_use.status <> 'revoked'
+		  AND p_use.client_id = p_base.client_id
+		  AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
 		 LEFT JOIN customer_wg_peer sso_peer
-		   ON sso_peer.id = r.sso_via_wg_peer_id
-		      AND sso_peer.status <> 'revoked'
-		 -- DNS peer is node-scoped like p_use: fan-out nodes must query their
-		 -- own group member, not the primary's peer IP.
+		   ON sso_peer.id = r.sso_via_wg_peer_id AND sso_peer.client_id = sv.client_id
+		      AND sso_peer.node_id = ? AND sso_peer.status <> 'revoked'
 		 LEFT JOIN customer_wg_peer dns_base
-		   ON dns_base.id = r.dns_resolver_via_wg_peer_id
-		 LEFT JOIN customer_wg_peer dns_peer ON (
-		     (dns_base.peer_group_id IS NOT NULL
-		         AND dns_peer.peer_group_id = dns_base.peer_group_id
-		         AND dns_peer.node_id = ?
-		         AND dns_peer.status <> 'revoked')
-		     OR (dns_base.peer_group_id IS NULL
-		         AND dns_peer.id = r.dns_resolver_via_wg_peer_id
-		         AND dns_peer.status <> 'revoked')
-		 )
+		   ON dns_base.id = r.dns_resolver_via_wg_peer_id AND dns_base.client_id = sv.client_id
+		 LEFT JOIN customer_wg_peer dns_peer
+		   ON dns_peer.node_id = ? AND dns_peer.status <> 'revoked'
+		  AND dns_peer.client_id = dns_base.client_id
+		  AND (dns_peer.id = dns_base.id OR dns_peer.peer_group_id = dns_base.peer_group_id)
 		 -- Anchor routes plus fan-out copies (active_active/failover peers live
 		 -- only in route_node_assignments; without this peers pushed routes: 0).
 		 WHERE (r.caddy_node_id = ?
@@ -343,7 +335,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		   AND COALESCE(r.domain_verified, 0) = 1
 		   -- An expired ephemeral route never re-emits, even before the sweep.
 		   AND (r.expires_at IS NULL OR r.expires_at > `+store.Now()+`)`+serviceActiveSQL+`
-		 ORDER BY r.id ASC`, nodeID, nodeID, nodeID, nodeID)
+		 ORDER BY r.id ASC`, nodeID, nodeID, nodeID, nodeID, nodeID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -490,8 +482,8 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		// silently falling back to the static backend_ip - Caddy returning
 		// 502 is preferable to "huh, my traffic suddenly bypassed the VPN".
 		if viaPeerID.Valid && (!peerStatus.Valid || peerStatus.String == "revoked") {
-			s.Logger.Warn("skipping route with revoked/missing tunnel",
-				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64)
+			s.Logger.Warn("skipping route without a usable tunnel on this node",
+				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64, "node_id", nodeID)
 			continue
 		}
 		// Only PROVEN aliases become host matchers: an alias whose ownership was
