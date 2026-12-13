@@ -47,7 +47,7 @@ func RateLimit(cfg RateLimitConfig) func(http.Handler) http.Handler {
 			defer cancel()
 			// INCR + EXPIRE atomically: a counter that got incremented but
 			// never expired would rate limit that IP forever.
-			n, err := incrWithTTL(ctx, cfg.RDB, key, time.Minute)
+			n, err := IncrWithTTL(ctx, cfg.RDB, key, time.Minute)
 			if err != nil {
 				// Fail-open: a Redis blip should not 429 every request.
 				next.ServeHTTP(w, r)

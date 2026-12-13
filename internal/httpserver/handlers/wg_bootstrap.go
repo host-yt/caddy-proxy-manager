@@ -21,6 +21,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -89,12 +90,9 @@ func (h *WGBootstrapHandler) rateLimited(r *http.Request) bool {
 	key := "hpg:wgboot:rl:" + ip
 	ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 	defer cancel()
-	n, err := h.RDB.Incr(ctx, key).Result()
+	n, err := middleware.IncrWithTTL(ctx, h.RDB, key, time.Minute)
 	if err != nil {
 		return false
-	}
-	if n == 1 {
-		_ = h.RDB.Expire(ctx, key, time.Minute).Err()
 	}
 	return int(n) > h.PerIPPerMin
 }

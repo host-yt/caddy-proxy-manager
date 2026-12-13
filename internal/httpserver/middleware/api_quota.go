@@ -42,7 +42,7 @@ func APIQuota(rdb *redis.Client, db func() *sql.DB) func(http.Handler) http.Hand
 			bucket := "hpg:apikey:rl:" + strconv.FormatInt(c.KeyID, 10) + ":" + now.Format("200601021504")
 			// Atomic INCR + first-use EXPIRE: a bucket left without a TTL
 			// keeps counting into the next minute and never drains.
-			n, err := incrWithTTL(ctx, rdb, bucket, 70*time.Second)
+			n, err := IncrWithTTL(ctx, rdb, bucket, 70*time.Second)
 			if err == nil {
 				if int(n) > cap_ {
 					w.Header().Set("Retry-After", "60")
