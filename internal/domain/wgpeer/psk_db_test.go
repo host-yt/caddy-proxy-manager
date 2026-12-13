@@ -3,6 +3,7 @@ package wgpeer
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -310,15 +311,30 @@ func TestRotateKeyRotatesWholeHAGroup(t *testing.T) {
 	distinctTunnelIdentity(t, db, ctx, n2, "ha2")
 	svc := newTestSvc(db)
 
-	groupID, peers, _, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{n1, n2}, Name: "ha"})
+	groupID, peers, creationToken, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{n1, n2}, Name: "ha"})
 	if err != nil {
 		t.Fatalf("create ha: %v", err)
+	}
+	siblingToken, err := svc.ReissueBootstrap(ctx, peers[1].ID)
+	if err != nil {
+		t.Fatalf("reissue sibling: %v", err)
 	}
 	before := groupRows(t, db, groupID)
 
 	token, err := svc.RotateKey(ctx, peers[0].ID)
 	if err != nil {
 		t.Fatalf("rotate: %v", err)
+	}
+	for _, old := range []struct {
+		name  string
+		token string
+	}{
+		{"creation", creationToken},
+		{"sibling reissue", siblingToken},
+	} {
+		if _, err := svc.ConsumeBootstrap(ctx, old.token); !errors.Is(err, ErrTokenInvalid) {
+			t.Fatalf("%s token after rotation: want ErrTokenInvalid, got %v", old.name, err)
+		}
 	}
 	after := groupRows(t, db, groupID)
 	if len(after) != 2 {
@@ -422,11 +438,11 @@ func TestRotateKeyLeavesUnrelatedPeersAlone(t *testing.T) {
 	nodeID := insertTunnelNode(t, db, ctx, "100.96.54.0/24", 1)
 	svc := newTestSvc(db)
 
-	target, _, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "a"})
+	target, oldToken, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "a"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	other, _, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "b"})
+	other, otherToken, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID, Name: "b"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -434,6 +450,12 @@ func TestRotateKeyLeavesUnrelatedPeersAlone(t *testing.T) {
 
 	if _, err := svc.RotateKey(ctx, target.ID); err != nil {
 		t.Fatalf("rotate: %v", err)
+	}
+	if _, err := svc.ConsumeBootstrap(ctx, oldToken); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("old token after single-peer rotation: want ErrTokenInvalid, got %v", err)
+	}
+	if _, err := svc.ConsumeBootstrap(ctx, otherToken); err != nil {
+		t.Fatalf("unrelated peer's token should still work: %v", err)
 	}
 	if peerPubkey(t, db, target.ID) == target.Pubkey {
 		t.Fatal("target pubkey unchanged")

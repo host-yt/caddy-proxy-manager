@@ -49,7 +49,7 @@ func TestWGRotationMarkedOnlyAfterRecord(t *testing.T) {
 	mustExec(`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, last_rotated_at)
 		VALUES (1, 1, 1, 'p1', '10.0.0.2', (`+store.DateSubParam("HOUR")+`))`, 100)
 	mustExec(`INSERT INTO customer_wg_bootstrap (token, peer_id, created_at, expires_at)
-		VALUES ('tok', 1, ` + store.Now() + `, ` + store.Now() + `)`)
+		SELECT 'tok', id, last_rotated_at, ` + store.Now() + ` FROM customer_wg_peer WHERE id = 1`)
 	marked := func() bool {
 		var sent sql.NullTime
 		if err := db.QueryRow(`SELECT rotation_alert_sent_at FROM customer_wg_peer WHERE id = 1`).Scan(&sent); err != nil {

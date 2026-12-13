@@ -374,11 +374,21 @@ func (s *Service) RotateKey(ctx context.Context, peerID int64) (string, error) {
 			kp.PublicKey, []byte(encPriv), encPSK, id); err != nil {
 			return "", err
 		}
+		// Tokens identify a peer, so unused tokens must be removed before
+		// its new keys become visible. Keep consumed rows for installer retries.
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM customer_wg_bootstrap WHERE peer_id=? AND consumed_at IS NULL`, id); err != nil {
+			return "", err
+		}
+	}
+	token, err := issueBootstrap(ctx, tx, peerID)
+	if err != nil {
+		return "", err
 	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	return issueBootstrap(ctx, s.DB, peerID)
+	return token, nil
 }
 
 // rotationTargets lists the peer rows one rotation must cover: the peer

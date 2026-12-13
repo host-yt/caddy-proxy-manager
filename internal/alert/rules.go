@@ -220,9 +220,9 @@ func wgKeyNotFetched(ctx context.Context, db *sql.DB, cfg Config, log *slog.Logg
 		grace = 48
 	}
 	// Fire only when: peer was rotated, the grace window has elapsed, AND a
-	// bootstrap token issued AFTER that rotation is still unconsumed.
-	// Keying off expires_at caused false positives (pre-rotation tokens or
-	// already-consumed rows could satisfy the old join condition).
+	// bootstrap token issued by or after that rotation is still unconsumed.
+	// Rotation removes unused tokens and can issue the replacement in the
+	// same second as the rotation timestamp.
 	rows, err := db.QueryContext(ctx, `
 		SELECT p.id, p.name
 		  FROM customer_wg_peer p
@@ -232,7 +232,7 @@ func wgKeyNotFetched(ctx context.Context, db *sql.DB, cfg Config, log *slog.Logg
 		   AND EXISTS (
 		         SELECT 1 FROM customer_wg_bootstrap b
 		          WHERE b.peer_id = p.id
-		            AND b.created_at > p.last_rotated_at
+		            AND b.created_at >= p.last_rotated_at
 		            AND b.consumed_at IS NULL
 		       )`,
 		grace)
