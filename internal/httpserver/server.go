@@ -537,7 +537,7 @@ func (s *Server) routes() {
 			r.Post("/groups/{id}/update", s.deps.Admin.HostGroupUpdate)
 			r.Post("/groups/{id}/delete", s.deps.Admin.HostGroupDelete)
 			r.Post("/{id}/basic-auth", s.deps.Admin.BasicAuthAddUser)
-			r.Post("/{id}/basic-auth/{username}/delete", s.deps.Admin.BasicAuthRemoveUser)
+			r.Post("/{id}/basic-auth/{uid}/delete", s.deps.Admin.BasicAuthRemoveUser)
 			// mTLS path rules (RBAC).
 			r.Post("/{id}/mtls-path-rules", s.deps.Admin.MTLSPathRuleCreate)
 			r.Post("/{id}/mtls-path-rules/{rule_id}/delete", s.deps.Admin.MTLSPathRuleDelete)

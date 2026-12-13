@@ -161,3 +161,51 @@ func TestHostsUpdate_ValidationErrorKeepsSubmittedValues(t *testing.T) {
 		t.Error("a rejected submission must not be persisted")
 	}
 }
+
+// A stored basic-auth username must not steer the removal form's action
+// (e.g. "../../x#" re-targets it), and removal is keyed by row id on the route.
+func TestHostsEdit_BasicAuthRemovalKeyedByID(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	for _, s := range []string{
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, upstream_scheme, kind, status)
+		   VALUES (8, 1, 1, 'other.example', 10002, 'http', 'proxy', 'active')`,
+		`INSERT INTO route_basic_auth_users (id, route_id, username, bcrypt_hash)
+		   VALUES (41, 7, '../../users/5/reset#', 'x'), (42, 8, 'other', 'x')`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("seed %q: %v", s, err)
+		}
+	}
+
+	body := getHostEditRec(h).Body.String()
+	if !strings.Contains(body, `action="/admin/hosts/7/basic-auth/41/delete"`) || strings.Contains(body, "/users/5/reset#/delete") {
+		t.Fatal("removal form action must be built from the account id, not the username")
+	}
+
+	remove := func(uid string) {
+		req := httptest.NewRequest(http.MethodPost, "/admin/hosts/7/basic-auth/"+uid+"/delete", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "7")
+		rctx.URLParams.Add("uid", uid)
+		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+		ctx = middleware.ContextWithSession(ctx, &auth.Session{UserID: 1, Role: "super_admin"})
+		h.BasicAuthRemoveUser(httptest.NewRecorder(), req.WithContext(ctx))
+	}
+	remove("42") // belongs to route 8
+	remove("41")
+	var left []int64
+	rows, err := db.Query(`SELECT id FROM route_basic_auth_users ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		_ = rows.Scan(&id)
+		left = append(left, id)
+	}
+	if len(left) != 1 || left[0] != 42 {
+		t.Fatalf("remaining accounts = %v, want [42]", left)
+	}
+}
