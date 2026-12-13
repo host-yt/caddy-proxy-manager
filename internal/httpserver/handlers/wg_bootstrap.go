@@ -1148,25 +1148,27 @@ DNSCONF
   # published on the peer host. SIGHUP dnsmasq only on change.
   cat >/usr/local/bin/hostyt-dns-sync <<'SYNCEOF'
 #!/usr/bin/env bash
-set -u
+set -eu
 WG_IP="$1"
 OUT=/etc/hostyt-dns/hosts
-TMP=$(mktemp)
+# Keep both files private and on the same filesystem as the destination.
+WORK=$(mktemp -d "${OUT%/*}/.sync.XXXXXX")
+trap 'rm -rf -- "$WORK"' EXIT
+: > "$WORK/hosts"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-  for id in $(docker ps -q); do
+  ids=$(docker ps -q)
+  for id in $ids; do
     names=$(docker inspect --format '{{slice .Name 1}} {{range .NetworkSettings.Networks}}{{range .Aliases}}{{.}} {{end}}{{end}}' "$id" 2>/dev/null) || continue
     for n in $names; do
-      echo "$WG_IP $n" >> "$TMP"
+      echo "$WG_IP $n" >> "$WORK/hosts"
     done
   done
 fi
-sort -u "$TMP" > "${TMP}.s"
-if ! cmp -s "${TMP}.s" "$OUT" 2>/dev/null; then
-  mv "${TMP}.s" "$OUT"
+sort -u "$WORK/hosts" > "$WORK/sorted"
+if [ -L "$OUT" ] || ! cmp -s "$WORK/sorted" "$OUT" 2>/dev/null; then
+  mv -fT -- "$WORK/sorted" "$OUT"
   pkill -HUP dnsmasq 2>/dev/null || true
 fi
-rm -f "$TMP" "${TMP}.s" 2>/dev/null
-exit 0
 SYNCEOF
   chmod 755 /usr/local/bin/hostyt-dns-sync
   cat >/etc/systemd/system/hostyt-dns-sync.service <<SVCEOF
