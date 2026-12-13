@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 // A VERBATIM coraza-caddy v2 JSON audit line captured from prod: rule details
 // are in messages[].error_message (data is null, message is empty), host is
@@ -87,5 +91,30 @@ func TestParseCorazaLines_SkipsEmpty(t *testing.T) {
 		`{"transaction":{"client_ip":"1.2.3.4"},"messages":[{"message":"m","data":{"severity":2}}]}`
 	if evs := parseCorazaLines([]byte(in)); len(evs) != 0 {
 		t.Errorf("expected 0 events, got %d: %+v", len(evs), evs)
+	}
+}
+
+// Events carrying long URIs must still be shipped in bodies under the panel's
+// 1 MiB cap and 500-event limit, or one rejected batch blocks the log forever.
+func TestWAFChunksFitPanelLimits(t *testing.T) {
+	line := strings.Replace(corazaSampleLine, `"uri":"/?q=<script>alert(1)</script>"`,
+		`"uri":"/?q=`+strings.Repeat("&", 8<<10)+`"`, 1)
+	evs := parseCorazaLines([]byte(strings.Repeat(line+"\n", 600)))
+	if len(evs) != 600 {
+		t.Fatalf("parsed %d events, want 600", len(evs))
+	}
+	total := 0
+	for _, chunk := range wafChunks(evs) {
+		body, err := json.Marshal(map[string]any{"events": chunk})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(body) > 1<<20 || len(chunk) > 500 {
+			t.Fatalf("chunk of %d events encodes to %d bytes, over the panel limits", len(chunk), len(body))
+		}
+		total += len(chunk)
+	}
+	if total != len(evs) {
+		t.Fatalf("chunks hold %d events, want %d", total, len(evs))
 	}
 }

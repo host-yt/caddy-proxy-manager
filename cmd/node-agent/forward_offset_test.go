@@ -1,10 +1,52 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
+
+// A record larger than the 8 MiB read window must not wedge the forwarder:
+// it is skipped and the next record still reaches the panel.
+func TestForwardAccessLogsSkipsOversizedRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "access.log")
+	const next = `{"event":"after"}` + "\n"
+	data := append(bytes.Repeat([]byte{'x'}, (8<<20)+100), '\n')
+	if err := os.WriteFile(path, append(data, next...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- string(body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		forwardAccessLogs(ctx, testLogger(), config{PanelURL: srv.URL, AccessLogPath: path, StateDir: dir})
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case body := <-got:
+		if !strings.HasSuffix(body, next) || len(body) > 1<<20 {
+			t.Fatalf("unexpected batch (%d bytes), want the skipped record's tail plus %q", len(body), next)
+		}
+	case <-ctx.Done():
+		t.Fatal("forwarder stalled on the oversized record")
+	}
+}
 
 // initForwardOffset must never silently skip an existing backlog on a fresh
 // start: with no (or a corrupt) sidecar it returns 0 so the backlog is

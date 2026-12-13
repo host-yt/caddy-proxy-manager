@@ -711,17 +711,9 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 	// and WG's kernel cryptokey routing already drops invalid packets cheaply,
 	// so the data plane needs no nft limiter. Volumetric floods are an upstream
 	// (provider/Cloudflare) concern, not a node-local pps cap.
-	// Two-step: first nuke the table (ignore "no such table" on first run),
-	// then build it fresh in a single transactional script. A single nft -f
-	// with `flush table` inline did NOT actually clear named meters in
-	// practice (atomic tx semantics: the meter created by a later `add
-	// rule` clashed with the meter that existed BEFORE the flush in the
-	// same tx, because flush is also tx-deferred). Splitting makes the
-	// delete fully commit before the add starts.
-	if !dry {
-		delCmd := exec.CommandContext(ctx, "nft", "delete", "table", "inet", tableName)
-		_ = delCmd.Run() // ok to fail on first start when table doesn't exist
-	}
+	// The whole replacement is ONE nft -f transaction (see tunnelNftScript):
+	// deleting the table in a separate command opened a window - and, if the
+	// rebuild failed, a lasting gap - in which tunnel peers were unfiltered.
 	script := tunnelNftScript(tableName, c.Interface, c.ListenPort)
 	// wstunnel server binds 0.0.0.0 (Caddy reaches it via the docker bridge
 	// gateway). Drop everything except loopback + the Docker bridge range so a
@@ -765,7 +757,14 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 // answer: a peer-opened flow would reach the node's LAN, containers or the
 // internet, and the peer-to-peer hop is the cross-tenant case of the same rule.
 func tunnelNftScript(table, iface, listenPort string) string {
+	// add/delete/add replaces the table atomically: the first add makes the
+	// delete valid on first install, and deleting the whole table (not
+	// `flush table`, which left the named meter behind and made the re-add
+	// clash) drops the old meter too. If any line fails, nft aborts the batch
+	// and the kernel keeps the previous policy.
 	return fmt.Sprintf(`
+add table inet %[1]s
+delete table inet %[1]s
 add table inet %[1]s
 add chain inet %[1]s forward { type filter hook forward priority -10; policy accept; }
 add rule inet %[1]s forward ct state established,related accept comment "hpg: return traffic fast-path"
@@ -1158,12 +1157,21 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 		}
 		// Forward only through the last complete line. A trailing partial line
 		// (Caddy mid-write) stays unconsumed: offset advances by exactly the
-		// bytes we shipped, so the remainder is re-read next tick.
-		nl := bytes.LastIndexByte(buf, '\n')
-		if nl < 0 {
+		// bytes we shipped, so the remainder is re-read next tick. A record
+		// that fills the whole window without a newline (e.g. huge response
+		// headers) is over the panel's line cap anyway: skip it, or it would
+		// block every later record. Its unterminated tail lands at the start of
+		// the next batch as one malformed line, which the panel drops.
+		batchLen, skip := wafBatchBounds(buf, len(buf) >= maxBatch)
+		if skip {
+			log.Warn("access-log record exceeds read window; skipping to avoid stall", "skip_bytes", len(buf))
+			offset += int64(len(buf))
+			continue
+		}
+		if batchLen == 0 {
 			continue // no complete line yet
 		}
-		batch := buf[:nl+1]
+		batch := buf[:batchLen]
 		if len(batch) > softBatch {
 			if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
 				batch = batch[:i+1]
@@ -1411,18 +1419,53 @@ func parseCorazaLines(data []byte) []wafEventPayload {
 		if host == "" {
 			host = firstHeader(e.Transaction.Request.Headers, "host")
 		}
+		// Cap attacker-influenced fields so every event fits the panel's 1 MiB
+		// body limit (wafChunks). The panel stores at most 128/64/255/512 bytes
+		// of these anyway; the URI keeps more so the panel can still redact it
+		// before its own 512-byte cut.
 		events = append(events, wafEventPayload{
 			TS:       corazaTS(e.Transaction.UnixTimestamp, e.Transaction.Timestamp),
 			Severity: corazaSeverity(sev),
-			RuleID:   ruleID,
+			RuleID:   capBytes(ruleID, 128),
 			Action:   action,
-			RemoteIP: ip,
-			Host:     host,
-			URI:      e.Transaction.Request.URI,
-			Message:  msgText,
+			RemoteIP: capBytes(ip, 64),
+			Host:     capBytes(host, 255),
+			URI:      capBytes(e.Transaction.Request.URI, 4096),
+			Message:  capBytes(msgText, 512),
 		})
 	}
 	return events
+}
+
+// capBytes cuts s to at most n bytes without leaving a split rune behind.
+func capBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
+// wafChunks splits events into batches the panel accepts: at most 500 events
+// and an encoded body under its 1 MiB cap. Escaping (<, >, & become <...)
+// can grow an event 6x, so sizes are measured on the encoded form.
+func wafChunks(events []wafEventPayload) [][]wafEventPayload {
+	const maxEvents = 500
+	const maxBody = 1<<20 - 64 // room for the {"events":[...]} wrapper
+	var out [][]wafEventPayload
+	start, size := 0, 0
+	for i, e := range events {
+		b, _ := json.Marshal(e)
+		n := len(b) + 1 // + separator
+		if i > start && (i-start == maxEvents || size+n > maxBody) {
+			out = append(out, events[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	if start < len(events) {
+		out = append(out, events[start:])
+	}
+	return out
 }
 
 // postWAFBatch ships one batch of WAF events to /api/node/waf/events; returns true on 2xx.
@@ -1451,7 +1494,8 @@ func postWAFBatch(ctx context.Context, c config, events []wafEventPayload) bool 
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
-// wafBatchBounds decides how much of a read buffer to process. It returns the
+// wafBatchBounds (used by both the WAF and access-log forwarders) decides how
+// much of a read buffer to process. It returns the
 // length up to and including the last newline (the complete-lines prefix), and
 // skip=true when the buffer is a single oversized record (no newline AND the
 // read filled the window) that must be discarded so forwarding can't stall.
@@ -1466,9 +1510,8 @@ func wafBatchBounds(buf []byte, atCap bool) (batchLen int, skip bool) {
 }
 
 // forwardWAFEvents tails the Coraza audit log and POSTs parsed events to the panel.
-// Same poll pattern as forwardAccessLogs; batches at most 500 events per flush.
+// Same poll pattern as forwardAccessLogs; posts in panel-sized chunks (wafChunks).
 func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
-	const maxBatch = 500
 	// 8MB: must exceed the largest single audit line (body-logging configs can be
 	// MBs) or wafBatchBounds skips it as oversized and drops the event. The panel
 	// now keeps up per batch, so a big window drains a backlog fast.
@@ -1537,13 +1580,10 @@ func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
 		batch := buf[:batchLen]
 		events := parseCorazaLines(batch)
 		ok := true
-		// Ship in chunks of maxBatch so the panel's 500-event limit is respected.
-		for len(events) > 0 {
-			chunk := events
-			if len(chunk) > maxBatch {
-				chunk = events[:maxBatch]
-			}
-			events = events[len(chunk):]
+		// Ship in chunks the panel accepts (event count and body size). A
+		// retry after a partial failure re-sends earlier chunks; the panel
+		// drops those as duplicates.
+		for _, chunk := range wafChunks(events) {
 			if !postWAFBatch(ctx, c, chunk) {
 				ok = false
 				break

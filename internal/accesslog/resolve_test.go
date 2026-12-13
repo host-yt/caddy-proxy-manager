@@ -34,7 +34,8 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 			domain TEXT NOT NULL,
 			path_prefix TEXT,
 			aliases_verified TEXT,
-			status TEXT NOT NULL DEFAULT 'active'
+			status TEXT NOT NULL DEFAULT 'active',
+			domain_verified INTEGER NOT NULL DEFAULT 1
 		)`,
 		`CREATE TABLE route_node_assignments (
 			route_id INTEGER NOT NULL,
@@ -136,6 +137,35 @@ func TestNodeRouteIndex_LongestPathPrefix(t *testing.T) {
 			continue
 		}
 		if !ok || got != c.want {
+			t.Errorf("%s%s = %d,%v want %d,true", c.host, c.uri, got, ok, c.want)
+		}
+	}
+}
+
+// TestNodeRouteIndex_OnlyServedRoutes: a pending or unverified claim on a host
+// is not in the node's Caddy config, so it must not capture lines that a
+// served route (here a wildcard, and a shorter prefix) actually handled.
+func TestNodeRouteIndex_OnlyServedRoutes(t *testing.T) {
+	db := openResolveTestDB(t)
+	wild := insertRoute(t, db, 1, "*.zone.example", "", "", "active")
+	bare := insertRoute(t, db, 1, "shop.example", "", "", "active")
+	pending := insertRoute(t, db, 1, "a.zone.example", "", "", "pending")
+	unverified := insertRoute(t, db, 1, "shop.example", "/account", "", "active")
+	if _, err := db.Exec(`UPDATE routes SET domain_verified = 0 WHERE id IN (?, ?)`, pending, unverified); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := LoadNodeRouteIndex(context.Background(), db, 1)
+	if err != nil {
+		t.Fatalf("load index: %v", err)
+	}
+	for _, c := range []struct {
+		host, uri string
+		want      int64
+	}{
+		{"a.zone.example", "/reset?token=x", wild},
+		{"shop.example", "/account/orders", bare},
+	} {
+		if got, ok := idx.Resolve(c.host, c.uri); !ok || got != c.want {
 			t.Errorf("%s%s = %d,%v want %d,true", c.host, c.uri, got, ok, c.want)
 		}
 	}
