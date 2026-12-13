@@ -5,9 +5,10 @@
 //
 // Overselling semantics (per-reseller flag, WHM-style):
 //   - OFF (default): capacity is ALLOCATED at service-create - the sum of the
-//     attached plans' max_domains must fit max_domains_total. Route creation is
-//     then bounded by each plan's own max_domains, so the aggregate holds.
-//   - ON: allocation is unchecked; the REAL route count is enforced instead.
+//     attached plans' max_domains must fit max_domains_total.
+//   - ON: allocation is unchecked.
+//
+// In both modes route creation also enforces the REAL route count.
 package quota
 
 import (
@@ -215,33 +216,21 @@ func (s *Service) CanChangeClientPlan(ctx context.Context, db Querier, resellerI
 	return nil
 }
 
-// CanCreateRoute gates adding one more domain (route) to serviceID. The real
-// route count is enforced when overselling is ON, and always for services on
-// internal kind='npm' plans (hosts flow) whose capacity is never allocated -
-// otherwise the allocation check at service-create plus the per-plan
-// max_domains bound already cap real usage.
+// CanCreateRoute gates adding one more domain (route) to serviceID against the
+// REAL reseller-wide route count, whatever the plan kind or overselling mode.
+// Allocation alone does not bound real usage: npm-plan routes are never
+// allocated, and a client downgraded to a smaller plan keeps its routes.
 //
 // q is the caller's transaction: the count is only binding while the caller
 // holds the reseller row lock (see routes.Service.Create), otherwise parallel
 // creates all see the same last free slot.
-func (s *Service) CanCreateRoute(ctx context.Context, db Querier, resellerID, serviceID int64) error {
+func (s *Service) CanCreateRoute(ctx context.Context, db Querier, resellerID, _ int64) error {
 	if s == nil || db == nil {
 		return nil
 	}
 	l, ok, err := limitsOn(ctx, db, resellerID)
 	if err != nil || !ok || l.maxDomains <= 0 {
 		return err
-	}
-	if !l.overselling {
-		var kind string
-		if err := db.QueryRowContext(ctx,
-			`SELECT COALESCE(p.kind,'') FROM services sv JOIN plans p ON p.id = sv.plan_id
-			 WHERE sv.id=?`, serviceID).Scan(&kind); err != nil {
-			return fmt.Errorf("quota: service plan kind: %w", err)
-		}
-		if kind != "npm" {
-			return nil // bounded by allocation + per-plan cap
-		}
 	}
 	var n int
 	if err := db.QueryRowContext(ctx,
