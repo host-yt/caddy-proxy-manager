@@ -244,3 +244,27 @@ func TestRouteForRequestExactBeatsWildcard(t *testing.T) {
 		t.Errorf("wildcard host: got route %d, %v; want 44", id, err)
 	}
 }
+
+// A request host the matcher cannot model ("a%.zone", which Caddy's wildcard
+// label still accepts) must not be treated as served by every candidate, and an
+// unmodellable stored alias must not claim a host it does not serve - either
+// way a public route would answer for a protected one.
+func TestRouteForRequestRequiresProvenHostMatch(t *testing.T) {
+	db := migratedSQLite(t)
+	baseFixture(t, db)
+	insertRoute(t, db, 50, "*.secure.example", "", 1) // protected wildcard
+	insertRoute(t, db, 51, "pub.test", "", 0)         // public, alias hits the LIKE prefilter
+	insertRoute(t, db, 52, "legacy.example", "/x", 0) // public, legacy alias
+	exec(t, db,
+		`UPDATE routes SET aliases = 'a.secure.example.public.test', aliases_verified = 'a.secure.example.public.test' WHERE id = 51`,
+		`UPDATE routes SET aliases = 'bad*.secure.example', aliases_verified = 'bad*.secure.example' WHERE id = 52`)
+	svc := New(func() *sql.DB { return db })
+	ctx := context.Background()
+
+	if id, protect, err := svc.RouteForRequest(ctx, "a%.secure.example", "/"); !errors.Is(err, ErrNoRoute) {
+		t.Errorf("unmodellable host: got (%d, %v, %v), want ErrNoRoute", id, protect, err)
+	}
+	if id, protect, err := svc.RouteForRequest(ctx, "x.secure.example", "/x"); err != nil || id != 50 || !protect {
+		t.Errorf("legacy alias: got (%d, %v, %v), want protected route 50", id, protect, err)
+	}
+}

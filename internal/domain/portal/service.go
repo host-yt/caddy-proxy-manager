@@ -333,6 +333,12 @@ func (s *Service) RouteForRequest(ctx context.Context, host, path string) (route
 	if host == "" || !strings.HasPrefix(path, "/") {
 		return 0, false, ErrNoRoute
 	}
+	// The request host must be a concrete name the matcher can reason about:
+	// HostsOverlap answers "overlaps" for anything it cannot model, which would
+	// let a host like "a%.zone" claim every candidate - a public one included.
+	if strings.Contains(host, "*") || !caddyapi.ValidHostMatcher(host) {
+		return 0, false, ErrNoRoute
+	}
 	// Prefilter in SQL, decide in Go: alias lists and wildcard labels cannot be
 	// matched portably in SQL, and the emitted-host rules live in one place.
 	rows, err := db.QueryContext(ctx,
@@ -401,7 +407,7 @@ func (s *Service) RouteForRequest(ctx context.Context, host, path string) (route
 // hostServedBy mirrors buildRoutesForNode's host matchers: the primary domain
 // always, plus only aliases whose ownership was proven.
 func hostServedBy(host, domain, aliases, aliasesVerified string) bool {
-	if caddyapi.HostsOverlap(domain, host) {
+	if matcherServes(domain, host) {
 		return true
 	}
 	proven := map[string]bool{}
@@ -409,11 +415,19 @@ func hostServedBy(host, domain, aliases, aliasesVerified string) bool {
 		proven[a] = true
 	}
 	for _, a := range splitHosts(aliases) {
-		if proven[a] && caddyapi.HostsOverlap(a, host) {
+		if proven[a] && matcherServes(a, host) {
 			return true
 		}
 	}
 	return false
+}
+
+// matcherServes: a stored matcher serves host only if it is one the overlap
+// predicate models exactly. An empty or unmodellable matcher is "overlaps
+// everything" there, which is safe for emission order but not proof that this
+// route serves the request.
+func matcherServes(matcher, host string) bool {
+	return caddyapi.ValidHostMatcher(matcher) && caddyapi.HostsOverlap(matcher, host)
 }
 
 // hostExact: host is the domain or a proven alias verbatim, not via a wildcard.
