@@ -2,6 +2,7 @@ package caddyapi
 
 import (
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -36,18 +37,19 @@ func requestOps(rp map[string]any) map[string]any {
 }
 
 // The portal session cookie is a bearer for every route granted to the user;
-// no application backend (primary, pool or location) may receive it, while
+// no application backend (primary, pool or location) nor the tenant's SSO
+// provider (outpost passthrough and forward-auth check) may receive it, while
 // the portal verifier keeps it and unrelated cookies survive.
 func TestPortalCookieNeverReachesApplicationBackends(t *testing.T) {
 	r := Route{
 		ID: "55", Hosts: []string{"p.example.com"}, UpstreamIP: "10.0.0.9", UpstreamPort: 8080,
-		PortalProtect: true, PortalDial: "panel:8080",
+		PortalProtect: true, PortalDial: "panel:8080", SSOProviderURL: "https://sso.example.com",
 		Upstreams:     []Upstream{{Host: "10.0.0.10", Port: 8080}},
 		LocationRules: []LocationRule{{Path: "/api/*", UpstreamHost: "10.0.0.12", UpstreamPort: 8080}},
 	}
 	proxies := appProxies(BuildRoute(r)["handle"], r.PortalDial)
-	if len(proxies) != 2 {
-		t.Fatalf("want the pool proxy and the location proxy, got %d", len(proxies))
+	if len(proxies) != 4 {
+		t.Fatalf("want the SSO outpost + check, pool and location proxies, got %d", len(proxies))
 	}
 	cases := map[string]string{
 		`hpg_portal="first"; hpg_portal=dup; app="a b"; hpg_portal = mid; theme=dark; hpg_portal=last`: `app="a b"; theme=dark`,
@@ -80,20 +82,21 @@ func TestPortalCookieNeverReachesApplicationBackends(t *testing.T) {
 }
 
 // The External gate bearer authenticates the caller to the node; a location
-// proxy is a backend like the primary and must not receive it either.
+// proxy or the SSO provider is a backend like the primary and must not
+// receive it either.
 func TestExternalBearerStrippedOnEveryBackend(t *testing.T) {
 	r := Route{
 		ID: "9", Hosts: []string{"e.example.com"}, UpstreamIP: "origin.example.com", UpstreamPort: 443,
-		UpstreamScheme: "https", External: true, ProxySecret: "s3cret",
+		UpstreamScheme: "https", External: true, ProxySecret: "s3cret", SSOProviderURL: "https://sso.example.com",
 		LocationRules: []LocationRule{{Path: "/aux/*", UpstreamHost: "aux.example.com", UpstreamPort: 443, UpstreamScheme: "https"}},
 	}
 	proxies := appProxies(BuildRoute(r)["handle"], "")
-	if len(proxies) != 2 {
-		t.Fatalf("want primary + location proxy, got %d", len(proxies))
+	if len(proxies) != 4 {
+		t.Fatalf("want SSO outpost + check, primary and location proxies, got %d", len(proxies))
 	}
 	for _, rp := range proxies {
 		del, _ := requestOps(rp)["delete"].([]string)
-		if len(del) != 1 || del[0] != "Authorization" {
+		if !slices.Contains(del, "Authorization") {
 			t.Errorf("proxy forwards the gate bearer: %v", rp)
 		}
 	}
