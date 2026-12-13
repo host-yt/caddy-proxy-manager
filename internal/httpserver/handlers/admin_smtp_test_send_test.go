@@ -10,8 +10,29 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 )
+
+var smtpSuperAdmin = &auth.Session{UserID: 1, Role: "super_admin", Email: "ops@example.test"}
+
+// SMTP carries password-reset mail for super_admins too, so a platform admin
+// must not be able to repoint or test it.
+func TestSettingsSMTPRequiresSuperAdmin(t *testing.T) {
+	for _, action := range []string{"save", "test"} {
+		h := &AdminHandlers{DB: func() *sql.DB { return nil }, Logger: slog.Default()}
+		form := url.Values{"action": {action}, "host": {"attacker.example.test"}}
+		req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 3, Role: "admin"}))
+		rec := httptest.NewRecorder()
+		h.SettingsSMTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s by platform admin: status %d, want 403", action, rec.Code)
+		}
+	}
+}
 
 // A failed "Send test email" must not overwrite the live SMTP settings.
 func TestSettingsSMTPTestDoesNotPersist(t *testing.T) {
@@ -38,6 +59,7 @@ func TestSettingsSMTPTestDoesNotPersist(t *testing.T) {
 		"encryption": {"none"}, "from_email": {"ops@example.test"}}
 	req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), smtpSuperAdmin))
 	rec := httptest.NewRecorder()
 	h.SettingsSMTP(rec, req)
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "Test+failed") && !strings.Contains(loc, "Test%20failed") {

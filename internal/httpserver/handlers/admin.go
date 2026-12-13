@@ -4457,6 +4457,12 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
+	// SMTP carries password-reset links for every account, super_admins
+	// included, so changing it is a super_admin decision (as OAuth providers).
+	if sess := middleware.SessionFromContext(r.Context()); sess == nil || sess.Role != "super_admin" {
+		http.Error(w, "super_admin role required", http.StatusForbidden)
+		return
+	}
 	db := h.DB()
 	if db == nil {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
