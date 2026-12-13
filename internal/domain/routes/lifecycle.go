@@ -160,15 +160,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 	// Domain quotas (plan max_domains, reseller aggregate) are enforced inside
-	// the insert transaction below; only the owning reseller is resolved here.
-	var resellerID int64
-	if s.Quota != nil {
-		rid, qerr := s.Quota.ResellerOfClient(ctx, ownerClient)
-		if qerr != nil {
-			s.Logger.Warn("reseller quota check skipped", "client", ownerClient, "err", qerr)
-		}
-		resellerID = rid
-	}
+	// the insert transaction below.
 
 	// Wildcard DNS-01: plan-gated for customers (admin clientID==0 bypasses,
 	// like External). Require an enabled dns_providers row for the zone (else
@@ -263,7 +255,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}); err != nil {
 		return 0, err
 	}
-	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom, resellerID); err != nil {
+	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom); err != nil {
 		return 0, err
 	}
 	if in.Kind != "redirect" && !in.External {
@@ -1224,8 +1216,20 @@ func checkPortQuota(ctx context.Context, tx *sql.Tx, serviceID int64, port int) 
 	return nil
 }
 
-func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int, resellerID int64) error {
-	checkReseller := s.Quota != nil && resellerID != 0
+func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int) error {
+	// The owning reseller is read here, with the client row locked, so a client
+	// transfer cannot land between this lookup and the reseller's count.
+	var resellerID int64
+	if s.Quota != nil {
+		var rid sql.NullInt64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT c.reseller_id FROM services sv JOIN clients c ON c.id = sv.client_id WHERE sv.id = ?`+store.ForUpdate(),
+			serviceID).Scan(&rid); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.Logger.Warn("reseller quota check skipped", "service", serviceID, "err", err)
+		}
+		resellerID = rid.Int64
+	}
+	checkReseller := resellerID != 0
 	var locked int64
 	if planMaxDom > 0 {
 		if err := tx.QueryRowContext(ctx,
