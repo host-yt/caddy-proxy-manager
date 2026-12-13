@@ -110,22 +110,22 @@
         continue;
       }
 
-      // Paragraph: accumulate consecutive non-special lines
+      // Paragraph: accumulate consecutive non-special lines. The current line
+      // is always consumed (an empty "# " heading matches no branch above), so
+      // every outer iteration advances i.
       var paraLines = [];
-      while (
+      do {
+        paraLines.push(inlineTransform(lines[i]));
+        i++;
+      } while (
         i < lines.length &&
         lines[i].trim() !== '' &&
-        !/^#{1,3}\s/.test(lines[i]) &&
+        !/^(#{1,3})\s+(.+)$/.test(lines[i]) &&
         !/^[-*+]\s+/.test(lines[i]) &&
         !/^\d+\.\s+/.test(lines[i]) &&
         !/^\x00CODE\d+\x00$/.test(lines[i].trim())
-      ) {
-        paraLines.push(inlineTransform(lines[i]));
-        i++;
-      }
-      if (paraLines.length) {
-        output.push('<p>' + paraLines.join('<br>') + '</p>');
-      }
+      );
+      output.push('<p>' + paraLines.join('<br>') + '</p>');
     }
 
     return output.join('\n');
