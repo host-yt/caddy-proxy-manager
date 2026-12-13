@@ -218,22 +218,16 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 	return oldNodeID, nil
 }
 
-// ensureAdminClient returns the clients.id for the admin user, creating
-// it on first call. Each user has at most one clients row (uq_clients_user).
 // ensureAdminClient returns the self-client for an admin, creating it on first
-// use. resellerID is the caller's Session.ResellerID: for a reseller-admin the
-// self-client must carry that reseller_id so hosts/streams they self-provision
-// stay inside their reseller scope (scope is derived from clients.reseller_id).
-// A pre-existing self-client with a mismatched/NULL reseller_id is repaired.
+// use. A reseller admin can provision only under a client their reseller owns.
+// The user link identifies the client but does not authorize changing its owner.
 func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64) (int64, error) {
 	var id int64
 	var curReseller sql.NullInt64
 	err := db.QueryRowContext(ctx, "SELECT id, reseller_id FROM clients WHERE user_id = ?", userID).Scan(&id, &curReseller)
 	if err == nil {
 		if resellerID > 0 && (!curReseller.Valid || curReseller.Int64 != resellerID) {
-			if _, uerr := db.ExecContext(ctx, "UPDATE clients SET reseller_id = ? WHERE id = ?", resellerID, id); uerr != nil {
-				return 0, uerr
-			}
+			return 0, errors.New("admin client is outside the caller's reseller scope")
 		}
 		return id, nil
 	}

@@ -124,21 +124,43 @@ func TestEnsureAdminClientStampsReseller(t *testing.T) {
 		t.Fatalf("ensureAdminClient: %v", err)
 	}
 	var rid sql.NullInt64
-	db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", id).Scan(&rid)
+	if err := db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", id).Scan(&rid); err != nil {
+		t.Fatal(err)
+	}
 	if !rid.Valid || rid.Int64 != 7 {
 		t.Fatalf("new self-client reseller_id = %v, want 7", rid)
 	}
-
-	// A pre-existing platform-direct self-client is repaired to the reseller.
-	res, _ := db.Exec("INSERT INTO clients (user_id, display_name, reseller_id) VALUES (71, 'x', NULL)")
-	existing, _ := res.LastInsertId()
-	got, err := ensureAdminClient(ctx, db, 71, 7)
-	if err != nil || got != existing {
-		t.Fatalf("ensureAdminClient existing: id=%d err=%v", got, err)
+	if got, err := ensureAdminClient(ctx, db, 70, 7); err != nil || got != id {
+		t.Fatalf("reuse owned self-client: id=%d err=%v, want id=%d", got, err, id)
 	}
-	db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", existing).Scan(&rid)
-	if !rid.Valid || rid.Int64 != 7 {
-		t.Fatalf("existing self-client not repaired, reseller_id = %v", rid)
+}
+
+func TestEnsureAdminClientPreservesExistingOwnership(t *testing.T) {
+	db := openResellerAPIDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec("INSERT INTO clients (id, user_id, reseller_id) VALUES (300, 71, NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name             string
+		userID, clientID int64
+		owner            sql.NullInt64
+	}{
+		{"other reseller", 60, 200, sql.NullInt64{Int64: 9, Valid: true}},
+		{"platform direct", 71, 300, sql.NullInt64{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, err := ensureAdminClient(ctx, db, tc.userID, 7); err == nil || id != 0 {
+				t.Errorf("out-of-scope self-client: id=%d err=%v, want rejection", id, err)
+			}
+			var owner sql.NullInt64
+			if err := db.QueryRow("SELECT reseller_id FROM clients WHERE id=?", tc.clientID).Scan(&owner); err != nil {
+				t.Fatal(err)
+			}
+			if owner != tc.owner {
+				t.Errorf("existing owner = %v, want %v", owner, tc.owner)
+			}
+		})
 	}
 }
 
