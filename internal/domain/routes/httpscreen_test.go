@@ -377,3 +377,35 @@ func TestScreenHTTPSetPinsPrimaryWhenPoolEmpties(t *testing.T) {
 		t.Errorf("fallback primary must be pinned: %+v", out[0])
 	}
 }
+
+// An allow-listed external origin is resolved on the node, but that waiver
+// belongs to the origin alone: location and SSO targets on the same route are
+// still pinned, and a rebound one still drops.
+func TestScreenHTTPSetExternalWaiverCoversOriginOnly(t *testing.T) {
+	infra := screenTestInfra(t)
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443, UpstreamScheme: "https", External: true,
+			SSOProviderURL: "https://sso.tenant.example",
+			LocationRules: []caddyapi.LocationRule{
+				{Path: "/api", Action: "proxy", UpstreamHost: "api.tenant.example", UpstreamPort: 8443, UpstreamScheme: "https"},
+				{Path: "/bad", Action: "proxy", UpstreamHost: "rebound.tenant.example", UpstreamPort: 80},
+			}},
+	}
+	out, _, drops := screenHTTPSet(infra, built, []int64{1}, fakePin)
+	if len(out) != 1 {
+		t.Fatalf("route must survive: %d drops", len(drops))
+	}
+	r := out[0]
+	if r.UpstreamIP != "app.tenant.example" || r.PinnedSNI != "" {
+		t.Errorf("allow-listed origin keeps node-side resolution: dial=%q sni=%q", r.UpstreamIP, r.PinnedSNI)
+	}
+	if len(r.LocationRules) != 1 || r.LocationRules[0].UpstreamHost != "198.51.100.11" {
+		t.Errorf("location target must be pinned and the rebound one dropped: %+v", r.LocationRules)
+	}
+	if r.SSOResolver != "198.51.100.30" {
+		t.Errorf("SSO provider must be pinned, got %q", r.SSOResolver)
+	}
+	if len(drops) != 1 || drops[0].part != "location rule" {
+		t.Errorf("want exactly the rebound location rule dropped, got %d", len(drops))
+	}
+}

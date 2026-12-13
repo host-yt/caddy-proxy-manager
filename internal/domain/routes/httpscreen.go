@@ -229,13 +229,19 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 // skipped only where an operator accepted that nothing screens the answer:
 // the super_admin node-side waiver and allow-listed external origins.
 func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc) func(host string, port int, mode screenMode) (string, string, error) {
-	nodeResolved := nodeResolves(r)
+	// The super_admin waiver covers the whole route. An allow-listed external
+	// origin covers only that origin: location and SSO targets on the same
+	// route were never approved, so they are pinned like any other name.
+	waivedOrigin := ""
+	if nodeResolves(r) && !r.ResolveNodeSide {
+		waivedOrigin = strings.TrimSpace(r.UpstreamIP)
+	}
 	return func(host string, port int, mode screenMode) (string, string, error) {
 		host = strings.TrimSpace(host)
 		if host == "" {
 			return host, "", nil
 		}
-		if nodeResolved {
+		if r.ResolveNodeSide || (waivedOrigin != "" && strings.EqualFold(host, waivedOrigin)) {
 			mode = modeLiteral
 		}
 		if mode == modeLiteral || net.ParseIP(host) != nil {
