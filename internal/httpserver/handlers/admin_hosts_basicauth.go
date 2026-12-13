@@ -74,7 +74,7 @@ func (h *AdminHandlers) BasicAuthAddUser(w http.ResponseWriter, r *http.Request)
 	redirectWithFlash(w, r, editURL, "User added", "")
 }
 
-// BasicAuthRemoveUser handles POST /admin/hosts/{id}/basic-auth/{username}/delete.
+// BasicAuthRemoveUser handles POST /admin/hosts/{id}/basic-auth/{uid}/delete.
 // Removes one basic auth account from the route.
 func (h *AdminHandlers) BasicAuthRemoveUser(w http.ResponseWriter, r *http.Request) {
 	if h.DB() == nil {
@@ -94,14 +94,15 @@ func (h *AdminHandlers) BasicAuthRemoveUser(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	editURL := fmt.Sprintf("/admin/hosts/%d/edit", routeID)
-	username := chi.URLParam(r, "username")
-	if username == "" {
-		redirectWithFlash(w, r, editURL, "", "username missing")
+	// Keyed by row id: a username is free text and must never shape a URL.
+	uid, err := strconv.ParseInt(chi.URLParam(r, "uid"), 10, 64)
+	if err != nil || uid <= 0 {
+		redirectWithFlash(w, r, editURL, "", "invalid user")
 		return
 	}
 	_, dbErr := h.DB().ExecContext(ctx,
-		"DELETE FROM route_basic_auth_users WHERE route_id = ? AND username = ?",
-		routeID, username)
+		"DELETE FROM route_basic_auth_users WHERE id = ? AND route_id = ?",
+		uid, routeID)
 	if dbErr != nil {
 		redirectWithFlash(w, r, editURL, "", "delete failed: "+sanitizeErr(dbErr))
 		return

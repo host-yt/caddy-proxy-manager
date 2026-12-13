@@ -43,6 +43,7 @@ type locationRuleRow struct {
 }
 
 type basicAuthUserRow struct {
+	ID       int64
 	Username string
 }
 
@@ -624,10 +625,10 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 	d.BasicAuthHasPassword = baHash.Valid && baHash.String != ""
 	// Load multi-user basic auth accounts (best-effort; falls back to single-user if table missing).
 	if burows, buerr := db.QueryContext(ctx,
-		`SELECT username FROM route_basic_auth_users WHERE route_id = ? ORDER BY username ASC`, id); buerr == nil {
+		`SELECT id, username FROM route_basic_auth_users WHERE route_id = ? ORDER BY username ASC`, id); buerr == nil {
 		for burows.Next() {
 			var u basicAuthUserRow
-			if burows.Scan(&u.Username) == nil {
+			if burows.Scan(&u.ID, &u.Username) == nil {
 				d.BasicAuthUsers = append(d.BasicAuthUsers, u)
 			}
 		}
@@ -917,10 +918,10 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 			pr.Close()
 		}
 		if burows, buerr := db.QueryContext(ctx,
-			`SELECT username FROM route_basic_auth_users WHERE route_id = ? ORDER BY username ASC`, id); buerr == nil {
+			`SELECT id, username FROM route_basic_auth_users WHERE route_id = ? ORDER BY username ASC`, id); buerr == nil {
 			for burows.Next() {
 				var u basicAuthUserRow
-				if burows.Scan(&u.Username) == nil {
+				if burows.Scan(&u.ID, &u.Username) == nil {
 					d.BasicAuthUsers = append(d.BasicAuthUsers, u)
 				}
 			}

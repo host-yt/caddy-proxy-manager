@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -277,6 +278,10 @@ func (h *PasskeyHandlers) LoginBegin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, opts)
 }
 
+// maxPasskeyAssertionBytes caps a login assertion (client data, authenticator
+// data and a signature; no attestation chain).
+const maxPasskeyAssertionBytes = 64 << 10
+
 // LoginFinish verifies the assertion + creates a panel session. Returns a
 // JSON {"redirect":"/admin"} or {"redirect":"/app"} so the JS knows where
 // to navigate after success.
@@ -304,7 +309,18 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Sessions.ClearCookie(w, r, "hpg_wa_login")
 
-	parsed, err := protocol.ParseCredentialRequestResponseBody(r.Body)
+	// Anonymous endpoint: without a session the CSRF middleware applies no
+	// body cap, so bound the assertion before the JSON decoder buffers it.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPasskeyAssertionBytes))
+	if err != nil {
+		if errors.As(err, new(*http.MaxBytesError)) {
+			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "bad payload", http.StatusBadRequest)
+		return
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
 	if err != nil {
 		http.Error(w, "bad payload", http.StatusBadRequest)
 		return

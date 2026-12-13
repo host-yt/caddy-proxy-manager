@@ -20,6 +20,15 @@ func TestSendTelegramErrorHidesToken(t *testing.T) {
 	}
 }
 
+// Customer-chosen names in alert text must not become Telegram HTML markup.
+func TestTelegramTextEscapesHTML(t *testing.T) {
+	got := telegramText(Alert{Severity: SeverityWarning, Title: `WG tunnel stale: <a href="x">y</a>`, Detail: "a & b"})
+	want := "⚠️ <b>[HPG Alert]</b> WG tunnel stale: &lt;a href=&#34;x&#34;&gt;y&lt;/a&gt;\na &amp; b"
+	if got != want {
+		t.Fatalf("telegramText = %q, want %q", got, want)
+	}
+}
+
 func TestDedupeKeyStableAndSorted(t *testing.T) {
 	a := Alert{RuleID: "node_offline", Labels: map[string]string{"node_name": "eu-1", "node_id": "3"}}
 	// Same labels in any insertion order must yield the identical key so the
