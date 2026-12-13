@@ -259,10 +259,4 @@ func TestBuildNodeConfig_MTLSPinsStrictSNIHost(t *testing.T) {
 	if locked["strict_sni_host"] != true {
 		t.Error("node with an mTLS host must set strict_sni_host")
 	}
-	// PQ-only alone is a policy without client auth: no Host/SNI binding needed,
-	// and existing nodes must keep byte-identical JSON.
-	pq := srv([]Route{{ID: "2", Hosts: []string{"pq.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 443, TLSPQOnly: true}})
-	if _, has := pq["strict_sni_host"]; has {
-		t.Error("strict_sni_host must only appear alongside client authentication")
-	}
 }

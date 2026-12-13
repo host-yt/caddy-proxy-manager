@@ -185,17 +185,24 @@ func TestBuildNodeConfig_PQDriftHashSafety(t *testing.T) {
 }
 
 func TestBuildNodeConfig_PQEmitsPolicy(t *testing.T) {
-	routes := []Route{{
-		ID: "1", Hosts: []string{"pq.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 443, TLSPQOnly: true,
-	}}
+	routes := []Route{
+		{ID: "1", Hosts: []string{"pq.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 443, TLSPQOnly: true},
+		{ID: "2", Hosts: []string{"plain.example.com"}, UpstreamIP: "10.0.0.2", UpstreamPort: 443},
+	}
 	b, _ := json.Marshal(BuildNodeConfig(routes, NodeSettings{ACMEEmail: "a@b.c", PQCurveAvailable: true}))
 	if !contains(string(b), `"curves":["x25519mlkem768"]`) {
 		t.Errorf("node config missing PQ-only connection policy\n%s", string(b))
 	}
-	// Unknown Caddy version on the node: the whole policy list disappears again.
+	// Caddy needs this setting to reject an HTTPS request whose Host differs
+	// from the SNI that selected its connection policy, even without mTLS.
+	if !contains(string(b), `"strict_sni_host":true`) {
+		t.Errorf("node with a PQ-only policy must bind HTTPS Host to SNI")
+	}
+
+	// A node with no declared PQ support has no restrictive policy to bind.
 	b2, _ := json.Marshal(BuildNodeConfig(routes, NodeSettings{ACMEEmail: "a@b.c"}))
-	if contains(string(b2), "tls_connection_policies") {
-		t.Errorf("ungated node must emit no connection policies\n%s", string(b2))
+	if contains(string(b2), "tls_connection_policies") || contains(string(b2), "strict_sni_host") {
+		t.Errorf("node without PQ support must emit neither connection policies nor strict_sni_host\n%s", string(b2))
 	}
 }
 
