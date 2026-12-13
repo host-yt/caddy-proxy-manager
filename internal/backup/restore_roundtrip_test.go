@@ -77,9 +77,13 @@ func TestBackupRestoreRoundTripSQLite(t *testing.T) {
 	}
 	for _, want := range roundTripRows {
 		var notes sql.NullString
+		var storageType string
 		if err := dst.QueryRowContext(ctx,
-			"SELECT notes FROM routes WHERE domain = ?", want.domain).Scan(&notes); err != nil {
+			"SELECT notes, typeof(notes) FROM routes WHERE domain = ?", want.domain).Scan(&notes, &storageType); err != nil {
 			t.Fatalf("route %s missing after restore: %v", want.domain, err)
+		}
+		if storageType != "text" {
+			t.Errorf("route %s notes storage type = %q, want text", want.domain, storageType)
 		}
 		if notes.String != want.notes {
 			t.Errorf("route %s notes = %q, want %q", want.domain, notes.String, want.notes)
@@ -112,7 +116,7 @@ func TestBackupRestoreRoundTripSQLite(t *testing.T) {
 type roundTripRow struct{ domain, notes string }
 
 var roundTripRows = []roundTripRow{
-	{"a.example", "plain"},
+	{"a.example", "café\x00it's a note;\nsecond line\x00"},
 	// The escaping cases a naive dump gets wrong.
 	{"quote.example", `it's a "test"; DROP TABLE routes; --`},
 }

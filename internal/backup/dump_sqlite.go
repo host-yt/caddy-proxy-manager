@@ -152,6 +152,12 @@ func writeValueSQLite(w io.Writer, v any) error {
 		_, err := io.WriteString(w, "X'"+hex.EncodeToString(x)+"'")
 		return err
 	case string:
+		// A NUL terminates the SQL input; use hex and cast back to TEXT
+		// so replay preserves both the bytes and the storage class.
+		if strings.IndexByte(x, 0) >= 0 {
+			_, err := io.WriteString(w, "CAST(X'"+hex.EncodeToString([]byte(x))+"' AS TEXT)")
+			return err
+		}
 		// SQLite escapes a quote by doubling it; there are no backslash
 		// escapes, and raw newlines inside the literal are legal.
 		_, err := io.WriteString(w, "'"+strings.ReplaceAll(x, "'", "''")+"'")
