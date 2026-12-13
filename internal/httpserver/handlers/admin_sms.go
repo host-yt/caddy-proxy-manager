@@ -165,19 +165,9 @@ func (h *AdminHandlers) SettingsSMS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Force re-load on next Send; also push decrypted secrets into the
-	// in-memory Sender so a "send test" right after save uses fresh values.
+	// The sender loads settings and decrypts tokens on the next send.
 	if h.SMS != nil {
 		h.SMS.Invalidate()
-		_, _ = h.SMS.CurrentConfig(ctx)
-		secrets := h.loadSettings(ctx, db, []string{
-			"sms.twilio_auth_token", "sms.smsapi_token",
-			"sms.bulkgate_app_token", "sms.webhook_token",
-		})
-		h.SMS.SetSecrets(secrets["sms.twilio_auth_token"],
-			secrets["sms.smsapi_token"],
-			secrets["sms.bulkgate_app_token"],
-			secrets["sms.webhook_token"])
 	}
 
 	sess := middleware.SessionFromContext(r.Context())
@@ -211,18 +201,6 @@ func (h *AdminHandlers) SettingsSMSTest(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	// Ensure the in-memory Sender has fresh decrypted secrets before we
-	// hit the wire.
-	if db := h.DB(); db != nil {
-		secrets := h.loadSettings(ctx, db, []string{
-			"sms.twilio_auth_token", "sms.smsapi_token",
-			"sms.bulkgate_app_token", "sms.webhook_token",
-		})
-		h.SMS.SetSecrets(secrets["sms.twilio_auth_token"],
-			secrets["sms.smsapi_token"],
-			secrets["sms.bulkgate_app_token"],
-			secrets["sms.webhook_token"])
-	}
 	err := h.SMS.Send(ctx, to, "Hostyt Proxy Gateway: test message from admin panel.")
 	sess := middleware.SessionFromContext(r.Context())
 	if err != nil {

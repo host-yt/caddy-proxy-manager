@@ -1,7 +1,7 @@
 // Package sms wraps a small set of SMS providers behind one Sender
 // interface so the rest of the app can issue OTPs and operational alerts
 // without caring which provider the operator wired up. Config is sourced
-// from the settings table (settings_e2 for secrets) and reloaded on save.
+// from the settings table (including encrypted secrets) and reloaded after a save.
 package sms
 
 import (
@@ -150,13 +150,18 @@ func (s *Sender) loadConfig(ctx context.Context) (*Config, error) {
 	if c != nil {
 		return c, nil
 	}
+	// Serialize cache fills with invalidation so a settings save cannot leave
+	// an older load cached after it invalidates the sender.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg != nil {
+		return s.cfg, nil
+	}
 	loaded, err := loadFromDB(ctx, s.DB, s.State)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
 	s.cfg = loaded
-	s.mu.Unlock()
 	return loaded, nil
 }
 
@@ -180,7 +185,10 @@ func loadFromDB(ctx context.Context, db *sql.DB, st *installstate.Manager) (*Con
 		if err := rows.Scan(&k, &v, &enc); err != nil {
 			return nil, err
 		}
-		if enc && st != nil {
+		if enc {
+			if st == nil {
+				continue
+			}
 			if dec, derr := st.Decrypt(v); derr == nil {
 				v = dec
 			} else {
@@ -212,25 +220,13 @@ func loadFromDB(ctx context.Context, db *sql.DB, st *installstate.Manager) (*Con
 			c.WebhookToken = v
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if c.SMSAPIBaseURL == "" {
 		c.SMSAPIBaseURL = "https://api.smsapi.pl"
 	}
 	return c, nil
-}
-
-// SetSecrets is called by the handler after decrypting the AES-GCM
-// ciphertexts from settings_e2. Keeps the sms package free of the cipher
-// dependency that lives in handlers/admin.go.
-func (s *Sender) SetSecrets(twilioAuth, smsapiToken, bulkGateAppToken, webhookToken string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cfg == nil {
-		s.cfg = &Config{}
-	}
-	s.cfg.TwilioAuthToken = twilioAuth
-	s.cfg.SMSAPIToken = smsapiToken
-	s.cfg.BulkGateAppToken = bulkGateAppToken
-	s.cfg.WebhookToken = webhookToken
 }
 
 // ---- providers --------------------------------------------------------

@@ -100,15 +100,6 @@ func (h *AdminHandlers) AdminSMSOTPStart(w http.ResponseWriter, r *http.Request)
 		redirectWithFlash(w, r, "/admin/2fa", "", "internal error")
 		return
 	}
-	// Push fresh decrypted secrets into the in-memory Sender before sending.
-	secrets := h.loadSettings(ctx, db, []string{
-		"sms.twilio_auth_token", "sms.smsapi_token",
-		"sms.bulkgate_app_token", "sms.webhook_token",
-	})
-	h.SMS.SetSecrets(secrets["sms.twilio_auth_token"],
-		secrets["sms.smsapi_token"],
-		secrets["sms.bulkgate_app_token"],
-		secrets["sms.webhook_token"])
 	if err := h.SMS.Send(ctx, phone.String,
 		fmt.Sprintf("Your Hostyt Proxy SMS 2FA setup code: %s", code)); err != nil {
 		redirectWithFlash(w, r, "/admin/2fa", "", "Failed to send SMS: "+sanitizeErr(err))
