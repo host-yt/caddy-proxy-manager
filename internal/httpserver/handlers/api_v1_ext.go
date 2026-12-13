@@ -23,6 +23,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ---- list contract -----------------------------------------------------
@@ -1260,13 +1261,17 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	// Deleting the user cascades to the clients row.
-	if _, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	deleted, err := store.DeleteClientLogin(ctx, h.DB(), userID)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	if !deleted {
+		apiErr(w, http.StatusForbidden, "only client logins can be deleted here")
 		return
 	}
 	uid := apiCallerID(r)

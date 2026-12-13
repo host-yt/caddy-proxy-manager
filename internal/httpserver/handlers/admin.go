@@ -2641,13 +2641,17 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
 		return
 	}
-	// ON DELETE CASCADE will remove the clients row when we delete the user.
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	deleted, err := store.DeleteClientLogin(ctx, db, userID)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
 		}
 		redirectWithFlash(w, r, "/admin/clients", "", "delete failed")
+		return
+	}
+	if !deleted {
+		redirectWithFlash(w, r, "/admin/clients", "", "only client logins can be deleted here")
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
