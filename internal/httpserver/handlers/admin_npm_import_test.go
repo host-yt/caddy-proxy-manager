@@ -187,3 +187,25 @@ func TestNpmImport_DomainAlreadyMapped(t *testing.T) {
 		t.Error("unknown domain reported as mapped")
 	}
 }
+
+// Upload strings repeated per domain must not multiply into the report: a long
+// redirect target is refused, and every report line is size-capped.
+func TestNpmImport_ReportSizeBounded(t *testing.T) {
+	db := newNpmTestDB(t)
+	domains := make([]string, 50)
+	for i := range domains {
+		domains[i] = "d" + strings.Repeat("x", 10) + ".example"
+	}
+	res := npmDryRun(t, db, npmBackup{RedirectionHosts: []npmRedirectHost{
+		{DomainNames: domains, ForwardDomainName: strings.Repeat("a", 64<<10), Enabled: 1},
+		{DomainNames: []string{strings.Repeat("n", 64<<10) + ".example"}, ForwardDomainName: "ok.example", Enabled: 1},
+	}})
+	if res.Imported != 1 || res.Skipped != 1 {
+		t.Fatalf("imported=%d skipped=%d, want 1/1: long target must be refused once", res.Imported, res.Skipped)
+	}
+	for _, it := range res.Items {
+		if len(it.Name) > npmMaxReportField+3 || len(it.Detail) > npmMaxReportField+3 {
+			t.Fatalf("report line not clipped: name %d bytes, detail %d bytes", len(it.Name), len(it.Detail))
+		}
+	}
+}

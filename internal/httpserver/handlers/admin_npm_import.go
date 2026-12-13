@@ -133,13 +133,30 @@ func (res *npmImportResult) add(kind, name, action, detail string) {
 		res.Manual++
 	}
 	// Bound the report: a huge backup should not produce a megabyte of JSON.
+	// Both the line count and each line's size are capped - the strings come
+	// from the upload, and a long one repeated per domain multiplies.
 	if len(res.Items) < npmMaxReportItems {
-		res.Items = append(res.Items, npmImportItem{Kind: kind, Name: name, Action: action, Detail: detail})
+		res.Items = append(res.Items, npmImportItem{Kind: kind,
+			Name: clipReport(name), Action: action, Detail: clipReport(detail)})
 	}
 }
 
 // npmMaxReportItems caps the per-entry report; the counters stay exact.
 const npmMaxReportItems = 2000
+
+// npmMaxReportField caps one report string (bytes).
+const npmMaxReportField = 512
+
+func clipReport(s string) string {
+	if len(s) <= npmMaxReportField {
+		return s
+	}
+	return strings.ToValidUTF8(s[:npmMaxReportField], "") + "..."
+}
+
+// npmMaxRedirectTarget bounds a redirect's forward_domain_name; a real
+// hostname (plus optional path) is far shorter.
+const npmMaxRedirectTarget = 2048
 
 // npmImportPageData is the template data for GET /admin/tools/npm-import.
 type npmImportPageData struct {
@@ -284,6 +301,10 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
+		if ctx.Err() != nil {
+			result.Errors = append(result.Errors, "import stopped: "+ctx.Err().Error())
+			return
+		}
 		name := strings.Join(ph.DomainNames, ", ")
 		if ph.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
@@ -371,6 +392,10 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 	hosts []npmRedirectHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "redirect"
 	for _, rh := range hosts {
+		if ctx.Err() != nil {
+			result.Errors = append(result.Errors, "import stopped: "+ctx.Err().Error())
+			return
+		}
 		name := strings.Join(rh.DomainNames, ", ")
 		if rh.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
@@ -379,6 +404,10 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 		target := strings.TrimSpace(rh.ForwardDomainName)
 		if target == "" {
 			result.add(kind, name, npmActionSkipped, "no forward domain")
+			continue
+		}
+		if len(target) > npmMaxRedirectTarget {
+			result.add(kind, name, npmActionSkipped, "forward domain too long")
 			continue
 		}
 		scheme := rh.ForwardScheme
