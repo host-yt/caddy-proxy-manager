@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
@@ -130,6 +131,51 @@ func TestStreamsCreateDeniedForRestrictedAdmin(t *testing.T) {
 	}
 }
 
+func TestStreamsCreateRequiresLiveResellerBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change string
+	}{
+		{"suspended", "UPDATE resellers SET status = 'suspended' WHERE id = 7"},
+		{"missing reseller", "DELETE FROM resellers WHERE id = 7"},
+		{"changed binding", "UPDATE users SET reseller_id = 9 WHERE id = 2"},
+		{"released to platform", "UPDATE users SET reseller_id = NULL, is_restricted = 0 WHERE id = 2"},
+		{"unreadable scope", "DROP TABLE resellers"},
+		{"no scope service", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openLimitedAdminDB(t)
+			h := limitedAdminHandlers(db)
+			h.Routes = &routes.Service{Layer4ModuleAvailable: true}
+			if tc.change == "" {
+				h.AdminScope = nil
+			} else if _, err := db.Exec(tc.change); err != nil {
+				t.Fatal(err)
+			}
+			body := "protocol=tcp&listen_port=9001&upstream_port=9001&backend_ip=10.1.2.3&node_id=1"
+			r := httptest.NewRequest("POST", "/admin/streams/new", strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r = r.WithContext(middleware.ContextWithSession(r.Context(), resellerSess))
+			w := httptest.NewRecorder()
+			h.StreamsCreate(w, r)
+
+			if loc := w.Header().Get("Location"); !strings.Contains(loc, "forbidden") {
+				t.Errorf("want forbidden redirect, got %q", loc)
+			}
+		})
+	}
+}
+
+func TestSelfProvisionScopeAllowsActiveResellerWithoutClients(t *testing.T) {
+	db := openLimitedAdminDB(t)
+	if _, err := db.Exec("DELETE FROM clients WHERE reseller_id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	if tenant, ok := limitedAdminHandlers(db).selfProvisionScope(context.Background(), resellerSess); !tenant || !ok {
+		t.Errorf("active reseller must be able to provision its first client, got (%v,%v)", tenant, ok)
+	}
+}
+
 // FINDING 2: owning the client is not owning the plan - a client-scoped admin
 // may only attach global plans or plans of the tenant's own reseller.
 func TestAuthorizePlanForClientRestrictedAdmin(t *testing.T) {
@@ -214,5 +260,32 @@ func TestScopeFilterSuperAdminNeverConfined(t *testing.T) {
 	}
 	if !all {
 		t.Error("super_admin must resolve to unrestricted scope")
+	}
+}
+
+func TestLoadSessionClaimsRequiresActiveReseller(t *testing.T) {
+	db := openLimitedAdminDB(t)
+	ctx := context.Background()
+	if c, err := loadSessionClaims(ctx, db, resellerSess.UserID); err != nil || c.ResellerID != 7 {
+		t.Fatalf("active reseller claims: reseller ID = %d, err = %v", c.ResellerID, err)
+	}
+	// An active owner or legacy reseller admin must be denied even with a
+	// current epoch and no change to users.is_active.
+	if _, err := db.Exec("UPDATE resellers SET status = 'suspended' WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO users (id, email, role, reseller_id) VALUES (4, 'owner@x', 'reseller', 7)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{resellerSess.UserID, 4} {
+		if _, err := loadSessionClaims(ctx, db, id); !errors.Is(err, errUserInactive) {
+			t.Errorf("suspended reseller user %d: want denied login, got %v", id, err)
+		}
+	}
+	if _, err := db.Exec("DELETE FROM resellers WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSessionClaims(ctx, db, 4); !errors.Is(err, errUserInactive) {
+		t.Errorf("missing reseller: want denied login, got %v", err)
 	}
 }

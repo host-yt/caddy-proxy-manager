@@ -897,10 +897,23 @@ func (h *AdminHandlers) selfProvisionScope(ctx context.Context, sess *auth.Sessi
 	if sess == nil {
 		return false, false
 	}
-	if _, all, sok := h.adminClientScope(ctx, sess); sok && all {
+	if h.scopeExempt(sess) {
 		return false, true
 	}
-	if sess.ResellerID > 0 {
+	if h.AdminScope == nil {
+		return false, false
+	}
+	rid, all, err := h.AdminScope.ProvisioningScope(ctx, sess.UserID)
+	if err != nil {
+		h.Logger.Warn("admin provisioning scope", "user_id", sess.UserID, "err", err)
+		return false, false
+	}
+	// Callers stamp ownership using the session's reseller ID. Require it to
+	// match live scope before they can create anything.
+	if all && sess.ResellerID == 0 {
+		return false, true
+	}
+	if rid > 0 && rid == sess.ResellerID {
 		return true, true
 	}
 	return false, false
