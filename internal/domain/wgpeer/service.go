@@ -582,6 +582,9 @@ const (
 	bootstrapPeerSQL = `SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
 		 FROM customer_wg_peer WHERE id=?`
 	bootstrapPeerLockSQL = bootstrapPeerSQL + ` FOR UPDATE`
+
+	bootstrapNodeSQL     = `SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port, tunnel_enabled FROM caddy_nodes WHERE id=?`
+	bootstrapNodeLockSQL = bootstrapNodeSQL + ` FOR UPDATE`
 )
 
 func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (BootstrapResult, error) {
@@ -652,8 +655,11 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		wstunnelPort             sql.NullInt64
 		tunnelEnabled            bool
 	)
-	if err := tx.QueryRowContext(ctx,
-		`SELECT tunnel_endpoint, tunnel_pubkey, tunnel_subnet, tunnel_listen_port, tunnel_transport, tunnel_wstunnel_port, tunnel_enabled FROM caddy_nodes WHERE id=?`+store.ForUpdate(),
+	nodeQuery := bootstrapNodeSQL
+	if store.ForUpdate() != "" {
+		nodeQuery = bootstrapNodeLockSQL
+	}
+	if err := tx.QueryRowContext(ctx, nodeQuery,
 		nodeID).Scan(&endpoint, &tunPub, &subnet, &listenPort, &transport, &wstunnelPort, &tunnelEnabled); err != nil {
 		return BootstrapResult{}, err
 	}
