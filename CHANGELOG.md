@@ -105,8 +105,9 @@ is deliberately left as published.
 - Plans with a rate limit set now actually limit traffic. Routes on such a
   plan whose own limit is higher are clamped to the plan limit (as a 1-minute
   window) on the next config push; routes with no limit of their own get the
-  plan limit. Set the plan to `0` for no cap. Changing a plan does not push
-  config by itself - resync the nodes to apply it at once.
+  plan limit. Set the plan to `0` for no cap. A changed plan limit reaches
+  the nodes at the next drift check (within about 5 minutes); resync the
+  nodes to apply it at once.
 - Automatic failover is off unless you turned it on. Until now the route
   mover moved routes off down nodes regardless; after this upgrade, with
   failover disabled, routes are no longer moved automatically. To keep that

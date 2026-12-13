@@ -128,7 +128,10 @@ func doctorCloudflareTrust(ctx context.Context, db *sql.DB) []check {
 	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var v string
-	_ = db.QueryRowContext(qCtx, "SELECT value FROM settings WHERE `key` = 'cloudflare.trust_connecting_ip'").Scan(&v)
+	err := db.QueryRowContext(qCtx, "SELECT value FROM settings WHERE `key` = 'cloudflare.trust_connecting_ip'").Scan(&v)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil // pre-install or unreachable; doctorDB already reports it
+	}
 	if v != "1" {
 		return []check{{"cloudflare: trusted client IP", statusPass, "CF-Connecting-IP not trusted"}}
 	}

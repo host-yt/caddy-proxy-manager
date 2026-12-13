@@ -52,6 +52,11 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 	if _, err := db.Exec(`UPDATE routes SET rate_enabled = 1, rate_window = '1s', rate_max_events = 5 WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
+	// An edit that leaves the limiter alone is not blocked by the old row.
+	port := 8081
+	if _, err := svc.UpdateRoute(ctx, 0, id, UpdateInput{UpstreamPort: &port}); err != nil {
+		t.Fatalf("port-only update of an over-cap route: %v", err)
+	}
 	built, _, err := svc.buildRoutesForNode(ctx, 1)
 	if err != nil || len(built) != 1 {
 		t.Fatalf("build: %v (%d routes)", err, len(built))
