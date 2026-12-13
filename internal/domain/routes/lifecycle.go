@@ -911,13 +911,21 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		nodeHostname sql.NullString
 		nodeIP       sql.NullString
 		verified     int
+		status       string
 	)
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified
+		`SELECT r.caddy_node_id, r.domain, n.public_hostname, n.public_ip, r.domain_verified, r.status
 		 FROM routes r JOIN caddy_nodes n ON n.id = r.caddy_node_id WHERE r.id = ?`,
 		routeID,
-	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified); err != nil {
+	).Scan(&nodeID, &domain, &nodeHostname, &nodeIP, &verified, &status); err != nil {
 		s.Logger.Error("advance: route lookup", "id", routeID, "err", err)
+		return
+	}
+	// A disabled route stays disabled until an operator re-enables it (which
+	// resets it to pending_dns). Owner-triggered re-checks and Reconcile must
+	// not walk it back into a serving status. Every write below also carries
+	// "status <> 'disabled'" so a disable landing mid-advance is not undone.
+	if status == "disabled" {
 		return
 	}
 
@@ -937,7 +945,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// the owner sees the "verify domain" state until the TXT proof clears it.
 	if verified == 0 {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=?",
+			"UPDATE routes SET status='pending_dns', last_error='domain ownership not verified', updated_at=NOW() WHERE id=? AND status <> 'disabled'",
 			routeID)
 		s.Logger.Info("route: domain unverified, holding", "id", routeID, "domain", domain)
 		return
@@ -945,7 +953,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 
 	if err := dns.Check(ctx, domain, nodeHostname.String, nodeIP.String); err != nil {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?",
+			"UPDATE routes SET status='pending_dns', last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=? AND status <> 'disabled'",
 			truncErr(err), routeID)
 		s.Logger.Info("route: dns pending", "id", routeID, "domain", domain, "err", err)
 		// Push anyway: Caddy serves HTTP-01 challenge on :80 once DNS catches up.
@@ -953,13 +961,13 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		return
 	}
 	_, _ = s.DB.ExecContext(ctx,
-		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW() WHERE id=?", routeID)
+		"UPDATE routes SET status='dns_ok', last_error=NULL, dns_checked_at=NOW(), updated_at=NOW() WHERE id=? AND status <> 'disabled'", routeID)
 
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
 		_, _ = s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='failed', last_error=? WHERE id=?", truncErr(err), routeID)
+			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", truncErr(err), routeID)
 		if s.Webhooks != nil {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{
 				"route_id": routeID, "domain": domain, "node_id": nodeID,
@@ -974,7 +982,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 		`UPDATE routes
 		   SET status='active', last_error=NULL,
 		       ssl_issued_at = CASE WHEN ssl_enabled = 1 THEN NOW() ELSE ssl_issued_at END
-		 WHERE id=?`, routeID)
+		 WHERE id=? AND status <> 'disabled'`, routeID)
 	// Fan-out peers (active_active/failover) got routes:0 at create time while
 	// the route was still pending; re-push them now that it is active.
 	if peers, perr := s.fanOutNodes(ctx, routeID, nodeID); perr == nil {
