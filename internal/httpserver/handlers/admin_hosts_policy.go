@@ -393,6 +393,67 @@ func servicePortOverlap(ctx context.Context, q interface {
 	return false, rows.Err()
 }
 
+// checkChildPorts holds a scoped editor's extra dial targets (enabled pool
+// members, proxy location rules) to the service's port allocation, as the
+// primary port already is. Targets already stored on the route stay accepted so
+// an existing host remains editable; platform admins are not bound.
+func (h *AdminHandlers) checkChildPorts(ctx context.Context, sess *auth.Session, routeID, serviceID int64,
+	kind string, external bool, ups []upstreamRow, locs []locationRuleRow) error {
+	if kind == "redirect" {
+		return nil
+	}
+	if tenantScoped, provOK := h.selfProvisionScope(ctx, sess); provOK && !tenantScoped {
+		return nil
+	}
+	type target struct {
+		host string
+		port int
+	}
+	var want []target
+	if !external { // the pool is only emitted for internal upstreams
+		for _, u := range ups {
+			if u.Enabled {
+				want = append(want, target{u.Host, u.Port})
+			}
+		}
+	}
+	for _, l := range locs {
+		if l.Action == "proxy" {
+			want = append(want, target{l.UpstreamHost, l.UpstreamPort})
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var start, end int
+	if err := h.DB().QueryRowContext(ctx,
+		"SELECT allowed_port_start, allowed_port_end FROM services WHERE id = ?", serviceID).Scan(&start, &end); err != nil {
+		return errors.New("service lookup failed")
+	}
+	rows, err := h.DB().QueryContext(ctx,
+		`SELECT host, port FROM route_upstreams WHERE route_id = ? AND enabled = 1
+		 UNION ALL
+		 SELECT upstream_host, upstream_port FROM route_location_rules
+		  WHERE route_id = ? AND upstream_host IS NOT NULL AND upstream_port IS NOT NULL`, routeID, routeID)
+	if err != nil {
+		return errors.New("child target lookup failed")
+	}
+	stored := map[target]bool{}
+	for rows.Next() {
+		var t target
+		if rows.Scan(&t.host, &t.port) == nil {
+			stored[t] = true
+		}
+	}
+	rows.Close()
+	for _, t := range want {
+		if (t.port < start || t.port > end) && !stored[t] {
+			return fmt.Errorf("backend %s:%d: %w (%d-%d)", t.host, t.port, routes.ErrPortOutOfRange, start, end)
+		}
+	}
+	return nil
+}
+
 // planAllowsOnEnable applies create's plan gate when an edit turns a feature on:
 // a platform-wide admin is trusted as on create; a scoped editor needs the plan flag.
 func (h *AdminHandlers) planAllowsOnEnable(ctx context.Context, sess *auth.Session, routeID int64, planCol string) bool {
