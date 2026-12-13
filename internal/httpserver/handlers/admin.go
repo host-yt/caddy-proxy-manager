@@ -1288,7 +1288,7 @@ func (h *AdminHandlers) NodePreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := db.QueryContext(ctx,
-		`SELECT id, domain, COALESCE(waf_enabled,0), COALESCE(geo_mode,'off'), COALESCE(rate_limit_rpm,0)
+		`SELECT id, domain, COALESCE(waf_enabled,0), COALESCE(geo_mode,'off'), COALESCE(rate_enabled,0)
 		   FROM routes WHERE caddy_node_id = ? AND status = 'active'`, id)
 	if err != nil {
 		apiJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": sanitizeErr(err)})

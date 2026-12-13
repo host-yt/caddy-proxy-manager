@@ -149,7 +149,7 @@ func (r *Registry) builtins() []Tool {
 		},
 		{
 			Name:        "list_plans",
-			Description: "List service plans: name, max_domains, max_ports, ssl/websocket/path-routing flags, rate_limit_rpm, node_group. Useful for capacity planning or answering 'what plan allows X?'",
+			Description: "List service plans: name, max_domains, max_ports, ssl/websocket/path-routing flags, rate_limit_rpm (per-host req/min cap per visitor IP), node_group. Useful for capacity planning or answering 'what plan allows X?'",
 			Schema:      limitSchema(50),
 			Exec:        r.listPlans,
 		},

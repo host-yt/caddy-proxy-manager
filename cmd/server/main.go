@@ -419,6 +419,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		RouteSvc: routesSvc,
 		Metrics:  mtr,
 	}
+	routesSvc.AutoFailoverEnabled = alertEval.Cfg.AutoFailoverEnabled
 	// DNS steering reconciler (leader-only ticker wired below): keeps A/AAAA
 	// records for dns_steering_enabled routes in sync with node health.
 	dnsSteerSvc := &dnssteer.Reconciler{

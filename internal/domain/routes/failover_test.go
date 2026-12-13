@@ -79,9 +79,19 @@ func TestAutoFailover_MovesRoutesOffADownNode(t *testing.T) {
 	      VALUES (2, 1, 1, 'blog.example', '', 8081, 0, 'active', 1)`)
 
 	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	// Failover switch off (the default): nothing may move.
+	svc.AutoFailover(ctx)
+	var onHealthy int
+	if err := db.QueryRow("SELECT COUNT(*) FROM routes WHERE caddy_node_id = 2").Scan(&onHealthy); err != nil {
+		t.Fatalf("count moved routes: %v", err)
+	}
+	if onHealthy != 0 {
+		t.Fatalf("%d routes moved with failover disabled", onHealthy)
+	}
+	// The saved setting turns it on even without the env default.
+	exec("INSERT INTO settings (`key`, value) VALUES ('failover.auto_enabled', '1')")
 	svc.AutoFailover(ctx)
 
-	var onHealthy int
 	if err := db.QueryRow("SELECT COUNT(*) FROM routes WHERE caddy_node_id = 2").Scan(&onHealthy); err != nil {
 		t.Fatalf("count moved routes: %v", err)
 	}
@@ -146,7 +156,7 @@ func TestAutoFailover_LeavesTunneledRoutesInPlace(t *testing.T) {
 	        status, domain_verified, via_wg_peer_id)
 	      VALUES (1, 1, 1, 'tunnel.example', '', 8080, 0, 'active', 1, 1)`)
 
-	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), AutoFailoverEnabled: true}
 	svc.AutoFailover(ctx)
 
 	var nodeID int64
@@ -191,7 +201,7 @@ func TestAutoFailover_RespectsPeerCapacity(t *testing.T) {
 		      VALUES (?, 1, 1, ?, '', ?, 0, 'active', 1)`, i+1, d, 8080+i)
 	}
 
-	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), AutoFailoverEnabled: true}
 	svc.AutoFailover(ctx)
 
 	count := func(q string) int {

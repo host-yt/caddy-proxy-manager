@@ -358,6 +358,13 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	if err != nil {
 		return false, err
 	}
+	// Only a request that touches the limiter is held to the plan cap, so an
+	// older over-cap route (clamped at build time) can still be edited.
+	if in.RateEnabled != nil || in.RateWindow != nil || in.RateMaxEvents != nil {
+		if err := s.CheckPlanRate(ctx, serviceID, pol.Rate, pol.RateWindow, pol.RateMaxEvents); err != nil {
+			return false, err
+		}
+	}
 	// Compare against stored values, not the defaulted ones, so an untouched
 	// route with empty rate columns stays a no-op.
 	polChanged := pol.Scheme != cur.Scheme || pol.SkipTLSVerify != cur.SkipTLSVerify || pol.WAF != cur.WAF || pol.WAFBlock != cur.WAFBlock || pol.Rate != cur.Rate ||

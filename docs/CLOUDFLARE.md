@@ -97,6 +97,10 @@ TLS in front of it with
 using your own certificate. HPG does not configure either for you. Otherwise
 treat the trusted client IP as best-effort.
 
+Because HPG cannot see whether either is in place, the settings page and
+`/app/server doctor` show a warning for as long as the toggle is on. Nothing
+is blocked; the warning is a reminder.
+
 The edge range list is bundled in `internal/cloudflare/ranges.go` rather than
 fetched at runtime. Cloudflare changes it rarely; when they do, update that file
 and redeploy.

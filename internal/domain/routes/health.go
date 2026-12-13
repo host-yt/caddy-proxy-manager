@@ -132,12 +132,15 @@ func (s *Service) markHealth(id int64, status string) {
 // routes need explicit operator intervention (HA tunnel mode or
 // re-issue tunnel on a new node).
 //
+// Obeys the failover switch (failover.auto_enabled, else
+// ENABLE_AUTO_FAILOVER): with it off, routes stay put on a down node.
+//
 // Called by a leader-only ticker on a 2-min cadence; designed to be
 // idempotent (no-op when no node is down or no peer has capacity).
 const failoverGraceMinutes = 5
 
 func (s *Service) AutoFailover(ctx context.Context) {
-	if s.DB == nil {
+	if s.DB == nil || !store.AutoFailoverEnabled(ctx, s.DB, s.AutoFailoverEnabled) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
