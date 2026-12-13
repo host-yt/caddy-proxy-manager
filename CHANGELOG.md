@@ -23,6 +23,8 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-13
+
 ### Security
 
 - Rotating `APP_SECRET` now revokes all API keys; old tokens no longer keep
