@@ -224,13 +224,19 @@ func loadFromDB(ctx context.Context, db *sql.DB, st *installstate.Manager) (*Con
 func (s *Sender) SetSecrets(twilioAuth, smsapiToken, bulkGateAppToken, webhookToken string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Nothing cached yet: the next loadConfig reads the full config (secrets
+	// included, via State). Installing a bare Config here would mark the
+	// shared sender as loaded-but-disabled for every user.
 	if s.cfg == nil {
-		s.cfg = &Config{}
+		return
 	}
-	s.cfg.TwilioAuthToken = twilioAuth
-	s.cfg.SMSAPIToken = smsapiToken
-	s.cfg.BulkGateAppToken = bulkGateAppToken
-	s.cfg.WebhookToken = webhookToken
+	// Copy, don't mutate: Send holds the old pointer without the lock.
+	c := *s.cfg
+	c.TwilioAuthToken = twilioAuth
+	c.SMSAPIToken = smsapiToken
+	c.BulkGateAppToken = bulkGateAppToken
+	c.WebhookToken = webhookToken
+	s.cfg = &c
 }
 
 // ---- providers --------------------------------------------------------

@@ -26,7 +26,20 @@ func NewClient(endpoint, apiKey string) *Client {
 	return &Client{
 		endpoint: strings.TrimRight(endpoint, "/"),
 		apiKey:   apiKey,
-		http:     &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Follow only same-origin redirects: a 307/308 replays the body
+			// (initial passwords) and a same-host http hop keeps the bearer key.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return fmt.Errorf("stopped after %d redirects", len(via))
+				}
+				if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+					return fmt.Errorf("refusing redirect to %s://%s: endpoint must not redirect to another origin", req.URL.Scheme, req.URL.Host)
+				}
+				return nil
+			},
+		},
 	}
 }
 

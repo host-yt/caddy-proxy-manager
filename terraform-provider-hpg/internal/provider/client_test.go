@@ -74,6 +74,37 @@ func TestClientCRUD(t *testing.T) {
 	}
 }
 
+func TestClientRefusesCrossOriginRedirect(t *testing.T) {
+	leaked := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = true
+	}))
+	defer other.Close()
+	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/clients" {
+			http.Redirect(w, r, "/api/v1/clients/", http.StatusPermanentRedirect)
+			return
+		}
+		http.Redirect(w, r, other.URL+"/steal", http.StatusPermanentRedirect)
+	}))
+	defer panel.Close()
+
+	err := NewClient(panel.URL, "k").Post(context.Background(), "/clients", map[string]string{"password": "p"}, nil)
+	if err == nil {
+		t.Error("cross-origin redirect followed without error")
+	}
+	if leaked {
+		t.Error("request body replayed to another origin")
+	}
+
+	// Same host, https -> http: would keep the bearer key.
+	from, _ := http.NewRequest(http.MethodGet, "https://panel.example.com/api/v1/x", nil)
+	to, _ := http.NewRequest(http.MethodGet, "http://panel.example.com/api/v1/x", nil)
+	if NewClient("https://panel.example.com", "k").http.CheckRedirect(to, []*http.Request{from}) == nil {
+		t.Error("https -> http redirect allowed")
+	}
+}
+
 func TestValidateEndpoint(t *testing.T) {
 	ok := map[string]string{
 		"https://panel.example.com/":    "https://panel.example.com",
