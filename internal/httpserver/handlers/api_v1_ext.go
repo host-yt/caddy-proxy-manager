@@ -23,6 +23,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ---- list contract -----------------------------------------------------
@@ -170,21 +171,49 @@ func (h *APIHandlers) ServiceDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.serviceInScope(ctx, w, r, id) {
 		return
 	}
-	res, err := h.DB().ExecContext(ctx, "DELETE FROM services WHERE id = ?", id)
+	db := h.DB()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		if strings.Contains(err.Error(), "foreign key") {
-			apiErr(w, http.StatusConflict, "service has active routes")
+		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	// Lock the parent before checking its children. InnoDB's foreign-key
+	// checks need a lock on this row to attach a route; SQLite serializes
+	// transactions on its single pooled connection.
+	var lockedID int64
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM services WHERE id = ?"+store.ForUpdate(), id).Scan(&lockedID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			apiErr(w, http.StatusNotFound, "not found")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		apiErr(w, http.StatusNotFound, "not found")
+
+	// Both foreign keys cascade, which would bypass Caddy route cleanup.
+	var hasRoutes bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM routes WHERE service_id = ?) OR
+		EXISTS (SELECT 1 FROM stream_routes WHERE service_id = ?)`, id, id).Scan(&hasRoutes); err != nil {
+		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	if hasRoutes {
+		apiErr(w, http.StatusConflict, "service has routes or streams; delete them first")
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM services WHERE id = ?", id); err != nil {
+		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		apiErr(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
 	uid := apiCallerID(r)
-	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, ActorType: audit.ActorAPI, Action: "service.delete", Entity: "service",
 		EntityID: strconv.FormatInt(id, 10),
 	})

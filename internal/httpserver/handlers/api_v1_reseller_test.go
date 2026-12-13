@@ -7,11 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
-	_ "modernc.org/sqlite"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // openResellerAPIDB adds plans/services/routes on top of the scope schema so the
@@ -22,7 +23,9 @@ import (
 // reseller 9. service 10 -> client 100 (own), service 20 -> client 200 (foreign).
 func openResellerAPIDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
+	prevDriver := store.Driver()
+	t.Cleanup(func() { store.SetDriver(prevDriver) })
+	db, err := store.Open(context.Background(), "sqlite3", ":memory:", time.Second)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -33,7 +36,8 @@ func openResellerAPIDB(t *testing.T) *sql.DB {
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
-		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER)`,
+		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER REFERENCES services(id) ON DELETE CASCADE)`,
+		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER REFERENCES services(id) ON DELETE CASCADE)`,
 		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
 		`INSERT INTO resellers (id, status) VALUES (7, 'active'), (9, 'active')`,
 		`INSERT INTO users (id, reseller_id) VALUES (1, 7)`,
@@ -56,25 +60,25 @@ func newResellerAPIHandlers(db *sql.DB) *APIHandlers {
 	}
 }
 
-// TestServiceDeleteRejectsForeignTenant is the Codex-flagged regression: a
-// reseller-admin key must not delete a service belonging to another tenant.
+func deleteServiceAsReseller(h *APIHandlers, id string) int {
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/services/"+id, nil)
+	caller := &middleware.APICaller{UserID: 1, Role: "admin"} // reseller 7
+	req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), caller))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	rr := httptest.NewRecorder()
+	h.ServiceDelete(rr, req)
+	return rr.Code
+}
+
+// TestServiceDeleteRejectsForeignTenant ensures a reseller-admin key cannot
+// delete a service belonging to another tenant.
 func TestServiceDeleteRejectsForeignTenant(t *testing.T) {
 	db := openResellerAPIDB(t)
 	h := newResellerAPIHandlers(db)
-	caller := &middleware.APICaller{UserID: 1, Role: "admin"} // reseller 7
 
-	del := func(id string) int {
-		req := httptest.NewRequest(http.MethodDelete, "/api/v1/services/"+id, nil)
-		req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), caller))
-		rctx := chi.NewRouteContext()
-		rctx.URLParams.Add("id", id)
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-		rr := httptest.NewRecorder()
-		h.ServiceDelete(rr, req)
-		return rr.Code
-	}
-
-	if code := del("20"); code != http.StatusForbidden {
+	if code := deleteServiceAsReseller(h, "20"); code != http.StatusForbidden {
 		t.Fatalf("foreign service delete must be 403, got %d", code)
 	}
 	// The foreign service must still exist.
@@ -84,8 +88,38 @@ func TestServiceDeleteRejectsForeignTenant(t *testing.T) {
 		t.Fatalf("foreign service was deleted (count=%d)", n)
 	}
 	// Own service deletes fine.
-	if code := del("10"); code != http.StatusOK {
+	if code := deleteServiceAsReseller(h, "10"); code != http.StatusOK {
 		t.Fatalf("own service delete must be 200, got %d", code)
+	}
+}
+
+func TestServiceDeleteRejectsDependentProxies(t *testing.T) {
+	for _, table := range []string{"routes", "stream_routes"} {
+		t.Run(table, func(t *testing.T) {
+			db := openResellerAPIDB(t)
+			h := newResellerAPIHandlers(db)
+			if _, err := db.Exec("INSERT INTO " + table + " (id, service_id) VALUES (1, 10)"); err != nil {
+				t.Fatal(err)
+			}
+
+			if code := deleteServiceAsReseller(h, "10"); code != http.StatusConflict {
+				t.Fatalf("delete with dependent proxies: got %d, want 409", code)
+			}
+			var n int
+			if err := db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE service_id = 10").Scan(&n); err != nil || n != 1 {
+				t.Fatalf("dependent proxy must remain: count=%d, err=%v", n, err)
+			}
+
+			if _, err := db.Exec("DELETE FROM " + table + " WHERE service_id = 10"); err != nil {
+				t.Fatal(err)
+			}
+			if code := deleteServiceAsReseller(h, "10"); code != http.StatusOK {
+				t.Fatalf("delete after removing dependent proxy: got %d, want 200", code)
+			}
+			if code := deleteServiceAsReseller(h, "10"); code != http.StatusNotFound {
+				t.Fatalf("delete missing service: got %d, want 404", code)
+			}
+		})
 	}
 }
 
