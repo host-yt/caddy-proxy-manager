@@ -23,6 +23,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ---- list contract -----------------------------------------------------
@@ -1617,20 +1618,39 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	// Refuse deletion when the node still serves active routes.
-	var activeRoutes int
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM routes WHERE caddy_node_id=? AND status NOT IN ('disabled','failed')", id,
-	).Scan(&activeRoutes); err != nil {
+	db := h.DB()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	// Lock the node before checking assignments so a concurrent foreign-key
+	// reference cannot be added between the check and the delete.
+	var lockedID int64
+	err = tx.QueryRowContext(ctx, "SELECT id FROM caddy_nodes WHERE id=?"+store.ForUpdate(), id).Scan(&lockedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		apiErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "check failed")
 		return
 	}
-	if activeRoutes > 0 {
-		apiErr(w, http.StatusConflict, "node has "+strconv.Itoa(activeRoutes)+" active routes, reassign first")
+
+	var assigned bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM routes WHERE caddy_node_id=?) OR
+		EXISTS (SELECT 1 FROM route_node_assignments WHERE node_id=?)`, id, id).Scan(&assigned); err != nil {
+		apiErr(w, http.StatusInternalServerError, "check failed")
 		return
 	}
-	res, err := h.DB().ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id=?", id)
-	if err != nil {
+	if assigned {
+		apiErr(w, http.StatusConflict, "node still has route assignments; decommission it from Admin > Nodes")
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id=?", id); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "node is referenced by routes")
 			return
@@ -1638,11 +1658,11 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		apiErr(w, http.StatusNotFound, "not found")
+	if err := tx.Commit(); err != nil {
+		apiErr(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
-	routes.DropPushMarker(ctx, h.DB(), id)
+	routes.DropPushMarker(ctx, db, id)
 	uid := apiCallerID(r)
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: &uid, ActorType: audit.ActorAPI, Action: "node.deleted", Entity: "node",
