@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -264,5 +265,33 @@ func TestBuildNodeConfig_MTLSPinsStrictSNIHost(t *testing.T) {
 	pq := srv([]Route{{ID: "2", Hosts: []string{"pq.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 443, TLSPQOnly: true}})
 	if _, has := pq["strict_sni_host"]; has {
 		t.Error("strict_sni_host must only appear alongside client authentication")
+	}
+}
+
+// Client auth covers the whole hostname on :443, so a sibling route without
+// the flag must not serve that hostname over plain HTTP either.
+func TestBuildNodeConfig_MTLSHostRedirectsSiblingsOnHTTP(t *testing.T) {
+	first := func(routes []Route) map[string]any {
+		cfg := BuildNodeConfig(routes, NodeSettings{ACMEEmail: "a@b.c"})
+		srv := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["srv0"].(map[string]any)
+		return srv["routes"].([]any)[0].(map[string]any)
+	}
+	got := first([]Route{
+		{ID: "1", Hosts: []string{"m.example.com"}, PathPrefix: "/admin", UpstreamIP: "10.0.0.1", UpstreamPort: 80,
+			RequireClientCert: true, MTLSCACertPEM: testCAPEM(t)},
+		{ID: "2", Hosts: []string{"m.example.com"}, UpstreamIP: "10.0.0.2", UpstreamPort: 80},
+		{ID: "3", Hosts: []string{"open.example.com"}, UpstreamIP: "10.0.0.3", UpstreamPort: 80},
+	})
+	m := got["match"].([]any)[0].(map[string]any)
+	if got["@id"] != nil || m["protocol"] != "http" || !reflect.DeepEqual(m["host"], []string{"m.example.com"}) {
+		t.Fatalf("first route is not the cleartext redirect for the mTLS hostname only: %v", got)
+	}
+	if h := got["handle"].([]any)[0].(map[string]any); h["status_code"] != 308 || got["terminal"] != true {
+		t.Errorf("redirect route must answer 308 and stop: %v", got)
+	}
+
+	plain := first([]Route{{ID: "3", Hosts: []string{"open.example.com"}, UpstreamIP: "10.0.0.3", UpstreamPort: 80}})
+	if plain["@id"] != "route_3" {
+		t.Errorf("no mTLS route: no redirect route may be emitted, got %v", plain)
 	}
 }

@@ -502,8 +502,12 @@ panel ──(bearer key, over the WG mesh)──▶ node-agent ──(127.0.0.1)
 - The agent also enforces a method+path allow-list covering exactly what the
   control plane does - `POST /load`, `GET /config/...`, `POST /config/.../routes`,
   `PATCH`/`DELETE` on `/config/...` and `/id/route_<n>`, `POST /souin-api/...`.
-  A leaked key therefore still cannot `POST /stop`, `/adapt`, or rewrite the
-  node's own admin configuration.
+  Partial writes to the config root or the `admin` block are refused. A leaked
+  key therefore still cannot `POST /stop`, `/adapt`, or patch the node's admin
+  configuration directly - but it can `POST /load` a whole config, admin
+  listener included, because that is how the panel migrates the listener.
+  Treat the key as equivalent to the panel's access to that node and rotate it
+  if it leaks.
 - It refuses to start bound to `0.0.0.0`, and refuses a key shorter than 32
   characters, rather than serving something that only looks authenticated.
 

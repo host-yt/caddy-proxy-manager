@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -99,6 +100,11 @@ func TestAdminProxyAllowed(t *testing.T) {
 		{http.MethodDelete, "/config/../stop"},
 		{http.MethodPost, "/"},
 		{http.MethodGet, "/reverse_proxy/upstreams"},
+		{http.MethodPatch, "/config/admin/listen"},
+		{http.MethodPost, "/config/admin"},
+		{http.MethodDelete, "/config//admin"},
+		{http.MethodPatch, "/config/"},
+		{http.MethodPost, "/config/"},
 	}
 	for _, c := range refused {
 		if adminProxyAllowed(c.method, c.path) {
@@ -163,5 +169,20 @@ func TestAdminProxyConfigValidation(t *testing.T) {
 	}
 	if !ok.enabled() {
 		t.Error("fully configured proxy reported as disabled")
+	}
+}
+
+// A peer that sends headers and then withholds the body must not pin a
+// connection forever, even when the request is rejected before it is read.
+func TestAdminProxy_BoundsBodyAndIdleTime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, err := startAdminProxy(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		adminProxyConfig{Listen: "127.0.0.1:0", Key: testProxyKey, AdminURL: "http://127.0.0.1:2019"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.ReadTimeout <= 0 || srv.IdleTimeout <= 0 {
+		t.Errorf("ReadTimeout=%v IdleTimeout=%v, want both bounded", srv.ReadTimeout, srv.IdleTimeout)
 	}
 }

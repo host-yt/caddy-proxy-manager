@@ -917,7 +917,10 @@ panel ──(bearer key, over the WG mesh)──▶ node-agent :2021 ──(127.
 
 The agent checks a per-node key issued by the panel, and refuses anything
 outside the small set of admin calls the control plane actually makes - so even
-a leaked key cannot `POST /stop` or rewrite the node's own admin config.
+a leaked key cannot `POST /stop`, `/adapt`, or patch the node's admin block
+directly. It can still `POST /load` a whole config, admin listener included
+(that is how the panel migrates the listener), so treat the key like the
+panel's own access to the node and rotate it if it leaks.
 
 ### Migrating a node
 

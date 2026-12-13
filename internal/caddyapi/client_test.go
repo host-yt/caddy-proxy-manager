@@ -89,3 +89,29 @@ func TestDeleteRoute404IsDetectable(t *testing.T) {
 		t.Errorf("want a 404-containing error so callers treat it as success, got %v", err)
 	}
 }
+
+// A node must not be able to steer the panel's admin requests elsewhere: a
+// followed GET would hand the panel another endpoint's config.
+func TestAdminRequestsRefuseRedirects(t *testing.T) {
+	followed := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		followed = true
+		_, _ = io.WriteString(w, `{"secret":true}`)
+	}))
+	t.Cleanup(other.Close)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/config/", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(node.Close)
+
+	c := New(node.URL)
+	if body, err := c.GetRaw(context.Background(), "/config/apps/cache"); err == nil {
+		t.Errorf("GetRaw followed a redirect, got %q", body)
+	}
+	if err := c.PatchPath(context.Background(), "/config/apps/cache", map[string]any{}); err == nil {
+		t.Error("PatchPath accepted a redirect")
+	}
+	if followed {
+		t.Error("client reached the redirect target")
+	}
+}

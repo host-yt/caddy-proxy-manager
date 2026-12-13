@@ -116,8 +116,11 @@ const socketBase = "http://caddy-admin.invalid"
 //	DELETE /id/route_<n>             remove one route
 //	POST   /souin-api/souin/...      cache purge
 //
-// Anything else - /stop, /adapt, arbitrary PUTs - is refused here even with a
-// valid key, so a leaked key cannot stop the node or rewrite its admin config.
+// Anything else - /stop, /adapt, arbitrary PUTs, partial writes to the config
+// root or the admin block - is refused here even with a valid key. A leaked key
+// still allows POST /load, which replaces the whole config including the admin
+// listener (that is how the panel migrates it), so the key is as sensitive as
+// the panel's own access to the node: rotate it if it leaks.
 func adminProxyAllowed(method, path string) bool {
 	if strings.Contains(path, "..") {
 		return false
@@ -127,14 +130,24 @@ func adminProxyAllowed(method, path string) bool {
 		return path == "/config" || strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
 	case http.MethodPost:
 		return path == "/load" ||
-			strings.HasPrefix(path, "/config/") ||
+			partialConfigWrite(path) ||
 			strings.HasPrefix(path, "/souin-api/")
-	case http.MethodPatch:
-		return strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
-	case http.MethodDelete:
-		return strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
+	case http.MethodPatch, http.MethodDelete:
+		return partialConfigWrite(path) || strings.HasPrefix(path, "/id/")
 	}
 	return false
+}
+
+// partialConfigWrite reports whether path is a /config/ write the panel makes.
+// The panel never writes the config root or the admin block piecemeal - the
+// admin listener only changes through a full /load - so those are refused.
+func partialConfigWrite(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/config/")
+	if !ok {
+		return false
+	}
+	first, _, _ := strings.Cut(strings.TrimLeft(rest, "/"), "/")
+	return first != "" && first != "admin"
 }
 
 // adminProxyHandler authenticates the caller and forwards the request to the
@@ -211,6 +224,10 @@ func startAdminProxy(ctx context.Context, log *slog.Logger, cfg adminProxyConfig
 		Addr:              cfg.Listen,
 		Handler:           adminProxyHandler(cfg, log),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Bounds the body too, including the drain net/http does after a
+		// rejected request; the panel's own admin client gives up at 10s.
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
