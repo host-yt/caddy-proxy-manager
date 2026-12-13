@@ -547,14 +547,10 @@ func (j *BackupDrillJob) drillDSN(schema string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("decrypt db password: %w", err)
 	}
-	tls := ""
-	if s.DB.TLS {
-		tls = "&tls=true"
-	}
-	return fmt.Sprintf(
-		"%s:%s@tcp(%s:%d)/%s?parseTime=true&loc=UTC&charset=utf8mb4%s",
-		s.DB.User, pw, s.DB.Host, s.DB.Port, schema, tls,
-	), nil
+	// Same builder as the live pool, so the drill honours DB_TLS too.
+	st := *s.DB
+	st.Name = schema
+	return installstate.BuildDSN(st, pw), nil
 }
 
 // writeDrillRow appends one row to restore_drill_status for history and UI.

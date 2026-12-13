@@ -6,9 +6,8 @@
 //   - install_state.json: db.password_cipher, smtp.password_cipher
 //   - users.totp_secret_enc (per-user)
 //   - users.totp_pending_secret (transient enrollment; nulled, not re-encrypted)
-//   - api_keys.key_hmac (recomputed from no plaintext — we cannot rotate
-//     without re-issuing the keys, so we null these out and the operator
-//     must distribute fresh tokens to integrators after rotation)
+//   - api_keys.revoked_at (every live key is revoked: the operator must
+//     issue replacements and distribute them to integrators)
 //   - settings.value WHERE is_encrypted = 1 (OIDC client_secret, Cloudflare
 //     token, captcha secret, WG private key, …)
 //   - every dedicated `_enc` column that stores installstate-encrypted
@@ -32,6 +31,10 @@
 //
 // Secrets go in env (or --db-pass-file), not flags: argv is visible to other
 // local users in process listings.
+//
+// The DB connection uses verified TLS when the saved install state has
+// db.tls, or when --db-tls (default: env DB_TLS) is set - the same policy the
+// panel connects with.
 //
 // The tool refuses to run when --old equals --new and prints a dry-run
 // summary unless --apply is passed.
@@ -63,6 +66,8 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/hkdf"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 )
 
 func main() {
@@ -75,6 +80,7 @@ func main() {
 	user := flag.String("db-user", "", "MariaDB user")
 	pass := flag.String("db-pass", "", "DEPRECATED, visible in process listings: use env DB_PASSWORD or --db-pass-file")
 	passFile := flag.String("db-pass-file", "", "file holding the MariaDB password (default: env DB_PASSWORD)")
+	dbTLS := flag.Bool("db-tls", envTrue(os.Getenv("DB_TLS")), "require verified TLS to MariaDB (default: env DB_TLS; db.tls in --state also enables it)")
 	apply := flag.Bool("apply", false, "actually write (default: dry-run)")
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) {
@@ -104,8 +110,11 @@ func main() {
 		if err != nil {
 			fail(err.Error())
 		}
-		dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true&loc=UTC&charset=utf8mb4&multiStatements=true",
-			*user, dbPass, *host, *port, *name)
+		savedTLS, err := savedDBTLS(*statePath)
+		if err != nil {
+			fail(err.Error())
+		}
+		dsn := installstate.BuildDSN(installstate.DBState{Host: *host, Port: *port, Name: *name, User: *user, TLS: savedTLS || *dbTLS}, dbPass)
 		db, err = sql.Open("mysql", dsn)
 		if err != nil {
 			fail("db open: " + err.Error())
@@ -137,6 +146,31 @@ func resolveDBPass(flagPass, file, env string) (string, error) {
 		return flagPass, nil
 	}
 	return env, nil
+}
+
+// savedDBTLS reads db.tls from the install state: the panel connects with TLS
+// when it is set, so the rotation must not fall back to plaintext.
+func savedDBTLS(statePath string) (bool, error) {
+	b, err := os.ReadFile(statePath)
+	if err != nil {
+		return false, fmt.Errorf("read state for db.tls: %w", err)
+	}
+	var st struct {
+		DB *installstate.DBState `json:"db"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return false, fmt.Errorf("parse state for db.tls: %w", err)
+	}
+	return st.DB != nil && st.DB.TLS, nil
+}
+
+// envTrue mirrors the panel's boolean env parsing (internal/config.envBool).
+func envTrue(v string) bool {
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // runRotation performs the full file+DB rotation protocol. It is a hard
@@ -216,7 +250,7 @@ func runRotation(statePath, oldSecret, newSecret string, oldKey, newKey []byte, 
 		if err != nil {
 			return fmt.Errorf("db rotate (re-run the same command; the journal tells it whether the commit landed): %w", err)
 		}
-		fmt.Fprintf(out, "settings_rows: %d  totp_users: %d  enc_columns: %d  totp_pending_nulled: %d  api_keys_nulled: %d\n",
+		fmt.Fprintf(out, "settings_rows: %d  totp_users: %d  enc_columns: %d  totp_pending_nulled: %d  api_keys_revoked: %d\n",
 			stats.settings, stats.totp, stats.enc, stats.pending, stats.apikeys)
 		if err := writeJournal(jPath, rotateJournal{OldHash: oldHash, NewHash: newHash, Stage: stageDBDone}); err != nil {
 			return fmt.Errorf("DB committed to the new secret but advancing the journal at %s failed (%w) - "+
@@ -232,7 +266,7 @@ func runRotation(statePath, oldSecret, newSecret string, oldKey, newKey []byte, 
 	_ = os.Remove(jPath) // best-effort: a leftover db_done journal is resumed as a no-op
 
 	fmt.Fprintln(out, "DONE. Restart the panel with the NEW APP_SECRET.")
-	fmt.Fprintln(out, "ACTION REQUIRED: re-issue every API key (their hmac was invalidated).")
+	fmt.Fprintln(out, "ACTION REQUIRED: every API key was revoked; issue replacements in Admin -> API keys.")
 	return nil
 }
 
@@ -723,19 +757,19 @@ func rotateDB(db *sql.DB, oldKey, newKey []byte, apply bool) (dbStats, error) {
 		}
 	}
 
-	// API keys: HMAC is keyed off APP_SECRET, so rotation invalidates the
-	// fast path. Null out — but only rows that actually had a non-NULL
-	// hmac, so we don't silently re-touch keys created without HMAC
-	// (audit P1: blanket NULL was too aggressive).
+	// API keys: revoke every live key in the same transaction. Only nulling
+	// key_hmac (keyed off APP_SECRET) left the Argon2id key_hash in place,
+	// so the compat verifier accepted the old token and re-minted its HMAC
+	// under the new secret - the keys silently survived the rotation.
 	if apply {
-		res, err := execTX("UPDATE api_keys SET key_hmac = NULL WHERE key_hmac IS NOT NULL")
+		res, err := execTX("UPDATE api_keys SET revoked_at = NOW() WHERE revoked_at IS NULL")
 		if err != nil {
 			return s, err
 		}
 		n, _ := res.RowsAffected()
 		s.apikeys = int(n)
 	} else {
-		if err := queryRow("SELECT COUNT(*) FROM api_keys WHERE key_hmac IS NOT NULL").Scan(&s.apikeys); err != nil {
+		if err := queryRow("SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL").Scan(&s.apikeys); err != nil {
 			return s, err
 		}
 	}

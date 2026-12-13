@@ -173,6 +173,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		Logger:     logger,
 		Migrations: proxygateway.MigrationsFS,
 		MigDir:     "migrations",
+		DefaultTLS: cfg.DB.TLS,
 	}
 
 	if s := state.Get(); s.DB != nil {

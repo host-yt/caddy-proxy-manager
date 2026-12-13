@@ -32,6 +32,9 @@ type Wizard struct {
 	Logger     *slog.Logger
 	Migrations embed.FS
 	MigDir     string
+	// DefaultTLS pre-ticks the DB form's TLS box (env DB_TLS). It is only a
+	// default: forcing it would break running installs on non-TLS DBs.
+	DefaultTLS bool
 
 	// ResyncNode (optional) is invoked after CaddySubmit successfully
 	// inserts a node. The wizard itself does not own routing logic; this
@@ -175,7 +178,7 @@ func (w *Wizard) Index(rw http.ResponseWriter, r *http.Request) {
 	case installstate.StepProfile:
 		w.renderR(rw, r, step, w.view(step, profileViewData(s.Profile), ""))
 	case installstate.StepDB:
-		f := dbForm{Host: "mariadb", Port: 3306, Name: "hostyt_proxy", User: "hostyt", SQLitePath: "./data/hpg.db"}
+		f := dbForm{Host: "mariadb", Port: 3306, Name: "hostyt_proxy", User: "hostyt", TLS: w.DefaultTLS, SQLitePath: "./data/hpg.db"}
 		if s.DB != nil {
 			f = dbForm{Host: s.DB.Host, Port: s.DB.Port, Name: s.DB.Name, User: s.DB.User, TLS: s.DB.TLS, SQLitePath: s.DB.SQLitePath}
 			if f.SQLitePath == "" {
