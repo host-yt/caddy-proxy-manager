@@ -306,6 +306,21 @@ func (s *Store) ClientIDs(ctx context.Context, resellerID int64) ([]int64, error
 	return out, rows.Err()
 }
 
+// IsActive reports whether reseller id exists and is active. Suspension revokes
+// sessions, but a user can sign in again with the same reseller binding, so
+// every decision that grants tenant management from that binding checks this.
+// Fails closed: a missing row or a lookup error is not active.
+func IsActive(ctx context.Context, db *sql.DB, id int64) bool {
+	if db == nil || id <= 0 {
+		return false
+	}
+	var status string
+	if err := db.QueryRowContext(ctx, `SELECT status FROM resellers WHERE id = ?`, id).Scan(&status); err != nil {
+		return false
+	}
+	return status == StatusActive
+}
+
 // ResellerIDForUser returns the reseller a user belongs to. ok is false when the
 // user is not tied to any reseller (platform admin / regular client).
 func (s *Store) ResellerIDForUser(ctx context.Context, userID int64) (id int64, ok bool, err error) {

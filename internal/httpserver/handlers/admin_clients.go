@@ -212,8 +212,13 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 		d.CustomFields = customfields.Merge(cfDefs, customfields.Decode(cfRaw.String))
 	}
 
-	// Load all plans for plan-change select.
-	prows, perr := db.QueryContext(ctx, "SELECT id, name FROM plans ORDER BY name")
+	// Plan-change select: what authorizePlanForClient accepts - every plan for
+	// a platform admin, else global plans plus the client's own reseller's.
+	_, allPlans, _ := h.adminClientScope(ctx, middleware.SessionFromContext(r.Context()))
+	prows, perr := db.QueryContext(ctx,
+		`SELECT id, name FROM plans
+		  WHERE ? OR reseller_id IS NULL OR reseller_id = (SELECT reseller_id FROM clients WHERE id = ?)
+		  ORDER BY name`, allPlans, id)
 	if perr == nil {
 		defer prows.Close()
 		for prows.Next() {
@@ -221,6 +226,9 @@ func (h *AdminHandlers) ClientsShowDetail(w http.ResponseWriter, r *http.Request
 			if scanErr := prows.Scan(&p.ID, &p.Name); scanErr == nil {
 				d.AllPlans = append(d.AllPlans, p)
 			}
+		}
+		if err := prows.Err(); err != nil {
+			h.Logger.Warn("client detail plans", "err", err)
 		}
 	}
 	// Detect current plan from first service.

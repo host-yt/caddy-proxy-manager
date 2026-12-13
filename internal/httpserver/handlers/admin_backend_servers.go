@@ -19,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
 type backendServerRow struct {
@@ -46,7 +47,7 @@ func (h *AdminHandlers) serverScope(ctx context.Context, sess *auth.Session) (re
 		return 0, false, false
 	}
 	if sess.ResellerID > 0 {
-		return sess.ResellerID, false, true
+		return sess.ResellerID, false, reseller.IsActive(ctx, h.DB(), sess.ResellerID)
 	}
 	if _, sAll, sOk := h.adminClientScope(ctx, sess); sOk && sAll {
 		return 0, true, true
@@ -84,17 +85,18 @@ func (h *AdminHandlers) ServersList(w http.ResponseWriter, r *http.Request) {
 	rid, all, ok := h.serverScope(ctx, middleware.SessionFromContext(r.Context()))
 	d.CanManage = ok
 	d.ResellerScoped = ok && !all
-	where := ""
-	var args []any
+	// Only a platform admin sees every row; anyone else - including a denied
+	// scope - sees global rows plus, when permitted, its own reseller's.
+	own := int64(0)
 	if d.ResellerScoped {
-		where = " WHERE (bs.reseller_id IS NULL OR bs.reseller_id = ?)"
-		args = append(args, rid)
+		own = rid
 	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT bs.id, bs.name, bs.ip, bs.external_ref, COALESCE(bs.reseller_id,0),
 		        COALESCE(res.name,''), bs.notes
-		 FROM backend_servers bs LEFT JOIN resellers res ON res.id = bs.reseller_id`+where+`
-		 ORDER BY bs.id DESC`, args...)
+		 FROM backend_servers bs LEFT JOIN resellers res ON res.id = bs.reseller_id
+		 WHERE (? OR bs.reseller_id IS NULL OR bs.reseller_id = ?)
+		 ORDER BY bs.id DESC`, ok && all, own)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {

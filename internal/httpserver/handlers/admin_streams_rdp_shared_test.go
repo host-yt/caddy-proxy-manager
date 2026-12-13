@@ -117,6 +117,17 @@ func TestRDPLoginPrefixes(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
+	// share_key holds the joined list, so the list is capped at what it fits.
+	many := make([]string, 0, 200)
+	for i := range 200 {
+		many = append(many, fmt.Sprintf("u%d", i))
+	}
+	if _, err := rdpLoginPrefixes(many); err == nil {
+		t.Error("200 prefixes accepted past the share_key length")
+	}
+	if got, err := rdpLoginPrefixes(many[:50]); err != nil || len(got) != 50 {
+		t.Errorf("50 short prefixes: %d %v", len(got), err)
+	}
 	if alt := freeLoginPrefix("ww", []string{"ww", "wa"}); alt != "wb" {
 		t.Errorf("suggestion = %q", alt)
 	}

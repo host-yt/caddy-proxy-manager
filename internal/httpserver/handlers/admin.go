@@ -1890,19 +1890,19 @@ func (h *AdminHandlers) PlansList(w http.ResponseWriter, r *http.Request) {
 	rid, all, ok := h.planScope(ctx, middleware.SessionFromContext(r.Context()))
 	d.CanManage = ok
 	d.ResellerScoped = ok && !all
-	planWhere := ""
-	var planArgs []any
+	// A denied scope sees global plans only, never every tenant's.
+	own := int64(0)
 	if d.ResellerScoped {
-		planWhere = " WHERE (p.reseller_id IS NULL OR p.reseller_id = ?)"
-		planArgs = append(planArgs, rid)
+		own = rid
 	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT p.id, p.name, p.kind, p.max_domains, p.max_ports, p.ssl_enabled,
 		        p.path_routing_enabled, p.websocket_enabled, p.wildcard_enabled,
 		        p.external_proxy_enabled, COALESCE(p.allow_egress_ip,0), p.rate_limit_rpm,
 		        p.wg_key_rotation_days, p.node_group_id, ng.name, COALESCE(p.reseller_id,0)
-		 FROM plans p JOIN node_groups ng ON ng.id = p.node_group_id`+planWhere+`
-		 ORDER BY p.id DESC`, planArgs...)
+		 FROM plans p JOIN node_groups ng ON ng.id = p.node_group_id
+		 WHERE (? OR p.reseller_id IS NULL OR p.reseller_id = ?)
+		 ORDER BY p.id DESC`, ok && all, own)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -2817,14 +2817,14 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Plan dropdown: reseller-admins see global plans plus their own reseller's.
-	planQ := "SELECT id, name, max_ports FROM plans"
-	var planArgs []any
-	if prid, pall, pok := h.planScope(ctx, middleware.SessionFromContext(r.Context())); pok && !pall {
-		planQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
-		planArgs = append(planArgs, prid)
+	// A denied scope gets global plans only.
+	prid, pall, pok := h.planScope(ctx, middleware.SessionFromContext(r.Context()))
+	if !pok {
+		prid = 0
 	}
-	planQ += " ORDER BY id DESC"
-	prows, err := db.QueryContext(ctx, planQ, planArgs...)
+	prows, err := db.QueryContext(ctx,
+		`SELECT id, name, max_ports FROM plans
+		  WHERE (? OR reseller_id IS NULL OR reseller_id = ?) ORDER BY id DESC`, pok && pall, prid)
 	if err == nil {
 		defer prows.Close()
 		for prows.Next() {
@@ -2832,6 +2832,9 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 			if err := prows.Scan(&p.ID, &p.Name, &p.MaxPorts); err == nil {
 				d.Plans = append(d.Plans, p)
 			}
+		}
+		if err := prows.Err(); err != nil {
+			h.Logger.Warn("service form plans", "err", err)
 		}
 	}
 
@@ -3125,11 +3128,11 @@ func (h *AdminHandlers) ServicesDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden")
 		return
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM services WHERE id = ?", id); err != nil {
-		if strings.Contains(err.Error(), "foreign key") {
-			redirectWithFlash(w, r, "/admin/services", "", "service has routes; delete routes first")
-			return
-		}
+	if h.Routes == nil {
+		redirectWithFlash(w, r, "/admin/services", "", "route service not ready")
+		return
+	}
+	if err := h.Routes.DeleteService(ctx, id); err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "delete failed")
 		return
 	}
@@ -3246,7 +3249,11 @@ func (h *AdminHandlers) ServicesBulk(w http.ResponseWriter, r *http.Request) {
 			}
 			execErr = h.serviceLifecycle(ctx, svcID, action)
 		case "delete":
-			_, execErr = db.ExecContext(ctx, "DELETE FROM services WHERE id=?", svcID)
+			if h.Routes == nil {
+				redirectWithFlash(w, r, "/admin/services", "", "route service not ready")
+				return
+			}
+			execErr = h.Routes.DeleteService(ctx, svcID)
 		default:
 			redirectWithFlash(w, r, "/admin/services", "", "unknown action")
 			return

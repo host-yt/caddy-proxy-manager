@@ -143,3 +143,40 @@ func TestAdvanceRouteKeepsOperatorDisabledRoute(t *testing.T) {
 		t.Errorf("route = %s, want it still disabled", st)
 	}
 }
+
+// Deleting a service must not leave its streams deployed: the stream rows
+// cascade with the service, so their node has to be marked for a rebuild in
+// the same transaction, and its routes go through Delete (node counters).
+func TestDeleteServiceRebuildsStreamNodes(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1) // the pragma is per connection; production DSNs set it
+	for _, q := range []string{
+		`PRAGMA foreign_keys = ON`,
+		`UPDATE caddy_nodes SET current_routes = 3 WHERE id = 1`,
+		`INSERT INTO caddy_nodes (id, name, api_url, is_enabled, node_group_id) VALUES (2, 'edge2', 'http://127.0.0.1:1', 1, 1)`,
+		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port, status)
+		   VALUES (1, 1, 2, 'tcp', 25565, 25565, 'active')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	ctx := context.Background()
+	if err := svc.DeleteService(ctx, 1); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM stream_routes WHERE service_id = 1`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("streams left = %d (err %v), want 0", n, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM node_push_pending WHERE node_id = 2`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("stream node push markers = %d (err %v), want 1", n, err)
+	}
+	if err := db.QueryRow(`SELECT current_routes FROM caddy_nodes WHERE id = 1`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("node 1 current_routes = %d (err %v), want 0", n, err)
+	}
+	if err := svc.DeleteService(ctx, 1); err != ErrServiceNotFound {
+		t.Errorf("second delete = %v, want ErrServiceNotFound", err)
+	}
+}

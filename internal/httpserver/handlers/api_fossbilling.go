@@ -425,7 +425,7 @@ func (h *FOSSBillingHandlers) SuspendService(w http.ResponseWriter, r *http.Requ
 
 // ---- Delete ----------------------------------------------------------------
 
-// DeleteService deletes all routes then the service record.
+// DeleteService deletes the service with its routes and streams.
 func (h *FOSSBillingHandlers) DeleteService(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(r) {
 		fbErr(w, http.StatusForbidden, "admin role required")
@@ -450,40 +450,16 @@ func (h *FOSSBillingHandlers) DeleteService(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Collect route IDs before deleting so we can push Caddy deletions.
-	rows, err := db.QueryContext(ctx, "SELECT id FROM routes WHERE service_id = ?", svcID)
-	if err != nil {
-		fbErr(w, http.StatusInternalServerError, "query failed")
+	if h.Routes == nil {
+		fbErr(w, http.StatusServiceUnavailable, "route service not ready")
 		return
 	}
-	var routeIDs []int64
-	var scanErr error
-	for rows.Next() {
-		var rid int64
-		if scanErr = rows.Scan(&rid); scanErr != nil {
-			break
-		}
-		routeIDs = append(routeIDs, rid)
-	}
-	if scanErr == nil {
-		scanErr = rows.Err()
-	}
-	rows.Close()
-	// A short list here would delete the service while leaving routes serving.
-	if scanErr != nil {
-		fbErr(w, http.StatusInternalServerError, "route enumeration failed")
-		return
-	}
-
-	// Delete routes via domain service (updates node counters + pushes Caddy).
-	for _, rid := range routeIDs {
-		if err := h.Routes.Delete(ctx, 0, rid); err != nil {
-			fbErr(w, http.StatusInternalServerError, "route delete failed")
+	// Routes, streams and node pushes all go through the domain delete.
+	if err := h.Routes.DeleteService(ctx, svcID); err != nil {
+		if errors.Is(err, routes.ErrServiceNotFound) {
+			fbErr(w, http.StatusNotFound, "service not found")
 			return
 		}
-	}
-
-	if _, err := db.ExecContext(ctx, "DELETE FROM services WHERE id = ?", svcID); err != nil {
 		fbErr(w, http.StatusInternalServerError, "service delete failed")
 		return
 	}

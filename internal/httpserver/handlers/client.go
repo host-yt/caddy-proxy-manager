@@ -452,6 +452,11 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed: "+sanitizeErr(err))
 		return
 	}
+	// Another client's tunnel address is refused here and again at emission.
+	if foreign, err := routes.ServiceBackendIsForeignTunnel(ctx, db, id, clientID, backendIP); err != nil || foreign {
+		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed")
+		return
+	}
 	// Hard rule #2: the allowed port range is the security boundary, NOT
 	// client data. A client must never widen it (routes.Create validates the
 	// chosen port against this range, so widening it to 1..65535 would let the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 
 	_ "modernc.org/sqlite"
@@ -31,7 +33,9 @@ func fbScopeDB(t *testing.T) *sql.DB {
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
-		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER)`,
+		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
+		`CREATE TABLE route_node_assignments (route_id INTEGER, node_id INTEGER)`,
+		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
 		`INSERT INTO users (id, reseller_id, is_restricted) VALUES (1, NULL, 0), (2, NULL, 1)`,
 		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 10)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (10, NULL), (99, NULL)`,
@@ -58,6 +62,7 @@ func TestFOSSBillingDeleteServiceScope(t *testing.T) {
 	h := &FOSSBillingHandlers{
 		DB:         func() *sql.DB { return db },
 		AdminScope: adminscope.New(func() *sql.DB { return db }),
+		Routes:     &routes.Service{DB: db, Logger: slog.Default()},
 	}
 
 	cases := []struct {

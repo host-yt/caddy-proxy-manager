@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
@@ -29,14 +30,66 @@ type InfraTargets struct {
 	addrs map[netip.Addr]struct{}
 	nets  []netip.Prefix
 	hosts map[string]struct{}
+	// addrPorts are admin endpoints named by hostname: the resolved address on
+	// the endpoint's own port. Only that port - the address may be a shared
+	// host (host.docker.internal) that also runs customer backends.
+	addrPorts map[netip.AddrPort]struct{}
 }
 
 // New returns an empty deny set.
 func New() *InfraTargets {
 	return &InfraTargets{
-		addrs: make(map[netip.Addr]struct{}),
-		hosts: make(map[string]struct{}),
+		addrs:     make(map[netip.Addr]struct{}),
+		hosts:     make(map[string]struct{}),
+		addrPorts: make(map[netip.AddrPort]struct{}),
 	}
+}
+
+// adminLookupTimeout bounds the admin-endpoint lookups of one LoadInfraTargets.
+const adminLookupTimeout = 2 * time.Second
+
+// AddAdminURL records an admin endpoint URL (a node's api_url,
+// CADDY_ADMIN_URL). An IP literal is denied whole; a hostname is denied by
+// name and, when it resolves, its addresses on the URL's port - otherwise a
+// tenant could dial the same endpoint by address. Resolution is best-effort:
+// a name the panel cannot resolve is still denied by name, and failing closed
+// here would block every stream save and push on such an install.
+func (t *InfraTargets) AddAdminURL(ctx context.Context, raw string) {
+	t.AddURLHost(raw)
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || u.Port() == "" {
+		return
+	}
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return // already denied on every port
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 {
+		return
+	}
+	addrs, err := lookupAddrs(ctx, u.Hostname())
+	if err != nil {
+		return
+	}
+	for _, a := range addrs {
+		t.addrPorts[netip.AddrPortFrom(a.Unmap(), uint16(port))] = struct{}{}
+	}
+}
+
+// blockedAt is Blocked plus the per-port admin endpoints; port 0 = not dialed.
+func (t *InfraTargets) blockedAt(host string, port int) bool {
+	if t.Blocked(host) {
+		return true
+	}
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	a, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return false
+	}
+	_, bad := t.addrPorts[netip.AddrPortFrom(a.Unmap(), uint16(port))]
+	return bad
 }
 
 // LoadInfraTargets builds the deny set from the node table and the WireGuard
@@ -46,7 +99,9 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 		return nil, errors.New("no db")
 	}
 	t := New()
-	t.addEnvInfra()
+	lookupCtx, cancel := context.WithTimeout(ctx, adminLookupTimeout)
+	defer cancel()
+	t.addEnvInfra(lookupCtx)
 	rows, err := db.QueryContext(ctx,
 		`SELECT COALESCE(public_ip,''), COALESCE(wg_ip,''), COALESCE(api_url,''),
 		        COALESCE(public_hostname,''), COALESCE(tunnel_subnet,'')
@@ -63,7 +118,7 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 		t.Add(publicIP)
 		t.Add(wgIP)
 		t.Add(publicHost)
-		t.AddURLHost(apiURL)
+		t.AddAdminURL(lookupCtx, apiURL)
 		t.AddTunnelGateway(tunnelSubnet)
 	}
 	if err := rows.Err(); err != nil {
@@ -177,7 +232,7 @@ func (t *InfraTargets) ScreenTarget(port int, hosts ...string) error {
 		return fmt.Errorf("port %d is reserved for the node admin API", port)
 	}
 	for _, h := range hosts {
-		if t.Blocked(h) {
+		if t.blockedAt(h, port) {
 			return fmt.Errorf("%s is a managed node or control-plane address", h)
 		}
 	}
@@ -204,7 +259,7 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 	if _, bad := streamDeniedPorts[port]; bad {
 		return "", fmt.Errorf("port %d is reserved for the node admin API", port)
 	}
-	if t.Blocked(host) {
+	if t.blockedAt(host, port) {
 		return "", fmt.Errorf("%s is a managed node or control-plane address", host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
@@ -222,7 +277,7 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 		if security.IsDangerousProxyBackend(net.IP(a.Unmap().AsSlice())) {
 			return "", fmt.Errorf("host %s resolves to a blocked address", host)
 		}
-		if t.Blocked(lit) {
+		if t.blockedAt(lit, port) {
 			return "", fmt.Errorf("host %s resolves to %s, a managed node or control-plane address", host, lit)
 		}
 	}

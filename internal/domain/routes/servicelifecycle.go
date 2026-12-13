@@ -126,6 +126,74 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 	return nil
 }
 
+// DeleteService removes a service and everything under it, so no node keeps
+// serving it. Routes go through Delete (node counters, per-node removal); the
+// service's streams cascade with its row, so their nodes get a push marker in
+// the same transaction. Every service delete (panel, bulk, REST, FOSSBilling)
+// calls this; a bare DELETE FROM services would leave listeners deployed.
+// ponytail: a route created between the enumeration and the delete cascades
+// without its node counter decrement; ReconcileDrift still removes it.
+func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
+	if s == nil || s.DB == nil {
+		return errors.New("route service not ready")
+	}
+	routeIDs, err := s.serviceRouteIDs(ctx, serviceID)
+	if err != nil {
+		return err
+	}
+	for _, rid := range routeIDs {
+		if err := s.Delete(ctx, 0, rid); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("route %d delete: %w", rid, err)
+		}
+	}
+	// Collected after the route deletes: what is left are the stream nodes.
+	nodes, err := s.serviceNodes(ctx, serviceID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.ExecContext(ctx, "DELETE FROM services WHERE id = ?", serviceID)
+	if err != nil {
+		return fmt.Errorf("service delete: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrServiceNotFound
+	}
+	if err := s.markPushPending(ctx, tx, nodes...); err != nil {
+		return fmt.Errorf("push marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		s.SchedulePush(n)
+	}
+	return nil
+}
+
+// serviceRouteIDs lists every route of the service. A short list would delete
+// the service while leaving routes serving, so any scan error aborts.
+func (s *Service) serviceRouteIDs(ctx context.Context, serviceID int64) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT id FROM routes WHERE service_id = ?", serviceID)
+	if err != nil {
+		return nil, fmt.Errorf("service routes: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("service routes: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // serviceNodes returns every node holding a copy of any route of this service:
 // the primary placement plus fan-out assignments, and every node carrying one
 // of its L4 streams.
