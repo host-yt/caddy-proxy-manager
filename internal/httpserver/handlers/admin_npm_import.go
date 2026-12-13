@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -132,13 +133,30 @@ func (res *npmImportResult) add(kind, name, action, detail string) {
 		res.Manual++
 	}
 	// Bound the report: a huge backup should not produce a megabyte of JSON.
+	// Both the line count and each line's size are capped - the strings come
+	// from the upload, and a long one repeated per domain multiplies.
 	if len(res.Items) < npmMaxReportItems {
-		res.Items = append(res.Items, npmImportItem{Kind: kind, Name: name, Action: action, Detail: detail})
+		res.Items = append(res.Items, npmImportItem{Kind: kind,
+			Name: clipReport(name), Action: action, Detail: clipReport(detail)})
 	}
 }
 
 // npmMaxReportItems caps the per-entry report; the counters stay exact.
 const npmMaxReportItems = 2000
+
+// npmMaxReportField caps one report string (bytes).
+const npmMaxReportField = 512
+
+func clipReport(s string) string {
+	if len(s) <= npmMaxReportField {
+		return s
+	}
+	return strings.ToValidUTF8(s[:npmMaxReportField], "") + "..."
+}
+
+// npmMaxRedirectTarget bounds a redirect's forward_domain_name; a real
+// hostname (plus optional path) is far shorter.
+const npmMaxRedirectTarget = 2048
 
 // npmImportPageData is the template data for GET /admin/tools/npm-import.
 type npmImportPageData struct {
@@ -247,7 +265,11 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		clientID, err = ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin client setup failed", "err", err)
-			result.Errors = append(result.Errors, "admin client setup failed")
+			msg := "admin client setup failed"
+			if errors.Is(err, errSelfClientOutOfScope) {
+				msg = err.Error()
+			}
+			result.Errors = append(result.Errors, msg)
 			return result
 		}
 	}
@@ -279,6 +301,10 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
+		if ctx.Err() != nil {
+			result.Errors = append(result.Errors, "import stopped: "+ctx.Err().Error())
+			return
+		}
 		name := strings.Join(ph.DomainNames, ", ")
 		if ph.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
@@ -303,11 +329,19 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 		if scheme != "https" {
 			scheme = "http"
 		}
+		// Access lists are not translated. Publishing the host without them
+		// would expose what NPM protected, so it lands disabled until the
+		// operator recreates the protection and enables it.
+		held := ph.AccessListID > 0
+		heldNote := ""
+		if held {
+			heldNote = " (disabled: recreate the access list, then enable)"
+		}
 
 		var serviceID int64
 		if !dryRun {
 			// One service per upstream backend (matches existing admin convention).
-			id, err := ensureAdminService(ctx, db, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
+			id, err := ensureAdminService(ctx, db, h.Quota, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
 			if err != nil {
 				result.add(kind, name, npmActionSkipped, "service create failed")
 				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", ph.ForwardHost, err))
@@ -327,7 +361,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 					continue
 				}
 				result.add(kind, domain, npmActionImported,
-					fmt.Sprintf("would proxy to %s://%s:%d", scheme, ph.ForwardHost, ph.ForwardPort))
+					fmt.Sprintf("would proxy to %s://%s:%d%s", scheme, ph.ForwardHost, ph.ForwardPort, heldNote))
 				continue
 			}
 			in := routes.CreateInput{
@@ -340,6 +374,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				WebSocket:      true, // safe default; can be toggled later
 				Kind:           "proxy",
 				Tag:            "npm-import",
+				Disabled:       held,
 			}
 			if _, err := h.Routes.Create(ctx, 0, in); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
@@ -347,7 +382,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				continue
 			}
 			result.add(kind, domain, npmActionImported,
-				fmt.Sprintf("proxy to %s://%s:%d", scheme, ph.ForwardHost, ph.ForwardPort))
+				fmt.Sprintf("proxy to %s://%s:%d%s", scheme, ph.ForwardHost, ph.ForwardPort, heldNote))
 		}
 	}
 }
@@ -357,6 +392,10 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 	hosts []npmRedirectHost, clientID, planID, nodeGroupID int64, dryRun bool) {
 	const kind = "redirect"
 	for _, rh := range hosts {
+		if ctx.Err() != nil {
+			result.Errors = append(result.Errors, "import stopped: "+ctx.Err().Error())
+			return
+		}
 		name := strings.Join(rh.DomainNames, ", ")
 		if rh.Enabled == 0 {
 			result.add(kind, name, npmActionSkipped, "disabled in NPM")
@@ -365,6 +404,10 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 		target := strings.TrimSpace(rh.ForwardDomainName)
 		if target == "" {
 			result.add(kind, name, npmActionSkipped, "no forward domain")
+			continue
+		}
+		if len(target) > npmMaxRedirectTarget {
+			result.add(kind, name, npmActionSkipped, "forward domain too long")
 			continue
 		}
 		scheme := rh.ForwardScheme
@@ -392,7 +435,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			// A redirect route never dials an upstream, but every route hangs
 			// off a service; key it on the redirect target so a repeated import
 			// reuses one row.
-			id, err := ensureAdminService(ctx, db, clientID, target, 0, planID, nodeGroupID)
+			id, err := ensureAdminService(ctx, db, h.Quota, clientID, target, 0, planID, nodeGroupID)
 			if err != nil {
 				result.add(kind, name, npmActionSkipped, "service create failed")
 				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", target, err))
@@ -445,7 +488,7 @@ func proxyHostNotes(ph npmProxyHost) []string {
 		out = append(out, fmt.Sprintf("has %d location rule(s) - recreate them as path-prefixed routes or location rules", len(ph.Locations)))
 	}
 	if ph.AccessListID > 0 {
-		out = append(out, "protected by an NPM access list - recreate as basic auth, an IP allow-list or the access portal")
+		out = append(out, "protected by an NPM access list - imported disabled; recreate it as basic auth, an IP allow-list or the access portal, then enable the host")
 	}
 	if certID := strings.TrimSpace(ph.CertificateID.String()); certID != "" && certID != "0" {
 		out = append(out, "used a specific NPM certificate - the panel issues its own via ACME; import the key pair under Manual certs if it must be reused")

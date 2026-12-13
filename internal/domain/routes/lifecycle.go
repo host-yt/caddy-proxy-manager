@@ -475,11 +475,22 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			}
 		}
 	}
+	if in.Disabled {
+		// Same tx as the insert: the route is never visible as pending_dns,
+		// so neither Reconcile nor a concurrent push can publish it.
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE routes SET status='disabled' WHERE id = ?", routeID); err != nil {
+			return 0, fmt.Errorf("route disable: %w", err)
+		}
+	}
 	if err := s.markPushPending(ctx, tx, append([]int64{nodeID}, assignedNodes...)...); err != nil {
 		return 0, fmt.Errorf("push marker: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if in.Disabled {
+		return routeID, nil // nothing to advance or fan out
 	}
 
 	// Best-effort lifecycle. Failures are recorded in the row, not returned.

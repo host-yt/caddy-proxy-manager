@@ -406,6 +406,10 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
+	if errors.Is(err, errSelfClientOutOfScope) {
+		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
+		return
+	}
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin client")
 		return
@@ -415,7 +419,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin plan")
 		return
 	}
-	serviceID, err := ensureAdminService(ctx, db, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID)
+	serviceID, err := ensureAdminService(ctx, db, h.Quota, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
 		return

@@ -12,6 +12,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -37,6 +38,9 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 
 	ok, fail := 0, 0
 	touchedNodes := map[int64]struct{}{}
+	// Routes whose served config changed: their fan-out peers need a push too,
+	// not just the anchor (a disabled route would keep serving on the peers).
+	var pushRoutes []int64
 	for _, s := range ids {
 		id, err := strconv.ParseInt(s, 10, 64)
 		if err != nil || id == 0 {
@@ -128,15 +132,16 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 			// domain_verified=1 is required: pending_ssl is a serving status, so
 			// without it a scoped admin could repoint a route at an unowned
 			// hostname and bulk-retry it straight back into the host matcher.
+			// A disabled route is skipped: retrying must not re-enable it.
 			var retryable int
 			_ = h.DB().QueryRowContext(ctx,
-				"SELECT COUNT(*) FROM routes WHERE id=? AND ssl_enabled=1 AND domain_verified=1", id).Scan(&retryable)
+				"SELECT COUNT(*) FROM routes WHERE id=? AND ssl_enabled=1 AND domain_verified=1 AND status <> 'disabled'", id).Scan(&retryable)
 			if retryable == 0 {
 				fail++
 				continue
 			}
 			if _, derr := h.DB().ExecContext(ctx,
-				"UPDATE routes SET status=?, last_error=NULL, updated_at=NOW() WHERE id=? AND ssl_enabled=1 AND domain_verified=1",
+				"UPDATE routes SET status=?, last_error=NULL, updated_at=NOW() WHERE id=? AND ssl_enabled=1 AND domain_verified=1 AND status <> 'disabled'",
 				"pending_ssl", id); derr != nil {
 				fail++
 				continue
@@ -149,7 +154,23 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 			fail++
 			continue
 		}
+		switch action {
+		case "disable", "enable", "maintenance_on", "maintenance_off", "retry_ssl", "resync":
+			pushRoutes = append(pushRoutes, id)
+		}
 		ok++
+	}
+	// Durable push for every node serving a changed route (anchor + peers);
+	// queued on its own context before the network-bound resyncs below.
+	if len(pushRoutes) > 0 {
+		go func() {
+			defer recoverBg(h.Logger, "bulk-push")
+			qctx, qcancel := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
+			defer qcancel()
+			for _, rid := range pushRoutes {
+				h.Routes.SchedulePushForRoute(qctx, rid)
+			}
+		}()
 	}
 	// Single resync per affected node, not per row.
 	for nodeID := range touchedNodes {
@@ -218,22 +239,24 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 	return oldNodeID, nil
 }
 
-// ensureAdminClient returns the clients.id for the admin user, creating
-// it on first call. Each user has at most one clients row (uq_clients_user).
+// errSelfClientOutOfScope: the caller's self-client is owned by a different
+// tenant than the caller (a super admin moved or released it). Safe to show.
+var errSelfClientOutOfScope = errors.New("your admin client belongs to a different reseller - ask a super admin to reassign it")
+
 // ensureAdminClient returns the self-client for an admin, creating it on first
-// use. resellerID is the caller's Session.ResellerID: for a reseller-admin the
-// self-client must carry that reseller_id so hosts/streams they self-provision
-// stay inside their reseller scope (scope is derived from clients.reseller_id).
-// A pre-existing self-client with a mismatched/NULL reseller_id is repaired.
+// use. Each user has at most one clients row (uq_clients_user). resellerID is
+// the caller's Session.ResellerID: a new self-client carries it, so hosts and
+// streams they self-provision stay inside their reseller scope (scope is
+// derived from clients.reseller_id). An existing self-client whose owner
+// differs is refused, never re-owned: ownership changes only through the
+// super-admin assign/release action, and rewriting it here would undo one.
 func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64) (int64, error) {
 	var id int64
 	var curReseller sql.NullInt64
 	err := db.QueryRowContext(ctx, "SELECT id, reseller_id FROM clients WHERE user_id = ?", userID).Scan(&id, &curReseller)
 	if err == nil {
-		if resellerID > 0 && (!curReseller.Valid || curReseller.Int64 != resellerID) {
-			if _, uerr := db.ExecContext(ctx, "UPDATE clients SET reseller_id = ? WHERE id = ?", resellerID, id); uerr != nil {
-				return 0, uerr
-			}
+		if curReseller.Int64 != resellerID || curReseller.Valid != (resellerID > 0) {
+			return 0, errSelfClientOutOfScope
 		}
 		return id, nil
 	}
@@ -262,9 +285,13 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 	// the first call wins and subsequent groups silently inherit the wrong
 	// node_group - services then get placed against routes the wrong
 	// caddy node owns and the resync loop fights itself.
+	// Platform-owned rows only: a reseller-authored plan under this name would
+	// otherwise hand its settings (SSL off, ...) to every admin-created host.
+	// Such a row now makes the INSERT below fail (plans.name is unique)
+	// instead of being adopted.
 	var id int64
 	err := db.QueryRowContext(ctx,
-		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? LIMIT 1",
+		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? AND reseller_id IS NULL LIMIT 1",
 		internalAdminPlanName, nodeGroupID).Scan(&id)
 	if err == nil {
 		return id, nil
@@ -289,8 +316,9 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 // any range). A new service's port range is the full 1..65535 so a
 // single service can carry many admin-added routes. New backends get
 // new services on demand; deleting the last route does not GC the
-// service (cheap, lets the admin reuse it later).
-func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+// service (cheap, lets the admin reuse it later). A new service counts against
+// the owning reseller's service cap, checked in the transaction that inserts it.
+func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
 	var id int64
 	err := db.QueryRowContext(ctx,
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ?
@@ -303,7 +331,21 @@ func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backend
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	res, err := db.ExecContext(ctx,
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op once committed
+	var resellerID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id = ?", clientID).Scan(&resellerID); err != nil {
+		return 0, err
+	}
+	if resellerID.Valid {
+		if err := q.CanCreateService(ctx, tx, resellerID.Int64, planID); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end,
 		   plan_id, node_group_id, status)
 		 VALUES (?, ?, ?, 1, 65535, ?, ?, 'active')`,
@@ -312,5 +354,5 @@ func ensureAdminService(ctx context.Context, db *sql.DB, clientID int64, backend
 		return 0, err
 	}
 	id, _ = res.LastInsertId()
-	return id, nil
+	return id, tx.Commit()
 }
