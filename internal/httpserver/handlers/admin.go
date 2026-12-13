@@ -1363,8 +1363,16 @@ func (h *AdminHandlers) NodesDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	if err := clearReplicaNode(ctx, db, h.Routes, id); err != nil {
+		if errors.Is(err, errNodeHasRoutes) {
+			redirectWithFlash(w, r, "/admin/nodes", "", err.Error())
+			return
+		}
+		redirectWithFlash(w, r, "/admin/nodes", "", "node still serves replicated routes and could not be cleared: "+sanitizeErr(err)+" - retry, or force-decommission an offline node")
+		return
+	}
 	if _, err := db.ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id = ?", id); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/nodes", "", "node has routes; move or delete them first")

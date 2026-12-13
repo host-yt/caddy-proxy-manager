@@ -1641,12 +1641,46 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusOK, map[string]any{"id": id, "updated": true})
 }
 
+// errNodeHasRoutes: the node is still some route's primary; the FK refuses
+// the delete anyway, so do not touch the node's config.
+var errNodeHasRoutes = errors.New("node has routes; move or delete them first")
+
+// clearReplicaNode empties the Caddy config of a node about to be deleted
+// while it still carries secondary (fan-out) route copies. Deleting the row
+// cascades those assignments away, after which nothing would ever remove the
+// copies, so they would keep serving. A missing node is left to the delete.
+func clearReplicaNode(ctx context.Context, db *sql.DB, svc *routes.Service, nodeID int64) error {
+	var apiURL string
+	var primaries, replicas int
+	err := db.QueryRowContext(ctx,
+		`SELECT n.api_url,
+		        (SELECT COUNT(*) FROM routes WHERE caddy_node_id = n.id),
+		        (SELECT COUNT(*) FROM route_node_assignments WHERE node_id = n.id)
+		   FROM caddy_nodes n WHERE n.id = ?`, nodeID,
+	).Scan(&apiURL, &primaries, &replicas)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case primaries > 0:
+		return errNodeHasRoutes
+	case replicas == 0:
+		return nil
+	case svc == nil:
+		return errors.New("routes service not wired")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return svc.ClearNode(cctx, nodeID, apiURL)
+}
+
 func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.requireGlobalAPIAdmin(w, r) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
 	// Refuse deletion when the node still serves active routes.
@@ -1659,6 +1693,14 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if activeRoutes > 0 {
 		apiErr(w, http.StatusConflict, "node has "+strconv.Itoa(activeRoutes)+" active routes, reassign first")
+		return
+	}
+	if err := clearReplicaNode(ctx, h.DB(), h.Routes, id); err != nil {
+		if errors.Is(err, errNodeHasRoutes) {
+			apiErr(w, http.StatusConflict, "node is referenced by routes")
+			return
+		}
+		apiErr(w, http.StatusConflict, "node still serves replicated routes and could not be cleared ("+sanitizeErr(err)+"); retry, or decommission it from the panel")
 		return
 	}
 	res, err := h.DB().ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id=?", id)
