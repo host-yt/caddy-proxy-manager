@@ -12,9 +12,11 @@ import (
 //
 //   - If INSTALL_TOKEN env var is set, every state-changing request must
 //     present a matching `install_token` form field, `X-Install-Token`
-//     header, or `hpg_install_token` cookie. Non-matching → 403.
-//   - If INSTALL_TOKEN is empty *and* the request RemoteAddr is loopback,
-//     the request is allowed (operator did `ssh + port-forward + 127.0.0.1`).
+//     header, or `hpg_install_token` cookie. Cookies require a matching Origin.
+//   - Without INSTALL_TOKEN, writes require a direct loopback connection, a
+//     loopback Host, and a matching Origin (e.g. the SSH port-forward flow).
+//   - Cross-origin writes are refused in either mode. Only a token explicitly
+//     supplied in the header or form body can authorize a write without Origin.
 //   - Otherwise (no token, request not loopback) → 403 with instructions.
 //
 // Once the wizard locks itself (`installed=true`), `installRedirectMiddleware`
@@ -44,8 +46,15 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 				next.ServeHTTP(w, r)
 				return
 			}
+			origins := r.Header.Values("Origin")
+			sameOrigin := len(origins) == 1 && installOriginMatches(r, origins[0])
+			if (len(origins) > 0 && !sameOrigin) ||
+				(r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin") {
+				http.Error(w, "cross-origin installer request denied", http.StatusForbidden)
+				return
+			}
 			if expectedToken != "" {
-				if installTokenOK(r, expectedToken) {
+				if installTokenOK(r, expectedToken, sameOrigin) {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -57,7 +66,13 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 			// proxy and APP_TRUSTED_PROXIES is unset, every proxied request also
 			// presents RemoteAddr=127.0.0.1 - so a bare loopback check would let
 			// external POSTs to /install/* through. Forwarded headers betray that.
-			if isLoopback(r.RemoteAddr) && !viaProxy(r) {
+			// Require a loopback Host as well: an arbitrary DNS name can
+			// resolve to loopback without belonging to the installer.
+			if isLoopback(r.RemoteAddr) && !viaProxy(r) && installLoopbackHost(r.Host) {
+				if !sameOrigin {
+					http.Error(w, "same-origin installer request required", http.StatusForbidden)
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -70,15 +85,30 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 	}
 }
 
-func installTokenOK(r *http.Request, expected string) bool {
+// Compare the serialized origin (scheme, host, port), using the Host seen
+// by the panel. The reverse proxy must preserve Host and convey external TLS
+// through X-Forwarded-Proto, as for the wizard's transport and cookies.
+func installOriginMatches(r *http.Request, origin string) bool {
+	scheme, defaultPort := "http", ":80"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme, defaultPort = "https", ":443"
+	}
+	host := r.Host
+	if _, port, err := net.SplitHostPort(host); err == nil && ":"+port == defaultPort {
+		host = strings.TrimSuffix(host, defaultPort)
+	}
+	return strings.EqualFold(origin, scheme+"://"+host)
+}
+
+func installTokenOK(r *http.Request, expected string, allowCookie bool) bool {
 	// Query-param channel dropped: query strings land in Caddy access logs
 	// and browser history. Header/form/cookie cover the real flows.
 	got := r.Header.Get("X-Install-Token")
 	if got == "" {
 		_ = r.ParseForm()
-		got = r.FormValue("install_token")
+		got = r.PostForm.Get("install_token")
 	}
-	if got == "" {
+	if got == "" && allowCookie {
 		// Cookie set by the wizard welcome form once the operator pastes
 		// INSTALL_TOKEN once. Cleared automatically when the wizard locks.
 		if c, err := r.Cookie("hpg_install_token"); err == nil {
@@ -141,7 +171,10 @@ func installTransportSecure(r *http.Request) bool {
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		return true
 	}
-	host := r.Host
+	return installLoopbackHost(r.Host)
+}
+
+func installLoopbackHost(host string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}

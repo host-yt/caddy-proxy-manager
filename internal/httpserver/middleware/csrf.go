@@ -11,7 +11,7 @@ import (
 // Skips:
 //   - GET, HEAD, OPTIONS, TRACE
 //   - Requests with no session (unauthenticated)
-//   - Install wizard POSTs (bootstrapping before sessions exist)
+//   - Install wizard POSTs (InstallGuard checks origin and authorization)
 //   - /api/* endpoints (use bearer-token auth, no cookie)
 //
 // Cookie-authed POST/PUT/DELETE (including application/json) MUST send

@@ -242,9 +242,9 @@ func (w *Wizard) Start(rw http.ResponseWriter, r *http.Request) {
 	// If operator pasted the install token in the welcome form, persist it
 	// as a cookie for the rest of the wizard so they don't need to re-paste
 	// it on every step. The InstallGuard middleware reads X-Install-Token
-	// / form / query / cookie in that order.
+	// / form body / cookie in that order.
 	_ = r.ParseForm()
-	if tok := strings.TrimSpace(r.FormValue("install_token")); tok != "" {
+	if tok := strings.TrimSpace(r.PostForm.Get("install_token")); tok != "" {
 		// Secure=true whenever we know the connection is TLS. Behind a
 		// reverse proxy we look at X-Forwarded-Proto (matches the pattern
 		// used by SecurityHeaders middleware). The cookie is HttpOnly +
