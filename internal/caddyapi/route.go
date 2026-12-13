@@ -2295,6 +2295,54 @@ func buildMTLSRBAC(r Route) map[string]any {
 	// Caddy placeholder for client cert subject DN (available when TLS policy requires client cert).
 	const certSubjectPlaceholder = "{http.request.tls.client.subject}"
 
+	// forward_auth pattern: reverse_proxy rewritten to the check endpoint.
+	// Bounded request_buffers preserves POST/PUT/PATCH bodies for the
+	// backend without unbounded pre-auth buffering. Non-2xx = 403.
+	check := map[string]any{
+		"handler":         "reverse_proxy",
+		"upstreams":       []any{map[string]any{"dial": panelDial(r.PanelBaseURL)}},
+		"request_buffers": authRequestBodyMaxBytes,
+		"headers": map[string]any{
+			"request": map[string]any{
+				"set":    authHeaders(r, certSubjectPlaceholder),
+				"delete": []string{"Content-Length"},
+			},
+		},
+		"rewrite": map[string]any{
+			"method": "GET",
+			"uri":    checkPath,
+		},
+		"handle_response": []any{
+			// 2xx: auth passed - continue to next handler.
+			map[string]any{
+				"match": map[string]any{"status_code": []int{2}},
+			},
+			// non-2xx: block with 403.
+			map[string]any{
+				"routes": []any{
+					map[string]any{
+						"handle": []any{
+							map[string]any{
+								"handler":     "static_response",
+								"status_code": 403,
+								"body":        "Forbidden\n",
+							},
+						},
+						"terminal": true,
+					},
+				},
+			},
+		},
+	}
+	// An https panel URL must be dialed over verified TLS: the callback
+	// carries the route token, and its 2xx is the authorization decision.
+	if u, err := url.Parse(r.PanelBaseURL); err == nil && u.Scheme == "https" {
+		check["transport"] = map[string]any{
+			"protocol": "http",
+			"tls":      map[string]any{"server_name": u.Hostname()},
+		}
+	}
+
 	return map[string]any{
 		"handler": "subroute",
 		"routes": []any{
@@ -2309,45 +2357,7 @@ func buildMTLSRBAC(r Route) map[string]any {
 							},
 						},
 					},
-					// forward_auth pattern: reverse_proxy rewritten to the check endpoint.
-					// Bounded request_buffers preserves POST/PUT/PATCH bodies for the
-					// backend without unbounded pre-auth buffering. Non-2xx = 403.
-					map[string]any{
-						"handler":         "reverse_proxy",
-						"upstreams":       []any{map[string]any{"dial": panelDial(r.PanelBaseURL)}},
-						"request_buffers": authRequestBodyMaxBytes,
-						"headers": map[string]any{
-							"request": map[string]any{
-								"set":    authHeaders(r, certSubjectPlaceholder),
-								"delete": []string{"Content-Length"},
-							},
-						},
-						"rewrite": map[string]any{
-							"method": "GET",
-							"uri":    checkPath,
-						},
-						"handle_response": []any{
-							// 2xx: auth passed - continue to next handler.
-							map[string]any{
-								"match": map[string]any{"status_code": []int{2}},
-							},
-							// non-2xx: block with 403.
-							map[string]any{
-								"routes": []any{
-									map[string]any{
-										"handle": []any{
-											map[string]any{
-												"handler":     "static_response",
-												"status_code": 403,
-												"body":        "Forbidden\n",
-											},
-										},
-										"terminal": true,
-									},
-								},
-							},
-						},
-					},
+					check,
 				},
 			},
 		},

@@ -1,6 +1,7 @@
 package caddyapi
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,30 @@ func TestLargeCacheTTLDoesNotPanic(t *testing.T) {
 	if s := mustJSON(r); !strings.Contains(s, `"ttl":"10000000s"`) {
 		t.Errorf("TTL not rendered: %s", s)
 	}
+}
+
+// An https panel URL used to be dialed in plaintext on :443, so an on-path
+// attacker could read the route token and answer 2xx to any role check.
+func TestMTLSRBACCallbackUsesTLSForHTTPS(t *testing.T) {
+	rules := []MTLSPathRule{{PathPattern: "/admin/*", RequiredRole: "admin"}}
+	tlsGate := mustJSONAny(t, buildMTLSRBAC(Route{ID: "5", PanelBaseURL: "https://panel.example.com", MTLSPathRules: rules}))
+	if !strings.Contains(tlsGate, `"dial":"panel.example.com:443"`) ||
+		!strings.Contains(tlsGate, `"transport":{"protocol":"http","tls":{"server_name":"panel.example.com"}}`) {
+		t.Errorf("https callback must use verified TLS: %s", tlsGate)
+	}
+	plain := mustJSONAny(t, buildMTLSRBAC(Route{ID: "5", PanelBaseURL: "http://app:8080", MTLSPathRules: rules}))
+	if strings.Contains(plain, `"transport"`) {
+		t.Errorf("http callback keeps the default transport: %s", plain)
+	}
+}
+
+func mustJSONAny(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // Visitor bans must test the client address Caddy resolved through its
