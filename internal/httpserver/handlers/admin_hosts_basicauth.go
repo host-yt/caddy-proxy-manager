@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (h *AdminHandlers) BasicAuthAddUser(w http.ResponseWriter, r *http.Request)
 	redirectWithFlash(w, r, editURL, "User added", "")
 }
 
-// BasicAuthRemoveUser handles POST /admin/hosts/{id}/basic-auth/{username}/delete.
+// BasicAuthRemoveUser handles POST /admin/hosts/{id}/basic-auth/delete.
 // Removes one basic auth account from the route.
 func (h *AdminHandlers) BasicAuthRemoveUser(w http.ResponseWriter, r *http.Request) {
 	if h.DB() == nil {
@@ -94,9 +95,11 @@ func (h *AdminHandlers) BasicAuthRemoveUser(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	editURL := fmt.Sprintf("/admin/hosts/%d/edit", routeID)
-	username := chi.URLParam(r, "username")
-	if username == "" {
-		redirectWithFlash(w, r, editURL, "", "username missing")
+	// Decode the escaped form value so browsers cannot normalize line breaks
+	// in stored usernames on submission. Never use the username in the URL.
+	username, err := url.QueryUnescape(r.PostFormValue("username"))
+	if err != nil || username == "" {
+		redirectWithFlash(w, r, editURL, "", "invalid username")
 		return
 	}
 	_, dbErr := h.DB().ExecContext(ctx,

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -160,4 +161,75 @@ func TestHostsUpdate_ValidationErrorKeepsSubmittedValues(t *testing.T) {
 	if storedPrefix == "/keep-me-xyz" {
 		t.Error("a rejected submission must not be persisted")
 	}
+}
+
+// Stored usernames with URL delimiters must stay out of the form action.
+func TestHostsEdit_BasicAuthRemovalUsesFixedAction(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	const username = "ops/team#on-call+%"
+	const otherUsername = "other-route"
+	if _, err := db.Exec(`INSERT INTO route_basic_auth_users (id, route_id, username, bcrypt_hash)
+		VALUES (41, 7, ?, 'unused'), (42, 8, ?, 'unused')`, username, otherUsername); err != nil {
+		t.Fatal(err)
+	}
+
+	const action = "/admin/hosts/7/basic-auth/delete"
+	invalidEdit := baseEditForm()
+	invalidEdit.Set("domain", "")
+	for _, page := range []struct {
+		name string
+		rec  *httptest.ResponseRecorder
+		code int
+	}{
+		{"edit", getHostEditRec(h), http.StatusOK},
+		{"invalid edit", postHostEditRec(h, invalidEdit), http.StatusUnprocessableEntity},
+	} {
+		body := page.rec.Body.String()
+		if page.rec.Code != page.code ||
+			!strings.Contains(body, `form="del-ba-41"`) ||
+			!strings.Contains(body, `id="del-ba-41" method="POST" action="`+action+`"`) ||
+			!strings.Contains(body, `name="username" value="`+url.QueryEscape(username)+`"`) ||
+			!strings.Contains(html.UnescapeString(body), ">"+username+"</td>") {
+			t.Errorf("%s: status %d, want %d and a fixed action and the stored username in the form body",
+				page.name, page.rec.Code, page.code)
+		}
+	}
+
+	router := chi.NewRouter()
+	router.Use(middleware.VerifyCSRF)
+	router.Post("/admin/hosts/{id}/basic-auth/delete", h.BasicAuthRemoveUser)
+	post := func(user, token string) int {
+		t.Helper()
+		form := url.Values{"csrf_token": {token}, "username": {url.QueryEscape(user)}}
+		req := httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		ctx := middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin", CSRFToken: "test-token"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(ctx))
+		return rec.Code
+	}
+	assertAccounts := func(wantOnRoute7 int) {
+		t.Helper()
+		var route7, route8 int
+		if err := db.QueryRow(`SELECT COUNT(CASE WHEN id = 41 THEN 1 END), COUNT(CASE WHEN id = 42 THEN 1 END)
+			FROM route_basic_auth_users`).Scan(&route7, &route8); err != nil {
+			t.Fatal(err)
+		}
+		if route7 != wantOnRoute7 || route8 != 1 {
+			t.Fatalf("account counts for routes 7 and 8 = (%d, %d), want (%d, 1)", route7, route8, wantOnRoute7)
+		}
+	}
+
+	if code := post(username, ""); code != http.StatusForbidden {
+		t.Fatalf("without CSRF token: got %d, want 403", code)
+	}
+	if code := post(otherUsername, "test-token"); code != http.StatusSeeOther {
+		t.Fatalf("with an account on another route: got %d, want 303", code)
+	}
+	assertAccounts(1)
+	if code := post(username, "test-token"); code != http.StatusSeeOther {
+		t.Fatalf("with matching account and CSRF token: got %d, want 303", code)
+	}
+	assertAccounts(0)
 }

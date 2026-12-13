@@ -535,7 +535,7 @@
             <tr class="border-t border-[rgb(var(--border))]">
               <td class="px-3 py-2 font-mono">{{.Username}}</td>
               <td class="px-3 py-2 text-right">
-                <button type="submit" form="del-ba-{{.Username}}" class="r-btn r-btn-danger-sm cursor-pointer">Remove</button>
+                <button type="submit" form="del-ba-{{.ID}}" class="r-btn r-btn-danger-sm cursor-pointer">Remove</button>
               </td>
             </tr>
             {{end}}
@@ -1384,8 +1384,9 @@ X-Authentik-Meta-Version</pre>
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   </form>
   {{range .BasicAuthUsers}}
-  <form id="del-ba-{{.Username}}" method="POST" action="/admin/hosts/{{$.RouteID}}/basic-auth/{{.Username}}/delete" data-confirm="Remove user {{.Username}}?">
+  <form id="del-ba-{{.ID}}" method="POST" action="/admin/hosts/{{$.RouteID}}/basic-auth/delete" data-confirm="Remove user {{.Username}}?">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="username" value="{{urlquery .Username}}">
   </form>
   {{end}}
 
