@@ -392,52 +392,44 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		"SELECT id, password_hash, role, is_active, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch FROM users WHERE email = ? LIMIT 1",
 		email,
 	).Scan(&userID, &hash, &role, &isActive, &totpEnabled, &smsOTPEnabled, &emailOTPEnabled, &proofEpoch)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Equalize timing: a real account spends ~150ms in Argon2 verify, an
-		// unknown email would return in microseconds and leak account existence.
-		// Burn the same work against a fixed decoy hash before responding.
-		_ = auth.VerifyPassword(decoyPasswordHash(), password)
-		h.recordFail(ctx, email, ip)
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			Action: "login.fail", Entity: "auth", EntityID: maskEmail(email),
-			Meta: map[string]any{"reason": "unknown_email"},
-		})
-		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
-		return
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		h.Logger.Error("login query", "err", err)
 		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: "Server error."}))
 		return
 	}
-	if !isActive {
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
-			Meta: map[string]any{"reason": "disabled"},
-		})
-		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Email: email, Error: "Account is disabled."}))
-		return
+
+	// Initialize the decoy on the first credential check regardless of which
+	// branch it takes, so its one-time creation cost does not mark a denial.
+	decoy := decoyPasswordHash()
+	reason, entityID, auditUserID := "", email, &userID
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		reason, entityID, auditUserID = "unknown_email", maskEmail(email), nil
+	case !isActive:
+		reason = "disabled"
+	case pwdDisabled == "1" && role != "admin":
+		// SSO-only mode keeps the admin password failsafe.
+		reason = "password_login_disabled"
+	}
+	if reason != "" {
+		// Do comparable Argon2 work for accounts that cannot authenticate
+		// with a password, without using their stored credential.
+		_ = auth.VerifyPassword(decoy, password)
+	} else if verifyErr := auth.VerifyPassword(hash, password); verifyErr != nil {
+		if !errors.Is(verifyErr, auth.ErrPasswordMismatch) {
+			// Invalid stored hashes are rejected before Argon2 runs.
+			_ = auth.VerifyPassword(decoy, password)
+		}
+		reason = "bad_password"
 	}
 
-	// SSO-only mode: superadmins (role="admin") bypass the block as failsafe.
-	if pwdDisabled == "1" && role != "admin" {
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
-			Meta: map[string]any{"reason": "password_login_disabled"},
-		})
-		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{
-			Email: email, Error: "Password login disabled - use SSO.",
-		}))
-		return
-	}
-
-	if err := auth.VerifyPassword(hash, password); err != nil {
+	if reason != "" {
+		// Count every rejected credential alike so lockout and its delay
+		// cannot distinguish the branches on subsequent attempts.
 		h.recordFail(ctx, email, ip)
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
-			Meta: map[string]any{"reason": "bad_password"},
+			UserID: auditUserID, Action: "login.fail", Entity: "auth", EntityID: entityID,
+			Meta: map[string]any{"reason": reason},
 		})
 		h.Metrics.LoginEvent("fail", "password", "none")
 		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
