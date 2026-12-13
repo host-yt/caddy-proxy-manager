@@ -40,13 +40,18 @@ func mustJSONAny(t *testing.T, v any) string {
 	return string(b)
 }
 
-// Visitor bans must test the client address Caddy resolved through its
-// trusted proxies (Cloudflare), not the edge peer, or a banned visitor walks
-// through any edge address that is not itself listed.
-func TestVisitorBansMatchClientIP(t *testing.T) {
+// Visitor bans and allow lists must test the client address Caddy resolved
+// through its trusted proxies (Cloudflare), not the edge peer: a banned
+// visitor would walk through any unlisted edge, and an allow list would have
+// to list the edge ranges, letting every Cloudflare visitor in.
+func TestVisitorIPListsMatchClientIP(t *testing.T) {
 	for name, r := range map[string]Route{
 		"always-block list": {GeoBlockCIDRs: "198.51.100.7"},
 		"access deny":       {AccessDeny: []string{"198.51.100.7"}},
+		"access allow":      {AccessBlockAll: true, AccessAllow: []string{"198.51.100.7"}},
+		"maintenance allow": {MaintenanceMode: true, MaintenanceAllow: []string{"198.51.100.7"}},
+		"geo allow":         {GeoMode: "deny", GeoCountries: "PL", GeoAllowCIDRs: "198.51.100.7", GeoModuleAvailable: true},
+		"geo allow closed":  {GeoMode: "deny", GeoCountries: "PL", GeoAllowCIDRs: "198.51.100.7", GeoFailClosed: true},
 	} {
 		r.ID, r.Hosts, r.UpstreamIP, r.UpstreamPort = "3", []string{"b.example.com"}, "10.0.0.5", 80
 		s := mustJSON(r)

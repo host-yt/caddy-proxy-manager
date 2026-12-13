@@ -547,8 +547,11 @@ func (j *BackupDrillJob) drillDSN(schema string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("decrypt db password: %w", err)
 	}
-	// Same builder as the live pool, so the drill honours DB_TLS too.
-	st := *s.DB
+	// Same policy and builder as the live pool, so the drill honours DB_TLS too.
+	st, err := installstate.ApplyDBTLSPolicy(*s.DB)
+	if err != nil {
+		return "", err
+	}
 	st.Name = schema
 	cfg, err := mysqldrv.ParseDSN(installstate.BuildDSN(st, pw))
 	if err != nil {

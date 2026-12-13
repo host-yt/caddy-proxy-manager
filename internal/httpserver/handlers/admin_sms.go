@@ -109,14 +109,14 @@ func (h *AdminHandlers) SettingsSMS(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/settings", "", "SMS: sender ID required when enabled")
 		return
 	}
-	if webhookURL != "" && !isHTTPURL(webhookURL) {
-		redirectWithFlash(w, r, "/admin/settings", "", "SMS: webhook URL must be http(s)")
+	// The token and message text must not cross the network in clear: https
+	// only. SSRF is enforced authoritatively at send time via SafeHTTPClient.
+	if webhookURL != "" && !sms.IsHTTPSURL(webhookURL) {
+		redirectWithFlash(w, r, "/admin/settings", "", "SMS: webhook URL must start with https://")
 		return
 	}
-	// Base URL is admin-set; reject non-http(s) early. SSRF is enforced
-	// authoritatively at send time via security.SafeHTTPClient.
-	if smsapiBase != "" && !isHTTPURL(smsapiBase) {
-		redirectWithFlash(w, r, "/admin/settings", "", "SMS: SMSAPI base URL must be http(s)")
+	if smsapiBase != "" && !sms.IsHTTPSURL(smsapiBase) {
+		redirectWithFlash(w, r, "/admin/settings", "", "SMS: SMSAPI base URL must start with https://")
 		return
 	}
 

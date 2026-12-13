@@ -91,6 +91,9 @@ func newS3Dest(cfg map[string]string) (*s3Dest, error) {
 func newS3Transport(lan bool) *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = pinnedDialer(lan)
+	// No HTTP(S)_PROXY: a proxy would dial the endpoint itself, bypassing the
+	// pinned dial above, and would see every backup and credential header.
+	tr.Proxy = nil
 	// MinIO's own default: a gzip-encoded XML reply from the endpoint would
 	// otherwise be inflated transparently, with no bound, before decoding.
 	tr.DisableCompression = true

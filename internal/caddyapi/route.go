@@ -97,9 +97,9 @@ type Route struct {
 	MaintenanceMessage string // optional plain-text shown inside the page
 
 	// AccessAllow / AccessDeny build a per-route IP allow/deny list using
-	// Caddy's IP matchers. Each entry is a CIDR or single IP. Deny matches
-	// client_ip (the visitor behind a trusted proxy such as Cloudflare); allow
-	// still matches remote_ip, the connection peer. Deny
+	// Caddy's IP matchers. Each entry is a CIDR or single IP. Both lists
+	// match client_ip: the visitor behind a trusted proxy such as Cloudflare,
+	// or the connection peer when no proxy is trusted. Deny
 	// is evaluated first (denies short-circuit with 403); allow then
 	// gates the remainder (empty allow = allow all not denied). Mirrors
 	// NPM's access-list feature, just driven from JSON config instead of
@@ -1187,7 +1187,7 @@ func buildRoute(r Route) map[string]any {
 				acl = append(acl, map[string]any{
 					"match": []any{map[string]any{
 						"not": []any{map[string]any{
-							"remote_ip": map[string]any{"ranges": r.AccessAllow},
+							"client_ip": map[string]any{"ranges": r.AccessAllow},
 						}},
 					}},
 					"handle":   []any{deny403},
@@ -1466,7 +1466,7 @@ func maintenanceWrap(r Route, inner []any) []any {
 		"routes": []any{
 			map[string]any{
 				"match": []any{map[string]any{
-					"remote_ip": map[string]any{"ranges": r.MaintenanceAllow},
+					"client_ip": map[string]any{"ranges": r.MaintenanceAllow},
 				}},
 				"handle":   inner,
 				"terminal": true,
@@ -1894,7 +1894,7 @@ func geoBlockResponse(r Route) map[string]any {
 	}
 }
 
-// GeoAllowCIDRs: IPs/CIDRs added as a NOT remote_ip condition, bypassing the block.
+// GeoAllowCIDRs: IPs/CIDRs added as a NOT client_ip condition, bypassing the block.
 // GeoFailClosed: when the module or country DB is unavailable, block everything
 // but the allow-list instead of serving the route unfiltered.
 func buildGeoBlock(r Route) map[string]any {
@@ -1940,11 +1940,11 @@ func buildGeoBlock(r Route) map[string]any {
 		if !r.GeoFailClosed {
 			return nil
 		}
-		// Stock remote_ip only: the maxmind matcher is exactly what is missing.
+		// Stock client_ip only: the maxmind matcher is exactly what is missing.
 		deny := map[string]any{"handle": []any{denyResp}, "terminal": true}
 		if len(allowRanges) > 0 {
 			deny["match"] = []any{map[string]any{
-				"not": []any{map[string]any{"remote_ip": map[string]any{"ranges": allowRanges}}},
+				"not": []any{map[string]any{"client_ip": map[string]any{"ranges": allowRanges}}},
 			}}
 		}
 		return map[string]any{"handler": "subroute", "routes": []any{deny}}
@@ -1965,12 +1965,12 @@ func buildGeoBlock(r Route) map[string]any {
 		"not": []any{map[string]any{geoMatcherName: geoConf}},
 	}
 
-	// Add NOT remote_ip condition: IPs in allow-list pass through regardless of
+	// Add NOT client_ip condition: IPs in allow-list pass through regardless of
 	// country (allowlist overrides the geo block, in both modes).
 	if len(allowRanges) > 0 {
 		notList, _ := match["not"].([]any)
 		notList = append(notList, map[string]any{
-			"remote_ip": map[string]any{"ranges": allowRanges},
+			"client_ip": map[string]any{"ranges": allowRanges},
 		})
 		match["not"] = notList
 	}

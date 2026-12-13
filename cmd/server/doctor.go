@@ -138,6 +138,11 @@ func doctorDB(ctx context.Context, cfg *config.Config) ([]check, *sql.DB) {
 	if driver == "sqlite3" {
 		dsn = cfg.DB.BuildSQLiteDSN()
 		target = cfg.DB.SQLitePath
+	} else if cfg.DB.DSN == "" {
+		// Same rule as the server: no plaintext password to a remote host.
+		if _, err := installstate.ApplyDBTLSPolicy(installstate.DBState{Host: cfg.DB.Host, TLS: cfg.DB.TLS}); err != nil {
+			return []check{{"database: reachable", statusFail, err.Error()}}, nil
+		}
 	}
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

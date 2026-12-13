@@ -192,7 +192,13 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 
 	if s := state.Get(); s.DB != nil {
-		if err := wizard.Connect(rootCtx); err != nil {
+		if err := wizard.Connect(rootCtx); errors.Is(err, installstate.ErrPlaintextRemoteDB) {
+			// Not retryable: only the operator's env change fixes it. Log and
+			// return the sentinel only: err is built from the saved DB state,
+			// which also holds the password cipher.
+			logger.Error("refusing to start: remote database without TLS; set DB_TLS=true or DB_ALLOW_PLAINTEXT=true", "host", s.DB.Host)
+			return installstate.ErrPlaintextRemoteDB
+		} else if err != nil {
 			logger.Warn("reconnect db failed (wizard can retry)", "err", err)
 		} else {
 			logger.Info("db reconnected from saved state", "host", s.DB.Host, "name", s.DB.Name)
