@@ -298,7 +298,8 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	        COALESCE(r.dial_timeout_ms,0), COALESCE(r.response_header_timeout_ms,0),
 	        COALESCE(cl.geo_block_action,''), COALESCE(cl.geo_block_redirect_url,''),
 	        COALESCE(cl.geo_block_title,''), COALESCE(cl.geo_block_message,''),
-	        COALESCE(cl.geo_block_logo_url,''), COALESCE(cl.geo_block_bg_color,'')
+	        COALESCE(cl.geo_block_logo_url,''), COALESCE(cl.geo_block_bg_color,''),
+		        sv.allowed_port_start, sv.allowed_port_end
 		 FROM routes r
 		 JOIN services sv ON sv.id = r.service_id
 		 LEFT JOIN clients cl ON cl.id = sv.client_id
@@ -351,6 +352,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 
 	var built []caddyapi.Route
 	var ids []int64
+	var allocations [][2]int
 	// Audit rows are COLLECTED here and written after the iterator is closed:
 	// the SQLite pool holds a single connection, so writing from inside the
 	// loop waits on a connection this very loop owns (HPG-009).
@@ -429,6 +431,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		var tlsPQOnly bool
 		var dialTimeoutMs, responseHeaderTimeoutMs int
 		var clGeoAction, clGeoRedirect, clGeoTitle, clGeoMessage, clGeoLogo, clGeoBg string
+		var allocation [2]int
 		if err := rows.Scan(&id, &domain, &aliases, &aliasesVerified, &wildcardEnabled, &wildcardZone, &path, &port, &scheme, &skipTLS, &ws, &fhttps, &h2, &h3, &sslEnabled, &ip,
 			&tunnelResolverIP,
 			&kind, &redirURL, &redirCode, &cacheEnabled, &cacheTTL, &cachePublic, &headersJSON,
@@ -458,7 +461,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			&dnsResolverIP, &dnsResolverPeerIP, &dnsAddressFamily,
 			&requireClientCert, &mtlsCACertPEM, &tlsPQOnly,
 			&dialTimeoutMs, &responseHeaderTimeoutMs,
-			&clGeoAction, &clGeoRedirect, &clGeoTitle, &clGeoMessage, &clGeoLogo, &clGeoBg); err != nil {
+			&clGeoAction, &clGeoRedirect, &clGeoTitle, &clGeoMessage, &clGeoLogo, &clGeoBg, &allocation[0], &allocation[1]); err != nil {
 			return nil, nil, err
 		}
 		// Re-check plan entitlement at build time so revoking the flag takes effect immediately.
@@ -775,6 +778,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			})
 		}
 		ids = append(ids, id)
+		allocations = append(allocations, allocation)
 	}
 	// Iteration errors are as fatal as the query error: a half-read route set
 	// would publish a node config missing whatever the driver stopped on.
@@ -801,6 +805,18 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	); err != nil {
 		return nil, nil, err
 	}
+	// Reject the route as a unit: removing just a bad child can turn a
+	// location or pool into a request to the default backend.
+	kept := 0
+	for i, r := range built {
+		if err := checkStoredChildPorts(r, allocations[i][0], allocations[i][1]); err != nil {
+			notes[ids[i]] = compileNote{compileTargetRejected, err.Error()}
+			continue
+		}
+		built[kept], ids[kept] = r, ids[i]
+		kept++
+	}
+	built, ids = built[:kept], ids[:kept]
 	s.attachRBACTokens(built, ids, nodeID)
 	// Fail-closed re-screen of every dial target; must run after the upstream
 	// and location-rule attachments, which add targets of their own.
@@ -995,6 +1011,30 @@ func panelBaseURL(askURL string) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
+}
+
+func checkStoredChildPorts(r caddyapi.Route, start, end int) error {
+	if r.Kind == "redirect" {
+		return nil
+	}
+	if !r.External {
+		for _, u := range r.Upstreams { // disabled members were not attached
+			if err := checkChildPort(u.Port, start, end); err != nil {
+				return fmt.Errorf("upstream pool: %w", err)
+			}
+		}
+	}
+	for _, rule := range r.LocationRules {
+		switch rule.Action {
+		case "redirect", "block", "rewrite":
+			continue
+		default: // the Caddy builder treats any other action as proxy
+			if err := checkChildPort(rule.UpstreamPort, start, end); err != nil {
+				return fmt.Errorf("location rule %s: %w", rule.Path, err)
+			}
+		}
+	}
+	return nil
 }
 
 // attachRouteUpstreams fills caddyapi.Route.Upstreams for the built routes via

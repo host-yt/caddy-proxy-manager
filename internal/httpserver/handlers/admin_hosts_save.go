@@ -118,8 +118,8 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	lbTryIntervalMs := clampInt(atoiDefault(r.FormValue("lb_try_interval_ms"), 250), 0, 60000)
 	dialTimeoutMs := clampInt(atoiDefault(r.FormValue("dial_timeout_ms"), 0), 0, 300000)
 	responseHeaderTimeoutMs := clampInt(atoiDefault(r.FormValue("response_header_timeout_ms"), 0), 0, 300000)
-	// Additional backends arrive as parallel arrays. Admin-only internal
-	// targets (same trust level as backend_ip) so the host validator suffices.
+	// Additional backends arrive as parallel arrays. Each enabled pool
+	// member is also checked against the service allocation before saving.
 	upHosts := r.Form["upstream_host[]"]
 	upPorts := r.Form["upstream_port[]"]
 	upWeights := r.Form["upstream_weight[]"]
@@ -964,10 +964,26 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// HPG-008: the edit form used to write a port or path the create path would
 	// have refused. Same command, same rules, full resulting state.
-	if err := h.Routes.ValidateRouteState(ctx, serviceID, id, routes.RouteState{
+	state := routes.RouteState{
 		Kind: kind, External: external, UpstreamPort: port, PathPrefix: pathPrefix,
 		SSL: ssl, WebSocket: websocket, RedirectURL: redirectURL,
-	}); err != nil {
+	}
+	if kind == "proxy" {
+		// External origins ignore the pool but still emit proxy locations.
+		if !external {
+			for _, u := range newUpstreams {
+				if u.Enabled {
+					state.ChildPorts = append(state.ChildPorts, u.Port)
+				}
+			}
+		}
+		for _, rule := range newLocationRules {
+			if rule.Action == "proxy" {
+				state.ChildPorts = append(state.ChildPorts, rule.UpstreamPort)
+			}
+		}
+	}
+	if err := h.Routes.ValidateRouteState(ctx, serviceID, id, state); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
 		return
 	}
@@ -1131,9 +1147,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// The port check above ran unlocked; a concurrent range change could have
 	// narrowed the service since.
-	if err := routes.CheckLockedPort(ctx, tx, serviceID, routes.RouteState{
-		Kind: kind, External: external, UpstreamPort: port,
-	}); err != nil {
+	if err := routes.CheckLockedPort(ctx, tx, serviceID, state); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
 		return
 	}
@@ -1358,6 +1372,12 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Keep the parent and child writes under the same service allocation lock.
+	if err := rewriteHostChildren(ctx, tx, id, newUpstreams, newLocationRules); err != nil {
+		h.Logger.Warn("host child rules rewrite failed", "id", id, "err", err)
+		redirectWithFlash(w, r, editPath, "", "update failed")
+		return
+	}
 	if cerr := tx.Commit(); cerr != nil {
 		if strings.Contains(cerr.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "another route already owns this domain+path")
@@ -1383,45 +1403,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			EntityID: itoa64(id),
 			Meta:     map[string]any{"enabled": requireClientCert},
 		})
-	}
-	// Rewrite child collections atomically (DELETE+INSERT in a tx) so a partial
-	// failure can't leave an empty upstream pool or half-applied location rules.
-	if tx, txErr := h.DB().BeginTx(ctx, nil); txErr == nil {
-		_, e1 := tx.ExecContext(ctx, `DELETE FROM route_upstreams WHERE route_id = ?`, id)
-		var e2 error
-		for i, u := range newUpstreams {
-			enInt := 0
-			if u.Enabled {
-				enInt = 1
-			}
-			// Per-upstream passive health columns are left at their defaults:
-			// stock Caddy cannot honor them, so the UI no longer sets them.
-			if _, e2 = tx.ExecContext(ctx,
-				`INSERT INTO route_upstreams
-				 (route_id, host, port, weight, max_requests, enabled, sort_order)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				id, u.Host, u.Port, u.Weight, u.MaxRequests, enInt, i); e2 != nil {
-				break
-			}
-		}
-		_, e3 := tx.ExecContext(ctx, `DELETE FROM route_location_rules WHERE route_id = ?`, id)
-		var e4 error
-		for i, rule := range newLocationRules {
-			if _, e4 = tx.ExecContext(ctx,
-				`INSERT INTO route_location_rules
-				 (route_id, sort_order, path_glob, action, upstream_scheme, upstream_host, upstream_port, redirect_url, redirect_code, rewrite_uri)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				id, i, rule.Path, rule.Action, rule.UpstreamScheme, nullableString(rule.UpstreamHost), nullableInt(rule.UpstreamPort),
-				nullableString(rule.RedirectURL), rule.RedirectCode, nullableString(rule.RewriteURI)); e4 != nil {
-				break
-			}
-		}
-		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-			_ = tx.Rollback()
-			h.Logger.Warn("host child rules rewrite failed", "id", id, "err", firstErr(e1, e2, e3, e4))
-		} else {
-			_ = tx.Commit()
-		}
 	}
 	// DNS steering: additive UPDATE (like portal_protect below) so a failure
 	// here can't roll back the rest of the host edit. Other roles never see the
@@ -1527,4 +1508,32 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		dest += "#tab=" + tab
 	}
 	redirectWithFlash(w, r, dest, "Host updated", "")
+}
+
+// rewriteHostChildren replaces the collections inside the host update transaction.
+func rewriteHostChildren(ctx context.Context, tx *sql.Tx, id int64, upstreams []upstreamRow, rules []locationRuleRow) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM route_upstreams WHERE route_id = ?`, id); err != nil {
+		return err
+	}
+	for i, u := range upstreams {
+		// Stock Caddy cannot honor per-upstream passive health settings.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO route_upstreams
+			 (route_id, host, port, weight, max_requests, enabled, sort_order)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`, id, u.Host, u.Port, u.Weight, u.MaxRequests, u.Enabled, i); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM route_location_rules WHERE route_id = ?`, id); err != nil {
+		return err
+	}
+	for i, rule := range rules {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO route_location_rules
+			 (route_id, sort_order, path_glob, action, upstream_scheme, upstream_host, upstream_port, redirect_url, redirect_code, rewrite_uri)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, i, rule.Path, rule.Action, rule.UpstreamScheme,
+			nullableString(rule.UpstreamHost), nullableInt(rule.UpstreamPort), nullableString(rule.RedirectURL),
+			rule.RedirectCode, nullableString(rule.RewriteURI)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

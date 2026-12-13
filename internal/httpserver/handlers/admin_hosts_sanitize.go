@@ -416,16 +416,6 @@ func int64Default(s string) int64 {
 	return n
 }
 
-// firstErr returns the first non-nil error.
-func firstErr(errs ...error) error {
-	for _, e := range errs {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
-}
-
 // recoverBg logs and swallows a panic in a fire-and-forget handler goroutine.
 // These have no Recoverer middleware (that only wraps the request goroutine),
 // so one panic in a detached push would otherwise crash the whole process.

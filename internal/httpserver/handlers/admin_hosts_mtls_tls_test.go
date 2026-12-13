@@ -605,6 +605,23 @@ func TestAPIServicePorts_RefusesRangeExcludingRoute(t *testing.T) {
 	if s, e := rangeOf(); s != 10000 || e != 20000 {
 		t.Fatalf("service changed on refusal: %d-%d", s, e)
 	}
+	for _, child := range []struct{ insert, remove string }{
+		{`INSERT INTO route_upstreams (route_id, host, port) VALUES (7, '10.9.9.9', 11000)`,
+			`UPDATE route_upstreams SET enabled = 0 WHERE route_id = 7`},
+		{`INSERT INTO route_location_rules (route_id, path_glob, action, upstream_host, upstream_port)
+		    VALUES (7, '/app/*', 'proxy', '10.9.9.9', 11000)`,
+			`DELETE FROM route_location_rules WHERE route_id = 7`},
+	} {
+		if _, err := db.Exec(child.insert); err != nil {
+			t.Fatal(err)
+		}
+		if code := put(`{"allowed_port_start":10000,"allowed_port_end":10500}`); code != http.StatusConflict {
+			t.Fatalf("narrowing past child port: status %d, want 409", code)
+		}
+		if _, err := db.Exec(child.remove); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if code := put(`{"allowed_port_start":10000,"allowed_port_end":10500}`); code != http.StatusOK {
 		t.Fatalf("narrowing around route 7: status %d, want 200", code)
 	}

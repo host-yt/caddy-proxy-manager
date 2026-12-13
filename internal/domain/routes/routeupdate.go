@@ -36,6 +36,7 @@ type RouteState struct {
 	Kind         string // "" / "proxy" / "redirect"
 	External     bool
 	UpstreamPort int
+	ChildPorts   []int // enabled internal pool members and proxy location targets
 	PathPrefix   string
 	SSL          bool
 	WebSocket    bool
@@ -75,15 +76,35 @@ func (s *Service) loadRoutePlan(ctx context.Context, serviceID int64) (routePlan
 	return p, nil
 }
 
-// checkRouteState is the rule set itself. Redirect routes never dial, external
-// routes target the origin's own port, so neither is bound by the customer port
-// allocation.
-func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64, st RouteState, p routePlan) error {
-	dials := st.Kind != "redirect" && !st.External
-	if dials {
-		if st.UpstreamPort < p.portStart || st.UpstreamPort > p.portEnd {
-			return ErrPortOutOfRange
+func checkAllocatedPorts(st RouteState, start, end int) error {
+	if st.Kind == "redirect" {
+		return nil
+	}
+	if !st.External && (st.UpstreamPort < start || st.UpstreamPort > end) {
+		return ErrPortOutOfRange
+	}
+	for _, port := range st.ChildPorts {
+		if err := checkChildPort(port, start, end); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func checkChildPort(port, start, end int) error {
+	if port < start || port > end {
+		return fmt.Errorf("child upstream port %d: %w", port, ErrPortOutOfRange)
+	}
+	return nil
+}
+
+// checkRouteState checks the allocation and the plan. Only the primary
+// origin of an external route is exempt from the allocation check.
+func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64, st RouteState, p routePlan) error {
+	if err := checkAllocatedPorts(st, p.portStart, p.portEnd); err != nil {
+		return err
+	}
+	if st.Kind != "redirect" && !st.External {
 		var used int
 		if err := s.DB.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM routes WHERE service_id = ? AND upstream_port = ? AND id <> ?",
@@ -110,16 +131,22 @@ func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64,
 	return nil
 }
 
-// RoutesOutsidePorts counts the service's dialing routes (same rule as
-// checkRouteState) whose port falls outside [start,end]. A range change must
+// RoutesOutsidePorts counts routes with any allocated port outside [start,end].
+// A range change must
 // not leave them live on ports the service no longer owns. Run it on the tx that
 // holds LockServicePortRange so no route write slips in before the range UPDATE.
 func RoutesOutsidePorts(ctx context.Context, tx *sql.Tx, serviceID int64, start, end int) (int, error) {
 	var n int
 	err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM routes WHERE service_id = ? AND kind <> 'redirect'
-		    AND COALESCE(upstream_external,0) = 0 AND (upstream_port < ? OR upstream_port > ?)`,
-		serviceID, start, end).Scan(&n)
+		`SELECT COUNT(*) FROM routes r WHERE r.service_id = ? AND r.kind <> 'redirect'
+		    AND ((COALESCE(r.upstream_external,0) = 0 AND (
+		          r.upstream_port NOT BETWEEN ? AND ?
+		          OR EXISTS (SELECT 1 FROM route_upstreams u WHERE u.route_id = r.id
+		                     AND COALESCE(u.enabled,1) <> 0 AND u.port NOT BETWEEN ? AND ?)))
+		         OR EXISTS (SELECT 1 FROM route_location_rules l WHERE l.route_id = r.id
+		                    AND l.action NOT IN ('redirect','block','rewrite')
+		                    AND COALESCE(l.upstream_port,0) NOT BETWEEN ? AND ?))`,
+		serviceID, start, end, start, end, start, end).Scan(&n)
 	return n, err
 }
 
@@ -135,20 +162,17 @@ func LockServicePortRange(ctx context.Context, tx *sql.Tx, serviceID int64) (sta
 	return start, end, err
 }
 
-// CheckLockedPort re-validates a dialing route's port under the service lock,
+// CheckLockedPort re-validates a dialing route's allocated ports under the service lock,
 // inside the tx that writes the route.
 func CheckLockedPort(ctx context.Context, tx *sql.Tx, serviceID int64, st RouteState) error {
-	if st.Kind == "redirect" || st.External {
+	if st.Kind == "redirect" || (st.External && len(st.ChildPorts) == 0) {
 		return nil
 	}
 	start, end, err := LockServicePortRange(ctx, tx, serviceID)
 	if err != nil {
 		return err
 	}
-	if st.UpstreamPort < start || st.UpstreamPort > end {
-		return ErrPortOutOfRange
-	}
-	return nil
+	return checkAllocatedPorts(st, start, end)
 }
 
 // ScreenTenantString rejects a tenant-supplied string Caddy would expand as a

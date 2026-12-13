@@ -177,3 +177,51 @@ func pickWP1(t *testing.T, built []caddyapi.Route, ids []int64, id int64) caddya
 	t.Fatalf("route %d not built", id)
 	return caddyapi.Route{}
 }
+
+func TestBuildRejectsStoredChildPortsOutsideAllocation(t *testing.T) {
+	for _, tc := range []struct{ name, child, reason string }{
+		{"enabled pool member",
+			`INSERT INTO route_upstreams (route_id, host, port) VALUES (10, '10.0.0.9', 8091)`,
+			"upstream pool"},
+		{"proxy location",
+			`INSERT INTO route_location_rules (route_id, path_glob, action, upstream_host, upstream_port)
+			  VALUES (10, '/app/*', 'proxy', '10.0.0.9', 8091)`,
+			"location rule"},
+		{"disabled pool member",
+			`INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES (10, '10.0.0.9', 8091, 0)`,
+			""},
+		{"in range location",
+			`INSERT INTO route_location_rules (route_id, path_glob, action, upstream_host, upstream_port)
+			  VALUES (10, '/app/*', 'proxy', '10.0.0.9', 8090)`,
+			""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := migratedSQLite(t)
+			id := seedWP1(t, db, "", "")
+			for _, q := range []string{`UPDATE services SET allowed_port_start = 8080, allowed_port_end = 8090 WHERE id = 1`, tc.child} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc := &Service{DB: db, Logger: slog.Default()}
+			built, ids, err := svc.buildRoutesForNode(context.Background(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.reason == "" {
+				pickWP1(t, built, ids, id)
+				return
+			}
+			if len(built) != 0 || len(ids) != 0 {
+				t.Fatalf("route %d with invalid child target was built", id)
+			}
+			var status, reason string
+			if err := db.QueryRow("SELECT last_compile_status, last_compile_reason FROM routes WHERE id = ?", id).Scan(&status, &reason); err != nil {
+				t.Fatal(err)
+			}
+			if status != compileTargetRejected || !strings.Contains(reason, tc.reason) {
+				t.Fatalf("status=%q reason=%q, expected rejection of %s", status, reason, tc.reason)
+			}
+		})
+	}
+}

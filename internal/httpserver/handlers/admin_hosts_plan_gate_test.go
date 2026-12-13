@@ -60,3 +60,46 @@ func TestHostsUpdate_ScopedEditPlanGates(t *testing.T) {
 		t.Errorf("external: got %q, want plan refusal", out)
 	}
 }
+
+func TestHostsUpdate_ScopedChildPortAllocation(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role, is_restricted) VALUES (2, 'scoped@b.c', 'x', 'admin', 1)`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	form := baseEditForm()
+	form.Set("upstream_host[]", "10.9.9.9")
+	form.Set("upstream_port[]", "20000")
+	form.Set("loc_path[]", "/app/*")
+	form.Set("loc_action[]", "proxy")
+	form.Set("loc_upstream_host[]", "10.9.9.9")
+	form.Set("loc_upstream_port[]", "10000")
+	if out := postHostEditScoped(t, db, form); strings.Contains(out, "err=") {
+		t.Fatalf("valid child ports rejected: %q", out)
+	}
+	for _, tc := range []struct{ field, valid, query string }{
+		{"upstream_port[]", "20000", "SELECT port FROM route_upstreams WHERE route_id = 7"},
+		{"loc_upstream_port[]", "10000", "SELECT upstream_port FROM route_location_rules WHERE route_id = 7"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			form.Set(tc.field, "9999")
+			defer form.Set(tc.field, tc.valid)
+			form.Set("port", "10002")
+			if out := postHostEditScoped(t, db, form); !strings.Contains(out, "allowed+range") {
+				t.Fatalf("expected child allocation rejection: %q", out)
+			}
+			var port string
+			if err := db.QueryRow(tc.query).Scan(&port); err != nil || port != tc.valid {
+				t.Fatalf("stored child port=%q, err=%v; want %s", port, err, tc.valid)
+			}
+			var primary int
+			if err := db.QueryRow("SELECT upstream_port FROM routes WHERE id = 7").Scan(&primary); err != nil || primary != 10001 {
+				t.Fatalf("primary port=%d, err=%v; want 10001", primary, err)
+			}
+		})
+	}
+}
