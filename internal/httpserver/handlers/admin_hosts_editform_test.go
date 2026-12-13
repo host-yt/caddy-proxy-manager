@@ -161,3 +161,39 @@ func TestHostsUpdate_ValidationErrorKeepsSubmittedValues(t *testing.T) {
 		t.Error("a rejected submission must not be persisted")
 	}
 }
+
+func TestHostsUpdate_CacheTTLValidation(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	form := baseEditForm()
+	form.Set("cache_enabled", "1")
+	for _, tc := range []struct {
+		input  string
+		status int
+		stored int
+	}{
+		{"31536000", http.StatusSeeOther, 31536000},
+		{"31536001", http.StatusUnprocessableEntity, 31536000},
+		{"-1", http.StatusUnprocessableEntity, 31536000},
+		{"999999999999999999999", http.StatusUnprocessableEntity, 31536000},
+		{"1.5", http.StatusUnprocessableEntity, 31536000},
+		{"0", http.StatusSeeOther, 60},
+		{"", http.StatusSeeOther, 60},
+	} {
+		form.Set("cache_ttl_secs", tc.input)
+		rec := postHostEditRec(h, form)
+		if rec.Code != tc.status {
+			t.Fatalf("TTL %q: status = %d, want %d (location %q)", tc.input, rec.Code, tc.status, rec.Header().Get("Location"))
+		}
+		if tc.status == http.StatusUnprocessableEntity && !strings.Contains(rec.Body.String(), "Cache TTL must be a whole number") {
+			t.Errorf("TTL %q: missing field error", tc.input)
+		}
+		var stored int
+		if err := db.QueryRow("SELECT cache_ttl_secs FROM routes WHERE id = 7").Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored != tc.stored {
+			t.Errorf("TTL %q: stored %d, want %d", tc.input, stored, tc.stored)
+		}
+	}
+}

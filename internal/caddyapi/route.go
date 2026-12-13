@@ -22,6 +22,12 @@ import (
 // pin node memory with an arbitrary-size body.
 const authRequestBodyMaxBytes = 10 << 20 // 10 MiB
 
+// DefaultCacheTTLSeconds applies when no TTL is configured.
+const DefaultCacheTTLSeconds = 60
+
+// MaxCacheTTLSeconds matches the upper limit in the host edit form.
+const MaxCacheTTLSeconds = 31536000
+
 // BasicAuthUser is one account entry for Caddy's http_basic provider.
 type BasicAuthUser struct {
 	Username string
@@ -1295,25 +1301,28 @@ func cacheControlHandler(value string) map[string]any {
 // plain upstream that authenticates a cookie carries no Route flag at all.
 func buildCacheHandlers(r Route) []any {
 	ttl := r.CacheTTLSeconds
-	if ttl <= 0 {
-		ttl = 60
+	// Older saves could persist out-of-range values. Keep the route usable
+	// and emit a valid cache duration without changing the stored setting.
+	if ttl <= 0 || ttl > MaxCacheTTLSeconds {
+		ttl = DefaultCacheTTLSeconds
 	}
 	if RouteAuthGated(r) {
 		return []any{cacheControlHandler("private, no-store")}
 	}
-	scope := "private, max-age=" + itoa(ttl)
+	ttlSeconds := strconv.Itoa(ttl)
+	scope := "private, max-age=" + ttlSeconds
 	// Audience-restricted routes may still use the node cache (Caddy enforces
 	// the ACL before it), but a shared cache downstream cannot - never public.
 	sharedPublic := r.CachePublic && !routeAudienceRestricted(r)
 	if sharedPublic {
-		scope = "public, max-age=" + itoa(ttl)
+		scope = "public, max-age=" + ttlSeconds
 	}
 	fresh := []any{}
 	// The node cache is shared between callers, so it may only hold content
 	// declared public. Bypassing on Cookie/Authorization is not enough: an
 	// upstream can authenticate X-API-Key or any header we cannot enumerate.
 	if r.CacheModuleAvailable && r.CachePublic {
-		ttlStr := itoa(ttl) + "s"
+		ttlStr := ttlSeconds + "s"
 		cacheH := map[string]any{"handler": "cache", "ttl": ttlStr, "stale": ttlStr}
 		// Credential headers stay in the key even when an operator sets
 		// CacheVary, so a vary list can never widen an entry's audience.
@@ -2242,20 +2251,7 @@ func forwardAuthGate(fwd map[string]any, checkURI string, match []any) map[strin
 	return map[string]any{"handler": "subroute", "routes": []any{route}}
 }
 
-// itoa avoids strconv dep in this hot path; ports are 1..65535.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [6]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
-}
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // authHeaders builds the header set the forward_auth subrequest carries to the
 // panel: the client-cert identity (serial + fingerprint; subject is display only) plus, when the control plane issued one, the

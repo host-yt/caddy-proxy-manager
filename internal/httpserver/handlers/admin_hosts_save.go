@@ -437,9 +437,17 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 
 	groupID, _ := strconv.ParseInt(r.FormValue("group_id"), 10, 64)
 
-	cacheTTL, _ := strconv.Atoi(r.FormValue("cache_ttl_secs"))
-	if cacheTTL <= 0 {
-		cacheTTL = 60
+	cacheTTL := caddyapi.DefaultCacheTTLSeconds
+	if raw := strings.TrimSpace(r.FormValue("cache_ttl_secs")); raw != "" {
+		ttl, err := strconv.Atoi(raw)
+		if err != nil || ttl < 0 || ttl > caddyapi.MaxCacheTTLSeconds {
+			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "cache_ttl_secs",
+				fmt.Sprintf("Cache TTL must be a whole number from 0 to %d seconds.", caddyapi.MaxCacheTTLSeconds))
+			return
+		}
+		if ttl > 0 {
+			cacheTTL = ttl
+		}
 	}
 	tag := strings.TrimSpace(r.FormValue("tag"))
 	if len(tag) > 64 {

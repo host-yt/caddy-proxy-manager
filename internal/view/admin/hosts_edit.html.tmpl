@@ -468,6 +468,7 @@
         <div>
           <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-cache_ttl_secs">TTL (seconds)</label>
           <input id="f-cache_ttl_secs" name="cache_ttl_secs" type="number" min="0" max="31536000" value="{{.CacheTTLSecs}}" class="r-input w-full">
+          {{with index .FieldErrors "cache_ttl_secs"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
         </div>
         <div class="col-span-2">
           <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-cache_vary">Vary headers (cache key)</label>

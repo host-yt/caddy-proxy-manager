@@ -753,7 +753,7 @@ func submittedHostEditData(r *http.Request, rt *routes.Service) hostEditData {
 		HTTP3:                   f("http3") == "1",
 		CacheEnabled:            f("cache_enabled") == "1",
 		CachePublic:             f("cache_public") == "1",
-		CacheTTLSecs:            clampInt(atoiDefault(f("cache_ttl_secs"), 60), 1, 86400),
+		CacheTTLSecs:            atoiDefault(f("cache_ttl_secs"), caddyapi.DefaultCacheTTLSeconds),
 		CustomHeaders:           f("custom_headers"),
 		Tag:                     strings.TrimSpace(f("tag")),
 		MaintenanceMode:         f("maintenance_mode") == "1",

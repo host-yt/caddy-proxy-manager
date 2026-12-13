@@ -199,3 +199,36 @@ func TestAudienceRestrictedPublicKeepsSetCookie(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildNodeConfigCacheTTL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ttl  int
+		want string
+	}{
+		{"supported_maximum", 31536000, "31536000"},
+		{"legacy_out_of_range", 31536001, "60"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cached := Route{
+				ID: "1", Hosts: []string{"cached.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80,
+				CacheEnabled: true, CachePublic: true, CacheTTLSeconds: tc.ttl,
+			}
+			other := Route{
+				ID: "2", Hosts: []string{"other.example.com"}, UpstreamIP: "10.0.0.2", UpstreamPort: 80,
+			}
+			b, err := json.Marshal(BuildNodeConfig([]Route{cached, other}, NodeSettings{CacheModuleAvailable: true}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				`"stale":"` + tc.want + `s","ttl":"` + tc.want + `s"`,
+				`"public, max-age=` + tc.want + `"`, `"other.example.com"`,
+			} {
+				if !strings.Contains(string(b), want) {
+					t.Errorf("node config missing %s", want)
+				}
+			}
+		})
+	}
+}
