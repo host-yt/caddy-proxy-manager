@@ -550,7 +550,14 @@ func (j *BackupDrillJob) drillDSN(schema string) (string, error) {
 	// Same builder as the live pool, so the drill honours DB_TLS too.
 	st := *s.DB
 	st.Name = schema
-	return installstate.BuildDSN(st, pw), nil
+	cfg, err := mysqldrv.ParseDSN(installstate.BuildDSN(st, pw))
+	if err != nil {
+		return "", err
+	}
+	// The replay allowlist matches statement prefixes only; with multi
+	// statements on, an allowed INSERT could carry a trailing statement.
+	cfg.MultiStatements = false
+	return cfg.FormatDSN(), nil
 }
 
 // writeDrillRow appends one row to restore_drill_status for history and UI.
@@ -620,6 +627,7 @@ func (j *BackupDrillJob) openExternalDrillDB(ctx context.Context, dsn string) (*
 		return nil, fmt.Errorf("parse HPG_DRILL_DSN: %w", err)
 	}
 	cfg.ParseTime, cfg.Loc, cfg.Params = true, time.UTC, map[string]string{"charset": "utf8mb4"}
+	cfg.MultiStatements = false // see drillDSN
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
 		return nil, fmt.Errorf("open HPG_DRILL_DSN: %w", err)

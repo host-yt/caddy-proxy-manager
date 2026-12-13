@@ -16,6 +16,7 @@ import (
 	mysqldrv "github.com/go-sql-driver/mysql"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/backup"
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 )
@@ -207,5 +208,34 @@ func TestCreateDBErrorAccessDenied(t *testing.T) {
 	}
 	if strings.Contains(createDBError("x", errors.New("boom")).Error(), "HPG_DRILL_DSN") {
 		t.Fatal("unexpected hint")
+	}
+}
+
+// The replay allowlist checks statement prefixes, so the drill connection
+// must never run a trailing statement smuggled after an allowed one.
+func TestDrillDSNDisablesMultiStatements(t *testing.T) {
+	st, err := installstate.New(t.TempDir(), strings.Repeat("a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw, err := st.Encrypt("pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := st.Get()
+	s.DB = &installstate.DBState{Host: "db", Port: 3306, Name: "hpg", User: "u", PasswordCipher: pw, TLS: true}
+	if err := st.Save(&s); err != nil {
+		t.Fatal(err)
+	}
+	dsn, err := (&BackupDrillJob{State: st}).drillDSN("hpg_drill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := mysqldrv.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MultiStatements || cfg.DBName != "hpg_drill" || cfg.Passwd != "pw" || cfg.TLSConfig != "true" {
+		t.Fatalf("drill DSN: multi=%t db=%q tls=%q", cfg.MultiStatements, cfg.DBName, cfg.TLSConfig)
 	}
 }
