@@ -1244,12 +1244,13 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		userID   int64
-		fullName sql.NullString
-		isActive bool
+		userID      int64
+		storedEmail string
+		fullName    sql.NullString
+		isActive    bool
 	)
-	err := db.QueryRowContext(ctx, "SELECT id, full_name, is_active FROM users WHERE email = ?", email).
-		Scan(&userID, &fullName, &isActive)
+	err := db.QueryRowContext(ctx, "SELECT id, email, full_name, is_active FROM users WHERE email = ?", email).
+		Scan(&userID, &storedEmail, &fullName, &isActive)
 	flash := "If that email exists, a reset link is on its way."
 	if err == nil && isActive {
 		token, terr := auth.CreateResetToken(ctx, db, userID, clientIPFromReq(r))
@@ -1259,7 +1260,8 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			if fullName.Valid && fullName.String != "" {
 				name = fullName.String
 			}
-			if sendErr := h.Mailer.Send(ctx, email, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
+			// Database collation can match addresses that route to different mailboxes.
+			if sendErr := h.Mailer.Send(ctx, storedEmail, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
 				"Name": name, "AppName": "Hostyt Proxy", "ResetURL": resetURL, "ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			}); sendErr != nil {
 				h.Logger.Warn("password reset email send", "err", sendErr, "user_id", userID)
