@@ -475,9 +475,22 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	sess := middleware.SessionFromContext(r.Context())
-	if !h.scopeCheckRoute(r.Context(), sess, id) {
+	if sess == nil || h.Sessions == nil || !h.scopeCheckRoute(r.Context(), sess, id) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
+	}
+
+	// Reload the original cookie so expiry, logout and epoch revocation apply
+	// to this stream just as they do to a new request. The opening identity
+	// and role already passed the route middleware.
+	authorized := func() bool {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		current, err := h.Sessions.Load(ctx, r)
+		return err == nil && current != nil &&
+			current.UserID == sess.UserID && current.Role == sess.Role &&
+			current.ImpersonatorUserID == sess.ImpersonatorUserID &&
+			h.scopeCheckRoute(ctx, current, id) && ctx.Err() == nil
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -492,10 +505,16 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
-	// Clear the server WriteTimeout (30s) for this conn: it's an absolute
-	// deadline from response start, so a long-lived SSE stream gets killed
-	// mid-flight (Caddy then 502s the upstream -> browser ERR_HTTP2_PROTOCOL_ERROR).
-	_ = rc.SetWriteDeadline(time.Time{})
+	// Replace the absolute server write deadline with a deadline per frame.
+	// Clear it while idle so healthy streams can outlive WriteTimeout.
+	writeFrame := func(frame string) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if _, err := fmt.Fprint(w, frame); err != nil || rc.Flush() != nil {
+			return false
+		}
+		_ = rc.SetWriteDeadline(time.Time{})
+		return true
+	}
 
 	ch := h.AccessLogBroker.Subscribe(id)
 	defer h.AccessLogBroker.Unsubscribe(id, ch)
@@ -504,16 +523,18 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 	tick := time.NewTicker(25 * time.Second)
 	defer tick.Stop()
 
-	fmt.Fprint(w, "data: connected\n\n")
-	rc.Flush()
+	if !writeFrame("data: connected\n\n") {
+		return
+	}
 
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-tick.C:
-			fmt.Fprint(w, ": heartbeat\n\n")
-			rc.Flush()
+			if !authorized() || !writeFrame(": heartbeat\n\n") {
+				return
+			}
 		case e, ok := <-ch:
 			if !ok {
 				return
@@ -536,8 +557,9 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 			if err != nil {
 				continue
 			}
-			fmt.Fprintf(w, "event: log\ndata: %s\n\n", b)
-			rc.Flush()
+			if !authorized() || !writeFrame("event: log\ndata: "+string(b)+"\n\n") {
+				return
+			}
 		}
 	}
 }
