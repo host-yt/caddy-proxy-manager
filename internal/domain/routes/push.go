@@ -78,6 +78,11 @@ func (s *Service) schedulePush(nodeID int64) {
 		}
 		mcancel()
 	}
+	s.schedulePushInMemory(nodeID)
+}
+
+// schedulePushInMemory starts the fast path for an already durable request.
+func (s *Service) schedulePushInMemory(nodeID int64) {
 	window := time.Duration(s.PushDebounceMs) * time.Millisecond
 	if window <= 0 {
 		go func() {

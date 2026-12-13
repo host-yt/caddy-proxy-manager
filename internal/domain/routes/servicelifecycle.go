@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Why a route sits in status 'disabled'. NULL/"" means an operator turned it
@@ -51,6 +53,67 @@ func (s *Service) ResumeService(ctx context.Context, serviceID int64) error {
 // operator can still inspect or export them.
 func (s *Service) TerminateService(ctx context.Context, serviceID int64) error {
 	return s.setServiceState(ctx, serviceID, "terminated")
+}
+
+// DeleteServiceRecord deletes the service after its HTTP routes have been
+// removed through Delete, and queues a full rebuild for its stream nodes.
+func (s *Service) DeleteServiceRecord(ctx context.Context, serviceID int64) error {
+	if s == nil || s.DB == nil {
+		return errors.New("route service not ready")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	// Lock the parent against new stream references, then lock existing
+	// streams against placement changes until the cascade completes.
+	var id int64
+	err = tx.QueryRowContext(ctx, "SELECT id FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // Preserve idempotent deletion.
+	}
+	if err != nil {
+		return fmt.Errorf("lock service: %w", err)
+	}
+	// #nosec G202 -- the dialect contributes a fixed locking clause; serviceID is bound.
+	query := "SELECT caddy_node_id FROM stream_routes WHERE service_id = ?" + store.ForUpdate()
+	rows, err := tx.QueryContext(ctx, query, serviceID)
+	if err != nil {
+		return fmt.Errorf("list stream nodes: %w", err)
+	}
+	defer rows.Close()
+	var nodes []int64
+	seen := make(map[int64]bool)
+	for rows.Next() {
+		var nodeID int64
+		if err := rows.Scan(&nodeID); err != nil {
+			return fmt.Errorf("read stream node: %w", err)
+		}
+		if !seen[nodeID] {
+			seen[nodeID] = true
+			nodes = append(nodes, nodeID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list stream nodes: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, "DELETE FROM services WHERE id = ?", serviceID); err != nil {
+		return err
+	}
+	if err := s.markPushPending(ctx, tx, nodes...); err != nil {
+		return fmt.Errorf("push marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, nodeID := range nodes {
+		s.bumpDesiredGen(nodeID)
+		s.schedulePushInMemory(nodeID)
+	}
+	return nil
 }
 
 // setServiceState is the whole contract: one transaction for the service row

@@ -448,6 +448,10 @@ func (h *FOSSBillingHandlers) DeleteService(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if h.Routes == nil {
+		fbErr(w, http.StatusServiceUnavailable, "route service not ready")
+		return
+	}
 	// Collect route IDs before deleting so we can push Caddy deletions.
 	rows, err := db.QueryContext(ctx, "SELECT id FROM routes WHERE service_id = ?", svcID)
 	if err != nil {
@@ -481,7 +485,7 @@ func (h *FOSSBillingHandlers) DeleteService(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	if _, err := db.ExecContext(ctx, "DELETE FROM services WHERE id = ?", svcID); err != nil {
+	if err := h.Routes.DeleteServiceRecord(ctx, svcID); err != nil {
 		fbErr(w, http.StatusInternalServerError, "service delete failed")
 		return
 	}
