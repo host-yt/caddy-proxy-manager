@@ -1364,73 +1364,64 @@ func corazaTS(unixVal int64, s string) string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// parseCorazaLines decodes NDJSON lines into WAF event payloads; skips malformed
-// lines. Per entry it takes the first message carrying a rule id, pulling id /
-// severity / msg out of coraza's error_message text blob.
-func parseCorazaLines(data []byte) []wafEventPayload {
-	var events []wafEventPayload
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-		var e corazaAuditEntry
-		if err := json.Unmarshal(line, &e); err != nil {
-			continue
-		}
-		if len(e.Messages) == 0 {
-			continue
-		}
-		var ruleID, sev, msgText string
-		for _, m := range e.Messages {
-			blob := m.ErrorMessage
-			if blob == "" {
-				blob = m.Message
-			}
-			if id := corazaField(reCorazaID, blob); id != "" {
-				ruleID = id
-				sev = corazaField(reCorazaSev, blob)
-				if msgText = corazaField(reCorazaMsg, blob); msgText == "" {
-					msgText = m.Message
-				}
-				break
-			}
-		}
-		if ruleID == "" {
-			continue // panel ingest rejects events without a rule id
-		}
-		action := "detected"
-		if e.Transaction.IsInterrupted || (e.Interruption != nil && e.Interruption.Action != "") {
-			action = "blocked"
-		}
-		ip := e.Transaction.ClientIP
-		if host, _, err := net.SplitHostPort(ip); err == nil {
-			ip = host
-		}
-		host := e.Transaction.ServerID
-		if host == "" {
-			host = firstHeader(e.Transaction.Request.Headers, "host")
-		}
-		events = append(events, wafEventPayload{
-			TS:       corazaTS(e.Transaction.UnixTimestamp, e.Transaction.Timestamp),
-			Severity: corazaSeverity(sev),
-			RuleID:   ruleID,
-			Action:   action,
-			RemoteIP: ip,
-			Host:     host,
-			URI:      e.Transaction.Request.URI,
-			Message:  msgText,
-		})
+// parseCorazaLine skips malformed entries and takes rule metadata from the
+// first message carrying a rule id.
+func parseCorazaLine(line []byte) (wafEventPayload, bool) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return wafEventPayload{}, false
 	}
-	return events
+	var e corazaAuditEntry
+	if err := json.Unmarshal(line, &e); err != nil {
+		return wafEventPayload{}, false
+	}
+	if len(e.Messages) == 0 {
+		return wafEventPayload{}, false
+	}
+	var ruleID, sev, msgText string
+	for _, m := range e.Messages {
+		blob := m.ErrorMessage
+		if blob == "" {
+			blob = m.Message
+		}
+		if id := corazaField(reCorazaID, blob); id != "" {
+			ruleID = id
+			sev = corazaField(reCorazaSev, blob)
+			if msgText = corazaField(reCorazaMsg, blob); msgText == "" {
+				msgText = m.Message
+			}
+			break
+		}
+	}
+	if ruleID == "" {
+		return wafEventPayload{}, false // panel ingest rejects events without a rule id
+	}
+	action := "detected"
+	if e.Transaction.IsInterrupted || (e.Interruption != nil && e.Interruption.Action != "") {
+		action = "blocked"
+	}
+	ip := e.Transaction.ClientIP
+	if host, _, err := net.SplitHostPort(ip); err == nil {
+		ip = host
+	}
+	host := e.Transaction.ServerID
+	if host == "" {
+		host = firstHeader(e.Transaction.Request.Headers, "host")
+	}
+	return wafEventPayload{
+		TS:       corazaTS(e.Transaction.UnixTimestamp, e.Transaction.Timestamp),
+		Severity: corazaSeverity(sev),
+		RuleID:   ruleID,
+		Action:   action,
+		RemoteIP: ip,
+		Host:     host,
+		URI:      e.Transaction.Request.URI,
+		Message:  msgText,
+	}, true
 }
 
 // postWAFBatch ships one batch of WAF events to /api/node/waf/events; returns true on 2xx.
-func postWAFBatch(ctx context.Context, c config, events []wafEventPayload) bool {
-	body, err := json.Marshal(map[string]any{"events": events})
-	if err != nil {
-		return false
-	}
+func postWAFBatch(ctx context.Context, c config, body []byte) bool {
 	endpoint := strings.TrimRight(c.PanelURL, "/") + "/api/node/waf/events"
 	// 30s: room for the panel to commit a full 500-event batch; a tighter deadline
 	// fired mid-batch and stalled the offset advance.
@@ -1465,10 +1456,64 @@ func wafBatchBounds(buf []byte, atCap bool) (batchLen int, skip bool) {
 	return 0, false // partial trailing line still being written -> wait
 }
 
+// shipWAFRecords sends a complete-lines prefix and checkpoints the log bytes
+// consumed after each successful POST. A failed POST leaves its records pending.
+func shipWAFRecords(ctx context.Context, log *slog.Logger, c config, batch []byte, advance func(int)) bool {
+	// Match the panel's /api/node/waf/events limits.
+	const maxEvents = 500
+	const maxBody = 1 << 20
+	const prefix, suffix = `{"events":[`, `]}`
+	body := append([]byte(nil), prefix...)
+	count := 0
+	flush := func(end int) bool {
+		if count > 0 {
+			if !postWAFBatch(ctx, c, append(body, suffix...)) {
+				return false
+			}
+			body = append([]byte(nil), prefix...)
+			count = 0
+		}
+		advance(end)
+		return true
+	}
+
+	for rest := batch; len(rest) > 0; {
+		start := len(batch) - len(rest)
+		line, next, _ := bytes.Cut(rest, []byte("\n"))
+		rest = next
+		event, ok := parseCorazaLine(line)
+		if !ok {
+			continue
+		}
+		// Count the bytes actually sent, including JSON escapes and delimiters.
+		encoded, err := json.Marshal(event)
+		if err != nil {
+			return false
+		}
+		if len(prefix)+len(encoded)+len(suffix) > maxBody {
+			if !flush(start) {
+				return false
+			}
+			log.Warn("WAF event exceeds panel body limit; skipping", "encoded_bytes", len(encoded))
+			advance(len(batch) - len(rest))
+			continue
+		}
+		if count == maxEvents || (count > 0 && len(body)+1+len(encoded)+len(suffix) > maxBody) {
+			if !flush(start) {
+				return false
+			}
+		}
+		if count > 0 {
+			body = append(body, ',')
+		}
+		body = append(body, encoded...)
+		count++
+	}
+	return flush(len(batch))
+}
+
 // forwardWAFEvents tails the Coraza audit log and POSTs parsed events to the panel.
-// Same poll pattern as forwardAccessLogs; batches at most 500 events per flush.
 func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
-	const maxBatch = 500
 	// 8MB: must exceed the largest single audit line (body-logging configs can be
 	// MBs) or wafBatchBounds skips it as oversized and drops the event. The panel
 	// now keeps up per batch, so a big window drains a backlog fast.
@@ -1534,31 +1579,19 @@ func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
 		if batchLen == 0 {
 			continue // incomplete trailing line; wait for the rest
 		}
-		batch := buf[:batchLen]
-		events := parseCorazaLines(batch)
-		ok := true
-		// Ship in chunks of maxBatch so the panel's 500-event limit is respected.
-		for len(events) > 0 {
-			chunk := events
-			if len(chunk) > maxBatch {
-				chunk = events[:maxBatch]
+		base := offset
+		if !shipWAFRecords(ctx, log, c, buf[:batchLen], func(consumed int) {
+			if next := base + int64(consumed); next != offset {
+				offset = next
+				if err := writeForwardPos(posPath, offset); err != nil && !warnedPos {
+					log.Warn("cannot persist WAF forward offset; a restart will replay the log "+
+						"and resurrect cleared events. Set HPG_AGENT_STATE_DIR to a writable volume",
+						"path", posPath, "err", err)
+					warnedPos = true
+				}
 			}
-			events = events[len(chunk):]
-			if !postWAFBatch(ctx, c, chunk) {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			offset += int64(len(batch))
-			if err := writeForwardPos(posPath, offset); err != nil && !warnedPos {
-				log.Warn("cannot persist WAF forward offset; a restart will replay the log "+
-					"and resurrect cleared events. Set HPG_AGENT_STATE_DIR to a writable volume",
-					"path", posPath, "err", err)
-				warnedPos = true
-			}
-		} else {
-			log.Warn("WAF event forward failed, will retry", "bytes", len(batch))
+		}) {
+			log.Warn("WAF event forward failed, will retry", "bytes", base+int64(batchLen)-offset)
 		}
 	}
 }
