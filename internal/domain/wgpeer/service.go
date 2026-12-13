@@ -585,9 +585,11 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		peerGroup  sql.NullString
 		encPSK     sql.NullString
 	)
+	// Keep the peer status check and activation under the same row lock so
+	// bootstrap cannot overwrite a concurrent revocation.
 	if err := tx.QueryRowContext(ctx,
 		`SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
-		 FROM customer_wg_peer WHERE id=?`,
+		 FROM customer_wg_peer WHERE id=?`+store.ForUpdate(),
 		peerID).Scan(&clientID, &nodeID, &name, &pubkey, &encPriv, &assignedIP, &status, &peerGroup, &encPSK); err != nil {
 		return BootstrapResult{}, err
 	}
@@ -634,7 +636,7 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		tunnelTransport = "udp"
 	}
 
-	// Flip peer to active (idempotent — re-consume after race would noop).
+	// Activate the locked peer, preserving its original activation time.
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE customer_wg_peer SET status='active', activated_at=COALESCE(activated_at, NOW()) WHERE id=?`,
 		peerID); err != nil {
