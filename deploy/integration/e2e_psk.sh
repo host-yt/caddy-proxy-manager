@@ -23,7 +23,7 @@
 #                     key, not just the file
 #   7 sidecar faults  - `wg set` and `wg show` are made to fail while the
 #                       sidecar has a key to remove: the reload must report
-#                       failure, keep its mtime marker, retry on its own,
+#                       failure, invalidate its applied marker, retry on its own,
 #                       and converge once the fault is lifted
 #
 # Every assertion is fatal. In particular, a `wg show` that still carries a
@@ -426,9 +426,9 @@ log "node-b probe misses during the window: $misses"
 
 # ---- 7. a removal the sidecar cannot apply -------------------------------
 # The sidecar clears keys `wg syncconf` cannot remove by hand. If that
-# clearing fails and the sidecar still reports success, it advances its
-# mtime marker - and since an unchanged render keeps that mtime forever, it
-# never retries: the key stays live while the panel believes it is gone.
+# clearing fails and the sidecar still reports success, it records the
+# config as applied and never retries: the key stays live while the panel
+# believes it is gone.
 # Inject both failure modes and require failure, retry, then convergence.
 
 log "SCENARIO 7: sidecar fault injection on the preshared-key removal path"
@@ -481,29 +481,41 @@ arm_stale_psk() {
 	psk_live_panel || fail "could not stage a stale preshared key on the panel's interface"
 }
 psk_gone_panel() { ! psk_live_panel; }
-conf_mtime() { in_panel_ns "stat -c %Y /config/wg0.conf" | tr -d '\r\n'; }
+# Change only the generated header (ignored by the panel's renderer), and
+# preserve mtime to require the watcher to detect the content change.
+trigger_reload() {
+	cc exec -T -u 65532 wg-panel sh -eu -c '
+		conf=/config/wg0.conf
+		tmp=$(mktemp /config/.e2e.XXXXXX)
+		trap "rm -f \"$tmp\"" EXIT
+		sed "1s/\$/ e2e/" "$conf" > "$tmp"
+		touch -r "$conf" "$tmp"
+		mv -f "$tmp" "$conf"
+	'
+}
+conf_digest() { in_panel_ns "sha256sum /config/wg0.conf" | tr -d '\r\n'; }
 # grep -c exits 1 on no match, which pipefail would turn into a run abort.
 sidecar_says() { cc logs wg-panel 2>&1 | grep -cF "$1" || true; }
 
 STILL_LIVE="peer $NODE_A_PUB is STILL LIVE"
 NO_READ="cannot read the live preshared keys of wg0"
-KEPT_MARKER="keeping the applied marker at"
+RELOAD_FAILED="config reload failed - retrying next tick"
 
 # --- 7a. `wg set` fails: the removal itself cannot be applied -------------
 in_panel_ns 'touch /tmp/wgfail_set'
 arm_stale_psk
-in_panel_ns 'touch /config/wg0.conf'
-MTIME_7A=$(conf_mtime)
+trigger_reload
+DIGEST_7A=$(conf_digest)
 poll_until "sidecar named the peer it could not clear on two separate ticks (so it retried by itself)" 90 \
 	bash -c "[[ \$($CCS logs wg-panel 2>&1 | grep -cF '$STILL_LIVE') -ge 2 ]]"
-[[ $(sidecar_says "$KEPT_MARKER") -ge 2 ]] \
+[[ $(sidecar_says "$RELOAD_FAILED") -ge 2 ]] \
 	|| fail "the sidecar did not report the reload as failed while it could not clear the key"
-pass "the failed reload is reported as a failure and the mtime marker is held back"
+pass "the failed reload is reported as a failure and the config is not marked as applied"
 psk_live_panel || fail "the sidecar reported the removal as failed but the key is gone - the injection did not take"
 pass "the key the sidecar could not remove is still live, as reported"
 in_panel_ns 'rm -f /tmp/wgfail_set'
 poll_until "the very next tick retried and cleared the key, with no new config write" 90 psk_gone_panel
-[[ "$(conf_mtime)" == "$MTIME_7A" ]] \
+[[ "$(conf_digest)" == "$DIGEST_7A" ]] \
 	|| fail "the config was rewritten during 7a, so the retry is not proven to be the sidecar's own"
 pass "the retry was driven by the unchanged config, not by a new render"
 
@@ -513,17 +525,17 @@ pass "the retry was driven by the unchanged config, not by a new render"
 BEFORE_7B=$(sidecar_says "$NO_READ")
 in_panel_ns 'touch /tmp/wgfail_show'
 arm_stale_psk
-in_panel_ns 'touch /config/wg0.conf'
-MTIME_7B=$(conf_mtime)
+trigger_reload
+DIGEST_7B=$(conf_digest)
 poll_until "sidecar reported the unreadable live state on two separate ticks" 90 \
 	bash -c "[[ \$($CCS logs wg-panel 2>&1 | grep -cF '$NO_READ') -ge $((BEFORE_7B + 2)) ]]"
 psk_live_panel || fail "a failing 'wg show' still let the sidecar clear the key - the injection did not take"
 pass "a failing 'wg show' surfaces as a failed reload instead of a silent no-op"
 in_panel_ns 'rm -f /tmp/wgfail_show'
 poll_until "the sidecar retried after the read fault was lifted and cleared the key" 90 psk_gone_panel
-[[ "$(conf_mtime)" == "$MTIME_7B" ]] \
+[[ "$(conf_digest)" == "$DIGEST_7B" ]] \
 	|| fail "the config was rewritten during 7b, so the retry is not proven to be the sidecar's own"
-pass "both fault modes fail loudly, hold the marker back and recover on a later tick"
+pass "both fault modes fail loudly, invalidate the applied marker and recover on a later tick"
 
 in_panel_ns 'mv -f /usr/bin/wg.real /usr/bin/wg'
 poll_until "mesh to node-a is still up with the faults removed" 90 mesh_up 10.66.0.2

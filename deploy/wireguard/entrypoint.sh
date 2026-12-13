@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hostyt Proxy Gateway - WG sidecar.
 #   - Brings wg0 up from /config/wg0.conf on first run.
-#   - Watches the file mtime and applies peer changes via `wg syncconf`
+#   - Watches the file contents and applies peer changes via `wg syncconf`
 #     when the app re-renders the config (e.g. after a new node joins).
 #
 # Requires NET_ADMIN + (on most kernels) host network namespace.
@@ -29,11 +29,11 @@ clear_removed_psks() {
     /^[[:space:]]*PublicKey[[:space:]]*=/    { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); gsub(/[[:space:]]+$/, "", v); pub = v }
     /^[[:space:]]*PresharedKey[[:space:]]*=/ { has = 1 }
     END { emit() }
-  ' "$stripped")
+  ' "$stripped") || return 1
   # Via a file, not `< <(wg show ...)`: a process substitution hides the
   # producer's exit status, so a failing `wg show` used to read as "no peer
   # needs clearing" and the reload was reported as fully applied.
-  live=$(mktemp)
+  live=$(mktemp) || return 1
   if ! wg show "$IFACE" preshared-keys > "$live"; then
     log "ERR SECURITY cannot read the live preshared keys of $IFACE - key removals were NOT applied"
     rm -f "$live"
@@ -53,37 +53,43 @@ clear_removed_psks() {
   return "$rc"
 }
 
+# The app publishes complete configs by rename. Read one revision into a
+# private snapshot so the digest and WireGuard commands see the same bytes.
+umask 077
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+snapshot="$workdir/$IFACE.conf" # wg-quick derives the interface from the basename
+strip="$workdir/stripped"
+snapshot_config() {
+  cat "$CONF" > "$snapshot" && [ -s "$snapshot" ] && sha256sum < "$snapshot"
+}
+
 # Wait for the app to drop the first config in.
 log "waiting for $CONF"
-until [ -s "$CONF" ]; do sleep 2; done
+until [ -s "$CONF" ] && cur=$(snapshot_config); do sleep 2; done
 log "config present, bringing up $IFACE"
 
 # Always-clean start: if a stale interface exists from a previous run,
 # tear it down so wg-quick up can claim the name.
-ip link show "$IFACE" >/dev/null 2>&1 && wg-quick down "$CONF" || true
-wg-quick up "$CONF"
+ip link show "$IFACE" >/dev/null 2>&1 && wg-quick down "$snapshot" || true
+wg-quick up "$snapshot"
+last="$cur"
 log "$IFACE up; entering watch loop"
-
-last=$(stat -c %Y "$CONF" 2>/dev/null || echo 0)
 
 trap 'log "SIGTERM, taking $IFACE down"; wg-quick down "$CONF" || true; exit 0' TERM INT
 
 while true; do
-  cur=$(stat -c %Y "$CONF" 2>/dev/null || echo 0)
-  if [ "$cur" != "$last" ]; then
-    log "config changed (mtime $last -> $cur), wg syncconf"
-    # syncconf adds/removes peers and updates AllowedIPs without resetting
-    # the interface. Setting or changing a PresharedKey is applied too;
-    # removing one is not, hence clear_removed_psks below.
-    strip=$(mktemp)
-    # `last` only moves once syncconf AND every key removal succeeded. An
-    # unchanged render keeps the same mtime forever, so advancing it on a
-    # partial failure would mean the retry never happens and a key that was
-    # supposed to be gone stays live for good.
-    if wg-quick strip "$CONF" > "$strip" && wg syncconf "$IFACE" "$strip" && clear_removed_psks "$strip"; then
+  if ! cur=$(snapshot_config); then
+    log "ERR could not snapshot $CONF - retrying next tick"
+  elif [ "$cur" != "$last" ]; then
+    log "applying config via wg syncconf"
+    # A failed reload may have changed the interface. Invalidate the marker
+    # so we retry even if the desired file goes back to the previous contents.
+    last=
+    if wg-quick strip "$snapshot" > "$strip" && wg syncconf "$IFACE" "$strip" && clear_removed_psks "$strip"; then
       last="$cur"
     else
-      log "ERR reload of mtime $cur failed, keeping the applied marker at $last - retrying next tick"
+      log "ERR config reload failed - retrying next tick"
     fi
     rm -f "$strip"
   fi
