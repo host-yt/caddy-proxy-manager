@@ -388,20 +388,31 @@ func main() {
 		log.Error("interface setup failed", "err", err)
 		os.Exit(1)
 	}
-	// Firewall is its own step now: nft (defense-in-depth) and the Docker
-	// FORWARD-drop fix are independent. nft failure must not skip the
-	// Docker rule (legacy-iptables hosts have no nft but still blackhole).
-	nftErr := reconcileFirewall(ctx, log, cfg, *dry)
-	if nftErr != nil {
-		// Kernel cryptokey routing with AllowedIPs=/32 is still the
-		// primary cross-tenant block; nftables is defense in depth. We
-		// warn loudly and continue UNLESS the operator opts into
-		// hard-fail via HPG_REQUIRE_NFTABLES=1 (paranoid deploys).
-		log.Warn("nftables setup failed - kernel /32 routing still protects, but defense-in-depth disabled", "err", nftErr)
-		if os.Getenv("HPG_REQUIRE_NFTABLES") == "1" {
-			log.Error("HPG_REQUIRE_NFTABLES=1 set, aborting")
+	// A required firewall failure must stop the kernel tunnel as well as
+	// the agent: WireGuard peers outlive this process.
+	requireFirewall := os.Getenv("HPG_REQUIRE_NFTABLES") == "1"
+	refreshFirewall := func() error {
+		err := reconcileFirewall(ctx, log, cfg, *dry)
+		if err != nil && requireFirewall {
+			log.Error("required nftables reconciliation failed", "err", err)
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			out, downErr := run(shutdownCtx, *dry, "ip", "link", "set", cfg.Interface, "down")
+			cancel()
+			if downErr != nil {
+				log.Error("failed to disable customer tunnel; operator intervention required",
+					"iface", cfg.Interface, "err", downErr, "out", strings.TrimSpace(out))
+			}
 			os.Exit(3)
 		}
+		return err
+	}
+	nftErr := refreshFirewall()
+	if nftErr != nil {
+		log.Warn("nftables setup failed; customer tunnel isolation may be unavailable", "err", nftErr)
+	}
+	if _, err := run(ctx, *dry, "ip", "link", "set", cfg.Interface, "up"); err != nil {
+		log.Error("interface activation failed", "err", err)
+		os.Exit(1)
 	}
 
 	// wstunnel lifecycle is tied to firewall health: the listener binds 0.0.0.0
@@ -490,7 +501,7 @@ func main() {
 			// flushes DOCKER-USER and re-breaks tunnel forwarding, so the
 			// fix must be reasserted (idempotent via iptables -C). Re-evaluate
 			// wstunnel exposure against the fresh result.
-			nftErr := reconcileFirewall(ctx, log, cfg, *dry)
+			nftErr := refreshFirewall()
 			wssReconcile(nftErr)
 			reconcile(ctx, log, cfg, *dry)
 			// Throttle the GeoIP DB check independently of the fast poll tick.
@@ -596,9 +607,8 @@ func currentTunnelMTU(iface string) int {
 	return 0
 }
 
-// ensureInterface brings wg-tun0 up (idempotent). Creates the iface,
-// loads the private key, binds the listen port, and assigns the
-// gateway IP/CIDR.
+// ensureInterface creates and configures the tunnel interface. The caller
+// brings it up after checking the initial firewall result.
 func ensureInterface(ctx context.Context, log *slog.Logger, c config, dry bool) error {
 	// `ip link show wg-tun0` returns non-zero when the iface is absent;
 	// only then do we create it. After create the rest is idempotent.
@@ -616,10 +626,6 @@ func ensureInterface(ctx context.Context, log *slog.Logger, c config, dry bool) 
 	// today's safe behaviour. 1420 still avoids the PMTU blackhole over WG/IPv4.
 	mtu := deriveTunnelMTU(ctx, log, dry)
 	_, _ = run(ctx, dry, "ip", "link", "set", c.Interface, "mtu", strconv.Itoa(mtu))
-	// Bring up.
-	if _, err := run(ctx, dry, "ip", "link", "set", c.Interface, "up"); err != nil {
-		return fmt.Errorf("ip link set up: %w", err)
-	}
 	// Key file fed via stdin (avoid leaking on argv).
 	if dry {
 		log.Info("(dry) would set private key + listen port", "port", c.ListenPort)
@@ -711,17 +717,6 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 	// and WG's kernel cryptokey routing already drops invalid packets cheaply,
 	// so the data plane needs no nft limiter. Volumetric floods are an upstream
 	// (provider/Cloudflare) concern, not a node-local pps cap.
-	// Two-step: first nuke the table (ignore "no such table" on first run),
-	// then build it fresh in a single transactional script. A single nft -f
-	// with `flush table` inline did NOT actually clear named meters in
-	// practice (atomic tx semantics: the meter created by a later `add
-	// rule` clashed with the meter that existed BEFORE the flush in the
-	// same tx, because flush is also tx-deferred). Splitting makes the
-	// delete fully commit before the add starts.
-	if !dry {
-		delCmd := exec.CommandContext(ctx, "nft", "delete", "table", "inet", tableName)
-		_ = delCmd.Run() // ok to fail on first start when table doesn't exist
-	}
 	script := tunnelNftScript(tableName, c.Interface, c.ListenPort)
 	// wstunnel server binds 0.0.0.0 (Caddy reaches it via the docker bridge
 	// gateway). Drop everything except loopback + the Docker bridge range so a
@@ -765,7 +760,13 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 // answer: a peer-opened flow would reach the node's LAN, containers or the
 // internet, and the peer-to-peer hop is the cross-tenant case of the same rule.
 func tunnelNftScript(table, iface, listenPort string) string {
+	// The first add is a no-op when the table already exists and makes
+	// deletion valid on first install. Delete the whole table (including the
+	// named meter) and rebuild it in the same nft -f transaction. If any
+	// command fails, the kernel keeps the previous policy.
 	return fmt.Sprintf(`
+add table inet %[1]s
+delete table inet %[1]s
 add table inet %[1]s
 add chain inet %[1]s forward { type filter hook forward priority -10; policy accept; }
 add rule inet %[1]s forward ct state established,related accept comment "hpg: return traffic fast-path"
