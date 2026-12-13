@@ -148,6 +148,16 @@ func isDuplicate(err error) bool {
 	return strings.Contains(msg, "Duplicate entry") || strings.Contains(msg, "UNIQUE constraint failed")
 }
 
+// IsActive reports whether the reseller exists and is currently active.
+func IsActive(ctx context.Context, db *sql.DB, id int64) bool {
+	if db == nil || id <= 0 {
+		return false
+	}
+	var status sql.NullString
+	err := db.QueryRowContext(ctx, "SELECT status FROM resellers WHERE id = ?", id).Scan(&status)
+	return err == nil && status.Valid && status.String == StatusActive
+}
+
 // Get returns one reseller by id, or ErrNotFound.
 func (s *Store) Get(ctx context.Context, id int64) (Reseller, error) {
 	db := s.db()

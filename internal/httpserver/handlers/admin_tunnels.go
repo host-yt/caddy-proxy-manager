@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -821,11 +822,24 @@ func (h *AdminHandlers) requireGlobalAdmin(w http.ResponseWriter, r *http.Reques
 //   - resellerID>0: reseller-admin - manages only own-reseller plans, creates them.
 //   - ok=false: not permitted (client-scoped admin without a reseller).
 func (h *AdminHandlers) planScope(ctx context.Context, sess *auth.Session) (resellerID int64, all, ok bool) {
+	return h.resourceManagementScope(ctx, sess)
+}
+
+func isResellerSession(sess *auth.Session) bool {
+	return sess != nil && (sess.ResellerID != 0 || sess.Role == "reseller")
+}
+
+// resourceManagementScope checks live reseller status. A denied reseller
+// session must never fall through to the platform scope.
+func (h *AdminHandlers) resourceManagementScope(ctx context.Context, sess *auth.Session) (resellerID int64, all, ok bool) {
 	if sess == nil {
 		return 0, false, false
 	}
-	if sess.ResellerID > 0 {
-		return sess.ResellerID, false, true
+	if isResellerSession(sess) {
+		if sess.ResellerID > 0 && h.DB != nil && reseller.IsActive(ctx, h.DB(), sess.ResellerID) {
+			return sess.ResellerID, false, true
+		}
+		return 0, false, false
 	}
 	if _, sAll, sOk := h.adminClientScope(ctx, sess); sOk && sAll {
 		return 0, true, true
@@ -894,16 +908,8 @@ func (h *AdminHandlers) authorizePlanForClient(ctx context.Context, sess *auth.S
 // not self-provision at all - the object would sit outside every client it may
 // see, i.e. outside its boundary.
 func (h *AdminHandlers) selfProvisionScope(ctx context.Context, sess *auth.Session) (tenantScoped, ok bool) {
-	if sess == nil {
-		return false, false
-	}
-	if _, all, sok := h.adminClientScope(ctx, sess); sok && all {
-		return false, true
-	}
-	if sess.ResellerID > 0 {
-		return true, true
-	}
-	return false, false
+	rid, _, ok := h.resourceManagementScope(ctx, sess)
+	return rid != 0, ok
 }
 
 // scopeCheckService resolves a service's owning client and defers to

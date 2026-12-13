@@ -42,16 +42,7 @@ type backendServersData struct {
 // serverScope mirrors planScope: reseller-admins are scoped to their own
 // reseller's servers; platform admins see/manage every server.
 func (h *AdminHandlers) serverScope(ctx context.Context, sess *auth.Session) (resellerID int64, all, ok bool) {
-	if sess == nil {
-		return 0, false, false
-	}
-	if sess.ResellerID > 0 {
-		return sess.ResellerID, false, true
-	}
-	if _, sAll, sOk := h.adminClientScope(ctx, sess); sOk && sAll {
-		return 0, true, true
-	}
-	return 0, false, false
+	return h.resourceManagementScope(ctx, sess)
 }
 
 // serverManageable reports whether the caller may edit/delete a specific
@@ -81,7 +72,12 @@ func (h *AdminHandlers) ServersList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
 	defer cancel()
 
-	rid, all, ok := h.serverScope(ctx, middleware.SessionFromContext(r.Context()))
+	sess := middleware.SessionFromContext(r.Context())
+	rid, all, ok := h.serverScope(ctx, sess)
+	if !ok && isResellerSession(sess) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	d.CanManage = ok
 	d.ResellerScoped = ok && !all
 	where := ""

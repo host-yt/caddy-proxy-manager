@@ -23,6 +23,8 @@ func openPlanScopeDB(t *testing.T) *sql.DB {
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin')`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
+		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
+		`INSERT INTO resellers (id, status) VALUES (7, 'active')`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`INSERT INTO users (id, reseller_id) VALUES (3, NULL)`, // bare platform admin
 		`INSERT INTO plans (id, reseller_id) VALUES (1, NULL), (7, 7), (9, 9)`,

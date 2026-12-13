@@ -34,6 +34,8 @@ func openLimitedAdminDB(t *testing.T) *sql.DB {
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, display_name TEXT, external_ref TEXT,
 		   tag TEXT, category TEXT, custom_fields TEXT, reseller_id INTEGER)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT, reseller_id INTEGER)`,
+		`CREATE TABLE backend_servers (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
+		`INSERT INTO backend_servers (id, reseller_id) VALUES (1, NULL), (7, 7), (9, 9)`,
 		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
 		`INSERT INTO resellers (id, status) VALUES (7, 'active'), (9, 'active')`,
 		// 1: restricted admin assigned to client 70 (owned by reseller 7).
@@ -83,6 +85,42 @@ func TestSelfProvisionScopeDeniesRestrictedAdmin(t *testing.T) {
 	}
 	if _, ok := h.selfProvisionScope(ctx, nil); ok {
 		t.Error("no session must not self-provision")
+	}
+}
+
+func TestResellerManagementRequiresActiveReseller(t *testing.T) {
+	db := openLimitedAdminDB(t)
+	h := limitedAdminHandlers(db)
+	ctx := context.Background()
+
+	if !h.serverManageable(ctx, resellerSess, 7) || h.serverManageable(ctx, resellerSess, 1) ||
+		h.serverManageable(ctx, resellerSess, 9) {
+		t.Fatal("active reseller must manage only its own server")
+	}
+	if !h.serverManageable(ctx, platformSess, 7) || h.serverManageable(ctx, restrictedSess, 7) {
+		t.Fatal("platform and restricted admin server permissions changed")
+	}
+
+	// Keep the same user and session binding as the reseller status changes.
+	for _, tc := range []struct{ name, change string }{
+		{"suspended", "UPDATE resellers SET status = 'suspended' WHERE id = 7"},
+		{"missing", "DELETE FROM resellers WHERE id = 7"},
+		{"lookup error", "DROP TABLE resellers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := db.Exec(tc.change); err != nil {
+				t.Fatal(err)
+			}
+			if _, all, ok := h.serverScope(ctx, resellerSess); all || ok || h.serverManageable(ctx, resellerSess, 7) {
+				t.Error("must deny server management")
+			}
+			if _, all, ok := h.planScope(ctx, resellerSess); all || ok || h.planManageable(ctx, resellerSess, 7) {
+				t.Error("must deny plan management")
+			}
+			if tenant, ok := h.selfProvisionScope(ctx, resellerSess); tenant || ok {
+				t.Error("must deny self-provisioning")
+			}
+		})
 	}
 }
 
