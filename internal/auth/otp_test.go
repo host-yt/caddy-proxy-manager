@@ -48,3 +48,28 @@ func TestVerifyOTPSingleUseUnderConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginOTPScope(t *testing.T) {
+	addr := os.Getenv("HPG_TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("HPG_TEST_REDIS_ADDR not set")
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	defer rdb.Close()
+	ctx := context.Background()
+	for _, method := range []string{"sms", "email"} {
+		t.Run(method, func(t *testing.T) {
+			const challenge, code = "original", "123456"
+			ticket, err := StoreLoginOTP(ctx, rdb, method, challenge, 42, code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := VerifyLoginOTP(ctx, rdb, method, "different", ticket, code); err == nil {
+				t.Fatal("proof accepted outside its pending login")
+			}
+			if uid, err := VerifyLoginOTP(ctx, rdb, method, challenge, ticket, code); err != nil || uid != 42 {
+				t.Fatalf("bound proof failed: user=%d err=%v", uid, err)
+			}
+		})
+	}
+}

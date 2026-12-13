@@ -3814,8 +3814,9 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := db.ExecContext(ctx,
-		`UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
-		                  sms_otp_enabled = 0, email_otp_enabled = 0
+		`UPDATE users SET auth_epoch = auth_epoch + 1, totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
+		                  sms_otp_enabled = 0, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL,
+		                  email_otp_enabled = 0, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL
 		 WHERE id = ?`, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return

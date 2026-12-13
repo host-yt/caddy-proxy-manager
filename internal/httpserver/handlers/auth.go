@@ -647,6 +647,19 @@ func twoFAMethodEnrolled(method string, hasTOTP, hasSMS, hasEmail bool) bool {
 	}
 }
 
+func twoFAEnrollment(ctx context.Context, db *sql.DB, userID int64) (hasTOTP, hasSMS, hasEmail bool) {
+	if db == nil {
+		return false, false, false
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT totp_enabled, sms_otp_enabled, email_otp_enabled FROM users WHERE id = ?",
+		userID,
+	).Scan(&hasTOTP, &hasSMS, &hasEmail); err != nil {
+		return false, false, false
+	}
+	return
+}
+
 // twoFAOptions reports which second-factor methods the given user has
 // available + the default-pick following the app→email→sms preference.
 func (h *AuthHandlers) twoFAOptions(ctx context.Context, userID int64) (hasTOTP, hasSMS, hasEmail, hasRecovery bool, defaultMethod string) {
@@ -654,10 +667,7 @@ func (h *AuthHandlers) twoFAOptions(ctx context.Context, userID int64) (hasTOTP,
 	if db == nil {
 		return
 	}
-	_ = db.QueryRowContext(ctx,
-		"SELECT totp_enabled, sms_otp_enabled, email_otp_enabled FROM users WHERE id = ?",
-		userID,
-	).Scan(&hasTOTP, &hasSMS, &hasEmail)
+	hasTOTP, hasSMS, hasEmail = twoFAEnrollment(ctx, db, userID)
 	var n int
 	_ = db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at IS NULL",
@@ -797,7 +807,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cleaned := strings.ReplaceAll(code, "-", "")
-		if uid, verr := auth.VerifySMSOTP(ctx, h.RDB, otpCookie.Value, cleaned); verr == nil && uid == pend.UserID {
+		if uid, verr := auth.VerifyLoginOTP(ctx, h.RDB, "sms", ticket, otpCookie.Value, cleaned); verr == nil && uid == pend.UserID {
 			success = true
 			h.Sessions.ClearCookie(w, r, "hpg_smsotp")
 		}
@@ -807,7 +817,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 			h.renderTOTPRetry(w, r, http.StatusBadRequest, "Send a code first.")
 			return
 		}
-		if uid, verr := auth.VerifyEmailOTP(ctx, h.RDB, otpCookie.Value, code); verr == nil && uid == pend.UserID {
+		if uid, verr := auth.VerifyLoginOTP(ctx, h.RDB, "email", ticket, otpCookie.Value, code); verr == nil && uid == pend.UserID {
 			success = true
 			h.Sessions.ClearCookie(w, r, "hpg_emailotp")
 		}
@@ -835,16 +845,17 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.clearAttempts(ctx, ticket)
-	h.clear2FAFails(ctx, pend.UserID) // reset per-user counter only on success
 	if !h.consumePending2FA(r) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
-	claims, ok := h.claimsForPending(ctx, w, r, pend)
+	claims, ok := h.claimsForPendingFactor(ctx, w, r, pend, mfaTag)
 	if !ok {
 		return
 	}
+	h.clearAttempts(ctx, ticket)
+	h.clear2FAFails(ctx, pend.UserID) // reset per-user counter only on success
+
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &pend.UserID, Action: "2fa.success", Entity: "auth", EntityID: pend.Email,
 		Meta: map[string]any{"method": mfaTag},
@@ -869,7 +880,7 @@ func (h *AuthHandlers) TwoFASend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, pend.Email, method)
+	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, pend.Email, method, pending2FATicket(r))
 	if err != nil {
 		var se *otpSendError
 		if !errors.As(err, &se) {
@@ -906,7 +917,7 @@ func (e *otpSendError) Error() string { return e.msg }
 // sendLoginOTP delivers a login code over an ENROLLED sms|email factor and
 // returns the verification ticket. Shared by the panel and the portal so both
 // apply the same enrolment check, cooldown and daily cap.
-func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, email, method string) (string, error) {
+func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, email, method, challenge string) (string, error) {
 	db := h.DB()
 	if db == nil {
 		return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "db unavailable"}
@@ -916,6 +927,17 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		return "", &otpSendError{status: http.StatusBadRequest, msg: "method not enabled for this account"}
 	}
 	serverErr := &otpSendError{status: http.StatusInternalServerError, msg: "server error"}
+
+	storeCode := func(code string) (string, error) {
+		if challenge != "" {
+			return auth.StoreLoginOTP(ctx, h.RDB, method, challenge, userID, code)
+		}
+		// The portal binds the OTP ticket in its server-side challenge state.
+		if method == "sms" {
+			return auth.StoreSMSOTP(ctx, h.RDB, userID, code)
+		}
+		return auth.StoreEmailOTP(ctx, h.RDB, userID, code)
+	}
 
 	switch method {
 	case "sms":
@@ -938,7 +960,7 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if err != nil {
 			return "", serverErr
 		}
-		otpTicket, err := auth.StoreSMSOTP(ctx, h.RDB, userID, code)
+		otpTicket, err := storeCode(code)
 		if err != nil {
 			return "", serverErr
 		}
@@ -965,7 +987,7 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if err != nil {
 			return "", serverErr
 		}
-		otpTicket, err := auth.StoreEmailOTP(ctx, h.RDB, userID, code)
+		otpTicket, err := storeCode(code)
 		if err != nil {
 			return "", serverErr
 		}
@@ -1591,6 +1613,20 @@ func (h *AuthHandlers) readPending2FA(r *http.Request) (pending2FA, bool) {
 		return pending2FA{}, false
 	}
 	return p, true
+}
+
+// claimsForPendingFactor is the last enrollment check for every panel 2FA
+// completion route. Reload the epoch after enrollment: disabling an OTP
+// factor changes both in one write and invalidates the pending login.
+func (h *AuthHandlers) claimsForPendingFactor(ctx context.Context, w http.ResponseWriter, r *http.Request, pend pending2FA, method string) (sessionClaims, bool) {
+	if method != "recovery" { // recovery codes have their own one-time enrollment check
+		hasTOTP, hasSMS, hasEmail := twoFAEnrollment(ctx, h.DB(), pend.UserID)
+		if !twoFAMethodEnrolled(method, hasTOTP, hasSMS, hasEmail) {
+			http.Redirect(w, r, "/auth/login?flash=Your+account+changed.+Please+sign+in+again.", http.StatusSeeOther)
+			return sessionClaims{}, false
+		}
+	}
+	return h.claimsForPending(ctx, w, r, pend)
 }
 
 // claimsForPending re-reads the user behind a completed 2FA challenge. The
@@ -2303,7 +2339,7 @@ func (h *AuthHandlers) startSMSOTPChallenge(ctx context.Context, w http.Response
 	if err != nil {
 		return err
 	}
-	otpTicket, err := auth.StoreSMSOTP(ctx, h.RDB, userID, code)
+	otpTicket, err := auth.StoreLoginOTP(ctx, h.RDB, "sms", pending, userID, code)
 	if err != nil {
 		return err
 	}
@@ -2364,7 +2400,7 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ticket := pending2FATicket(r)
-	userID, err := auth.VerifySMSOTP(ctx, h.RDB, otpCookie.Value, code)
+	userID, err := auth.VerifyLoginOTP(ctx, h.RDB, "sms", ticket, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
 		nonce, lang := authBase(r)
 		d := smsOTPViewData{Error: "Invalid or expired code.", CSPNonce: nonce, Lang: lang}
@@ -2385,24 +2421,24 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 		h.renderSMSOTP(w, http.StatusUnauthorized, d)
 		return
 	}
-	h.clearAttempts(ctx, ticket)
-	h.clear2FAFails(ctx, pend.UserID)
 
-	// Consume both cookies.
 	if !h.consumePending2FA(r) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
 	h.Sessions.ClearCookie(w, r, "hpg_smsotp")
+	claims, ok := h.claimsForPendingFactor(ctx, w, r, pend, "sms")
+	if !ok {
+		return
+	}
+
+	h.clearAttempts(ctx, ticket)
+	h.clear2FAFails(ctx, pend.UserID)
 
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: &pend.UserID, Action: "2fa.sms.success", Entity: "auth", EntityID: pend.Email,
 	})
 	h.Metrics.OTPAttempt("sms", "success")
-	claims, ok2 := h.claimsForPending(ctx, w, r, pend)
-	if !ok2 {
-		return
-	}
 	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "sms")
 }
 
@@ -2443,7 +2479,7 @@ func (h *AuthHandlers) startEmailOTPChallenge(ctx context.Context, w http.Respon
 	if err != nil {
 		return err
 	}
-	otpTicket, err := auth.StoreEmailOTP(ctx, h.RDB, userID, code)
+	otpTicket, err := auth.StoreLoginOTP(ctx, h.RDB, "email", pending, userID, code)
 	if err != nil {
 		return err
 	}
@@ -2507,7 +2543,7 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ticket := pending2FATicket(r)
-	userID, err := auth.VerifyEmailOTP(ctx, h.RDB, otpCookie.Value, code)
+	userID, err := auth.VerifyLoginOTP(ctx, h.RDB, "email", ticket, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
 		nonce, lang := authBase(r)
 		d := emailOTPViewData{Error: "Invalid or expired code.", CSPNonce: nonce, Lang: lang}
@@ -2528,21 +2564,23 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		h.renderEmailOTP(w, http.StatusUnauthorized, d)
 		return
 	}
-	h.clearAttempts(ctx, ticket)
-	h.clear2FAFails(ctx, pend.UserID)
+
 	if !h.consumePending2FA(r) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
 	h.Sessions.ClearCookie(w, r, "hpg_emailotp")
+	claims, ok := h.claimsForPendingFactor(ctx, w, r, pend, "email")
+	if !ok {
+		return
+	}
+	h.clearAttempts(ctx, ticket)
+	h.clear2FAFails(ctx, pend.UserID)
+
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: &pend.UserID, Action: "2fa.email.success", Entity: "auth", EntityID: pend.Email,
 	})
 	h.Metrics.OTPAttempt("email", "success")
-	claims, ok2 := h.claimsForPending(ctx, w, r, pend)
-	if !ok2 {
-		return
-	}
 	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "email")
 }
 

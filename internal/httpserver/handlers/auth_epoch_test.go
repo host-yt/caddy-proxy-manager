@@ -15,6 +15,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
 
 // insertEpochTestUser creates an admin user and returns id + cleanup.
@@ -156,5 +157,62 @@ func TestFinalizeLoginAtRejectsMovedEpoch(t *testing.T) {
 		if ck.Name == "hpg_session" && ck.Value != "" {
 			t.Fatal("session minted from a proof whose epoch had moved")
 		}
+	}
+}
+
+// Enrollment and epoch must both be current before panel 2FA can mint a session.
+func TestClaimsForPendingFactor(t *testing.T) {
+	db := openTestDBHandlers(t)
+	h := epochTestHandlers(db)
+	admin := &AdminHandlers{DB: h.DB, Logger: h.Logger}
+	client := &ClientHandlers{DB: h.DB, Logger: h.Logger}
+	for _, tc := range []struct {
+		name, method string
+		disable      http.HandlerFunc
+	}{
+		{"admin SMS", "sms", admin.AdminSMSOTPDisable},
+		{"admin email", "email", admin.AdminEmailOTPDisable},
+		{"client SMS", "sms", client.SMSOTPDisable},
+		{"client email", "email", client.EmailOTPDisable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, email, cleanup := insertEpochTestUser(t, db, "admin")
+			t.Cleanup(cleanup)
+			column := tc.method + "_otp_enabled"
+			setEnabled := func() {
+				t.Helper()
+				if _, err := db.Exec("UPDATE users SET "+column+" = 1 WHERE id = ?", id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx := context.Background()
+			epoch, err := auth.UserEpoch(ctx, db, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pend := pending2FA{UserID: id, Email: email, Epoch: epoch}
+			req := httptest.NewRequest(http.MethodPost, "/auth/2fa", nil)
+			allowed := func() bool {
+				_, ok := h.claimsForPendingFactor(ctx, httptest.NewRecorder(), req, pend, tc.method)
+				return ok
+			}
+			if allowed() {
+				t.Fatal("unenrolled factor accepted at current epoch")
+			}
+			setEnabled()
+			if !allowed() {
+				t.Fatal("enrolled factor denied at current epoch")
+			}
+			disable := req.WithContext(middleware.ContextWithSession(ctx, &auth.Session{UserID: id}))
+			tc.disable(httptest.NewRecorder(), disable)
+			var enabled bool
+			if err := db.QueryRow("SELECT "+column+" FROM users WHERE id = ?", id).Scan(&enabled); err != nil || enabled {
+				t.Fatalf("factor not disabled: enabled=%v err=%v", enabled, err)
+			}
+			setEnabled()
+			if allowed() {
+				t.Fatal("prior epoch accepted after factor was disabled and re-enrolled")
+			}
+		})
 	}
 }

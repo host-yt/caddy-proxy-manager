@@ -34,14 +34,43 @@ func SMSOTPHash(code string) string {
 // StoreSMSOTP stashes a SHA-256 hash of the code in Redis for 5 min.
 // Returns an opaque ticket stored in a browser cookie.
 func StoreSMSOTP(ctx context.Context, rdb *redis.Client, userID int64, code string) (string, error) {
+	return storeOTP(ctx, rdb, "smsotp", userID, code, SMSOTPTTLSeconds*time.Second)
+}
+
+// StoreLoginOTP binds a panel OTP to the pending login that requested it.
+func StoreLoginOTP(ctx context.Context, rdb *redis.Client, method, challenge string, userID int64, code string) (string, error) {
+	var ttl time.Duration
+	switch method {
+	case "sms":
+		ttl = SMSOTPTTLSeconds * time.Second
+	case "email":
+		ttl = EmailOTPTTLSeconds * time.Second
+	default:
+		return "", fmt.Errorf("unsupported login OTP method")
+	}
+	if challenge == "" {
+		return "", fmt.Errorf("missing pending login")
+	}
+	return storeOTP(ctx, rdb, "loginotp:"+method+":"+challenge, userID, code, ttl)
+}
+
+// VerifyLoginOTP accepts only panel proofs scoped to the given pending login.
+func VerifyLoginOTP(ctx context.Context, rdb *redis.Client, method, challenge, ticket, code string) (int64, error) {
+	if challenge == "" {
+		return 0, fmt.Errorf("missing pending login")
+	}
+	return verifyOTP(ctx, rdb, "loginotp:"+method+":"+challenge, ticket, code)
+}
+
+func storeOTP(ctx context.Context, rdb *redis.Client, kind string, userID int64, code string, ttl time.Duration) (string, error) {
 	raw := make([]byte, 18)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
 	ticket := base64.RawURLEncoding.EncodeToString(raw)
-	key := fmt.Sprintf("hpg:smsotp:%s", ticket)
+	key := fmt.Sprintf("hpg:%s:%s", kind, ticket)
 	val := fmt.Sprintf("%d:%s", userID, SMSOTPHash(code))
-	return ticket, rdb.Set(ctx, key, val, SMSOTPTTLSeconds*time.Second).Err()
+	return ticket, rdb.Set(ctx, key, val, ttl).Err()
 }
 
 // VerifySMSOTP verifies the code, deletes the ticket on success, returns userID.

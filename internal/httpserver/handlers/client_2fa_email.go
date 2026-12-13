@@ -123,9 +123,12 @@ func (h *ClientHandlers) EmailOTPDisable(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	_, _ = db.ExecContext(ctx,
-		"UPDATE users SET email_otp_enabled = 0, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
-		sess.UserID)
+	if _, err := db.ExecContext(ctx,
+		"UPDATE users SET auth_epoch = auth_epoch + CASE WHEN email_otp_enabled = 1 THEN 1 ELSE 0 END, email_otp_enabled = 0, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
+		sess.UserID); err != nil {
+		redirectWithFlash(w, r, "/app/2fa", "", "Internal error.")
+		return
+	}
 	uid := sess.UserID
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "2fa.email.disable", Entity: "user", EntityID: fmt.Sprintf("%d", uid),
