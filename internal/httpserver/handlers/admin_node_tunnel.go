@@ -15,6 +15,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/wireguard"
 )
 
@@ -90,10 +91,9 @@ func (h *AdminHandlers) fetchTunnelCreds(ctx context.Context, nonce string) *tun
 	return &c
 }
 
-// applyTunnelEnableFirstTime generates keypair + agent token, persists
-// them on the node row, and returns (token, privateKey, error). Shared
-// between first-time Enable and the explicit Rotate flow.
-func (h *AdminHandlers) applyTunnelEnableFirstTime(ctx context.Context, nodeID int64, listenPort int, endpoint, subnet, transport string, wstPort any) (string, string, string, error) {
+// replaceTunnelCredentials writes a fresh keypair and agent credentials
+// and invalidates outstanding customer bootstrap tokens in the same transaction.
+func (h *AdminHandlers) replaceTunnelCredentials(ctx context.Context, nodeID int64, listenPort int, endpoint, subnet, transport string, wstPort any) (string, string, string, error) {
 	kp, err := wireguard.GenerateKeypair()
 	if err != nil {
 		return "", "", "", err
@@ -124,7 +124,13 @@ func (h *AdminHandlers) applyTunnelEnableFirstTime(ctx context.Context, nodeID i
 		return "", "", "", err
 	}
 
-	_, err = h.DB().ExecContext(ctx,
+	tx, err := h.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	_, err = tx.ExecContext(ctx,
 		`UPDATE caddy_nodes
 		   SET tunnel_enabled = 1, tunnel_listen_port = ?, tunnel_endpoint = ?,
 		       tunnel_subnet = ?, tunnel_transport = ?, tunnel_wstunnel_port = ?,
@@ -135,7 +141,56 @@ func (h *AdminHandlers) applyTunnelEnableFirstTime(ctx context.Context, nodeID i
 	if err != nil {
 		return "", "", "", err
 	}
+	if err := invalidateNodeBootstraps(ctx, tx, nodeID); err != nil {
+		return "", "", "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", "", err
+	}
 	return token, kp.PrivateKey, proxyKey, nil
+}
+
+func invalidateNodeBootstraps(ctx context.Context, tx *sql.Tx, nodeID int64) error {
+	// Lock the peers before deleting their tokens: the bootstrap foreign key
+	// makes concurrent issuance wait. The node update already locks out new
+	// peers on this node via the address allocator. Include HA siblings since
+	// a token attached to one of them can also render this node's identity.
+	rows, err := tx.QueryContext(ctx, `SELECT p.id
+		FROM (
+		    SELECT id FROM customer_wg_peer WHERE node_id = ?
+		    UNION
+		    SELECT sibling.id FROM customer_wg_peer local_peer
+		    JOIN customer_wg_peer sibling ON sibling.peer_group_id = local_peer.peer_group_id
+		    WHERE local_peer.node_id = ?
+		) affected
+		JOIN customer_wg_peer p ON p.id = affected.id`+store.ForUpdate(),
+		nodeID, nodeID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var peers []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		peers = append(peers, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Next closes the result set at EOF. ConsumeBootstrap locks the token
+	// through config assembly and commit, so either it finishes before this
+	// rotation commits or it finds no unused token. Keep consumed rows for
+	// installer reruns, which still use them to look up transport metadata.
+	for _, id := range peers {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM customer_wg_bootstrap WHERE peer_id = ? AND consumed_at IS NULL`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // parseTransport reads transport + wstunnel port from the form and enforces the
@@ -225,7 +280,7 @@ func (h *AdminHandlers) NodeTunnelEnable(w http.ResponseWriter, r *http.Request)
 	sess := middleware.SessionFromContext(r.Context())
 
 	if existingPubkey == "" {
-		token, privKey, proxyKey, err := h.applyTunnelEnableFirstTime(ctx, id, listenPort, endpoint, subnet, transport, wstPort)
+		token, privKey, proxyKey, err := h.replaceTunnelCredentials(ctx, id, listenPort, endpoint, subnet, transport, wstPort)
 		if err != nil {
 			redirectWithFlash(w, r, "/admin/nodes", "", "save failed: "+sanitizeErr(err))
 			return
@@ -280,8 +335,8 @@ func (h *AdminHandlers) NodeTunnelEnable(w http.ResponseWriter, r *http.Request)
 // NodeTunnelRotate handles POST /admin/nodes/{id}/tunnel/rotate.
 //
 // Generates a fresh keypair + agent token, replacing the existing ones.
-// Existing customer install URLs become invalid (server key changes),
-// so all peers on this node must re-install their wg-quick configs.
+// Outstanding customer bootstrap tokens are invalidated, and existing
+// wg-quick configs must be reinstalled with the new node public key.
 // Use only when the operator can't recover the original credentials.
 func (h *AdminHandlers) NodeTunnelRotate(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chiURLParamHosts(r, "id"), 10, 64)
@@ -321,7 +376,7 @@ func (h *AdminHandlers) NodeTunnelRotate(w http.ResponseWriter, r *http.Request)
 	if wstPortDB.Valid {
 		wstArg = wstPortDB.Int64
 	}
-	token, privKey, proxyKey, err := h.applyTunnelEnableFirstTime(ctx, id, port, endpoint.String, subnet.String, tr, wstArg)
+	token, privKey, proxyKey, err := h.replaceTunnelCredentials(ctx, id, port, endpoint.String, subnet.String, tr, wstArg)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", "rotate failed: "+sanitizeErr(err))
 		return
