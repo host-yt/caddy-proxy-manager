@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -77,18 +78,10 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 	}
 	s.mu.Unlock()
 
-	// SSRF guard: refuse to fetch discovery from RFC1918 / loopback /
-	// link-local hosts. Admin-set free text would otherwise let a malicious
-	// admin (or compromised account) point the discovery fetch at
-	// http://10.66.0.1:2019/config/ to probe the WG-only Caddy admin API.
-	if err := validateIssuer(cfg.Issuer); err != nil {
-		return cfg, nil, nil, err
-	}
-	// Use a safe HTTP client for discovery + JWKS fetch. Done WITHOUT the lock.
-	discoCtx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
-	p, err := goOIDC.NewProvider(discoCtx, cfg.Issuer)
+	// Discover and validate endpoints without holding the cache lock.
+	p, _, err := discover(goOIDC.ClientContext(ctx, oidcHTTPClient()), cfg.Issuer)
 	if err != nil {
-		return cfg, nil, nil, fmt.Errorf("oidc discover: %w", err)
+		return cfg, nil, nil, err
 	}
 	oc := &oauth2.Config{
 		ClientID:     cfg.ClientID,
@@ -110,6 +103,40 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 	return cfg, oc, p, nil
 }
 
+// oidcHTTPClient preserves the SSRF guard and redirect limit and requires
+// HTTPS both on the initial request and on every redirect.
+func oidcHTTPClient() *http.Client {
+	client := security.SafeHTTPClient(10 * time.Second)
+	client.Transport = httpsTransport{client.Transport}
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := requireHTTPS(req.URL); err != nil {
+			return err
+		}
+		return checkRedirect(req, via)
+	}
+	return client
+}
+
+type httpsTransport struct{ next http.RoundTripper }
+
+func (t httpsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := requireHTTPS(req.URL); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	return t.next.RoundTrip(req)
+}
+
+func requireHTTPS(u *url.URL) error {
+	if u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" {
+		return errors.New("must use an absolute https URL")
+	}
+	return nil
+}
+
 // validateIssuer re-checks the stored issuer on every load: legacy rows or
 // direct DB writes must not get a cleartext (MITM-able) discovery/JWKS fetch.
 func validateIssuer(issuer string) error {
@@ -117,8 +144,8 @@ func validateIssuer(issuer string) error {
 	if err != nil {
 		return fmt.Errorf("oidc issuer not a URL: %w", err)
 	}
-	if u.Scheme != "https" {
-		return errors.New("oidc issuer rejected: must use https")
+	if err := requireHTTPS(u); err != nil {
+		return fmt.Errorf("oidc issuer rejected: %w", err)
 	}
 	if err := security.ValidateOutboundURL(u); err != nil {
 		return fmt.Errorf("oidc issuer rejected: %w", err)
@@ -174,11 +201,7 @@ func (s *Service) Exchange(ctx context.Context, code, expectedNonce, verifier st
 	if err != nil {
 		return UserInfo{}, err
 	}
-	// Use a SafeHTTPClient so the token endpoint POST also goes through the
-	// SSRF guard (the discovered token_endpoint comes from the issuer's
-	// .well-known; we already restrict the issuer host but the token URL
-	// may differ).
-	tokCtx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
+	tokCtx := goOIDC.ClientContext(ctx, oidcHTTPClient())
 	var opts []oauth2.AuthCodeOption
 	if verifier != "" {
 		opts = append(opts, oauth2.VerifierOption(verifier))
@@ -301,9 +324,7 @@ func resolveScopes(s string) []string {
 	return fields
 }
 
-// TestDiscovery probes the issuer's discovery + JWKS endpoints without
-// performing a login. Returns the discovered endpoint URLs on success so
-// the admin can sanity-check what they configured.
+// DiscoveryProbe holds discovered endpoint URLs for the admin to inspect.
 type DiscoveryProbe struct {
 	Issuer        string `json:"issuer"`
 	AuthEndpoint  string `json:"authorization_endpoint"`
@@ -312,48 +333,41 @@ type DiscoveryProbe struct {
 	UserInfoURL   string `json:"userinfo_endpoint,omitempty"`
 }
 
-// TestDiscovery validates the issuer URL (SSRF guard) then runs OIDC
-// discovery + JWKS fetch using SafeHTTPClient. Read-only; never mutates
-// the cache. Intended for the Settings → OIDC "Test discovery" button.
+// TestDiscovery runs the same discovery and metadata checks as login without
+// fetching signing keys or modifying the provider cache.
 func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryProbe, error) {
-	var p DiscoveryProbe
-	issuer = strings.TrimSpace(issuer)
-	if issuer == "" {
-		return p, errors.New("issuer is empty")
+	_, probe, err := discover(goOIDC.ClientContext(ctx, oidcHTTPClient()), strings.TrimSpace(issuer))
+	return probe, err
+}
+
+func discover(ctx context.Context, issuer string) (*goOIDC.Provider, DiscoveryProbe, error) {
+	var probe DiscoveryProbe
+	if err := validateIssuer(issuer); err != nil {
+		return nil, probe, err
 	}
-	u, err := url.Parse(issuer)
+	// go-oidc retains the discovery client for the provider's signing key fetches.
+	provider, err := goOIDC.NewProvider(ctx, issuer)
 	if err != nil {
-		return p, fmt.Errorf("issuer not a URL: %w", err)
+		return nil, probe, fmt.Errorf("oidc discover: %w", err)
 	}
-	if err := security.ValidateOutboundURL(u); err != nil {
-		return p, fmt.Errorf("issuer rejected: %w", err)
+	if err := provider.Claims(&probe); err != nil {
+		return nil, probe, fmt.Errorf("decode discovery claims: %w", err)
 	}
-	dctx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
-	prov, err := goOIDC.NewProvider(dctx, issuer)
-	if err != nil {
-		return p, fmt.Errorf("discovery failed: %w", err)
+	for _, endpoint := range []struct{ name, value string }{
+		{"authorization_endpoint", probe.AuthEndpoint},
+		{"token_endpoint", probe.TokenEndpoint},
+		{"jwks_uri", probe.JWKSURI},
+		{"userinfo_endpoint", probe.UserInfoURL},
+	} {
+		if endpoint.name == "userinfo_endpoint" && endpoint.value == "" {
+			continue
+		}
+		u, err := url.Parse(endpoint.value)
+		if err != nil || requireHTTPS(u) != nil {
+			return nil, probe, fmt.Errorf("oidc discovery: %s must use an absolute https URL", endpoint.name)
+		}
 	}
-	var claims struct {
-		Issuer        string `json:"issuer"`
-		AuthEndpoint  string `json:"authorization_endpoint"`
-		TokenEndpoint string `json:"token_endpoint"`
-		JWKSURI       string `json:"jwks_uri"`
-		UserInfoURL   string `json:"userinfo_endpoint"`
-	}
-	if err := prov.Claims(&claims); err != nil {
-		return p, fmt.Errorf("decode discovery claims: %w", err)
-	}
-	p = DiscoveryProbe{
-		Issuer:        claims.Issuer,
-		AuthEndpoint:  claims.AuthEndpoint,
-		TokenEndpoint: claims.TokenEndpoint,
-		JWKSURI:       claims.JWKSURI,
-		UserInfoURL:   claims.UserInfoURL,
-	}
-	if p.AuthEndpoint == "" || p.TokenEndpoint == "" || p.JWKSURI == "" {
-		return p, errors.New("discovery missing required endpoint(s)")
-	}
-	return p, nil
+	return provider, probe, nil
 }
 
 // InvalidateCache clears the in-memory provider cache so the next login
