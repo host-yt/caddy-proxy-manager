@@ -2853,14 +2853,15 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Backend server dropdown: reseller-admins see global servers plus their own.
-	serverQ := "SELECT id, name, ip, external_ref FROM backend_servers"
-	var serverArgs []any
-	if srid, sall, sok := h.serverScope(ctx, middleware.SessionFromContext(r.Context())); sok && !sall {
-		serverQ += " WHERE (reseller_id IS NULL OR reseller_id = ?)"
-		serverArgs = append(serverArgs, srid)
+	// A denied scope (client-scoped admin, suspended reseller) gets global
+	// servers only - never every tenant's.
+	srid, sall, sok := h.serverScope(ctx, middleware.SessionFromContext(r.Context()))
+	if !sok {
+		srid = 0
 	}
-	serverQ += " ORDER BY name"
-	srows, err := db.QueryContext(ctx, serverQ, serverArgs...)
+	srows, err := db.QueryContext(ctx,
+		`SELECT id, name, ip, external_ref FROM backend_servers
+		  WHERE (? OR reseller_id IS NULL OR reseller_id = ?) ORDER BY name`, sok && sall, srid)
 	if err == nil {
 		defer srows.Close()
 		for srows.Next() {
@@ -2868,6 +2869,9 @@ func (h *AdminHandlers) ServicesList(w http.ResponseWriter, r *http.Request) {
 			if err := srows.Scan(&s.ID, &s.Name, &s.IP, &s.ExternalRef); err == nil {
 				d.Servers = append(d.Servers, s)
 			}
+		}
+		if err := srows.Err(); err != nil {
+			h.Logger.Warn("service form servers", "err", err)
 		}
 	}
 	h.render(w, "services", d)
