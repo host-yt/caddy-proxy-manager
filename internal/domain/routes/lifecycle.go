@@ -344,14 +344,14 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// same domain. If the sole conflicting row is unverified, evict it inside this
 	// tx so the new claim can proceed (both then race to prove ownership via TXT).
 	// A VERIFIED conflicting row is never displaced - that owner proved control.
-	// A verified route of another tenant on this host (any path, primary or
-	// alias) is never shadowed, matching the panel edit check. Unverified rows
-	// are not served and stay subject to the anti-squat eviction below.
+	// Protect another tenant's verified primary domain and proven aliases
+	// across paths. Pending aliases are not hostname claims, even when their
+	// route's primary domain is verified.
 	var foreign int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id
 		  WHERE r.status <> 'deleted' AND r.domain_verified = 1 AND s.client_id <> ?
-		    AND (r.domain = ? OR FIND_IN_SET(?, r.aliases) > 0)`,
+		    AND (r.domain = ? OR FIND_IN_SET(?, r.aliases_verified) > 0)`,
 		ownerClient, domain, domain).Scan(&foreign); err != nil {
 		return 0, fmt.Errorf("domain collision check: %w", err)
 	}
