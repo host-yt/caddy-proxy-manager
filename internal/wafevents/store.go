@@ -427,22 +427,25 @@ func (s *Store) CountFiltered(ctx context.Context, f Filter) (int, error) {
 	return n, err
 }
 
-// DeleteAll purges WAF events. routeID > 0 constrains the delete to one route
-// (scoped-admin safety); routeID <= 0 clears every event. Returns rows removed.
-func (s *Store) DeleteAll(ctx context.Context, routeID int64) (int64, error) {
+// DeleteAll purges all WAF events. The caller must authorize a global purge.
+func (s *Store) DeleteAll(ctx context.Context) (int64, error) {
+	return s.deleteEvents(ctx, `DELETE FROM waf_events`)
+}
+
+// DeleteForRoute purges only events for the given positive route ID.
+func (s *Store) DeleteForRoute(ctx context.Context, routeID int64) (int64, error) {
+	if routeID <= 0 {
+		return 0, errors.New("wafevents: route ID must be positive")
+	}
+	return s.deleteEvents(ctx, `DELETE FROM waf_events WHERE route_id = ?`, routeID)
+}
+
+func (s *Store) deleteEvents(ctx context.Context, query string, args ...any) (int64, error) {
 	db := s.db()
 	if db == nil {
 		return 0, nil
 	}
-	var (
-		res sql.Result
-		err error
-	)
-	if routeID > 0 {
-		res, err = db.ExecContext(ctx, `DELETE FROM waf_events WHERE route_id = ?`, routeID)
-	} else {
-		res, err = db.ExecContext(ctx, `DELETE FROM waf_events`)
-	}
+	res, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}

@@ -435,22 +435,36 @@ func (h *AdminHandlers) WAFClearEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = r.ParseForm()
-	routeID, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	var routeID int64
+	if r.Form.Has("route_id") {
+		id, err := strconv.ParseInt(r.Form.Get("route_id"), 10, 64)
+		if err != nil || id < 0 {
+			http.Error(w, "invalid route_id", http.StatusBadRequest)
+			return
+		}
+		routeID = id
+	}
 
-	// Global purge (routeID==0) requires super_admin regardless of AdminScope.
-	// Route-scoped purge requires a valid route the caller can access.
+	var n int64
+	var err error
+	// An omitted or zero route ID requests a global purge.
 	if routeID == 0 {
-		if sess.Role != "super_admin" {
+		if !isSuperAdmin(sess) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-	} else if !h.scopeCheckRoute(ctx, sess, routeID) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
+		n, err = h.WAFEvents.DeleteAll(ctx)
+	} else {
+		if !h.scopeCheckRoute(ctx, sess, routeID) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		n, err = h.WAFEvents.DeleteForRoute(ctx, routeID)
 	}
-
-	n, err := h.WAFEvents.DeleteAll(ctx, routeID)
 	if err != nil {
 		h.Logger.Error("waf clear events", "err", err)
 		redirectWithFlash(w, r, "/admin/waf", "", "clear failed")
