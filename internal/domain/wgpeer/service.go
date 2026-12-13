@@ -782,6 +782,7 @@ type NodePeerSnapshot struct {
 	AssignedIP   string // already includes /32 suffix when used in AllowedIPs
 	Status       string
 	PresharedKey string // "" unless the peer has a PSK and this node can apply it
+	HasPSK       bool   // the peer has a PSK, whether or not it is included
 }
 
 // PeersForNode returns the peer set a node-agent should apply. withPSK is the
@@ -813,6 +814,7 @@ func (s *Service) PeersForNode(ctx context.Context, nodeID int64, withPSK bool) 
 		if err := rows.Scan(&p.Pubkey, &p.AssignedIP, &p.Status, &encPSK); err != nil {
 			return nil, err
 		}
+		p.HasPSK = encPSK.Valid
 		if withPSK {
 			psk, derr := s.decryptPSK(encPSK)
 			if derr != nil {
