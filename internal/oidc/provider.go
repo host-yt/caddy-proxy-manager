@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -84,17 +85,21 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 	if err := validateIssuer(cfg.Issuer); err != nil {
 		return cfg, nil, nil, err
 	}
-	// Use a safe HTTP client for discovery + JWKS fetch. Done WITHOUT the lock.
-	discoCtx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
+	// Use the HTTPS-only client for discovery + JWKS fetch. Done WITHOUT the lock.
+	discoCtx := goOIDC.ClientContext(ctx, oidcHTTPClient())
 	p, err := goOIDC.NewProvider(discoCtx, cfg.Issuer)
 	if err != nil {
 		return cfg, nil, nil, fmt.Errorf("oidc discover: %w", err)
+	}
+	endpoint := p.Endpoint()
+	if err := validateTokenEndpoint(endpoint.TokenURL); err != nil {
+		return cfg, nil, nil, err
 	}
 	oc := &oauth2.Config{
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,
 		RedirectURL:  cfg.RedirectURL,
-		Endpoint:     p.Endpoint(),
+		Endpoint:     endpoint,
 		Scopes:       resolveScopes(cfg.Scopes),
 	}
 	// Store under the lock. A concurrent caller may have populated the cache
@@ -124,6 +129,36 @@ func validateIssuer(issuer string) error {
 		return fmt.Errorf("oidc issuer rejected: %w", err)
 	}
 	return nil
+}
+
+func validateTokenEndpoint(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return errors.New("oidc token endpoint rejected: must be an absolute https URL")
+	}
+	if err := security.ValidateOutboundURL(u); err != nil {
+		return fmt.Errorf("oidc token endpoint rejected: %w", err)
+	}
+	return nil
+}
+
+func oidcHTTPClient() *http.Client {
+	client := security.SafeHTTPClient(10 * time.Second)
+	client.Transport = httpsOnlyTransport{client.Transport}
+	return client
+}
+
+type httpsOnlyTransport struct {
+	base http.RoundTripper
+}
+
+func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Check every request, including each redirect, before the SSRF transport
+	// can send an exchange POST or fetch discovery and signing keys.
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("oidc request rejected: must use https")
+	}
+	return t.base.RoundTrip(req)
 }
 
 // CurrentConfigForUI returns the loaded (or stored) config without
@@ -174,11 +209,9 @@ func (s *Service) Exchange(ctx context.Context, code, expectedNonce, verifier st
 	if err != nil {
 		return UserInfo{}, err
 	}
-	// Use a SafeHTTPClient so the token endpoint POST also goes through the
-	// SSRF guard (the discovered token_endpoint comes from the issuer's
-	// .well-known; we already restrict the issuer host but the token URL
-	// may differ).
-	tokCtx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
+	// Keep the exchange HTTPS-only across redirects and retain the SSRF guard
+	// because the discovered token endpoint may use a different host.
+	tokCtx := goOIDC.ClientContext(ctx, oidcHTTPClient())
 	var opts []oauth2.AuthCodeOption
 	if verifier != "" {
 		opts = append(opts, oauth2.VerifierOption(verifier))
@@ -313,7 +346,7 @@ type DiscoveryProbe struct {
 }
 
 // TestDiscovery validates the issuer URL (SSRF guard) then runs OIDC
-// discovery + JWKS fetch using SafeHTTPClient. Read-only; never mutates
+// discovery using the same HTTPS policy as login. Read-only; never mutates
 // the cache. Intended for the Settings → OIDC "Test discovery" button.
 func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryProbe, error) {
 	var p DiscoveryProbe
@@ -321,14 +354,10 @@ func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryPr
 	if issuer == "" {
 		return p, errors.New("issuer is empty")
 	}
-	u, err := url.Parse(issuer)
-	if err != nil {
-		return p, fmt.Errorf("issuer not a URL: %w", err)
+	if err := validateIssuer(issuer); err != nil {
+		return p, err
 	}
-	if err := security.ValidateOutboundURL(u); err != nil {
-		return p, fmt.Errorf("issuer rejected: %w", err)
-	}
-	dctx := goOIDC.ClientContext(ctx, security.SafeHTTPClient(10*time.Second))
+	dctx := goOIDC.ClientContext(ctx, oidcHTTPClient())
 	prov, err := goOIDC.NewProvider(dctx, issuer)
 	if err != nil {
 		return p, fmt.Errorf("discovery failed: %w", err)
@@ -352,6 +381,9 @@ func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryPr
 	}
 	if p.AuthEndpoint == "" || p.TokenEndpoint == "" || p.JWKSURI == "" {
 		return p, errors.New("discovery missing required endpoint(s)")
+	}
+	if err := validateTokenEndpoint(p.TokenEndpoint); err != nil {
+		return p, err
 	}
 	return p, nil
 }
