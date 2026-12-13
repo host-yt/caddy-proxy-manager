@@ -273,10 +273,12 @@ func (s *Server) routes() {
 		r.Post("/api/node/waf/events", s.deps.NodeWAFIngest.Ingest)
 	}
 
-	// Install wizard. State-changing routes go through InstallGuard.
+	// Install wizard. Reads and writes share the install authorization policy.
 	r.Route("/install", func(r chi.Router) {
 		r.Use(mw.InstallTransportGuard(s.deps.InstallState.IsInstalled, s.deps.Config.Install.AllowPlaintext))
-		r.Get("/", s.deps.Wizard.Index)
+		r.Get("/", func(w http.ResponseWriter, req *http.Request) {
+			s.deps.Wizard.Index(w, req, s.deps.Config.Install.Token)
+		})
 		r.Group(func(r chi.Router) {
 			r.Use(mw.InstallGuard(s.deps.InstallState.IsInstalled, s.deps.Config.Install.Token))
 			r.Post("/start", s.deps.Wizard.Start)

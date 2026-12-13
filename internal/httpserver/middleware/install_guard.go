@@ -17,8 +17,7 @@ import (
 //     the request is allowed (operator did `ssh + port-forward + 127.0.0.1`).
 //   - Otherwise (no token, request not loopback) → 403 with instructions.
 //
-// Once the wizard locks itself (`installed=true`), `installRedirectMiddleware`
-// in server.go redirects /install/* to /auth/login, so this guard is moot.
+// Once the wizard locks itself, state-changing requests return 404.
 func InstallGuard(installed func() bool, expectedToken string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,28 +36,18 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 				}
 				return
 			}
-			// Only gate state-changing methods. GET /install (wizard pages)
-			// are inert and rendered by the wizard handler itself.
+			// The wizard handler checks authorization for populated pages.
 			switch r.Method {
 			case http.MethodGet, http.MethodHead, http.MethodOptions:
 				next.ServeHTTP(w, r)
 				return
 			}
-			if expectedToken != "" {
-				if installTokenOK(r, expectedToken) {
-					next.ServeHTTP(w, r)
-					return
-				}
-				http.Error(w, "install token required (set INSTALL_TOKEN env, then submit it in the form)", http.StatusForbidden)
+			if InstallAuthorized(r, expectedToken) {
+				next.ServeHTTP(w, r)
 				return
 			}
-			// Loopback RemoteAddr only means "local operator" when the request did
-			// NOT arrive through a proxy. If the panel co-resides with the fronting
-			// proxy and APP_TRUSTED_PROXIES is unset, every proxied request also
-			// presents RemoteAddr=127.0.0.1 - so a bare loopback check would let
-			// external POSTs to /install/* through. Forwarded headers betray that.
-			if isLoopback(r.RemoteAddr) && !viaProxy(r) {
-				next.ServeHTTP(w, r)
+			if expectedToken != "" {
+				http.Error(w, "install token required (set INSTALL_TOKEN env, then submit it in the form)", http.StatusForbidden)
 				return
 			}
 			http.Error(w,
@@ -70,13 +59,18 @@ func InstallGuard(installed func() bool, expectedToken string) func(http.Handler
 	}
 }
 
-func installTokenOK(r *http.Request, expected string) bool {
-	// Query-param channel dropped: query strings land in Caddy access logs
-	// and browser history. Header/form/cookie cover the real flows.
+// InstallAuthorized reports whether the request is authorized to access setup data.
+func InstallAuthorized(r *http.Request, expectedToken string) bool {
+	if expectedToken == "" {
+		// A proxy on the same host can also present a loopback RemoteAddr.
+		return isLoopback(r.RemoteAddr) && !viaProxy(r)
+	}
+
+	// Never accept tokens in query strings, which land in access logs and
+	// browser history. Only writes need the form body credential channel.
 	got := r.Header.Get("X-Install-Token")
-	if got == "" {
-		_ = r.ParseForm()
-		got = r.FormValue("install_token")
+	if got == "" && r.Method == http.MethodPost {
+		got = r.PostFormValue("install_token")
 	}
 	if got == "" {
 		// Cookie set by the wizard welcome form once the operator pastes
@@ -88,7 +82,7 @@ func installTokenOK(r *http.Request, expected string) bool {
 	if got == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+	return subtle.ConstantTimeCompare([]byte(got), []byte(expectedToken)) == 1
 }
 
 // viaProxy reports whether the request carries forwarding headers, i.e. it

@@ -153,7 +153,8 @@ func (w *Wizard) redirectTo(rw http.ResponseWriter, r *http.Request, step string
 
 // --- GET /install ---------------------------------------------------------
 
-func (w *Wizard) Index(rw http.ResponseWriter, r *http.Request) {
+func (w *Wizard) Index(rw http.ResponseWriter, r *http.Request, expectedToken string) {
+	rw.Header().Set("Cache-Control", "no-store")
 	s := w.State.Get()
 	step := r.URL.Query().Get("step")
 	if step == "" {
@@ -162,11 +163,14 @@ func (w *Wizard) Index(rw http.ResponseWriter, r *http.Request) {
 	if step == "" {
 		step = installstate.StepWelcome
 	}
-	// Wizard locks itself once installed. Done page stays reachable so the
-	// "Install complete" screen renders right after the Caddy step.
-	if w.State.IsInstalled() && step != installstate.StepDone {
-		http.Redirect(rw, r, "/auth/login", http.StatusSeeOther)
-		return
+	// Keep the completion screen reachable after the token cookie is cleared.
+	if s.Installed {
+		if step != installstate.StepDone {
+			http.Redirect(rw, r, "/auth/login", http.StatusSeeOther)
+			return
+		}
+	} else if step != installstate.StepWelcome && !middleware.InstallAuthorized(r, expectedToken) {
+		step = installstate.StepWelcome
 	}
 
 	switch step {
@@ -242,9 +246,8 @@ func (w *Wizard) Start(rw http.ResponseWriter, r *http.Request) {
 	// If operator pasted the install token in the welcome form, persist it
 	// as a cookie for the rest of the wizard so they don't need to re-paste
 	// it on every step. The InstallGuard middleware reads X-Install-Token
-	// / form / query / cookie in that order.
-	_ = r.ParseForm()
-	if tok := strings.TrimSpace(r.FormValue("install_token")); tok != "" {
+	// / form body / cookie in that order.
+	if tok := strings.TrimSpace(r.PostFormValue("install_token")); tok != "" {
 		// Secure=true whenever we know the connection is TLS. Behind a
 		// reverse proxy we look at X-Forwarded-Proto (matches the pattern
 		// used by SecurityHeaders middleware). The cookie is HttpOnly +
@@ -263,9 +266,11 @@ func (w *Wizard) Start(rw http.ResponseWriter, r *http.Request) {
 		})
 	}
 	s := w.State.Get()
-	s.CurrentStep = installstate.StepProfile
-	_ = w.State.Save(&s)
-	w.redirectTo(rw, r, installstate.StepProfile)
+	if s.CurrentStep == "" || s.CurrentStep == installstate.StepWelcome {
+		s.CurrentStep = installstate.StepProfile
+		_ = w.State.Save(&s)
+	}
+	w.redirectTo(rw, r, s.CurrentStep)
 }
 
 // --- POST /install/profile ------------------------------------------------
