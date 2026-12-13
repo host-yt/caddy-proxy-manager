@@ -627,15 +627,9 @@ func buildRoute(r Route) map[string]any {
 				set["Host"] = []string{host}
 			}
 		}
-		request := map[string]any{}
+		request := upstreamRequestHeaders(r)
 		if len(set) > 0 {
 			request["set"] = set
-		}
-		if r.External {
-			// Strip the inbound gate bearer before forwarding: it authenticates
-			// the caller to the node, not to the origin. Leaving it on makes the
-			// upstream reject the request as a bad token of its own.
-			request["delete"] = []string{"Authorization"}
 		}
 		if len(request) > 0 {
 			primary["headers"] = map[string]any{"request": request}
@@ -1660,6 +1654,12 @@ func buildLocationSubroute(r Route, defaultPrimary map[string]any, fallbackPre [
 		}
 		entry, ok := buildLocationRuleRoute(rule, defaultPrimary)
 		if ok {
+			// A location backend is an application upstream like the primary.
+			if rp, _ := entry["handle"].([]any)[0].(map[string]any); rp["handler"] == "reverse_proxy" {
+				if req := upstreamRequestHeaders(r); len(req) > 0 {
+					rp["headers"] = map[string]any{"request": req}
+				}
+			}
 			routes = append(routes, entry)
 		}
 	}
@@ -2118,6 +2118,35 @@ func ssoCopyHeadersHandle(hdrs []string) []any {
 			"request": map[string]any{"set": set},
 		},
 	}
+}
+
+// portalCookieName is the panel's access-portal session cookie
+// (handlers.portalCookie).
+const portalCookieName = "hpg_portal"
+
+// upstreamRequestHeaders strips the node's own credentials from a request
+// crossing into an application backend (primary or location proxy). These
+// ops act on the proxied copy only; the auth gates earlier in the chain still
+// see the original request.
+//   - The portal session cookie is a global bearer for every route granted to
+//     the user, so a backend must never see it. Other cookies are kept.
+//   - An External route's gate bearer authenticates the caller to the node,
+//     not to any origin.
+func upstreamRequestHeaders(r Route) map[string]any {
+	req := map[string]any{}
+	if !r.IsPanelSelfRoute {
+		// Applied in order to each Cookie value: non-leading pairs first, then
+		// a leading one, so adjacent duplicates all go.
+		pair := `[ \t]*` + portalCookieName + `[ \t]*=[^;]*`
+		req["replace"] = map[string]any{"Cookie": []any{
+			map[string]any{"search_regexp": ";" + pair, "replace": ""},
+			map[string]any{"search_regexp": "^" + pair + `(?:;[ \t]*|$)`, "replace": ""},
+		}}
+	}
+	if r.External {
+		req["delete"] = []string{"Authorization"}
+	}
+	return req
 }
 
 // buildPortalForwardAuth emits the Caddy handler chain for the built-in
