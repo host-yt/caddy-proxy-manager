@@ -240,7 +240,7 @@ func (h *AdminHandlers) WafEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // WAFSuppressRule handles POST /admin/waf/suppress.
-// Creates a new rule suppression. Scoped admins may not create global ones.
+// Creates a new rule suppression. Only super_admin can create a global one.
 func (h *AdminHandlers) WAFSuppressRule(w http.ResponseWriter, r *http.Request) {
 	if h.WAFEvents == nil {
 		http.Error(w, "not available", http.StatusServiceUnavailable)
@@ -273,23 +273,27 @@ func (h *AdminHandlers) WAFSuppressRule(w http.ResponseWriter, r *http.Request) 
 		reason = reason[:255]
 	}
 
-	routeID, _ := strconv.ParseInt(r.FormValue("route_id"), 10, 64)
-
-	// Scoped admins must target a route they can access; they cannot create global suppressions.
-	isScoped := sess.Role != "super_admin" && h.AdminScope != nil
-	if isScoped {
-		if routeID == 0 {
-			redirectWithFlash(w, r, "/admin/waf", "", "scoped admin cannot create a global suppression")
-			return
-		}
-		if !h.scopeCheckRoute(ctx, sess, routeID) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+	var routeID int64
+	if raw := r.FormValue("route_id"); raw != "" {
+		var err error
+		routeID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || routeID < 0 {
+			redirectWithFlash(w, r, "/admin/waf", "", "invalid route ID")
 			return
 		}
 	}
 
 	var routeIDVal sql.NullInt64
-	if routeID > 0 {
+	if routeID == 0 {
+		if sess.Role != "super_admin" {
+			redirectWithFlash(w, r, "/admin/waf", "", "only a super admin can create a global suppression")
+			return
+		}
+	} else {
+		if !h.scopeCheckRoute(ctx, sess, routeID) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		routeIDVal = sql.NullInt64{Int64: routeID, Valid: true}
 	}
 

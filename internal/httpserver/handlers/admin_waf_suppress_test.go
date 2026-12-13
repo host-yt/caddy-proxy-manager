@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"database/sql"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,72 +15,72 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/wafevents"
 )
 
-// TestWAFSuppressRule_ScopedAdminCannotCreateGlobal asserts that a scoped
-// admin (non-super_admin with AdminScope wired) is rejected when they attempt
-// to POST a global suppression (route_id omitted / 0).
-func TestWAFSuppressRule_ScopedAdminCannotCreateGlobal(t *testing.T) {
-	h := &AdminHandlers{
-		WAFEvents:  wafevents.New(nil), // nil db - no DB calls expected
-		AdminScope: &adminscope.Service{},
+func TestWAFSuppressRuleScope(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, password_hash, role, is_restricted)
+		  VALUES (2, 'admin@example.com', 'x', 'admin', 0),
+		         (3, 'restricted@example.com', 'x', 'admin', 1),
+		         (4, 'super@example.com', 'x', 'super_admin', 0)`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (3, 1)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
+	dbf := func() *sql.DB { return db }
+	platform := &auth.Session{UserID: 2, Role: "admin"}
+	restricted := &auth.Session{UserID: 3, Role: "admin", Restricted: true}
+	super := &auth.Session{UserID: 4, Role: "super_admin"}
+	const noWrite = -1
+	for _, tc := range []struct {
+		name, selector string
+		sess           *auth.Session
+		noScopeService bool
+		wantStatus     int
+		wantRoute      int64 // 0 for NULL, noWrite for no row
+	}{
+		{"invalid negative selector", "-1", platform, false, 303, noWrite},
+		{"invalid text selector", "invalid", super, false, 303, noWrite},
+		{"invalid large selector", "9223372036854775808", super, false, 303, noWrite},
+		{"global denied", "0", platform, false, 303, noWrite},
+		{"global denied without scope service", "", platform, true, 303, noWrite},
+		{"global by omission", "", super, false, 303, 0},
+		{"global by zero", "0", super, false, 303, 0},
+		{"authorized route", "7", restricted, false, 303, 7},
+		{"unauthorized route", "99", restricted, false, 403, noWrite},
+		{"route denied without scope service", "7", restricted, true, 403, noWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &AdminHandlers{WAFEvents: wafevents.New(dbf), Logger: slog.Default()}
+			if !tc.noScopeService {
+				h.AdminScope = adminscope.New(dbf)
+			}
+			form := url.Values{"rule_id": {"942100"}, "reason": {tc.name}}
+			if tc.selector != "" {
+				form.Set("route_id", tc.selector)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/admin/waf/suppress", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req = req.WithContext(middleware.ContextWithSession(req.Context(), tc.sess))
+			rr := httptest.NewRecorder()
+			h.WAFSuppressRule(rr, req)
+			if rr.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", rr.Code, tc.wantStatus)
+			}
 
-	sess := &auth.Session{
-		UserID: 7,
-		Email:  "scoped@example.com",
-		Role:   "admin", // not super_admin
-	}
-
-	form := url.Values{}
-	form.Set("rule_id", "942100")
-	form.Set("route_id", "0") // global - must be rejected for scoped admin
-	form.Set("reason", "test")
-
-	req := httptest.NewRequest(http.MethodPost, "/admin/waf/suppress", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req = req.WithContext(middleware.ContextWithSession(req.Context(), sess))
-
-	rr := httptest.NewRecorder()
-	h.WAFSuppressRule(rr, req)
-
-	// Handler calls redirectWithFlash -> 303 with err= in location.
-	if rr.Code != http.StatusSeeOther {
-		t.Errorf("expected 303 SeeOther, got %d", rr.Code)
-	}
-	loc := rr.Header().Get("Location")
-	if !strings.Contains(loc, "err=") {
-		t.Errorf("expected err= in redirect location, got %q", loc)
-	}
-}
-
-// TestWAFSuppressRule_SuperAdminCanCreateGlobal asserts that super_admin is
-// not blocked by scope checks and reaches the store (nil db is a no-op).
-func TestWAFSuppressRule_SuperAdminCanCreateGlobal(t *testing.T) {
-	h := &AdminHandlers{
-		WAFEvents:  wafevents.New(nil), // nil db -> SuppressRule returns (0, nil)
-		AdminScope: &adminscope.Service{},
-		// DB nil: audit.Write guard is inside the handler
-	}
-
-	sess := &auth.Session{
-		UserID: 1,
-		Email:  "super@example.com",
-		Role:   "super_admin",
-	}
-
-	form := url.Values{}
-	form.Set("rule_id", "942100")
-	// No route_id = global suppression.
-	form.Set("reason", "testing")
-
-	req := httptest.NewRequest(http.MethodPost, "/admin/waf/suppress", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req = req.WithContext(middleware.ContextWithSession(req.Context(), sess))
-
-	rr := httptest.NewRecorder()
-	h.WAFSuppressRule(rr, req)
-
-	// Must not be forbidden - authz passed (even if DB nil causes redirect).
-	if rr.Code == http.StatusForbidden {
-		t.Errorf("super_admin should not be forbidden; got 403")
+			var routeID sql.NullInt64
+			err := db.QueryRow("SELECT route_id FROM waf_rule_suppressions WHERE reason = ?", tc.name).Scan(&routeID)
+			if tc.wantRoute == noWrite {
+				if err != sql.ErrNoRows {
+					t.Fatalf("expected no suppression, got route %+v, err %v", routeID, err)
+				}
+				return
+			}
+			want := sql.NullInt64{Int64: tc.wantRoute, Valid: tc.wantRoute > 0}
+			if err != nil || routeID != want {
+				t.Fatalf("stored route = %+v, err = %v; want %+v", routeID, err, want)
+			}
+		})
 	}
 }
