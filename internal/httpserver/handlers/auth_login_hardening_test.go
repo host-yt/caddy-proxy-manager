@@ -15,6 +15,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 )
 
+// A legacy-secret login that migrates the secret must not overwrite an
 // authenticator enrolled after the secret was read.
 func TestUpgradeTOTPSecretKeepsNewerEnrollment(t *testing.T) {
 	db := openTestDBHandlers(t)
@@ -56,6 +57,7 @@ func TestUpgradeTOTPSecretKeepsNewerEnrollment(t *testing.T) {
 	}
 }
 
+// MySQL's unicode_ci collation makes "AbC", "abc" and "abc " equal; only the
 // exact linked subject may resolve to the linked account.
 func TestLinkedIdentityOwnerRequiresExactMatch(t *testing.T) {
 	db := openTestDBHandlers(t)
@@ -85,6 +87,7 @@ func TestLinkedIdentityOwnerRequiresExactMatch(t *testing.T) {
 	}
 }
 
+// The dedicated /auth/sms-otp and /auth/email-otp completions must refuse a
 // factor that was disabled after its code was sent.
 func TestLegacyOTPVerifyRequiresEnrolledFactor(t *testing.T) {
 	db := openTestDBHandlers(t)
@@ -137,6 +140,35 @@ func TestLegacyOTPVerifyRequiresEnrolledFactor(t *testing.T) {
 	}
 }
 
+// An SSO-jump 2FA ticket was issued under the admin-login policy for its role;
+// a role rewritten without an epoch bump must void it.
+func TestClaimsForPendingSSORejectsRoleChange(t *testing.T) {
+	db := openTestDBHandlers(t)
+	ctx := context.Background()
+	id, email, cleanup := insertEpochTestUser(t, db, "support")
+	defer cleanup()
+	epoch, err := auth.UserEpoch(ctx, db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pend := pending2FA{UserID: id, Email: email, Role: "support", Epoch: epoch, Via: "sso"}
+	// Reseller deletion confines bound users this way, without a bump.
+	if _, err := db.ExecContext(ctx, "UPDATE users SET role = 'admin', is_restricted = 1 WHERE id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	h := epochTestHandlers(db)
+	req := httptest.NewRequest(http.MethodPost, "/auth/2fa", nil)
+	if _, ok := h.claimsForPending(ctx, httptest.NewRecorder(), req, pend); ok {
+		t.Fatal("SSO ticket completed after its role changed")
+	}
+	// A password ticket follows the epoch only, as before.
+	pend.Via = "password"
+	if _, ok := h.claimsForPending(ctx, httptest.NewRecorder(), req, pend); !ok {
+		t.Fatal("password ticket rejected without an epoch change")
+	}
+}
+
+// A disabled account must answer a wrong password exactly like any other
 // wrong password; its specific message needs the right one.
 func TestLoginHidesDisabledAccountWithoutPassword(t *testing.T) {
 	db := openTestDBHandlers(t)
@@ -174,6 +206,7 @@ func TestLoginHidesDisabledAccountWithoutPassword(t *testing.T) {
 	}
 }
 
+// A revocation of the impersonating admin that lands after the session was
 // loaded must not be laundered into a fresh admin session at the new epoch.
 func TestEndImpersonationRejectsRevokedImpersonator(t *testing.T) {
 	db := openTestDBHandlers(t)

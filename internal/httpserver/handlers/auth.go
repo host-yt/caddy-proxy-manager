@@ -1623,7 +1623,10 @@ func (h *AuthHandlers) claimsForPending(ctx context.Context, w http.ResponseWrit
 		h.denyStaleLogin(w, r, err)
 		return sessionClaims{}, false
 	}
-	if c.Epoch != pend.Epoch {
+	// An SSO jump decided its admin-login policy on pend.Role; a role rewritten
+	// without an epoch bump (reseller deletion confines its users that way)
+	// must not complete under the old decision.
+	if c.Epoch != pend.Epoch || (pend.Via == "sso" && c.Role != pend.Role) {
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.stale_ticket", Entity: "auth", EntityID: pend.Email,
 		})
