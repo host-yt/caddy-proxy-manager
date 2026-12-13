@@ -5098,8 +5098,11 @@ func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, r
 		_, err = db.ExecContext(ctx, "UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
 	}
 	if err == nil && expiresDays > 0 {
-		_, err = db.ExecContext(ctx,
-			"UPDATE api_keys SET expires_at = ("+store.DateAddDaysParam()+") WHERE id = ?", expiresDays, id)
+		q := "UPDATE api_keys SET expires_at = NOW() + INTERVAL ? DAY WHERE id = ?"
+		if store.Driver() == "sqlite3" {
+			q = "UPDATE api_keys SET expires_at = datetime('now', '+' || cast(? as text) || ' days') WHERE id = ?"
+		}
+		_, err = db.ExecContext(ctx, q, expiresDays, id)
 	}
 	if err != nil {
 		_, _ = db.ExecContext(ctx, "DELETE FROM api_keys WHERE id = ?", id)
