@@ -105,7 +105,9 @@ func readTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, u
 }
 
 // upgradeTOTPSecret re-encrypts a legacy plaintext TOTP secret into the new
-// column and clears the old one. Idempotent.
+// column and clears the old one. Idempotent. The write only lands while the
+// row still holds the plaintext that was read: an enrollment or reset that
+// committed in between must not be overwritten by the old authenticator.
 func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64, plain string) {
 	if st == nil {
 		return
@@ -115,7 +117,7 @@ func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager
 		return
 	}
 	_, _ = db.ExecContext(ctx,
-		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL WHERE id = ?", enc, userID)
+		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL WHERE id = ? AND totp_secret = ?", enc, userID, plain)
 }
 
 // writeTOTPSecret stores a TOTP secret encrypted at rest. Returns error
