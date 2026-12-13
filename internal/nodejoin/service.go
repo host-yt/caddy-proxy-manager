@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -263,6 +264,13 @@ func (s *Service) Redeem(ctx context.Context, req JoinRequest, askEndpointURL, a
 	if cp.Endpoint == "" {
 		s.unclaimToken(ctx, db, tk.ID)
 		return JoinResponse{}, "", errors.New("wireguard.endpoint not configured — set it in admin Settings → WireGuard")
+	}
+	// Stored before save-time validation existed, or written directly: never
+	// hand a malformed endpoint to the joining node's config.
+	if err := wireguard.ValidateEndpoint(cp.Endpoint); err != nil {
+		s.unclaimToken(ctx, db, tk.ID)
+		slog.Error("node join refused: invalid wireguard.endpoint setting", "err", err)
+		return JoinResponse{}, "", fmt.Errorf("wireguard.endpoint is invalid (%v) — fix it in admin Settings → WireGuard", err)
 	}
 	nodeKP, err := wireguard.GenerateKeypair()
 	if err != nil {

@@ -114,7 +114,7 @@ const socketBase = "http://caddy-admin.invalid"
 //	PATCH  /config/...               partial update (cache app re-provision)
 //	PATCH  /id/route_<n>             replace one route in place
 //	DELETE /id/route_<n>             remove one route
-//	POST   /souin-api/souin/...      cache purge
+//	PURGE  /souin-api/souin/...      cache purge (Souin's flush verb)
 //
 // Anything else - /stop, /adapt, arbitrary PUTs, partial writes to the config
 // root or the admin block - is refused here even with a valid key. A leaked key
@@ -129,9 +129,9 @@ func adminProxyAllowed(method, path string) bool {
 	case http.MethodGet:
 		return path == "/config" || strings.HasPrefix(path, "/config/") || strings.HasPrefix(path, "/id/")
 	case http.MethodPost:
-		return path == "/load" ||
-			partialConfigWrite(path) ||
-			strings.HasPrefix(path, "/souin-api/")
+		return path == "/load" || partialConfigWrite(path)
+	case "PURGE":
+		return strings.HasPrefix(path, "/souin-api/")
 	case http.MethodPatch, http.MethodDelete:
 		return partialConfigWrite(path) || strings.HasPrefix(path, "/id/")
 	}

@@ -1048,12 +1048,9 @@ func (h *AuthHandlers) checkDailyCap(ctx context.Context, userID int64, method s
 	}
 	day := time.Now().UTC().Format("20060102")
 	key := fmt.Sprintf("hpg:2fa:sent:%d:%s:%s", userID, method, day)
-	n, err := h.RDB.Incr(ctx, key).Result()
+	n, err := middleware.IncrWithTTL(ctx, h.RDB, key, 26*time.Hour)
 	if err != nil {
 		return 0, false
-	}
-	if n == 1 {
-		_ = h.RDB.Expire(ctx, key, 26*time.Hour).Err()
 	}
 	return n, n > otpDailyCap
 }
@@ -1075,12 +1072,9 @@ func (h *AuthHandlers) burnAttempt(ctx context.Context, key string) bool {
 	if h.RDB == nil {
 		return false
 	}
-	n, err := h.RDB.Incr(ctx, "hpg:otp:attempts:"+key).Result()
+	n, err := middleware.IncrWithTTL(ctx, h.RDB, "hpg:otp:attempts:"+key, pending2FATTL)
 	if err != nil {
 		return false
-	}
-	if n == 1 {
-		_ = h.RDB.Expire(ctx, "hpg:otp:attempts:"+key, pending2FATTL).Err()
 	}
 	return n >= otpMaxAttempts
 }
@@ -1444,9 +1438,7 @@ func (h *AuthHandlers) record2FAFail(ctx context.Context, userID int64) {
 		return
 	}
 	key := h.twoFAFailKey(userID)
-	if n, err := h.RDB.Incr(ctx, key).Result(); err == nil && n == 1 {
-		_ = h.RDB.Expire(ctx, key, loginFailWindow).Err()
-	}
+	_, _ = middleware.IncrWithTTL(ctx, h.RDB, key, loginFailWindow)
 }
 
 // twoFALocked reports whether the user is over the per-user 2FA failure
@@ -1516,13 +1508,9 @@ func (h *AuthHandlers) recordFail(ctx context.Context, email, ip string) {
 		return
 	}
 	if ip != "" {
-		if n, err := h.RDB.Incr(ctx, h.failKeyEmailIP(email, ip)).Result(); err == nil && n == 1 {
-			_ = h.RDB.Expire(ctx, h.failKeyEmailIP(email, ip), loginFailWindow).Err()
-		}
+		_, _ = middleware.IncrWithTTL(ctx, h.RDB, h.failKeyEmailIP(email, ip), loginFailWindow)
 	}
-	if n, err := h.RDB.Incr(ctx, h.failKeyEmail(email)).Result(); err == nil && n == 1 {
-		_ = h.RDB.Expire(ctx, h.failKeyEmail(email), loginFailWindow).Err()
-	}
+	_, _ = middleware.IncrWithTTL(ctx, h.RDB, h.failKeyEmail(email), loginFailWindow)
 }
 
 func (h *AuthHandlers) clearFails(ctx context.Context, email, ip string) {

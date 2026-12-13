@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,7 +43,7 @@ func TestNodePeerStatsReportCountsDuplicatePeerOnce(t *testing.T) {
 		}
 	}
 	h := pskTestHandler(db)
-	entry := `{"pubkey":"` + pub + `","rx_bytes":1000,"tx_bytes":1000}`
+	entry := `{"pubkey":"` + pub + `","last_handshake":1700000000,"rx_bytes":1000,"tx_bytes":1000}`
 	req := httptest.NewRequest(http.MethodPost, "/api/node/wg/stats",
 		strings.NewReader(`{"stats":[`+entry+`,`+entry+`,`+entry+`]}`))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -57,5 +58,15 @@ func TestNodePeerStatsReportCountsDuplicatePeerOnce(t *testing.T) {
 	}
 	if samples != 1 {
 		t.Fatalf("usage samples = %d, want 1 (duplicate keys counted again)", samples)
+	}
+	// The counter UPDATE itself must land on this dialect (it once used
+	// FROM_UNIXTIME, which SQLite lacks, and the error was dropped).
+	var cum int64
+	var hs sql.NullTime
+	if err := db.QueryRow(`SELECT cumulative_rx_bytes, last_handshake_at FROM customer_wg_peer WHERE pubkey = ?`, pub).Scan(&cum, &hs); err != nil {
+		t.Fatal(err)
+	}
+	if cum != 1000 || !hs.Valid || hs.Time.Unix() != 1700000000 {
+		t.Fatalf("cumulative_rx=%d handshake=%v, want 1000 and 1700000000", cum, hs)
 	}
 }

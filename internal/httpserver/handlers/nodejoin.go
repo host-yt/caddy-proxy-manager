@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/nodejoin"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -50,11 +51,8 @@ func (h *NodeJoinHandler) Join(w http.ResponseWriter, r *http.Request) {
 		ip := clientIPFromReq(r)
 		key := "hpg:join:rl:" + ip
 		rlCtx, cancel := context.WithTimeout(r.Context(), 300*time.Millisecond)
-		n, err := h.RDB.Incr(rlCtx, key).Result()
+		n, err := middleware.IncrWithTTL(rlCtx, h.RDB, key, time.Minute)
 		if err == nil {
-			if n == 1 {
-				_ = h.RDB.Expire(rlCtx, key, time.Minute).Err()
-			}
 			if int(n) > h.PerIPPerMin {
 				cancel()
 				h.Logger.Warn("node join rate limited", "ip", ip, "n", n)

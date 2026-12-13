@@ -15,6 +15,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -335,4 +337,34 @@ func ValidPresharedKey(s string) bool {
 	}
 	b, err := base64.StdEncoding.DecodeString(s)
 	return err == nil && len(b) == 32
+}
+
+// ValidateEndpoint checks the control-plane endpoint nodes dial: host:port,
+// host an IP or a DNS name, port 1-65535. It reaches every node's wg0.conf
+// and the join script, so nothing else (spaces, quotes, newlines) gets through.
+func ValidateEndpoint(ep string) error {
+	host, port, err := net.SplitHostPort(ep)
+	if err != nil {
+		return errors.New("endpoint must be host:port")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return errors.New("endpoint port must be 1-65535")
+	}
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	if host == "" || len(host) > 253 {
+		return errors.New("endpoint host must be an IP or a DNS name")
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return errors.New("endpoint host must be an IP or a DNS name")
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return errors.New("endpoint host must be an IP or a DNS name")
+			}
+		}
+	}
+	return nil
 }

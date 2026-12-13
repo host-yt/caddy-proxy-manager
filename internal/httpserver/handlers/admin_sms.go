@@ -68,6 +68,11 @@ func (h *AdminHandlers) LoadSMSConfigView(ctx context.Context) SMSConfigView {
 
 // SettingsSMS handles POST /admin/settings/sms.
 func (h *AdminHandlers) SettingsSMS(w http.ResponseWriter, r *http.Request) {
+	// SMS carries 2FA codes for every account, so it is a super_admin
+	// decision, like SMTP.
+	if h.guardSuperAdmin(w, r) == nil {
+		return
+	}
 	db := h.DB()
 	if db == nil {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
@@ -195,6 +200,9 @@ func (h *AdminHandlers) SettingsSMS(w http.ResponseWriter, r *http.Request) {
 // and reports the outcome via flash. Useful for verifying provider config
 // without spinning up a real OTP flow.
 func (h *AdminHandlers) SettingsSMSTest(w http.ResponseWriter, r *http.Request) {
+	if h.guardSuperAdmin(w, r) == nil {
+		return
+	}
 	if h.SMS == nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "SMS not wired into this build")
 		return

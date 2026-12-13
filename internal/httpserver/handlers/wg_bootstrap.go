@@ -777,15 +777,17 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 		// Keep handshake columns NULL-safe: when epoch is 0 (never connected)
 		// pass NULL so the SET ... = COALESCE(?, existing) preserves any prior
 		// good value while still recording bytes/endpoint for diagnostics.
+		// The timestamp is computed here, not with FROM_UNIXTIME, which SQLite
+		// does not have.
 		var hsEpoch, hsTime any
 		if s.LastHandshake > 0 {
 			hsEpoch = s.LastHandshake
-			hsTime = s.LastHandshake
+			hsTime = time.Unix(s.LastHandshake, 0).UTC()
 		}
-		_, _ = db.ExecContext(ctx,
+		if _, err := db.ExecContext(ctx,
 			`UPDATE customer_wg_peer
 			    SET last_handshake_epoch = COALESCE(?, last_handshake_epoch),
-			        last_handshake_at    = COALESCE(FROM_UNIXTIME(?), last_handshake_at),
+			        last_handshake_at    = COALESCE(?, last_handshake_at),
 			        rx_bytes             = ?,
 			        tx_bytes             = ?,
 			        cumulative_rx_bytes  = cumulative_rx_bytes + ?,
@@ -795,7 +797,11 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 			        endpoint             = ?
 			  WHERE node_id = ? AND pubkey = ?`,
 			hsEpoch, hsTime, s.RxBytes, s.TxBytes,
-			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, nodeID, s.Pubkey)
+			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, nodeID, s.Pubkey); err != nil {
+			h.Logger.Error("wg stats: peer counter update failed",
+				"node_id", nodeID, "err", err)
+			continue
+		}
 		// Record a usage sample only when there was traffic, for history graphs.
 		if known && (rxDelta > 0 || txDelta > 0) {
 			_, _ = db.ExecContext(ctx,

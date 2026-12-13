@@ -5642,6 +5642,10 @@ func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 // in the form (or the saved one if blank) and returns endpoint metadata as
 // JSON. No login is performed. Used by the "Test discovery" button.
 func (h *AdminHandlers) SettingsOIDCTestDiscovery(w http.ResponseWriter, r *http.Request) {
+	// Same gate as saving OIDC: the probe fetches an operator-chosen URL.
+	if h.guardSuperAdmin(w, r) == nil {
+		return
+	}
 	if h.OIDC == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "oidc service not wired"})
 		return
@@ -5923,6 +5927,12 @@ func (h *AdminHandlers) SettingsWireguard(w http.ResponseWriter, r *http.Request
 	if _, _, err := net.ParseCIDR(subnet); (err != nil && net.ParseIP(subnet) == nil) || net.ParseIP(controlIP) == nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "control IP must be an IP address and subnet a CIDR such as 10.66.0.0/24")
 		return
+	}
+	if endpoint != "" {
+		if err := wireguard.ValidateEndpoint(endpoint); err != nil {
+			redirectWithFlash(w, r, "/admin/settings", "", err.Error()+", e.g. vpn.example.com:51820")
+			return
+		}
 	}
 	if port == 0 {
 		port = 51820

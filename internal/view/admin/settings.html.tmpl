@@ -719,8 +719,12 @@
         <p class="t-caption mt-1" style="color:rgb(var(--warning))">By default panel refuses login when the ID token says <code>email_verified: false</code>. Enable ONLY when your IdP (e.g. Authentik tied to corporate AD/LDAP) guarantees email ownership in some other way. Public-signup IdPs without this gate let anyone register <code>victim@yourdomain</code> and take over the matching local account.</p>
       </div>
       <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+        {{if eq .Role "super_admin"}}
         <button type="button" id="oidc-test-btn" class="r-btn-secondary">Test discovery</button>
         <button class="r-btn-primary">Save OIDC</button>
+        {{else}}
+        <p class="t-small" style="color:rgb(var(--muted))">OIDC decides who can sign in, so only a super admin can change or test it.</p>
+        {{end}}
       </div>
       <div id="oidc-test-result" class="sm:col-span-2 hidden t-caption"></div>
     </form>
@@ -1469,10 +1473,15 @@
       </div>
 
       <div class="flex justify-end">
+        {{if eq .Role "super_admin"}}
         <button class="r-btn-primary">Save SMS</button>
+        {{else}}
+        <p class="t-small" style="color:rgb(var(--muted))">SMS carries 2FA codes, so only a super admin can change or test it.</p>
+        {{end}}
       </div>
     </form>
 
+    {{if eq .Role "super_admin"}}
     <!-- Test SMS -->
     <form method="POST" action="/admin/settings/sms/test" class="mt-4 flex flex-wrap items-end gap-2" style="border-top:1px solid rgb(var(--border));padding-top:1rem">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -1482,6 +1491,7 @@
       </div>
       <button class="r-btn-secondary">Send test SMS</button>
     </form>
+    {{end}}
 
     <!-- SMS 2FA -->
     <form method="POST" action="/admin/settings/sms-otp" class="mt-4 space-y-3" style="border-top:1px solid rgb(var(--border));padding-top:1rem">

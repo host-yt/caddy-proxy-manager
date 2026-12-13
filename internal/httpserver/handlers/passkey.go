@@ -369,9 +369,7 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		// hammering the assertion contributes to the same hard lock.
 		if h.RDB != nil {
 			key := fmt.Sprintf("hpg:2fa:fail:%d", resolvedUser.ID)
-			if n, ierr := h.RDB.Incr(ctx, key).Result(); ierr == nil && n == 1 {
-				_ = h.RDB.Expire(ctx, key, 15*time.Minute).Err()
-			}
+			_, _ = middleware.IncrWithTTL(ctx, h.RDB, key, 15*time.Minute)
 		}
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &resolvedUser.ID, Action: "login.fail", Entity: "auth", EntityID: resolvedUser.Email,
