@@ -57,6 +57,8 @@ DB_NAME="hpg_psk"
 KEEP="${KEEP:-0}"
 
 COOKIE_JAR="$(mktemp)"
+PSK_JOIN_TLS_DIR="$(mktemp -d)"
+export PSK_JOIN_TLS_DIR
 SUMMARY=()
 
 log()  { printf '==> %s\n' "$1"; }
@@ -80,6 +82,7 @@ cleanup() {
 	else
 		log "tearing down (exit $ec)"
 		"${COMPOSE[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+		rm -rf "$PSK_JOIN_TLS_DIR"
 	fi
 	rm -f "$COOKIE_JAR"
 	exit "$ec"
@@ -129,6 +132,16 @@ poll_until() {
 }
 
 # ---- 0. boot ---------------------------------------------------------------
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=panel-join \
+	-addext subjectAltName=DNS:panel-join -keyout "$PSK_JOIN_TLS_DIR/key.pem" \
+	-out "$PSK_JOIN_TLS_DIR/cert.pem" >/dev/null 2>&1
+cat > "$PSK_JOIN_TLS_DIR/Caddyfile" <<'EOF'
+https://panel-join {
+	tls /fixture/cert.pem /fixture/key.pem
+	reverse_proxy panel:8080
+}
+EOF
 
 log "docker compose up --build (panel image build takes a while on first run)"
 cc up -d --build
@@ -181,10 +194,13 @@ join_node() {
 	# exactly what a node bootstrapped from a cached pre-PSK copy sends.
 	sed_expr="s/, supports_psk:true//"
 	[[ "$old" == "old" ]] || sed_expr="s/^$//"
+	cc cp "$PSK_JOIN_TLS_DIR/cert.pem" "$svc:/tmp/panel-join.crt"
 	cc exec -T "$svc" bash -c "
-		curl -fsS http://panel:8080/install/node.sh -o /tmp/join.sh
+		set -e
+		export CURL_CA_BUNDLE=/tmp/panel-join.crt
+		curl -q -fsS --proto '=https' https://panel-join/install/node.sh -o /tmp/join.sh
 		sed -i '$sed_expr' /tmp/join.sh
-		bash /tmp/join.sh --manager http://panel:8080 --token $tok \
+		bash /tmp/join.sh --manager https://panel-join --token $tok \
 			--public-hostname $name.psk.test --public-ip $ip" >/dev/null \
 		|| fail "node-join.sh failed on $svc"
 	# The joined api_url is Caddy's plain admin API on :2019 and these nodes

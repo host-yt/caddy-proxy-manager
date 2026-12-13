@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hostyt Proxy Gateway - remote Caddy node bootstrap.
 #
-#   curl -fsSL https://panel.example.com/install/node.sh | sudo bash -s -- \
+#   curl -q -fsSL --proto '=https' --proto-redir '=https' https://panel.example.com/install/node.sh | sudo bash -s -- \
 #     --manager https://panel.example.com
 #
 # The join token is prompted for on the terminal (or read from
@@ -48,6 +48,12 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+[[ "$MANAGER" =~ ^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?$ ]] || {
+  echo "use --manager with an HTTPS URL and a certificate trusted by this node" >&2
+  exit 2
+}
+MANAGER=${MANAGER%/}
 
 if [[ -n "$TOKEN_FILE" ]]; then
   TOKEN=$(tr -d '[:space:]' < "$TOKEN_FILE") || { echo "cannot read --token-file $TOKEN_FILE" >&2; exit 2; }
@@ -107,36 +113,70 @@ payload=$(HPG_JOIN_TOKEN="$TOKEN" jq -n \
   '{token:env.HPG_JOIN_TOKEN, public_hostname:$h, public_ip:$i, supports_psk:true}')
 # No -f: the error body says why a join was refused. The status code rides on
 # the last line (--fail-with-body needs curl 7.76+).
-resp=$(curl -sS --max-time 30 -w '\n%{http_code}' \
+resp=$(curl -q -sS --globoff --proto '=https' --max-time 30 -w '\n%{http_code}' \
   -H 'Content-Type: application/json' \
-  -X POST "$MANAGER/api/v1/nodes/join" \
-  --data-binary @- <<<"$payload") || die "could not reach the manager at $MANAGER"
+  --data-binary @- -- "$MANAGER/api/v1/nodes/join" <<<"$payload") \
+  || die "could not register over verified HTTPS at $MANAGER"
 http_code=${resp##*$'\n'}
 resp=${resp%$'\n'*}
 if [[ "$http_code" != 200 ]]; then
   reason=$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)
   die "manager rejected the join request (HTTP $http_code): ${reason:-check token + URL}"
 fi
-# Strip CR defensively: a \r smuggled inside any JSON value (e.g. an endpoint
-# pasted into the panel on Windows) corrupts wg0.conf, docker-compose.yml and
-# the Caddyfile below ("Invalid handshake initiation" and friends).
-resp=${resp//$'\r'/}
+# Validate decoded strings before Bash can discard NULs or trailing newlines.
+# The join service allocates IPv4 /24 addresses and sends one IPv4 /32 peer.
+# Caddy values must fit in a single token and cannot contain placeholders.
+resp=$(jq -ces '
+  def matches($re): type == "string" and test("\\A(?:" + $re + ")\\z");
+  def ipv4: "(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+  def wgkey: matches("[A-Za-z0-9+/]{43}=");
+  def caddy_token: type == "string" and (test("[\\p{C}\\p{Z}\\s\"\\\\{}`]") | not);
+  def require($field; $ok): if $ok then . else error("invalid " + $field) end;
+  if length == 1 and (.[0] | type == "object") then .[0] else error("expected one join response") end
+  | require("node_id"; .node_id | type == "number" and . > 0 and floor == .)
+  | require("node_name"; .node_name | matches("[A-Za-z0-9][A-Za-z0-9._-]{0,62}"))
+  | require("wireguard.interface_address"; .wireguard.interface_address | matches(ipv4 + "/24"))
+  | require("wireguard.private_key"; .wireguard.private_key | wgkey)
+  | require("wireguard.peer.public_key"; .wireguard.peer.public_key | wgkey)
+  | require("wireguard.peer.endpoint"; .wireguard.peer.endpoint |
+      matches("(?:[A-Za-z0-9_.-]+|\\[[A-Fa-f0-9:.]+(?:%[A-Za-z0-9_.-]+)?\\]):[0-9]{1,5}")
+      and (split(":")[-1] | tonumber | . >= 1 and . <= 65535))
+  | require("wireguard.peer.allowed_ips"; .wireguard.peer.allowed_ips | matches(ipv4 + "/32"))
+  | require("wireguard.peer.persistent_keepalive"; .wireguard.peer.persistent_keepalive |
+      type == "number" and . >= 0 and . <= 65535 and floor == .)
+  | require("wireguard.peer.preshared_key"; .wireguard.peer.preshared_key | . == null or . == "" or wgkey)
+  | require("caddy.admin_listen"; .caddy.admin_listen == (.wireguard.interface_address | split("/")[0] + ":2019"))
+  | require("caddy.ask_endpoint_url"; .caddy.ask_endpoint_url | caddy_token and matches("https?://[^/?#]+.*"))
+  | require("caddy.acme_email"; .caddy.acme_email | caddy_token and (. == "" or matches("[^@]+@[^@]+")))
+' <<<"$resp") || die "manager returned invalid bootstrap configuration"
 
-node_id=$(echo "$resp" | jq -r '.node_id')
-node_name=$(echo "$resp" | jq -r '.node_name')
-wg_addr=$(echo "$resp" | jq -r '.wireguard.interface_address')
-wg_priv=$(echo "$resp" | jq -r '.wireguard.private_key')
-peer_pub=$(echo "$resp" | jq -r '.wireguard.peer.public_key')
-peer_ep=$(echo "$resp" | jq -r '.wireguard.peer.endpoint')
-peer_allowed=$(echo "$resp" | jq -r '.wireguard.peer.allowed_ips')
-peer_keepalive=$(echo "$resp" | jq -r '.wireguard.peer.persistent_keepalive')
+node_id=$(jq -r '.node_id' <<<"$resp")
+node_name=$(jq -r '.node_name' <<<"$resp")
+wg_addr=$(jq -r '.wireguard.interface_address' <<<"$resp")
+wg_priv=$(jq -r '.wireguard.private_key' <<<"$resp")
+peer_pub=$(jq -r '.wireguard.peer.public_key' <<<"$resp")
+peer_ep=$(jq -r '.wireguard.peer.endpoint' <<<"$resp")
+peer_allowed=$(jq -r '.wireguard.peer.allowed_ips' <<<"$resp")
+peer_keepalive=$(jq -r '.wireguard.peer.persistent_keepalive | floor' <<<"$resp")
 # Mesh preshared key (post-quantum hardening). Absent on an older panel, in
 # which case the peer block stays exactly as it was.
-peer_psk=$(echo "$resp" | jq -r '.wireguard.peer.preshared_key // ""')
-admin_listen=$(echo "$resp" | jq -r '.caddy.admin_listen')
-ask_url=$(echo "$resp" | jq -r '.caddy.ask_endpoint_url')
-acme_email=$(echo "$resp" | jq -r '.caddy.acme_email')
-manager_note=$(echo "$resp" | jq -r '.manager_note // ""')
+peer_psk=$(jq -r '.wireguard.peer.preshared_key // ""' <<<"$resp")
+admin_listen=$(jq -r '.caddy.admin_listen' <<<"$resp")
+ask_url=$(jq -r '.caddy.ask_endpoint_url' <<<"$resp")
+acme_email=$(jq -r '.caddy.acme_email' <<<"$resp")
+manager_note=$(jq -r '.manager_note // ""' <<<"$resp")
+
+# JSON-encode each dynamic Compose scalar (valid in YAML), escaping Compose
+# interpolation separately so dollar signs in the values remain literal.
+compose_scalar() { jq -Rnr --arg value "$1" '$value | gsub("\\$"; "$$") | @json'; }
+compose_admin_port=$(compose_scalar "${admin_listen}:2019")
+compose_admin_volume=$(compose_scalar "${INSTALL_DIR}/admin:${INSTALL_DIR}/admin")
+compose_ask_url=$(compose_scalar "$ask_url")
+compose_acme_email=$(compose_scalar "$acme_email")
+caddy_email=""
+if [[ -n "$acme_email" ]]; then
+  caddy_email="email \"$acme_email\""
+fi
 
 log "Registered as ${node_name} (id=${node_id}) on WG ${wg_addr}"
 
@@ -158,12 +198,7 @@ Endpoint   = ${peer_ep}
 AllowedIPs = ${peer_allowed}
 PersistentKeepalive = ${peer_keepalive}
 EOF
-# One malformed line makes `wg syncconf` reject the whole config. Joining
-# without the key is not an option either: the panel already stored it and
-# would render it on its own side, so the mesh would never handshake.
 if [[ -n "$peer_psk" ]]; then
-  [[ "$peer_psk" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
-    || die "manager returned a malformed preshared key - refusing to join with a half-applied key"
   echo "PresharedKey = ${peer_psk}" >> /etc/wireguard/wg0.conf
 fi
 chmod 600 /etc/wireguard/wg0.conf
@@ -187,7 +222,7 @@ services:
       # SEC-002: Caddy's admin API authenticates nothing, so whoever can route
       # to this address owns the node. Published on the WG address for the
       # legacy direct path; see the migration steps this script prints.
-      - "${admin_listen}:2019"
+      - ${compose_admin_port}
       - "80:80"
       - "443:443"
       - "443:443/udp"
@@ -197,10 +232,10 @@ services:
       - caddy_config:/config
       # Shared with the node-agent: where Caddy puts its admin socket once
       # HPG_CADDY_ADMIN_LISTEN below is switched to the socket form.
-      - ${INSTALL_DIR}/admin:${INSTALL_DIR}/admin
+      - ${compose_admin_volume}
     environment:
-      ASK_ENDPOINT_URL: "${ask_url}"
-      ACME_EMAIL:       "${acme_email}"
+      ASK_ENDPOINT_URL: ${compose_ask_url}
+      ACME_EMAIL:       ${compose_acme_email}
       # Bootstrap bind. Socket form (no TCP port at all):
       #   unix/${INSTALL_DIR}/admin/caddy-admin.sock|0660
       HPG_CADDY_ADMIN_LISTEN: "0.0.0.0:2019"
@@ -216,9 +251,9 @@ log "Writing $INSTALL_DIR/Caddyfile.bootstrap"
 cat > "$INSTALL_DIR/Caddyfile.bootstrap" <<EOF
 {
 	admin {\$HPG_CADDY_ADMIN_LISTEN:0.0.0.0:2019}
-	email ${acme_email}
+	${caddy_email}
 	on_demand_tls {
-		ask ${ask_url}
+		ask "${ask_url}"
 	}
 }
 

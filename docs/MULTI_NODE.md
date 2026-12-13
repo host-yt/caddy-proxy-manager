@@ -154,9 +154,13 @@ and can only be used once.
 The UI displays the `curl | sudo bash` command and, separately, the token:
 
 ```bash
-curl -fsSL https://panel.example.com/install/node.sh | sudo bash -s -- \
+curl -q -fsSL --proto '=https' --proto-redir '=https' https://panel.example.com/install/node.sh | sudo bash -s -- \
   --manager https://panel.example.com
 ```
+
+The bootstrap requires an HTTPS manager URL with a certificate trusted by
+the new node. For a private CA, install its CA certificate on the node
+before downloading or running the script.
 
 The script prompts for the token on the terminal. It is never passed as an
 argument: `/proc/<pid>/cmdline` is readable by every local user. For

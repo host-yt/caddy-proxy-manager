@@ -74,6 +74,14 @@ services:
       - "127.0.0.1::8080"
     networks: [psk]
 
+  # HTTPS entry point for node bootstrap. The nodes trust the per-run cert.
+  panel-join:
+    image: caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    volumes:
+      - ${PSK_JOIN_TLS_DIR:?run e2e_psk.sh to create the TLS fixture}:/fixture:ro
+    command: ["caddy", "run", "--config", "/fixture/Caddyfile", "--adapter", "caddyfile"]
+    networks: [psk]
+
   # The panel's WireGuard sidecar, in the panel's own netns so wg0 is
   # reachable from the panel process (prod uses network_mode: host).
   wg-panel:
