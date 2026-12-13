@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
@@ -28,18 +29,6 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 	store.SetDriver("sqlite3")
 	t.Cleanup(func() { store.SetDriver(prev) })
 	stmts := []string{
-		`CREATE TABLE routes (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			caddy_node_id INTEGER,
-			domain TEXT NOT NULL,
-			path_prefix TEXT,
-			aliases_verified TEXT,
-			status TEXT NOT NULL DEFAULT 'active'
-		)`,
-		`CREATE TABLE route_node_assignments (
-			route_id INTEGER NOT NULL,
-			node_id INTEGER NOT NULL
-		)`,
 		`CREATE TABLE host_access_log (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			route_id INTEGER NOT NULL,
@@ -68,108 +57,13 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func insertRoute(t *testing.T, db *sql.DB, nodeID int64, domain, prefix, aliasesVerified, status string) int64 {
+func testIndex(t *testing.T, routes []caddyapi.Route, settings caddyapi.NodeSettings) NodeRouteIndex {
 	t.Helper()
-	res, err := db.Exec(
-		`INSERT INTO routes (caddy_node_id, domain, path_prefix, aliases_verified, status) VALUES (?,?,?,?,?)`,
-		nodeID, domain, prefix, aliasesVerified, status)
+	idx, err := NewNodeRouteIndex(caddyapi.BuildNodeConfig(routes, settings))
 	if err != nil {
-		t.Fatalf("insert route: %v", err)
+		t.Fatal(err)
 	}
-	id, _ := res.LastInsertId()
-	return id
-}
-
-// TestNodeRouteIndex_IsolatesNodes proves a node only ever resolves routes it
-// serves: node 2 must not be able to attribute a log line to node 1's route.
-func TestNodeRouteIndex_IsolatesNodes(t *testing.T) {
-	db := openResolveTestDB(t)
-	ctx := context.Background()
-	victim := insertRoute(t, db, 1, "victim.example", "", "", "active")
-
-	idx, err := LoadNodeRouteIndex(ctx, db, 2)
-	if err != nil {
-		t.Fatalf("load index: %v", err)
-	}
-	if id, ok := idx.Resolve("victim.example", "/"); ok {
-		t.Fatalf("node 2 resolved node 1's route %d (want drop)", id)
-	}
-
-	own, err := LoadNodeRouteIndex(ctx, db, 1)
-	if err != nil {
-		t.Fatalf("load index: %v", err)
-	}
-	if id, ok := own.Resolve("victim.example", "/"); !ok || id != victim {
-		t.Fatalf("node 1 resolve = %d,%v want %d,true", id, ok, victim)
-	}
-}
-
-// TestNodeRouteIndex_LongestPathPrefix proves several routes sharing a domain
-// are told apart by path, instead of the old "LIMIT 1" pick.
-func TestNodeRouteIndex_LongestPathPrefix(t *testing.T) {
-	db := openResolveTestDB(t)
-	bare := insertRoute(t, db, 1, "shop.example", "", "", "active")
-	api := insertRoute(t, db, 1, "shop.example", "/api", "", "active")
-	deep := insertRoute(t, db, 1, "shop.example", "/api/v2", "", "active")
-
-	idx, err := LoadNodeRouteIndex(context.Background(), db, 1)
-	if err != nil {
-		t.Fatalf("load index: %v", err)
-	}
-	cases := []struct {
-		host, uri string
-		want      int64
-	}{
-		{"shop.example", "/", bare},
-		{"shop.example", "/img/logo.png", bare},
-		{"shop.example", "/api/orders", api},
-		{"shop.example", "/api/v2/orders?page=2", deep},
-		{"SHOP.example:443", "/api/v2/x", deep},
-		{"other.example", "/api", 0},
-	}
-	for _, c := range cases {
-		got, ok := idx.Resolve(c.host, c.uri)
-		if c.want == 0 {
-			if ok {
-				t.Errorf("%s%s resolved to %d, want drop", c.host, c.uri, got)
-			}
-			continue
-		}
-		if !ok || got != c.want {
-			t.Errorf("%s%s = %d,%v want %d,true", c.host, c.uri, got, ok, c.want)
-		}
-	}
-}
-
-// TestNodeRouteIndex_FanoutAndAliases covers active-active fan-out peers and
-// proven aliases; unproven aliases never reach a node's host matcher, so they
-// must not resolve either.
-func TestNodeRouteIndex_FanoutAndAliases(t *testing.T) {
-	db := openResolveTestDB(t)
-	ctx := context.Background()
-	rid := insertRoute(t, db, 1, "ha.example", "", "www.ha.example, cdn.ha.example", "active")
-	if _, err := db.Exec(`INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, 2)`, rid); err != nil {
-		t.Fatalf("assign: %v", err)
-	}
-	disabled := insertRoute(t, db, 2, "off.example", "", "", "disabled")
-	_ = disabled
-
-	peer, err := LoadNodeRouteIndex(ctx, db, 2)
-	if err != nil {
-		t.Fatalf("load index: %v", err)
-	}
-	if id, ok := peer.Resolve("ha.example", "/"); !ok || id != rid {
-		t.Fatalf("fan-out peer resolve = %d,%v want %d,true", id, ok, rid)
-	}
-	if id, ok := peer.Resolve("cdn.ha.example", "/"); !ok || id != rid {
-		t.Fatalf("verified alias resolve = %d,%v want %d,true", id, ok, rid)
-	}
-	if _, ok := peer.Resolve("unproven.ha.example", "/"); ok {
-		t.Fatal("unproven alias resolved; want drop")
-	}
-	if _, ok := peer.Resolve("off.example", "/"); ok {
-		t.Fatal("disabled route resolved; want drop")
-	}
+	return idx
 }
 
 // TestIngest_CrossNodePoisoningRejected is the end-to-end regression: an
@@ -177,8 +71,8 @@ func TestNodeRouteIndex_FanoutAndAliases(t *testing.T) {
 // node must not create a row on that other node's route.
 func TestIngest_CrossNodePoisoningRejected(t *testing.T) {
 	db := openResolveTestDB(t)
-	victim := insertRoute(t, db, 1, "victim.example", "", "", "active")
-	attackerRoute := insertRoute(t, db, 2, "attacker.example", "", "", "active")
+	const victim = 1
+	const attackerRoute = 2
 
 	getDB := func() *sql.DB { return db }
 	h := &IngestHandler{
@@ -186,7 +80,10 @@ func TestIngest_CrossNodePoisoningRejected(t *testing.T) {
 		Broker: NewBroker(),
 		Logger: slog.Default(),
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID)
+			if nodeID != 2 {
+				return nil, nil
+			}
+			return testIndex(t, []caddyapi.Route{{ID: "2", Hosts: []string{"attacker.example"}}}, caddyapi.NodeSettings{}), nil
 		},
 		AuthNode: func(ctx context.Context, token string) (int64, bool) {
 			if token == "node2" {
@@ -240,7 +137,7 @@ func TestIngest_UnauthenticatedRejected(t *testing.T) {
 // agent retries) and leave no partial batch behind to be double counted.
 func TestIngest_StoreFailureNotAcked(t *testing.T) {
 	db := openResolveTestDB(t)
-	rid := insertRoute(t, db, 2, "own.example", "", "", "active")
+	const rid = 2
 	if _, err := db.Exec(`DROP TABLE log_rollups`); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +146,7 @@ func TestIngest_StoreFailureNotAcked(t *testing.T) {
 		Broker: NewBroker(),
 		Logger: slog.Default(),
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID)
+			return testIndex(t, []caddyapi.Route{{ID: "2", Hosts: []string{"own.example"}}}, caddyapi.NodeSettings{}), nil
 		},
 		AuthNode: func(ctx context.Context, token string) (int64, bool) { return 2, true },
 	}
@@ -280,13 +177,13 @@ func TestTruncUTF8(t *testing.T) {
 // batch when the 204 is lost; the resend must ack without storing it again.
 func TestIngest_RetryAfterLostAckNotDoubleCounted(t *testing.T) {
 	db := openResolveTestDB(t)
-	rid := insertRoute(t, db, 2, "own.example", "", "", "active")
+	const rid = 2
 	h := &IngestHandler{
 		Store:  New(func() *sql.DB { return db }, 100),
 		Broker: NewBroker(),
 		Logger: slog.Default(),
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID)
+			return testIndex(t, []caddyapi.Route{{ID: "2", Hosts: []string{"own.example"}}}, caddyapi.NodeSettings{}), nil
 		},
 		AuthNode: func(ctx context.Context, token string) (int64, bool) { return 2, true },
 	}
@@ -318,22 +215,43 @@ func TestIngest_RetryAfterLostAckNotDoubleCounted(t *testing.T) {
 	}
 }
 
-func TestResolveWildcardAlias(t *testing.T) {
-	idx := NodeRouteIndex{
-		"*.shop.example":    {{id: 44}},
-		"demo.shop.example": {{id: 45, prefix: "/api"}},
-	}
+func TestResolveGeneratedMatchers(t *testing.T) {
+	idx := testIndex(t, []caddyapi.Route{
+		{ID: "44", Hosts: []string{"*.shop.example"}},
+		{ID: "45", Hosts: []string{"demo.shop.example"}, PathPrefix: "/tok", External: true, StripPathPrefix: true},
+		{ID: "46", Hosts: []string{"panel.shop.example"}, PathPrefix: "/auth/reset"},
+	}, caddyapi.NodeSettings{
+		PanelRoute:    &caddyapi.Route{ID: "panel_self", Hosts: []string{"panel.shop.example"}},
+		WstunnelRoute: &caddyapi.WstunnelRoute{NodeID: 1, Hostname: "node.shop.example", Port: 443},
+	})
 	for _, tc := range []struct {
 		host, uri string
 		want      int64
 	}{
 		{"x.shop.example", "/", 44},
-		{"demo.shop.example", "/api/1", 45},
-		{"demo.shop.example", "/other", 44},
+		{"DEMO.shop.example:443", "/%74OK/a?q=1", 45},
+		{"demo.shop.example", "/tokX", 44},
+		{"demo.shop.example", "/tok/../other", 44},
 		{"a.b.shop.example", "/", 0},
+		{"PANEL.shop.example:443", "/auth/reset?token=sample", 0},
+		{"node.shop.example", "/wg-tunnel", 0},
+		{"node.shop.example", "/other", 44},
 	} {
-		if got, _ := idx.Resolve(tc.host, tc.uri); got != tc.want {
-			t.Errorf("Resolve(%q,%q)=%d want %d", tc.host, tc.uri, got, tc.want)
+		if got, ok := idx.Resolve(tc.host, tc.uri); got != tc.want || ok != (tc.want != 0) {
+			t.Errorf("Resolve(%q,%q)=%d,%v want %d", tc.host, tc.uri, got, ok, tc.want)
+		}
+	}
+}
+
+func TestRedactPasswordResetURI(t *testing.T) {
+	for input, want := range map[string]string{
+		"/auth/reset?token=sample&other=value": "/auth/reset",
+		"/auth/%72eset?token=sample":           "/auth/%72eset",
+		"/other?token=sample":                  "/other?token=sample",
+		"/api/wg/register?token=sample":        "/api/wg/register",
+	} {
+		if got := RedactURI(input); got != want {
+			t.Errorf("RedactURI(%q)=%q want %q", input, got, want)
 		}
 	}
 }

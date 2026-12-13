@@ -2,133 +2,159 @@ package accesslog
 
 import (
 	"context"
-	"database/sql"
-	"sort"
+	"fmt"
+	"net"
+	"net/url"
+	"path"
+	"strconv"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
-// routeEntry is one candidate route for a hostname: its id plus the path prefix
-// it is mounted on ("" or "/" = the whole host).
 type routeEntry struct {
-	id     int64
-	prefix string
+	id           int64 // zero reserves an infrastructure match
+	hosts, paths []string
 }
 
-// NodeRouteIndex maps a lowercase hostname (primary domain or a *verified*
-// alias) to the routes the authenticated node actually serves for it, longest
-// path prefix first.
-//
-// The index exists so an authenticated node-agent can only attribute access-log
-// lines to routes that node serves: a stolen node token must not be able to
-// poison another node's - or another tenant's - traffic history (LOG-01).
-type NodeRouteIndex map[string][]routeEntry
+// NodeRouteIndex is the ordered HTTP matcher set generated for an authenticated
+// node. Keep infrastructure entries in order so they cannot fall through to a
+// tenant matcher.
+type NodeRouteIndex []routeEntry
 
-// LoadNodeRouteIndex loads every non-disabled route served by nodeID: the
-// anchor placement (routes.caddy_node_id) plus every active-active fan-out peer
-// (route_node_assignments). A route the node does not serve is never indexed,
-// so it can never be the target of that node's log lines.
-func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRouteIndex, error) {
-	idx := NodeRouteIndex{}
-	if db == nil || nodeID <= 0 {
-		return idx, nil
+type RouteIndexLoader func(context.Context, int64) (NodeRouteIndex, error)
+
+// NewNodeRouteIndex projects the top-level Caddy routes produced by
+// BuildNodeConfig. Only the host/path matchers and identity are retained.
+func NewNodeRouteIndex(config map[string]any) (NodeRouteIndex, error) {
+	apps, _ := config["apps"].(map[string]any)
+	httpApp, _ := apps["http"].(map[string]any)
+	servers, _ := httpApp["servers"].(map[string]any)
+	server, _ := servers["srv0"].(map[string]any)
+	rs, ok := server["routes"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("missing Caddy HTTP route list")
 	}
-	rows, err := db.QueryContext(ctx, `
-		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,'')
-		  FROM routes r
-		 WHERE r.status <> 'disabled'
-		   AND (r.caddy_node_id = ?
-		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
-		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`, nodeID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			ent     routeEntry
-			domain  string
-			aliases string
-		)
-		if rows.Scan(&ent.id, &domain, &ent.prefix, &aliases) != nil {
-			continue
+	idx := make(NodeRouteIndex, 0, len(rs))
+	for _, raw := range rs {
+		route, _ := raw.(map[string]any)
+		name, _ := route["@id"].(string)
+		var id int64
+		switch {
+		case name == "route_panel_self", strings.HasPrefix(name, "hpg_wstunnel_"):
+		default:
+			var err error
+			id, err = strconv.ParseInt(strings.TrimPrefix(name, "route_"), 10, 64)
+			if !strings.HasPrefix(name, "route_") || err != nil || id <= 0 {
+				return nil, fmt.Errorf("unrecognized Caddy HTTP route ID %q", name)
+			}
 		}
-		idx.add(domain, ent)
-		// Only proven aliases reach the node's host matcher, so only those can
-		// legitimately appear as a Host in that node's access log.
-		for _, a := range splitHostList(aliases) {
-			idx.add(a, ent)
+		sets, _ := route["match"].([]any)
+		if len(sets) != 1 {
+			return nil, fmt.Errorf("unexpected match sets on Caddy route %q", name)
 		}
+		match, _ := sets[0].(map[string]any)
+		hosts, _ := match["host"].([]string)
+		paths, _ := match["path"].([]string)
+		if len(hosts) == 0 || (len(match) != 1 && !(len(match) == 2 && len(paths) > 0)) {
+			return nil, fmt.Errorf("unexpected matcher on Caddy route %q", name)
+		}
+		ent := routeEntry{id: id, paths: paths}
+		for _, host := range hosts {
+			ascii, err := idna.ToASCII(host)
+			if err != nil || ascii == "" || strings.Contains(ascii, "{") {
+				return nil, fmt.Errorf("unsupported host matcher on Caddy route %q", name)
+			}
+			ent.hosts = append(ent.hosts, ascii)
+		}
+		idx = append(idx, ent)
 	}
-	for _, list := range idx {
-		sort.SliceStable(list, func(a, b int) bool { return len(list[a].prefix) > len(list[b].prefix) })
-	}
-	return idx, rows.Err()
+	return idx, nil
 }
 
-func (idx NodeRouteIndex) add(host string, ent routeEntry) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return
-	}
-	idx[host] = append(idx[host], ent)
-}
-
-// Resolve maps one log line's Host and request URI to a route id served by the
-// authenticated node. Path routing is honoured: the longest matching
-// path_prefix wins, and a bare-host route ("" or "/") is the fallback. Returns
-// false when this node serves no route for that host, in which case the line is
-// dropped rather than attributed to somebody else's route.
+// Resolve follows Caddy's first matching route. An unsupported path matcher
+// stops attribution for its host: a later route may be shadowed by it.
 func (idx NodeRouteIndex) Resolve(host, uri string) (int64, bool) {
-	host = strings.ToLower(strings.TrimSpace(stripPort(host)))
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
 	if host == "" {
 		return 0, false
 	}
-	path := uri
-	if i := strings.IndexByte(path, '?'); i >= 0 {
-		path = path[:i]
+	u, err := url.ParseRequestURI(uri)
+	if err != nil || !strings.HasPrefix(u.Path, "/") {
+		return 0, false
 	}
-	if id, ok := idx.match(host, path); ok {
-		return id, true
+	requestPath := strings.ToLower(u.Path)
+	cleaned := path.Clean(requestPath)
+	if cleaned != "/" && strings.HasSuffix(requestPath, "/") {
+		cleaned += "/"
 	}
-	// Caddy falls through to a "*.zone" alias when no exact host route matches.
-	if _, parent, ok := strings.Cut(host, "."); ok {
-		return idx.match("*."+parent, path)
-	}
-	return 0, false
-}
-
-func (idx NodeRouteIndex) match(host, path string) (int64, bool) {
-	var fallback int64
-	for _, ent := range idx[host] {
-		if ent.prefix == "" || ent.prefix == "/" {
-			if fallback == 0 {
-				fallback = ent.id
-			}
+	for _, ent := range idx {
+		if !matchesHost(ent.hosts, host) {
 			continue
 		}
-		if strings.HasPrefix(path, ent.prefix) {
-			return ent.id, true // longest prefix first (sorted at load)
+		if len(ent.paths) == 0 {
+			return ent.id, ent.id > 0
 		}
-	}
-	if fallback > 0 {
-		return fallback, true
+		for _, p := range ent.paths {
+			if strings.ContainsAny(p, "%{") || strings.Contains(p, "//") {
+				return 0, false
+			}
+			if matchesPath(strings.ToLower(p), cleaned) {
+				return ent.id, ent.id > 0
+			}
+		}
 	}
 	return 0, false
 }
 
-// splitHostList splits the comma/whitespace separated alias column.
-func splitHostList(s string) []string {
-	if s == "" {
-		return nil
-	}
-	fields := strings.FieldsFunc(s, func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ';'
-	})
-	out := make([]string, 0, len(fields))
-	for _, f := range fields {
-		if f = strings.ToLower(strings.TrimSpace(f)); f != "" {
-			out = append(out, f)
+func matchesHost(patterns []string, host string) bool {
+	for _, p := range patterns {
+		if strings.EqualFold(p, host) {
+			return true
+		}
+		if !strings.Contains(p, "*") {
+			continue
+		}
+		want, got := strings.Split(p, "."), strings.Split(host, ".")
+		if len(want) != len(got) {
+			continue
+		}
+		matches := true
+		for i, label := range want {
+			if label != "*" && !strings.EqualFold(label, got[i]) {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			return true
 		}
 	}
-	return out
+	return false
+}
+
+// Caddy's fast wildcard cases differ from path.Match: /api* can span slashes.
+func matchesPath(pattern, requestPath string) bool {
+	switch strings.Count(pattern, "*") {
+	case 1:
+		if pattern == "*" {
+			return true
+		}
+		if p, ok := strings.CutPrefix(pattern, "*"); ok {
+			return strings.HasSuffix(requestPath, p)
+		}
+		if p, ok := strings.CutSuffix(pattern, "*"); ok {
+			return strings.HasPrefix(requestPath, p)
+		}
+	case 2:
+		if strings.HasPrefix(pattern, "*") && strings.HasSuffix(pattern, "*") {
+			return strings.Contains(requestPath, pattern[1:len(pattern)-1])
+		}
+	}
+	ok, _ := path.Match(pattern, requestPath)
+	return ok
 }

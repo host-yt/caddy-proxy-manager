@@ -503,12 +503,31 @@ func (np *nodePush) render(built []caddyapi.Route) map[string]any {
 // buildNodePush renders the full Caddy config for a node from DB. Read-only;
 // holds no lock.
 func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, error) {
-	built, routeIDs, err := s.buildRoutesForNode(ctx, nodeID)
+	return s.compileNodePush(ctx, nodeID, false)
+}
+
+// NodeHTTPConfig returns the desired HTTP matchers using the same compiler as a
+// push, without publishing config or writing compile and quarantine records.
+func (s *Service) NodeHTTPConfig(ctx context.Context, nodeID int64) (map[string]any, error) {
+	if s.DB == nil || nodeID <= 0 {
+		return nil, nil
+	}
+	np, err := s.compileNodePush(ctx, nodeID, true)
+	if err != nil {
+		return nil, err
+	}
+	return np.cfg, nil
+}
+
+func (s *Service) compileNodePush(ctx context.Context, nodeID int64, httpOnly bool) (*nodePush, error) {
+	built, routeIDs, err := s.compileRoutesForNode(ctx, nodeID, !httpOnly)
 	if err != nil {
 		return nil, err
 	}
 	// Directives a node already refused stay parked until they are edited.
-	s.applyWAFQuarantine(ctx, built, routeIDs)
+	if !httpOnly {
+		s.applyWAFQuarantine(ctx, built, routeIDs)
+	}
 	var (
 		apiURL              string
 		transport           sql.NullString
@@ -553,9 +572,12 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		return global
 	}
 	// Fail closed: an unscreened stream set must never reach a node.
-	streams, err := s.buildStreamsForNode(ctx, nodeID)
-	if err != nil {
-		return nil, err
+	var streams []caddyapi.StreamRoute
+	if !httpOnly {
+		streams, err = s.buildStreamsForNode(ctx, nodeID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	branding := s.loadErrorBranding(ctx)
 	for i := range built {
@@ -633,7 +655,9 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		ProxyProtocolIn:          proxyProtoIn,
 		ProxyProtocolAllow:       proxyProtoAllow,
 		ProxyProtocolTimeoutMs:   proxyProtoTimeoutMs,
-		ManualCerts:              s.buildManualCertsForNode(ctx, nodeID),
+	}
+	if !httpOnly {
+		settings.ManualCerts = s.buildManualCertsForNode(ctx, nodeID)
 	}
 	np := &nodePush{built: built, routeIDs: routeIDs, apiURL: apiURL, settings: settings}
 	np.cfg = np.render(built)

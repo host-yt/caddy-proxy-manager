@@ -425,13 +425,18 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 	alStore := accesslog.New(wizard.DB, alRetention)
 	alBroker := accesslog.NewBroker()
+	resolveLogRoutes := func(ctx context.Context, nodeID int64) (accesslog.NodeRouteIndex, error) {
+		nodeConfig, err := routesSvc.NodeHTTPConfig(ctx, nodeID)
+		if err != nil || nodeConfig == nil {
+			return nil, err
+		}
+		return accesslog.NewNodeRouteIndex(nodeConfig)
+	}
 	alIngest := &accesslog.IngestHandler{
-		Store:  alStore,
-		Broker: alBroker,
-		Logger: logger,
-		ResolveRoutes: func(ctx context.Context, nodeID int64) (accesslog.NodeRouteIndex, error) {
-			return accesslog.LoadNodeRouteIndex(ctx, wizard.DB(), nodeID)
-		},
+		Store:         alStore,
+		Broker:        alBroker,
+		Logger:        logger,
+		ResolveRoutes: resolveLogRoutes,
 		// Validate the per-node agent token against caddy_nodes.agent_token_hash,
 		// the same credential the WG/stats node endpoints use, and return the
 		// node identity so ingest can scope attribution to that node's routes.
@@ -911,7 +916,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		NodePSK:         pskH,
 		WGBoot:          wgBootH,
 		NodeGeoIP:       &handlers.NodeGeoIPHandler{DB: wizard.DB, Logger: logger},
-		NodeWAFIngest:   &handlers.NodeWAFIngestHandler{DB: wizard.DB, WAFEvents: wafStore, Logger: logger, Metrics: mtr},
+		NodeWAFIngest:   &handlers.NodeWAFIngestHandler{DB: wizard.DB, WAFEvents: wafStore, Logger: logger, Metrics: mtr, ResolveRoutes: resolveLogRoutes},
 		TrustCFIP:       cfSvc.TrustConnectingIP,
 		Metrics:         mtr,
 		Health:          health,

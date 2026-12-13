@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -167,10 +168,10 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 	// Caddy logs the host as request.host (top-level), not in headers.
 	// Fall back to the Host header only for non-Caddy producers.
-	host := stripPort(line.Request.Host)
+	host := line.Request.Host
 	if host == "" {
 		if vals := line.Request.Headers["Host"]; len(vals) > 0 {
-			host = stripPort(vals[0])
+			host = vals[0]
 		}
 	}
 	if host == "" {
@@ -232,13 +233,17 @@ func truncUTF8(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "")
 }
 
-// RedactURI drops the query of /api/wg/* requests: older installers carried
-// the tunnel bootstrap token there and the analytics store keeps full URIs.
+// RedactURI removes credential-bearing queries before analytics persistence.
 func RedactURI(uri string) string {
-	if strings.HasPrefix(uri, "/api/wg/") {
-		if i := strings.IndexByte(uri, '?'); i >= 0 {
-			return uri[:i]
-		}
+	rawPath, _, hasQuery := strings.Cut(uri, "?")
+	if !hasQuery {
+		return uri
+	}
+	if strings.HasPrefix(rawPath, "/api/wg/") {
+		return rawPath
+	}
+	if u, err := url.ParseRequestURI(rawPath); err == nil && u.Path == "/auth/reset" {
+		return rawPath
 	}
 	return uri
 }

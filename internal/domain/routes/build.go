@@ -223,6 +223,10 @@ const serviceActiveSQL = ` AND EXISTS (SELECT 1 FROM services sv
 // buildRoutesForNode collects every active/dns_ok/pending_ssl route placed on
 // the given node, applies plan overrides, and returns Caddy route structs.
 func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddyapi.Route, []int64, error) {
+	return s.compileRoutesForNode(ctx, nodeID, true)
+}
+
+func (s *Service) compileRoutesForNode(ctx context.Context, nodeID int64, record bool) ([]caddyapi.Route, []int64, error) {
 	// Fetch node's outbound IP inventory for 'random' egress mode resolution.
 	var nodeOutboundIPsJSON sql.NullString
 	_ = s.DB.QueryRowContext(ctx,
@@ -751,7 +755,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		})
 		// Audit the quarantine: BuildRoute replaces the whole route with a 503,
 		// so without this the operator sees an outage with no stated cause.
-		if reason := caddyapi.CustomHandlerQuarantine(built[len(built)-1]); reason != "" {
+		if reason := caddyapi.CustomHandlerQuarantine(built[len(built)-1]); record && reason != "" {
 			s.Logger.Error("route quarantined: custom handler chain rejected",
 				"route_id", id, "domain", domain, "reason", reason)
 			notes[id] = compileNote{compileQuarantined, "custom handler chain rejected: " + reason}
@@ -765,7 +769,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		}
 		// Audit when require_client_cert=1 but enforcement is skipped (no active
 		// CA, SSL off, unparsable PEM, or mtls_ca_id NULL).
-		if requireClientCert && !mtlsEnforceable {
+		if record && requireClientCert && !mtlsEnforceable {
 			pendingAudit = append(pendingAudit, audit.Entry{
 				ActorType: audit.ActorSystem,
 				Action:    "route.mtls.pushed_without_tls",
@@ -805,7 +809,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	// Fail-closed re-screen of every dial target; must run after the upstream
 	// and location-rule attachments, which add targets of their own.
 	var drops []httpDrop
-	built, ids, drops, err = s.screenHTTPTargets(ctx, built, ids)
+	built, ids, drops, err = s.screenHTTPTargets(ctx, built, ids, record)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -825,7 +829,9 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			notes[ids[i]] = compileNote{compileDenied, denyReason(r)}
 		}
 	}
-	s.recordCompileNotes(ctx, ids, notes)
+	if record {
+		s.recordCompileNotes(ctx, ids, notes)
+	}
 	// Emission order, not DB id order: a catch-all ahead of a narrower sibling
 	// on the same host would shadow it. ids must follow the same permutation -
 	// buildOneRoute pairs ids[i] with built[i].

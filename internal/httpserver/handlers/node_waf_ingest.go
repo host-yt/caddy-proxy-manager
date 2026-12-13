@@ -34,7 +34,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -79,10 +78,11 @@ type wafMetrics interface {
 
 // NodeWAFIngestHandler receives WAF events from node-local custom Caddy modules.
 type NodeWAFIngestHandler struct {
-	DB        func() *sql.DB
-	WAFEvents *wafevents.Store
-	Logger    *slog.Logger
-	Metrics   wafMetrics
+	DB            func() *sql.DB
+	WAFEvents     *wafevents.Store
+	Logger        *slog.Logger
+	Metrics       wafMetrics
+	ResolveRoutes accesslog.RouteIndexLoader
 }
 
 // authNode verifies the per-node bearer token against caddy_nodes.agent_token_hash.
@@ -168,10 +168,14 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 
 	// One route-index load per batch: the per-event resolve query plus per-event
 	// insert tx cost ~2000 sequential round trips and overran the 30s budget.
-	idx, err := h.loadRouteIndex(ctx, nodeID)
-	if err != nil {
-		h.Logger.Warn("waf ingest route index", "err", err)
-		idx = wafRouteIndex{} // degrade to unattributed, same as the old per-event error path
+	var idx accesslog.NodeRouteIndex
+	if h.ResolveRoutes != nil {
+		var err error
+		idx, err = h.ResolveRoutes(ctx, nodeID)
+		if err != nil {
+			h.Logger.Warn("waf ingest route index", "err", err)
+			idx = nil
+		}
 	}
 
 	evs := make([]wafevents.Event, 0, len(items))
@@ -186,7 +190,7 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		// host/uri (Coraza does not emit a route id). Unattributable events are
 		// stored with NULL route_id. Correct attribution is what makes the
 		// per-route WAF view, scoped-admin visibility, and per-route pruning work.
-		if rid := idx.resolve(item.Host, item.URI); rid > 0 {
+		if rid, matched := idx.Resolve(item.Host, item.URI); matched {
 			e.RouteID = sql.NullInt64{Int64: rid, Valid: true}
 		} else {
 			e.RouteID = sql.NullInt64{}
@@ -288,137 +292,6 @@ func (h *NodeWAFIngestHandler) maybePruneSeen() {
 			h.Logger.Warn("waf seen-ledger prune", "err", err)
 		}
 	}()
-}
-
-// wafRouteEntry is one candidate route for a domain: id plus its path prefix.
-type wafRouteEntry struct {
-	id     int64
-	prefix string
-	// boundary mirrors the proxy matcher for stripped external prefixes:
-	// /tok matches /tok and /tok/..., never /tokX (caddyapi BuildRoute).
-	boundary bool
-}
-
-// wafRouteIndex maps lowercase domain to its routes, longest path_prefix first,
-// so a whole batch resolves in memory instead of one SQL query per event.
-type wafRouteIndex map[string][]wafRouteEntry
-
-// splitVerifiedAliases splits routes.aliases_verified (comma / whitespace).
-func splitVerifiedAliases(s string) []string {
-	if s == "" {
-		return nil
-	}
-	return strings.FieldsFunc(s, func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ';'
-	})
-}
-
-// loadRouteIndex loads every non-disabled route served by nodeID in one query:
-// the anchor placement plus every active-active fan-out peer. nodeID-scoped so
-// a node can never attribute events to another node's routes, and fan-out aware
-// so a peer serving the route does not lose attribution (events would otherwise
-// land with a NULL route_id).
-func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64) (wafRouteIndex, error) {
-	db := h.DB()
-	if db == nil {
-		return wafRouteIndex{}, nil
-	}
-	rows, err := db.QueryContext(ctx, `
-		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''),
-		       COALESCE(r.upstream_external,0) <> 0 AND COALESCE(r.strip_path_prefix,0) <> 0
-		  FROM routes r
-		 WHERE r.status <> 'disabled'
-		   AND (r.caddy_node_id = ?
-		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
-		                    WHERE rna.route_id = r.id AND rna.node_id = ?))`, nodeID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	idx := wafRouteIndex{}
-	add := func(host string, ent wafRouteEntry) {
-		host = strings.ToLower(strings.TrimSpace(host))
-		if host != "" {
-			idx[host] = append(idx[host], ent)
-		}
-	}
-	for rows.Next() {
-		var ent wafRouteEntry
-		var dom, aliases string
-		if rows.Scan(&ent.id, &dom, &ent.prefix, &aliases, &ent.boundary) != nil {
-			continue
-		}
-		add(dom, ent)
-		// Proven aliases share the route's host matcher, so events arriving
-		// under one belong to the same route.
-		for _, a := range splitVerifiedAliases(aliases) {
-			add(a, ent)
-		}
-	}
-	// Longest prefix first preserves the old ORDER BY CHAR_LENGTH(...) DESC pick.
-	for _, list := range idx {
-		sort.SliceStable(list, func(a, b int) bool { return len(list[a].prefix) > len(list[b].prefix) })
-	}
-	return idx, rows.Err()
-}
-
-// resolve maps a WAF event's Host header + request path to a route id with the
-// same semantics as the old per-event resolveRoute: strip :port, lowercase,
-// longest matching path_prefix, fallback to a bare-domain (” or '/') route.
-// Returns 0 when no route matches.
-func (idx wafRouteIndex) resolve(host, uri string) int64 {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if i := strings.IndexByte(host, ':'); i >= 0 {
-		host = host[:i] // strip :port
-	}
-	if host == "" {
-		return 0
-	}
-	path := uri
-	if i := strings.IndexByte(path, '?'); i >= 0 {
-		path = path[:i]
-	}
-	if id := idx.match(host, path); id != 0 {
-		return id
-	}
-	// Caddy falls through to a "*.zone" alias when no exact host route matches.
-	if _, parent, ok := strings.Cut(host, "."); ok {
-		return idx.match("*."+parent, path)
-	}
-	return 0
-}
-
-func (idx wafRouteIndex) match(host, path string) int64 {
-	var fallback int64
-	for _, ent := range idx[host] {
-		if ent.prefix == "" || ent.prefix == "/" {
-			if fallback == 0 {
-				fallback = ent.id
-			}
-			continue
-		}
-		if ent.matches(path) {
-			return ent.id // longest prefix first (sorted at load)
-		}
-	}
-	return fallback
-}
-
-func (ent wafRouteEntry) matches(path string) bool {
-	if p := strings.TrimSuffix(ent.prefix, "/"); ent.boundary && p != "" {
-		return path == p || strings.HasPrefix(path, p+"/")
-	}
-	return strings.HasPrefix(path, ent.prefix)
-}
-
-// resolveRoute keeps the one-event API (attribution tests exercise it); Ingest
-// resolves whole batches via loadRouteIndex to avoid a query per event.
-func (h *NodeWAFIngestHandler) resolveRoute(ctx context.Context, nodeID int64, host, uri string) int64 {
-	idx, err := h.loadRouteIndex(ctx, nodeID)
-	if err != nil {
-		return 0
-	}
-	return idx.resolve(host, uri)
 }
 
 // decodeWAFBatch stream-decodes the {"events":[...]} body one element at a time,

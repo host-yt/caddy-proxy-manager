@@ -28,7 +28,7 @@ type httpDrop struct {
 // emission time, so a row stored before its target became control-plane
 // infrastructure (or stored through a path that predates the screener) is not
 // re-emitted. A deny set that cannot be loaded fails the whole push closed.
-func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route, ids []int64) ([]caddyapi.Route, []int64, []httpDrop, error) {
+func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route, ids []int64, record bool) ([]caddyapi.Route, []int64, []httpDrop, error) {
 	if len(built) == 0 {
 		return built, ids, nil, nil
 	}
@@ -37,6 +37,9 @@ func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route,
 		return nil, nil, nil, fmt.Errorf("http target screening unavailable: %w", err)
 	}
 	outRoutes, outIDs, drops := screenHTTPSet(infra, built, ids, s.pinner(ctx, infra))
+	if !record {
+		return outRoutes, outIDs, drops, nil
+	}
 	for _, d := range drops {
 		if s.Logger != nil {
 			s.Logger.Warn("unsafe HTTP target dropped from config",
