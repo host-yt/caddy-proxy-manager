@@ -193,11 +193,21 @@ Relevant node-agent environment variables:
 | `HPG_AGENT_STATE_DIR` | Writable dir for the read-offset sidecars. **Required** when the log volume is mounted read-only (the default) - otherwise the offset cannot persist and every restart replays the log. |
 | `HPG_FORWARD_TAIL_ONLY` | `1` = on first run skip the existing backlog and forward only new lines. Default forwards the backlog once. |
 
-The panel ingest is idempotent: a `waf_seen_events` ledger fingerprints every
-event it has stored, so a replayed line is dropped rather than duplicated.
-**"Clear events" never touches that ledger**, so cleared events stay cleared even
-if a node re-ships its log; genuinely new attacks (a new fingerprint) still
-appear. The ledger is capped to its newest 100k entries and pruned automatically.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c4c345a148eec9270d39b75078240398f8b41803baff1fa1671ec74038eea20a -->
+
+The panel uses the authenticated node, Coraza audit transaction ID, and rule ID
+to recognize replays in the `waf_seen_events` ledger. Distinct requests can count
+separately even when they match the same rule in the same second. Agents that
+omit the ID still use the old fingerprint. **"Clear events" never touches the
+ledger**, which is capped to its newest 100k entries.
+
+Upgrade the panel and node agents, and preserve the agent's saved read offset.
+Old ledger entries did not record the transaction ID, so replaying audit logs
+from before the upgrade can reintroduce events previously ingested without it.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 > If cleared events keep reappearing, the node-agent cannot persist its read
 > offset (read-only log volume + no `HPG_AGENT_STATE_DIR`). Set the env to a

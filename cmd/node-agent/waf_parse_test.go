@@ -14,6 +14,9 @@ func TestParseCorazaLines_RealSchema(t *testing.T) {
 		t.Fatalf("expected 1 event, got %d", len(evs))
 	}
 	e := evs[0]
+	if e.TransactionID != "FtOIiOOzqTxjyCIl" {
+		t.Errorf("transaction_id: got %q want FtOIiOOzqTxjyCIl", e.TransactionID)
+	}
 	if e.RuleID != "941100" {
 		t.Errorf("rule_id: got %q want 941100 (from error_message blob)", e.RuleID)
 	}

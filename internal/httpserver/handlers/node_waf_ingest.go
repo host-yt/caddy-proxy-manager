@@ -9,6 +9,7 @@ package handlers
 //	    {
 //	      "ts":        "2006-01-02T15:04:05Z",  // RFC 3339; required
 //	      "severity":  "low|medium|high|critical", // required; capped 16 chars
+//	      "transaction_id": "FtOIiOOzqTxjyCIl",    // optional Coraza audit transaction ID; max 128 bytes
 //	      "rule_id":   "OWASP-CRS-930100",         // required; capped 128 chars
 //	      "action":    "detected|blocked",          // required; capped 16 chars
 //	      "remote_ip": "1.2.3.4",                  // capped 64 chars
@@ -118,15 +119,16 @@ func (h *NodeWAFIngestHandler) authNode(w http.ResponseWriter, r *http.Request) 
 
 // wafIngestItem is one event in the incoming batch.
 type wafIngestItem struct {
-	TS       string `json:"ts"`
-	Severity string `json:"severity"`
-	RuleID   string `json:"rule_id"`
-	Action   string `json:"action"`
-	RemoteIP string `json:"remote_ip"`
-	Host     string `json:"host"`
-	URI      string `json:"uri"`
-	Message  string `json:"message"`
-	RouteID  int64  `json:"route_id"`
+	TransactionID string `json:"transaction_id"`
+	TS            string `json:"ts"`
+	Severity      string `json:"severity"`
+	RuleID        string `json:"rule_id"`
+	Action        string `json:"action"`
+	RemoteIP      string `json:"remote_ip"`
+	Host          string `json:"host"`
+	URI           string `json:"uri"`
+	Message       string `json:"message"`
+	RouteID       int64  `json:"route_id"`
 }
 
 // Ingest handles POST /api/node/waf/events.
@@ -192,7 +194,7 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 			e.RouteID = sql.NullInt64{}
 		}
 		evs = append(evs, e)
-		keys = append(keys, wafEventKey(nodeID, e))
+		keys = append(keys, wafEventKey(nodeID, e, item.TransactionID))
 	}
 
 	// Idempotent batch insert in ONE transaction: replays of already-ingested
@@ -256,10 +258,20 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 // deterministic across re-deliveries of the same Coraza audit line so the panel
 // can drop replays. route_id is excluded on purpose: it is resolved server-side
 // and may change over time, but the same line is still the same event.
-func wafEventKey(nodeID int64, e wafevents.Event) string {
-	const sep = "\x1f" // unit separator: cannot appear in the parsed fields
+func wafEventKey(nodeID int64, e wafevents.Event, transactionID string) string {
+	node := strconv.FormatInt(nodeID, 10)
+	if transactionID != "" && len(transactionID) <= 128 {
+		// The agent emits one event per audit transaction using its first
+		// matched rule. Quote opaque fields so their boundaries are unambiguous.
+		identity := "coraza:" + node + ":" + strconv.Quote(transactionID) + ":" + strconv.Quote(e.RuleID)
+		sum := sha256.Sum256([]byte(identity))
+		return hex.EncodeToString(sum[:])
+	}
+
+	// Preserve existing ledger entries for agents that omit transaction_id.
+	const sep = "\x1f" // historical separator; keep the legacy hash unchanged
 	parts := []string{
-		strconv.FormatInt(nodeID, 10),
+		node,
 		e.TS.UTC().Format(time.RFC3339),
 		e.RuleID, e.Action, e.RemoteIP, e.Host, e.URI, e.Message,
 	}

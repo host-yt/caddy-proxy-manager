@@ -129,6 +129,40 @@ func TestWAFIngest_RowGetsRouteID(t *testing.T) {
 	}
 }
 
+func TestWAFIngest_DedupsRedeliveryNotDistinctTransactions(t *testing.T) {
+	db := openTestDBHandlers(t)
+	defer db.Close()
+	_, token, domain, _, apiID, cleanup := insertWAFAttrFixture(t, db)
+	defer cleanup()
+
+	h := &NodeWAFIngestHandler{
+		DB:        func() *sql.DB { return db },
+		WAFEvents: wafevents.New(func() *sql.DB { return db }),
+		Logger:    slog.Default(),
+	}
+	event := `{"ts":"2026-06-28T13:54:06Z","severity":"critical","rule_id":"942100","action":"blocked",` +
+		`"remote_ip":"203.0.113.7","host":"` + domain + `","uri":"/api/z","message":"test event","transaction_id":"%s"}`
+	body := `{"events":[` + fmt.Sprintf(event, "tx-1") + "," + fmt.Sprintf(event, "tx-2") + `]}`
+
+	for _, want := range []string{`{"accepted":2}`, `{"accepted":0}`} {
+		req := httptest.NewRequest(http.MethodPost, "/api/node/waf/events", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		h.Ingest(rr, req)
+		if rr.Code != http.StatusOK || rr.Body.String() != want {
+			t.Fatalf("ingest: got %d %s; want 200 %s", rr.Code, rr.Body.String(), want)
+		}
+	}
+
+	var rows int
+	if err := db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM waf_events WHERE route_id = ?", apiID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Errorf("stored rows = %d; want one per transaction", rows)
+	}
+}
+
 // Attribution must follow the proxy matcher: plain prefixes match raw (/api*),
 // stripped external prefixes only on a segment boundary.
 func TestWAFRouteIndexResolveBoundary(t *testing.T) {

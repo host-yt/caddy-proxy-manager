@@ -21,25 +21,25 @@ func TestWAFEventKey(t *testing.T) {
 		Message:  "SQLi",
 	}
 
-	k1 := wafEventKey(5, base)
+	k1 := wafEventKey(5, base, "")
 	if len(k1) != 64 {
 		t.Fatalf("key should be 64 hex chars, got %d", len(k1))
 	}
 
 	// Same node + same fields -> same key (the replay case).
-	if wafEventKey(5, base) != k1 {
+	if wafEventKey(5, base, "") != k1 {
 		t.Errorf("identical event produced different keys")
 	}
 
 	// route_id must NOT influence the key (it is resolved server-side and may move).
 	withRoute := base
 	withRoute.RouteID = sql.NullInt64{Int64: 42, Valid: true}
-	if wafEventKey(5, withRoute) != k1 {
+	if wafEventKey(5, withRoute, "") != k1 {
 		t.Errorf("route_id changed the key; replays after a route change would duplicate")
 	}
 
 	// Different node -> different key (same attack on two nodes are two events).
-	if wafEventKey(6, base) == k1 {
+	if wafEventKey(6, base, "") == k1 {
 		t.Errorf("different node produced same key")
 	}
 
@@ -56,8 +56,26 @@ func TestWAFEventKey(t *testing.T) {
 	for name, mut := range mutators {
 		e := base
 		mut(&e)
-		if wafEventKey(5, e) == k1 {
+		if wafEventKey(5, e, "") == k1 {
 			t.Errorf("changing %s did not change the key", name)
 		}
+	}
+}
+
+func TestWAFEventKeyTransactionIdentity(t *testing.T) {
+	e := wafevents.Event{RuleID: "942100"}
+	key := wafEventKey(5, e, "tx-1")
+	if wafEventKey(5, e, "tx-2") == key {
+		t.Error("distinct transactions with identical event fields share a key")
+	}
+	if wafEventKey(6, e, "tx-1") == key {
+		t.Error("transaction keys are not scoped to the node")
+	}
+	if wafEventKey(5, wafevents.Event{RuleID: "942200"}, "tx-1") == key {
+		t.Error("transaction keys are not scoped to the rule")
+	}
+	e.RouteID = sql.NullInt64{Int64: 42, Valid: true}
+	if wafEventKey(5, e, "tx-1") != key {
+		t.Error("route attribution changed the transaction key")
 	}
 }

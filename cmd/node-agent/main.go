@@ -1269,6 +1269,7 @@ func postAccessLogBatch(ctx context.Context, c config, endpoint string, body []b
 // NANOSECONDS; is_interrupted marks a blocked request.
 type corazaAuditEntry struct {
 	Transaction struct {
+		ID            string `json:"id"`
 		Timestamp     string `json:"timestamp"`
 		UnixTimestamp int64  `json:"unix_timestamp"`
 		ClientIP      string `json:"client_ip"`
@@ -1305,15 +1306,16 @@ func corazaField(re *regexp.Regexp, blob string) string {
 
 // wafEventPayload is one WAF event sent to the panel.
 type wafEventPayload struct {
-	TS       string `json:"ts"`
-	Severity string `json:"severity"`
-	RuleID   string `json:"rule_id"`
-	Action   string `json:"action"`
-	RemoteIP string `json:"remote_ip"`
-	Host     string `json:"host"`
-	URI      string `json:"uri"`
-	Message  string `json:"message"`
-	RouteID  int64  `json:"route_id,omitempty"`
+	TransactionID string `json:"transaction_id,omitempty"`
+	TS            string `json:"ts"`
+	Severity      string `json:"severity"`
+	RuleID        string `json:"rule_id"`
+	Action        string `json:"action"`
+	RemoteIP      string `json:"remote_ip"`
+	Host          string `json:"host"`
+	URI           string `json:"uri"`
+	Message       string `json:"message"`
+	RouteID       int64  `json:"route_id,omitempty"`
 }
 
 // corazaSeverity maps a Coraza severity (numeric 0-7 in JSON audit, or the
@@ -1412,14 +1414,15 @@ func parseCorazaLines(data []byte) []wafEventPayload {
 			host = firstHeader(e.Transaction.Request.Headers, "host")
 		}
 		events = append(events, wafEventPayload{
-			TS:       corazaTS(e.Transaction.UnixTimestamp, e.Transaction.Timestamp),
-			Severity: corazaSeverity(sev),
-			RuleID:   ruleID,
-			Action:   action,
-			RemoteIP: ip,
-			Host:     host,
-			URI:      e.Transaction.Request.URI,
-			Message:  msgText,
+			TransactionID: e.Transaction.ID,
+			TS:            corazaTS(e.Transaction.UnixTimestamp, e.Transaction.Timestamp),
+			Severity:      corazaSeverity(sev),
+			RuleID:        ruleID,
+			Action:        action,
+			RemoteIP:      ip,
+			Host:          host,
+			URI:           e.Transaction.Request.URI,
+			Message:       msgText,
 		})
 	}
 	return events
