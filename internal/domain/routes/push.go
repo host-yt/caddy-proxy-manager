@@ -875,10 +875,11 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 	if !s.IncrementalPush {
 		return s.pushNodeConfig(ctx, nodeID)
 	}
-	// Wildcard routes drive tls.automation.policies, which lives outside the
-	// per-route @id surface; an incremental op would never emit the DNS-01
-	// policy. Force a full /load so the policy set re-derives. Cheap (rare).
-	if s.routeIsWildcard(ctx, routeID) {
+	// Wildcard, mTLS and PQ-only routes drive TLS config outside the per-route
+	// @id surface (automation and connection policies, strict_sni_host); an
+	// incremental op would publish the route without them. Force a full /load
+	// so route and policy land together. Cheap (rare).
+	if s.routeNeedsFullLoad(ctx, routeID) {
 		return s.pushNodeConfig(ctx, nodeID)
 	}
 	var apiURL string
