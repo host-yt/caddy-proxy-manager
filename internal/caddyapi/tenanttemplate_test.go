@@ -20,6 +20,13 @@ func TestScreenTenantTemplateAllowList(t *testing.T) {
 		"{http.error.status_code}",
 		"{http.request.}",
 		"{}",
+		"X-Session: {http.request.header.Cookie}",
+		"{http.request.header.cookie}",
+		"{http.request.header.Authorization}",
+		"{http.request.cookie.hpg_portal}",
+		"{http.request.Cookie.hpg_portal_csrf:fallback}",
+		"{header.Cookie}",
+		"{cookie.hpg_portal}",
 	} {
 		if err := ScreenTenantTemplate(bad); err == nil {
 			t.Errorf("ScreenTenantTemplate(%q) = nil, want rejection", bad)
@@ -30,6 +37,8 @@ func TestScreenTenantTemplateAllowList(t *testing.T) {
 		"https://{http.request.host}{http.request.uri}",
 		"/app{http.request.uri.path}",
 		"{http.request.header.X-Forwarded-For}",
+		"{http.request.header.Cookie-Policy}",
+		"{http.request.cookie.lang}",
 		"{http.request.remote.host}",
 		`literal \{env.APP_SECRET} stays escaped`,
 		"unterminated { brace",

@@ -14,9 +14,20 @@ import (
 const tenantPlaceholderNS = "http.request."
 
 // allowedTenantPlaceholder reports whether Caddy may expand this key for a
-// tenant-supplied string.
+// tenant-supplied string. Inside the namespace, the request's credentials are
+// still off limits: header and cookie placeholders read the ORIGINAL request,
+// so the upstream strip of the portal cookie and the External gate bearer
+// would not apply to a copy made through them. Only the panel's own cookies
+// (hpg_portal*) are refused; the tenant's application cookies stay usable.
+// The check ignores case, which can only refuse more.
 func allowedTenantPlaceholder(key string) bool {
-	return strings.HasPrefix(key, tenantPlaceholderNS) && len(key) > len(tenantPlaceholderNS)
+	if !strings.HasPrefix(key, tenantPlaceholderNS) || len(key) == len(tenantPlaceholderNS) {
+		return false
+	}
+	k := strings.ToLower(key)
+	return !strings.HasPrefix(k, tenantPlaceholderNS+"cookie."+portalCookieName) &&
+		k != tenantPlaceholderNS+"header.cookie" &&
+		k != tenantPlaceholderNS+"header.authorization"
 }
 
 // phSpan is one `{...}` run Caddy's replacer would treat as a placeholder.
