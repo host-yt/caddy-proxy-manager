@@ -264,10 +264,18 @@ func (h *AdminHandlers) resolveCustomConfig(ctx context.Context, sess *auth.Sess
 		return "", errors.New("lookup failed")
 	}
 	storedRaw := strings.TrimSpace(stored.String)
+	tenantScoped, provOK := h.selfProvisionScope(ctx, sess)
+	platform := provOK && !tenantScoped
+	// The form has no Custom JSON field for anyone else: an empty or unchanged
+	// submission keeps the stored chain as is. A rejected chain therefore stays
+	// stored and its route stays quarantined until a platform admin acts.
+	if t := strings.TrimSpace(raw); !platform && (t == "" || t == storedRaw) {
+		return storedRaw, nil
+	}
 	current, cerr := sanitizeCustomConfig(storedRaw)
 	if cerr != nil {
-		// Legacy non-conforming chain: drop it instead of re-persisting it, and
-		// do not block an unrelated edit that resubmits the prefilled value.
+		// Legacy non-conforming chain: a platform admin resubmitting the
+		// prefilled value drops it instead of re-persisting it.
 		current = ""
 		if strings.TrimSpace(raw) == storedRaw {
 			return "", nil
@@ -280,7 +288,7 @@ func (h *AdminHandlers) resolveCustomConfig(ctx context.Context, sess *auth.Sess
 	if submitted == current {
 		return current, nil
 	}
-	if tenantScoped, provOK := h.selfProvisionScope(ctx, sess); !provOK || tenantScoped {
+	if !platform {
 		return "", errors.New("custom Caddy handlers are platform-admin only")
 	}
 	return submitted, nil

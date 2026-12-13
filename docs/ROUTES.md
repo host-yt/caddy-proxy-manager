@@ -233,10 +233,12 @@ The reason is deliberately not in the response body. It is in the audit log as
 `reason`), and in the panel log as `route quarantined: custom handler chain
 rejected`.
 
-**Recovery:** open the host and save it. The stored chain is re-sanitized on
-every save, so a non-conforming chain is dropped rather than carried forward,
-and the route goes back to serving normally on the next push. To keep custom
-handlers, rewrite the chain so it passes the allow-list.
+**Recovery:** a platform admin opens the host and saves it. The stored chain is
+re-sanitized on that save, so a non-conforming chain is dropped rather than
+carried forward, and the route goes back to serving normally on the next push.
+To keep custom handlers, rewrite the chain so it passes the allow-list. A save
+by a restricted or reseller admin keeps the stored chain, so the route stays
+quarantined.
 
 ---
 
