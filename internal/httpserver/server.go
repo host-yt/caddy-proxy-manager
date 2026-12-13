@@ -864,10 +864,14 @@ func (s *Server) routes() {
 		r.Group(func(r chi.Router) {
 			r.Use(mw.APIKeyAuth(s.deps.Wizard.DB))
 			r.Use(mw.APIQuota(s.deps.RDB, s.deps.Wizard.DB))
-			// Idempotency replay for POST provisioning calls.
-			r.Use(mw.Idempotency(s.deps.Wizard.DB))
+			// Idempotency replay. Installed per resource AFTER its scope /
+			// owner / source guards: a stored response is replayed without
+			// running the handler, so it must never be reachable by a key
+			// (same owner, weaker scope) the guards would have refused.
+			idem := mw.Idempotency(s.deps.Wizard.DB)
 			r.Route("/services", func(r chi.Router) {
 				r.Use(mw.RequireCustomerResourceScope("services"))
+				r.Use(idem)
 				r.Get("/", s.deps.API.ServicesList)
 				r.Post("/", s.deps.API.ServiceCreate)
 				r.Get("/{id}", s.deps.API.ServiceGet)
@@ -878,6 +882,7 @@ func (s *Server) routes() {
 			})
 			r.Route("/routes", func(r chi.Router) {
 				r.Use(mw.RequireCustomerResourceScope("routes"))
+				r.Use(idem)
 				r.Get("/", s.deps.API.RoutesList)
 				r.Post("/", s.deps.API.RouteCreate)
 				r.Get("/{id}", s.deps.API.RouteGet)
@@ -894,6 +899,7 @@ func (s *Server) routes() {
 			r.Route("/nodes", func(r chi.Router) {
 				r.Use(mw.RequireScope("nodes"))
 				r.Use(mw.RequireUnrestrictedAPIOwner(s.deps.Wizard.DB))
+				r.Use(idem)
 				r.Get("/", s.deps.API.NodesList)
 				r.Post("/", s.deps.API.NodeCreate)
 				r.Get("/{id}", s.deps.API.NodeGet)
@@ -904,6 +910,7 @@ func (s *Server) routes() {
 			r.Route("/node-pools", func(r chi.Router) {
 				r.Use(mw.RequireScope("nodes"))
 				r.Use(mw.RequireUnrestrictedAPIOwner(s.deps.Wizard.DB))
+				r.Use(idem)
 				r.Get("/", s.deps.API.NodePoolsList)
 				r.Post("/", s.deps.API.NodePoolCreate)
 				r.Get("/{id}", s.deps.API.NodePoolGet)
@@ -913,6 +920,7 @@ func (s *Server) routes() {
 			r.Route("/plans", func(r chi.Router) {
 				r.Use(mw.RequireAdminScope())
 				r.Use(mw.RequireUnrestrictedAPIOwner(s.deps.Wizard.DB))
+				r.Use(idem)
 				r.Get("/", s.deps.API.PlansList)
 				r.Post("/", s.deps.API.PlanCreate)
 				r.Get("/{id}", s.deps.API.PlanGet)
@@ -921,6 +929,7 @@ func (s *Server) routes() {
 			})
 			r.Route("/clients", func(r chi.Router) {
 				r.Use(mw.RequireAdminScope())
+				r.Use(idem)
 				r.Get("/", s.deps.API.ClientsList)
 				r.Post("/", s.deps.API.ClientCreate)
 				r.Get("/{id}", s.deps.API.ClientGet)
@@ -932,6 +941,7 @@ func (s *Server) routes() {
 			r.Route("/resellers", func(r chi.Router) {
 				r.Use(mw.RequireAdminScope())
 				r.Use(mw.RequireUnrestrictedAPIOwner(s.deps.Wizard.DB))
+				r.Use(idem)
 				r.Get("/", s.deps.API.ResellersList)
 				r.Post("/", s.deps.API.ResellerCreate)
 				r.Get("/{id}", s.deps.API.ResellerGet)
@@ -941,6 +951,7 @@ func (s *Server) routes() {
 			r.Route("/reseller-plans", func(r chi.Router) {
 				r.Use(mw.RequireAdminScope())
 				r.Use(mw.RequireUnrestrictedAPIOwner(s.deps.Wizard.DB))
+				r.Use(idem)
 				r.Get("/", s.deps.API.ResellerPlansList)
 				r.Post("/", s.deps.API.ResellerPlanCreate)
 				r.Patch("/{id}", s.deps.API.ResellerPlanUpdate)
@@ -960,6 +971,7 @@ func (s *Server) routes() {
 					r.Use(func(next http.Handler) http.Handler {
 						return mw.IPAllowList(provisionAllow, next)
 					})
+					r.Use(idem)
 					r.Post("/client", s.deps.FOSSBilling.ProvisionClient)
 					r.Post("/service", s.deps.FOSSBilling.ProvisionService)
 					r.Post("/route", s.deps.FOSSBilling.ProvisionRoute)
