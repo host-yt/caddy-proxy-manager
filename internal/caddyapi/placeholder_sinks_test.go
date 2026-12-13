@@ -83,7 +83,7 @@ func TestMaintenancePageRefusesPlaceholders(t *testing.T) {
 }
 
 func TestLocationRuleRedirectRefusesPlaceholders(t *testing.T) {
-	if _, ok := buildLocationRuleRoute(LocationRule{Path: "/a", Action: "redirect", RedirectURL: "https://x/{env.X}"}, nil); ok {
+	if _, ok := buildLocationRuleRoute(LocationRule{Path: "/a", Action: "redirect", RedirectURL: "https://x/{env.X}"}, nil, false); ok {
 		t.Fatal("a path-rule redirect carrying {env.*} must not be emitted")
 	}
 }

@@ -2,6 +2,7 @@ package caddyapi
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -684,6 +685,43 @@ func TestBuildRouteLocationRules(t *testing.T) {
 	}
 	if strings.Index(s, `"path":["/private","/private/*"]`) > strings.Index(s, `"path":["/api","/api/*"]`) {
 		t.Errorf("location rule order changed\nfull: %s", s)
+	}
+}
+
+func TestBuildRouteLocationProxyAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		external bool
+		secret   string
+		strip    bool
+	}{
+		{name: "external with bearer", external: true, secret: "test-proxy-bearer", strip: true},
+		{name: "external without bearer", external: true},
+		{name: "internal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			route := BuildRoute(Route{
+				ID: "21", Hosts: []string{"x.example.com"},
+				UpstreamIP: "origin.example.com", UpstreamPort: 443, UpstreamScheme: "https",
+				External: tc.external, ProxySecret: tc.secret,
+				LocationRules: []LocationRule{
+					{Path: "/api/*", Action: "proxy", UpstreamHost: "10.0.0.9", UpstreamPort: 9000},
+				},
+			})
+			handlers := route["handle"].([]any)
+			location := handlers[len(handlers)-1].(map[string]any)
+			branch := location["routes"].([]any)[0].(map[string]any)
+			proxy := branch["handle"].([]any)[0].(map[string]any)
+			if proxy["handler"] != "reverse_proxy" || proxy["upstreams"].([]any)[0].(map[string]any)["dial"] != "10.0.0.9:9000" {
+				t.Fatalf("expected the independent location proxy, got %v", proxy)
+			}
+			headers, _ := proxy["headers"].(map[string]any)
+			request, _ := headers["request"].(map[string]any)
+			deleted, _ := request["delete"].([]string)
+			if got := slices.Contains(deleted, "Authorization"); got != tc.strip {
+				t.Errorf("location proxy deletes Authorization = %v, want %v", got, tc.strip)
+			}
+		})
 	}
 }
 

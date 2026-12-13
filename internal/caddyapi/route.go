@@ -1657,7 +1657,7 @@ func buildEarlyLocationSubroute(r Route) map[string]any {
 		default:
 			continue
 		}
-		entry, ok := buildLocationRuleRoute(rule, nil)
+		entry, ok := buildLocationRuleRoute(rule, nil, false)
 		if ok {
 			routes = append(routes, entry)
 		}
@@ -1676,7 +1676,7 @@ func buildLocationSubroute(r Route, defaultPrimary map[string]any, fallbackPre [
 		default:
 			continue
 		}
-		entry, ok := buildLocationRuleRoute(rule, defaultPrimary)
+		entry, ok := buildLocationRuleRoute(rule, defaultPrimary, r.External && r.ProxySecret != "")
 		if ok {
 			routes = append(routes, entry)
 		}
@@ -1694,7 +1694,7 @@ func buildLocationSubroute(r Route, defaultPrimary map[string]any, fallbackPre [
 	}
 }
 
-func buildLocationRuleRoute(rule LocationRule, defaultPrimary map[string]any) (map[string]any, bool) {
+func buildLocationRuleRoute(rule LocationRule, defaultPrimary map[string]any, stripBearer bool) (map[string]any, bool) {
 	paths := locationPathMatchers(rule.Path)
 	if len(paths) == 0 {
 		return nil, false
@@ -1747,12 +1747,19 @@ func buildLocationRuleRoute(rule LocationRule, defaultPrimary map[string]any) (m
 			}
 			transport["tls"] = tlsBlock
 		}
-		entry["handle"] = []any{map[string]any{
+		proxy := map[string]any{
 			"handler":        "reverse_proxy",
 			"flush_interval": -1,
 			"upstreams":      []any{map[string]any{"dial": dial(rule.UpstreamHost, rule.UpstreamPort)}},
 			"transport":      transport,
-		}}
+		}
+		if stripBearer {
+			// This branch bypasses the default proxy's header operations.
+			proxy["headers"] = map[string]any{
+				"request": map[string]any{"delete": []string{"Authorization"}},
+			}
+		}
+		entry["handle"] = []any{proxy}
 	}
 	entry["terminal"] = true
 	return entry, true
