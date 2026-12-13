@@ -77,7 +77,8 @@ func AdminSocketPath(adminURL string) string {
 func AdminHTTPClient(adminURL string, timeout time.Duration) (string, *http.Client) {
 	if sock := AdminSocketPath(adminURL); sock != "" {
 		return "http://caddy-admin.invalid", &http.Client{
-			Timeout: timeout,
+			Timeout:       timeout,
+			CheckRedirect: refuseRedirect,
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					return (&net.Dialer{}).DialContext(ctx, "unix", sock)
@@ -85,7 +86,16 @@ func AdminHTTPClient(adminURL string, timeout time.Duration) (string, *http.Clie
 			},
 		}
 	}
-	return strings.TrimRight(strings.TrimSpace(adminURL), "/"), &http.Client{Timeout: timeout}
+	return strings.TrimRight(strings.TrimSpace(adminURL), "/"), &http.Client{Timeout: timeout, CheckRedirect: refuseRedirect}
+}
+
+// refuseRedirect fails any admin request answered with a redirect. Neither
+// Caddy's admin API nor the node-agent proxy redirects, so a 3xx can only be a
+// node steering the panel at another endpoint - e.g. an unauthenticated admin
+// API on the panel's own network, whose config the cache-purge fallback would
+// then read and PATCH back to the node.
+func refuseRedirect(req *http.Request, _ []*http.Request) error {
+	return fmt.Errorf("caddy admin API redirected to %s: refused", req.URL.Redacted())
 }
 
 // NewAuthed returns a client that authenticates to a node-agent admin proxy
