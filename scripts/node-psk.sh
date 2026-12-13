@@ -202,8 +202,8 @@ fi
 
 # 3. Tell the panel to switch its own side. Until this returns the panel is
 #    still on the old key, so the mesh is only consistent again afterwards.
-#    Confirm is idempotent on the panel for the lifetime of the token, so a
-#    lost response is retried rather than rolled back: rolling back after the
+#    Confirm is idempotent on the panel (a committed key keeps answering 204
+#    even after the token expires), so a lost response is retried rather than rolled back: rolling back after the
 #    panel committed would split the mesh with no way to recover.
 log "Confirming with the panel"
 ok=0
