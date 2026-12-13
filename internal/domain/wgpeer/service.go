@@ -572,6 +572,12 @@ type HAPeerInfo struct {
 	PresharedKey string // per-peer; "" = classic
 }
 
+const (
+	bootstrapPeerSQL = `SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
+		 FROM customer_wg_peer WHERE id=?`
+	bootstrapPeerLockSQL = bootstrapPeerSQL + ` FOR UPDATE`
+)
+
 func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (BootstrapResult, error) {
 	token = strings.TrimSpace(token)
 	if len(token) != 192 {
@@ -608,9 +614,13 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 		peerGroup  sql.NullString
 		encPSK     sql.NullString
 	)
-	if err := tx.QueryRowContext(ctx,
-		`SELECT client_id, node_id, name, pubkey, server_privkey_e2, assigned_ip, status, peer_group_id, psk_enc
-		 FROM customer_wg_peer WHERE id=?`+store.ForUpdate(),
+	// Locked so a concurrent revoke cannot land between the status check
+	// below and activation. SQLite has no FOR UPDATE (writers serialise).
+	peerQuery := bootstrapPeerSQL
+	if store.ForUpdate() != "" {
+		peerQuery = bootstrapPeerLockSQL
+	}
+	if err := tx.QueryRowContext(ctx, peerQuery,
 		peerID).Scan(&clientID, &nodeID, &name, &pubkey, &encPriv, &assignedIP, &status, &peerGroup, &encPSK); err != nil {
 		return BootstrapResult{}, err
 	}
