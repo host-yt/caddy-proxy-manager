@@ -4,7 +4,9 @@ package chatstore
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -23,6 +25,8 @@ type Session struct {
 	Provider  string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Distinguishes a conversation from a later row with the same numeric ID.
+	instanceID string
 }
 
 // Message is one turn within a session.
@@ -46,8 +50,10 @@ func New(db *sql.DB) *Store {
 
 // CreateSession inserts a new session row and returns its auto-increment id.
 func (s *Store) CreateSession(ctx context.Context, userID int64, title, provider string) (int64, error) {
-	const q = `INSERT INTO ai_chat_sessions (user_id, title, provider) VALUES (?, ?, ?)`
-	res, err := s.db.ExecContext(ctx, q, userID, title, provider)
+	const q = `INSERT INTO ai_chat_sessions (user_id, title, provider, instance_id) VALUES (?, ?, ?, ?)`
+	var instance [16]byte
+	rand.Read(instance[:])
+	res, err := s.db.ExecContext(ctx, q, userID, title, provider, hex.EncodeToString(instance[:]))
 	if err != nil {
 		return 0, fmt.Errorf("chatstore: create session: %w", err)
 	}
@@ -58,13 +64,22 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, title, provider
 	return id, nil
 }
 
-// AppendMessage inserts a message into an existing session and returns its id.
-// No ownership check here - callers must have verified session ownership first.
-func (s *Store) AppendMessage(ctx context.Context, sessionID int64, role, content string) (int64, error) {
-	const q = `INSERT INTO ai_chat_messages (session_id, role, content) VALUES (?, ?, ?)`
-	res, err := s.db.ExecContext(ctx, q, sessionID, role, content)
+// AppendMessage appends to the same owned conversation returned by GetSession.
+func (s *Store) AppendMessage(ctx context.Context, sess Session, role, content string) (int64, error) {
+	const q = `
+		INSERT INTO ai_chat_messages (session_id, role, content)
+		SELECT id, ?, ? FROM ai_chat_sessions
+		WHERE id = ? AND user_id = ? AND instance_id = ?`
+	res, err := s.db.ExecContext(ctx, q, role, content, sess.ID, sess.UserID, sess.instanceID)
 	if err != nil {
 		return 0, fmt.Errorf("chatstore: append message: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("chatstore: append message affected: %w", err)
+	}
+	if n == 0 {
+		return 0, ErrNotFound
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -105,52 +120,49 @@ func (s *Store) ListSessions(ctx context.Context, userID int64, limit, offset in
 // GetSession returns the session header and all its messages.
 // Returns ErrNotFound if the session does not exist or belongs to a different user.
 func (s *Store) GetSession(ctx context.Context, userID, sessionID int64) (Session, []Message, error) {
-	const sq = `
-		SELECT id, user_id, title, provider, created_at, updated_at
-		FROM ai_chat_sessions
-		WHERE id = ? AND user_id = ?`
-	var sess Session
-	err := s.db.QueryRowContext(ctx, sq, sessionID, userID).Scan(
-		&sess.ID, &sess.UserID, &sess.Title, &sess.Provider,
-		&sess.CreatedAt, &sess.UpdatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Session{}, nil, ErrNotFound
-	}
+	const q = `
+		SELECT s.id, s.user_id, s.title, s.provider, s.created_at, s.updated_at, s.instance_id,
+		       m.id, m.role, m.content, m.created_at
+		FROM ai_chat_sessions s
+		LEFT JOIN ai_chat_messages m ON m.session_id = s.id
+		WHERE s.id = ? AND s.user_id = ?
+		ORDER BY m.id ASC`
+	rows, err := s.db.QueryContext(ctx, q, sessionID, userID)
 	if err != nil {
 		return Session{}, nil, fmt.Errorf("chatstore: get session: %w", err)
 	}
-
-	const mq = `
-		SELECT id, session_id, role, content, created_at
-		FROM ai_chat_messages
-		WHERE session_id = ?
-		ORDER BY id ASC`
-	rows, err := s.db.QueryContext(ctx, mq, sessionID)
-	if err != nil {
-		return Session{}, nil, fmt.Errorf("chatstore: get session messages: %w", err)
-	}
 	defer rows.Close()
 
+	var sess Session
 	var msgs []Message
+	found := false
 	for rows.Next() {
-		var m Message
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.CreatedAt); err != nil {
-			return Session{}, nil, fmt.Errorf("chatstore: get session messages scan: %w", err)
+		var id sql.NullInt64
+		var role, content sql.NullString
+		var createdAt sql.NullTime
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.Title, &sess.Provider,
+			&sess.CreatedAt, &sess.UpdatedAt, &sess.instanceID, &id, &role, &content, &createdAt); err != nil {
+			return Session{}, nil, fmt.Errorf("chatstore: get session scan: %w", err)
 		}
-		msgs = append(msgs, m)
+		found = true
+		if id.Valid {
+			msgs = append(msgs, Message{ID: id.Int64, SessionID: sess.ID,
+				Role: role.String, Content: content.String, CreatedAt: createdAt.Time})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return Session{}, nil, fmt.Errorf("chatstore: get session messages rows: %w", err)
+		return Session{}, nil, fmt.Errorf("chatstore: get session rows: %w", err)
+	}
+	if !found {
+		return Session{}, nil, ErrNotFound
 	}
 	return sess, msgs, nil
 }
 
-// UpdateTitle sets a session title, ownership-scoped. Used for the auto-title
-// once a conversation has enough turns. Returns ErrNotFound on foreign/missing id.
-func (s *Store) UpdateTitle(ctx context.Context, userID, sessionID int64, title string) error {
-	const q = `UPDATE ai_chat_sessions SET title = ? WHERE id = ? AND user_id = ?`
-	res, err := s.db.ExecContext(ctx, q, title, sessionID, userID)
+// UpdateTitle sets the title of the same owned conversation returned by GetSession.
+func (s *Store) UpdateTitle(ctx context.Context, sess Session, title string) error {
+	const q = `UPDATE ai_chat_sessions SET title = ? WHERE id = ? AND user_id = ? AND instance_id = ?`
+	res, err := s.db.ExecContext(ctx, q, title, sess.ID, sess.UserID, sess.instanceID)
 	if err != nil {
 		return fmt.Errorf("chatstore: update title: %w", err)
 	}

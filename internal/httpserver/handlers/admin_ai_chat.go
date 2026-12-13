@@ -231,10 +231,14 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Persist the user turn (ownership already verified above).
+	// Persist the user turn only if the authorized conversation still exists.
 	persistCtx, persistCancel := context.WithTimeout(r.Context(), 5*time.Second)
-	if _, err := h.ChatStore.AppendMessage(persistCtx, id, "user", content); err != nil {
+	if _, err := h.ChatStore.AppendMessage(persistCtx, sess, "user", content); err != nil {
 		persistCancel()
+		if errors.Is(err, chatstore.ErrNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+			return
+		}
 		h.Logger.Warn("ai chat send: append user", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "save failed"})
 		return
@@ -311,8 +315,12 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 	// Persist the full assistant reply. Use Background so a closed client
 	// connection does not abort the write of an already-generated answer.
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	assistantID, serr := h.ChatStore.AppendMessage(saveCtx, id, "assistant", reply)
+	assistantID, serr := h.ChatStore.AppendMessage(saveCtx, sess, "assistant", reply)
 	saveCancel()
+	if errors.Is(serr, chatstore.ErrNotFound) {
+		sseError(w, rc, "conversation not found")
+		return
+	}
 	if serr != nil {
 		h.Logger.Warn("ai chat send: append assistant", "err", serr)
 		sseError(w, rc, "save failed")
@@ -323,7 +331,7 @@ func (h *AdminHandlers) AIChatSendMessage(w http.ResponseWriter, r *http.Request
 	if total := len(history) + 2; total >= aiChatAutoTitleAt && (sess.Title == "" || sess.Title == "New chat") {
 		if title := firstUserTitle(history, content); title != "" {
 			tctx, tcancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = h.ChatStore.UpdateTitle(tctx, uid, id, title)
+			_ = h.ChatStore.UpdateTitle(tctx, sess, title)
 			tcancel()
 		}
 	}
