@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -104,14 +105,13 @@ func (h *AdminHandlers) SettingsSMS(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/settings", "", "SMS: sender ID required when enabled")
 		return
 	}
-	if webhookURL != "" && !isHTTPURL(webhookURL) {
-		redirectWithFlash(w, r, "/admin/settings", "", "SMS: webhook URL must be http(s)")
+	if webhookURL != "" && !isHTTPSGatewayURL(webhookURL) {
+		redirectWithFlash(w, r, "/admin/settings", "", "SMS: webhook URL must use HTTPS")
 		return
 	}
-	// Base URL is admin-set; reject non-http(s) early. SSRF is enforced
-	// authoritatively at send time via security.SafeHTTPClient.
-	if smsapiBase != "" && !isHTTPURL(smsapiBase) {
-		redirectWithFlash(w, r, "/admin/settings", "", "SMS: SMSAPI base URL must be http(s)")
+	// Delivery also validates persisted URLs and checks each redirect.
+	if smsapiBase != "" && !isHTTPSGatewayURL(smsapiBase) {
+		redirectWithFlash(w, r, "/admin/settings", "", "SMS: SMSAPI base URL must use HTTPS")
 		return
 	}
 
@@ -189,6 +189,11 @@ func (h *AdminHandlers) SettingsSMS(w http.ResponseWriter, r *http.Request) {
 		Meta:     map[string]any{"enabled": enabled, "provider": provider},
 	})
 	redirectWithFlash(w, r, "/admin/settings", "SMS settings saved.", "")
+}
+
+func isHTTPSGatewayURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Hostname() != ""
 }
 
 // SettingsSMSTest sends a one-off test SMS to the operator-supplied phone

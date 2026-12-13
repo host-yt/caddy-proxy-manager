@@ -1443,7 +1443,7 @@
       <!-- SMSAPI fields -->
       <div id="sms-fields-smsapi" class="sms-provider-fields grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3 hidden">
         <div>
-          <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-smsapi_base_url">SMSAPI base URL</label>
+          <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-smsapi_base_url">SMSAPI base URL (HTTPS)</label>
           <input id="f-smsapi_base_url" name="smsapi_base_url" value="{{.SMS.SMSAPIBaseURL}}" placeholder="https://api.smsapi.pl" class="r-input font-mono">
         </div>
         <div>
@@ -1455,7 +1455,7 @@
       <!-- Webhook fields -->
       <div id="sms-fields-webhook" class="sms-provider-fields grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3 hidden">
         <div>
-          <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-webhook_url">Webhook URL (any HTTP gateway)</label>
+          <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-webhook_url">Webhook URL (HTTPS)</label>
           <input id="f-webhook_url" name="webhook_url" value="{{.SMS.WebhookURL}}" placeholder="https://sms-gw.example.com/send" class="r-input font-mono" data-sms-required="webhook">
         </div>
         <div>

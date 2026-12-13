@@ -38,7 +38,8 @@ const (
 // Twilio uses AccountSID + AuthToken; From is the verified sender phone or
 // alphanumeric ID. SMSAPI uses a single API token (OAuth-style) and From as
 // alphanumeric sender; BaseURL defaults to https://api.smsapi.pl. Webhook
-// POSTs {"to","from","message"} JSON to URL with optional Bearer token.
+// POSTs form-encoded to, from, and message fields with an optional Bearer
+// token. Both configurable gateways require HTTPS.
 type Config struct {
 	Enabled  bool
 	Provider Provider
@@ -259,7 +260,7 @@ func sendSMSAPI(ctx context.Context, cfg *Config, to, body string) error {
 	if err != nil {
 		return fmt.Errorf("smsapi: bad url: %w", err)
 	}
-	if err := security.ValidateOutboundURL(u); err != nil {
+	if err := validateGatewayURL(u); err != nil {
 		return fmt.Errorf("smsapi: %w", err)
 	}
 	form := url.Values{}
@@ -273,7 +274,7 @@ func sendSMSAPI(ctx context.Context, cfg *Config, to, body string) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.SMSAPIToken)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := security.SafeHTTPClient(15 * time.Second).Do(req)
+	resp, err := gatewayHTTPClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("smsapi: %w", err)
 	}
@@ -325,11 +326,11 @@ func sendWebhook(ctx context.Context, cfg *Config, to, body string) error {
 	if err != nil {
 		return fmt.Errorf("webhook: bad url: %w", err)
 	}
-	if err := security.ValidateOutboundURL(u); err != nil {
+	if err := validateGatewayURL(u); err != nil {
 		return fmt.Errorf("webhook: %w", err)
 	}
 	// Webhook payload is form-encoded so operators can wire it to any
-	// HTTP-callable gateway without writing a JSON parser.
+	// HTTPS gateway without writing a JSON parser.
 	form := url.Values{}
 	form.Set("to", to)
 	form.Set("from", cfg.From)
@@ -342,7 +343,7 @@ func sendWebhook(ctx context.Context, cfg *Config, to, body string) error {
 		req.Header.Set("Authorization", "Bearer "+cfg.WebhookToken)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := security.SafeHTTPClient(15 * time.Second).Do(req)
+	resp, err := gatewayHTTPClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("webhook: %w", err)
 	}
@@ -352,6 +353,27 @@ func sendWebhook(ctx context.Context, cfg *Config, to, body string) error {
 		return fmt.Errorf("webhook: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(buf)))
 	}
 	return nil
+}
+
+var errGatewayHTTPS = errors.New("gateway URL must use HTTPS")
+
+func validateGatewayURL(u *url.URL) error {
+	if u.Scheme != "https" {
+		return errGatewayHTTPS
+	}
+	return security.ValidateOutboundURL(u)
+}
+
+func gatewayHTTPClient() *http.Client {
+	client := security.SafeHTTPClient(15 * time.Second)
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" {
+			return errGatewayHTTPS
+		}
+		return checkRedirect(req, via)
+	}
+	return client
 }
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
