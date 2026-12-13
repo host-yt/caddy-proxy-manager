@@ -451,9 +451,9 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// "Remember this device" cookie skips 2FA for trustDeviceTTL.
-	// Bound to userID via AES-GCM seal (APP_SECRET-derived).
+	// Bound to the user and authentication epoch via an AES-GCM seal.
 	if (totpEnabled || smsOTPEnabled || emailOTPEnabled) && h.State != nil {
-		if c, cerr := r.Cookie(trustCookie); cerr == nil && h.verifyTrustToken(c.Value, userID) {
+		if c, cerr := r.Cookie(trustCookie); cerr == nil && h.verifyTrustToken(c.Value, userID, proofEpoch) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &userID, Action: "2fa.skip.trusted_device", Entity: "auth", EntityID: email,
 			})
@@ -807,7 +807,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 			h.renderTOTPRetry(w, r, http.StatusBadRequest, "Send a code first.")
 			return
 		}
-		if uid, verr := auth.VerifyEmailOTP(ctx, h.RDB, otpCookie.Value, code); verr == nil && uid == pend.UserID {
+		if uid, verr := auth.VerifyEmailOTP(ctx, h.RDB, pend.UserID, pend.Epoch, otpCookie.Value, code); verr == nil && uid == pend.UserID {
 			success = true
 			h.Sessions.ClearCookie(w, r, "hpg_emailotp")
 		}
@@ -851,7 +851,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 	})
 	h.Metrics.OTPAttempt(mfaTag, "success")
 	if trustDev {
-		h.issueTrustCookie(w, r, pend.UserID)
+		h.issueTrustCookie(w, r, pend.UserID, claims.Epoch)
 	}
 	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), mfaTag)
 }
@@ -869,7 +869,7 @@ func (h *AuthHandlers) TwoFASend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, pend.Email, method)
+	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, pend.Epoch, method)
 	if err != nil {
 		var se *otpSendError
 		if !errors.As(err, &se) {
@@ -906,7 +906,7 @@ func (e *otpSendError) Error() string { return e.msg }
 // sendLoginOTP delivers a login code over an ENROLLED sms|email factor and
 // returns the verification ticket. Shared by the panel and the portal so both
 // apply the same enrolment check, cooldown and daily cap.
-func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, email, method string) (string, error) {
+func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID, epoch int64, method string) (string, error) {
 	db := h.DB()
 	if db == nil {
 		return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "db unavailable"}
@@ -950,6 +950,20 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		return otpTicket, nil
 
 	case "email":
+		// Read the destination and epoch from the same active account row.
+		// If an edit races delivery, the proof still carries the old epoch
+		// and cannot complete a login once the update commits.
+		var email string
+		var fullName sql.NullString
+		err := db.QueryRowContext(ctx,
+			"SELECT email, full_name FROM users WHERE id = ? AND auth_epoch = ? AND is_active = 1 AND email_otp_enabled = 1",
+			userID, epoch).Scan(&email, &fullName)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", &otpSendError{status: http.StatusUnauthorized, msg: "session expired"}
+		}
+		if err != nil {
+			return "", serverErr
+		}
 		if h.Mailer == nil {
 			return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "mailer not configured"}
 		}
@@ -959,13 +973,11 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if _, over := h.checkDailyCap(ctx, userID, "email"); over {
 			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("daily email limit (%d) reached", otpDailyCap)}
 		}
-		var fullName sql.NullString
-		_ = db.QueryRowContext(ctx, "SELECT full_name FROM users WHERE id = ?", userID).Scan(&fullName)
 		code, err := auth.GenerateEmailOTP()
 		if err != nil {
 			return "", serverErr
 		}
-		otpTicket, err := auth.StoreEmailOTP(ctx, h.RDB, userID, code)
+		otpTicket, err := auth.StoreEmailOTP(ctx, h.RDB, userID, epoch, code)
 		if err != nil {
 			return "", serverErr
 		}
@@ -1531,7 +1543,7 @@ type pending2FA struct {
 	Role     string `json:"r"`
 	ClientID int64  `json:"c"`
 	// Epoch binds the ticket to the credential state at issue time: any
-	// demotion/deactivation/password change since then invalidates it.
+	// demotion, deactivation, password or email change invalidates it.
 	Epoch int64 `json:"ep"`
 	// Ver rejects tickets minted before Epoch existed: those decode as epoch 0
 	// and would match a user still at 0, re-opening the stale-ticket hole.
@@ -1623,20 +1635,20 @@ func (h *AuthHandlers) consumePending2FA(r *http.Request) bool {
 	return err == nil && n == 1
 }
 
-// signTrustToken returns an AES-GCM-sealed (userID|exp) token. Sealing key
+// signTrustToken returns an AES-GCM-sealed (userID|epoch|exp) token. Sealing key
 // is APP_SECRET-derived (via installstate.Manager), so a leaked cookie
 // cannot be forged off-host and the integrity check is free.
-func (h *AuthHandlers) signTrustToken(userID int64, ttl time.Duration) (string, error) {
+func (h *AuthHandlers) signTrustToken(userID, epoch int64, ttl time.Duration) (string, error) {
 	if h.State == nil {
 		return "", errors.New("trust: state not wired")
 	}
 	exp := time.Now().Add(ttl).Unix()
-	return h.State.Encrypt(fmt.Sprintf("%d|%d", userID, exp))
+	return h.State.Encrypt(fmt.Sprintf("%d|%d|%d", userID, epoch, exp))
 }
 
 // verifyTrustToken returns true when the cookie value decrypts cleanly,
-// matches userID, and has not expired.
-func (h *AuthHandlers) verifyTrustToken(token string, userID int64) bool {
+// matches the user and epoch, and has not expired.
+func (h *AuthHandlers) verifyTrustToken(token string, userID, epoch int64) bool {
 	if h.State == nil || token == "" {
 		return false
 	}
@@ -1644,13 +1656,14 @@ func (h *AuthHandlers) verifyTrustToken(token string, userID int64) bool {
 	if err != nil {
 		return false
 	}
-	parts := strings.SplitN(pt, "|", 2)
-	if len(parts) != 2 {
+	parts := strings.SplitN(pt, "|", 3)
+	if len(parts) != 3 {
 		return false
 	}
 	uid, err1 := strconv.ParseInt(parts[0], 10, 64)
-	exp, err2 := strconv.ParseInt(parts[1], 10, 64)
-	if err1 != nil || err2 != nil || uid != userID {
+	ep, err2 := strconv.ParseInt(parts[1], 10, 64)
+	exp, err3 := strconv.ParseInt(parts[2], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || uid != userID || ep != epoch {
 		return false
 	}
 	return time.Now().Unix() < exp
@@ -1658,8 +1671,8 @@ func (h *AuthHandlers) verifyTrustToken(token string, userID int64) bool {
 
 // issueTrustCookie writes hpg_2fa_trust to the response with a 30d TTL.
 // Best-effort: signing failure just skips it (user will see 2FA again).
-func (h *AuthHandlers) issueTrustCookie(w http.ResponseWriter, r *http.Request, userID int64) {
-	token, err := h.signTrustToken(userID, trustDeviceTTL)
+func (h *AuthHandlers) issueTrustCookie(w http.ResponseWriter, r *http.Request, userID, epoch int64) {
+	token, err := h.signTrustToken(userID, epoch, trustDeviceTTL)
 	if err != nil {
 		return
 	}
@@ -2430,31 +2443,17 @@ type emailOTPViewData struct {
 // startEmailOTPChallenge generates a code, emails it, stores the hash in
 // Redis, sets a cookie, and redirects to /auth/email-otp.
 func (h *AuthHandlers) startEmailOTPChallenge(ctx context.Context, w http.ResponseWriter, r *http.Request, db *sql.DB, userID int64, email, role string, clientID int64) error {
-	if h.Mailer == nil {
-		return fmt.Errorf("mailer not wired")
-	}
-	var fullName sql.NullString
-	_ = db.QueryRowContext(ctx, "SELECT full_name FROM users WHERE id = ?", userID).Scan(&fullName)
-	code, err := auth.GenerateEmailOTP()
+	epoch, err := auth.UserEpoch(ctx, db, userID)
 	if err != nil {
 		return err
 	}
-	pending, err := h.issuePending2FA(ctx, userID, email, role, clientID)
+	pending, err := h.issuePending2FAAt(ctx, userID, email, role, clientID, epoch)
 	if err != nil {
 		return err
 	}
-	otpTicket, err := auth.StoreEmailOTP(ctx, h.RDB, userID, code)
+	otpTicket, err := h.sendLoginOTP(ctx, r, userID, epoch, "email")
 	if err != nil {
-		return err
-	}
-	name := ""
-	if fullName.Valid {
-		name = fullName.String
-	}
-	if err := sendOTPEmail(ctx, h.Mailer, db, r, email, name, code,
-		"Sign-in verification code",
-		"Someone (hopefully you) is signing in to your account.",
-		int(auth.EmailOTPTTLSeconds/60)); err != nil {
+		_ = h.RDB.Del(ctx, pending2FAKeyPrefix+pending).Err()
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -2507,7 +2506,7 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ticket := pending2FATicket(r)
-	userID, err := auth.VerifyEmailOTP(ctx, h.RDB, otpCookie.Value, code)
+	userID, err := auth.VerifyEmailOTP(ctx, h.RDB, pend.UserID, pend.Epoch, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
 		nonce, lang := authBase(r)
 		d := emailOTPViewData{Error: "Invalid or expired code.", CSPNonce: nonce, Lang: lang}

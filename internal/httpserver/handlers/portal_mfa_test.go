@@ -134,3 +134,71 @@ func TestPortalLoginRequiresSMSFactor(t *testing.T) {
 		t.Fatalf("valid SMS code did not mint a session: status %d body %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestPortalEmailChangeInvalidatesPendingMFA(t *testing.T) {
+	rdb := portalTestRedis(t)
+	db := portalVerifyDB(t)
+	ctx := context.Background()
+	const uid = 42
+	if _, err := db.Exec(`INSERT INTO users (id, email, password_hash, role, is_active, email_otp_enabled)
+		VALUES (42, 'first@example.com', 'unused', 'client', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	h := &PortalHandlers{DB: func() *sql.DB { return db }, RDB: rdb, Auth: epochTestHandlers(db)}
+	h.Auth.RDB = rdb
+	h.Logger = h.Auth.Logger
+
+	start := func(email string, epoch int64) *http.Cookie {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		if err := h.startPortal2FA(ctx, rec, portalPost("/", url.Values{}), uid, epoch, email, "", "/", "app.example", false); err != nil {
+			t.Fatal(err)
+		}
+		c := cookieNamed(rec, portal2FACookie)
+		if c == nil {
+			t.Fatal("missing challenge")
+		}
+		ticket, err := auth.StoreEmailOTP(ctx, rdb, uid, epoch, "654321")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, st := h.loadPortal2FA(ctx, portalPost("/", url.Values{}, c))
+		st.OTPMethod, st.OTPTicket = "email", ticket
+		b, _ := json.Marshal(st)
+		if err := rdb.Set(ctx, portal2FARedisPfx+c.Value, b, redis.KeepTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	submit := func(c *http.Cookie) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.Portal2FASubmit(rec, portalPost("/hpg-portal/2fa", url.Values{"method": {"email"}, "code": {"654321"}}, c))
+		return rec
+	}
+
+	_ = rdb.Del(ctx, h.Auth.twoFAFailKey(uid)).Err()
+	old := start("first@example.com", 0)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := auth.SetEmailTx(ctx, tx, uid, "replacement@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.Portal2FASend(rec, portalPost("/hpg-portal/2fa/send", url.Values{"method": {"email"}}, old))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/hpg-portal/login" {
+		t.Fatalf("stale challenge send should restart login: status %d, location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := submit(old); cookieNamed(rec, portalCookie) != nil || rec.Header().Get("Location") != "/hpg-portal/login" {
+		t.Fatalf("stale email proof should restart login: status %d, location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := submit(start("replacement@example.com", 1)); cookieNamed(rec, portalCookie) == nil {
+		t.Fatalf("current email proof denied: %d %s", rec.Code, rec.Body.String())
+	}
+}

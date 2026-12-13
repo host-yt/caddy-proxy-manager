@@ -9,12 +9,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	_ "github.com/go-sql-driver/mysql"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
 
 // insertEpochTestUser creates an admin user and returns id + cleanup.
@@ -157,4 +161,44 @@ func TestFinalizeLoginAtRejectsMovedEpoch(t *testing.T) {
 			t.Fatal("session minted from a proof whose epoch had moved")
 		}
 	}
+}
+
+// Address changes invalidate a challenge even when the address is later changed
+// back. A name edit that submits the same email must not reset authentication.
+func TestStaffEmailChangeInvalidatesPendingMFA(t *testing.T) {
+	db := openLimitedAdminDB(t)
+	admin := limitedAdminHandlers(db)
+	h := epochTestHandlers(db)
+	ctx := context.Background()
+	pend := pending2FA{UserID: 1, Email: "r@x", Epoch: 0}
+
+	save := func(email string) {
+		t.Helper()
+		form := url.Values{"full_name": {"Edited"}, "email": {email}, "role": {"admin"}, "is_active": {"1"}}
+		req := httptest.NewRequest(http.MethodPost, "/admin/users/1/edit", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "1")
+		req = req.WithContext(middleware.ContextWithSession(
+			context.WithValue(req.Context(), chi.RouteCtxKey, rctx), &auth.Session{UserID: 3, Role: "admin"}))
+		w := httptest.NewRecorder()
+		admin.UsersUpdate(w, req)
+		var stored, name string
+		if err := db.QueryRow("SELECT email, full_name FROM users WHERE id = 1").Scan(&stored, &name); err != nil || stored != email || name != "Edited" {
+			t.Fatalf("staff edit failed: %s (%v)", w.Header().Get("Location"), err)
+		}
+	}
+	check := func(want bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/auth/2fa", nil)
+		if _, ok := h.claimsForPending(ctx, httptest.NewRecorder(), req, pend); ok != want {
+			t.Fatalf("pending challenge accepted = %t, want %t", ok, want)
+		}
+	}
+	save("r@x")
+	check(true)
+	save("replaced@x")
+	check(false)
+	save("r@x")
+	check(false)
 }

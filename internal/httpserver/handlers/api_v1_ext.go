@@ -1172,29 +1172,19 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	if in.Email != nil || in.Name != nil {
-		// Load current values FIRST so a partial update (e.g. name-only) does not
-		// deref a nil pointer or blank the other column on a stale read.
-		var email, name string
-		if err := tx.QueryRowContext(ctx,
-			"SELECT email, COALESCE(full_name,'') FROM users WHERE id=?", userID,
-		).Scan(&email, &name); err != nil && err != sql.ErrNoRows {
-			apiErr(w, http.StatusInternalServerError, "user fetch failed")
-			return
-		}
-		if in.Email != nil {
-			email = strings.ToLower(strings.TrimSpace(*in.Email))
-		}
-		if in.Name != nil {
-			name = strings.TrimSpace(*in.Name)
-		}
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE users SET email=?, full_name=? WHERE id=?", email, name, userID,
-		); err != nil {
+	if in.Email != nil {
+		email := strings.ToLower(strings.TrimSpace(*in.Email))
+		if _, err := auth.SetEmailTx(ctx, tx, userID, email); err != nil {
 			if strings.Contains(err.Error(), "Duplicate entry") {
 				apiErr(w, http.StatusConflict, "email already exists")
 				return
 			}
+			apiErr(w, http.StatusInternalServerError, "user update failed")
+			return
+		}
+	}
+	if in.Name != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET full_name = ? WHERE id = ?", strings.TrimSpace(*in.Name), userID); err != nil {
 			apiErr(w, http.StatusInternalServerError, "user update failed")
 			return
 		}

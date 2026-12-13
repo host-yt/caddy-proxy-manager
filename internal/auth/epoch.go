@@ -39,6 +39,20 @@ func UserEpoch(ctx context.Context, db *sql.DB, userID int64) (int64, error) {
 	return ep, nil
 }
 
+// SetEmailTx replaces the login/MFA address and invalidates old proofs in
+// the same write. Compare bytes so a case-insensitive collation cannot hide
+// a destination change. Unchanged addresses leave the epoch intact.
+func SetEmailTx(ctx context.Context, tx *sql.Tx, userID int64, email string) (bool, error) {
+	res, err := tx.ExecContext(ctx,
+		"UPDATE users SET email = ?, auth_epoch = auth_epoch + 1 WHERE id = ? AND HEX(email) <> HEX(?)",
+		email, userID, email)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n != 0, err
+}
+
 // BumpEpochTx increments the epoch inside the caller's transaction and returns
 // the new value; publish it with Manager.PublishEpoch after the commit.
 func BumpEpochTx(ctx context.Context, tx *sql.Tx, userID int64) (int64, error) {

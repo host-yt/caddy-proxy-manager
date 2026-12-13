@@ -310,11 +310,12 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		totpEnabled bool
 		smsEnabled  bool
 		mailEnabled bool
+		proofEpoch  int64
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled
+		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch
 		   FROM users WHERE email = ? LIMIT 1`, email).
-		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled)
+		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled, &proofEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Equalize timing against account enumeration (same trick as panel login).
 		_ = auth.VerifyPassword(decoyPasswordHash(), password)
@@ -350,7 +351,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	// Any enrolled factor gates the session, same rule as the panel login.
 	if totpEnabled || smsEnabled || mailEnabled {
-		if err := h.startPortal2FA(ctx, w, r, userID, email, fullName.String, back, host, rememberMe); err != nil {
+		if err := h.startPortal2FA(ctx, w, r, userID, proofEpoch, email, fullName.String, back, host, rememberMe); err != nil {
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
 			return
 		}
@@ -361,7 +362,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.clearPortalFails(ctx, email, ip)
-	if err := h.createPortalSession(ctx, w, userID, email, fullName.String, rememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, userID, email, fullName.String, rememberMe, proofEpoch); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not create session.", Back: back, Host: host})
 		return
 	}
@@ -376,7 +377,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 const (
 	portal2FACookie   = "hpg_portal_2fa"
-	portal2FARedisPfx = "hpg:portal:2fa:"
+	portal2FARedisPfx = "hpg:portal:2fa2:" // old challenges have no epoch
 	portal2FATTR      = 5 * time.Minute
 )
 
@@ -384,6 +385,7 @@ const portal2FAMaxAttempts = 3
 
 type portal2FAState struct {
 	UserID     int64  `json:"u"`
+	Epoch      int64  `json:"ep"`
 	Email      string `json:"e"`
 	Username   string `json:"n"`
 	Back       string `json:"b"`
@@ -397,14 +399,14 @@ type portal2FAState struct {
 }
 
 func (h *PortalHandlers) startPortal2FA(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	userID int64, email, username, back, host string, rememberMe bool) error {
+	userID, proofEpoch int64, email, username, back, host string, rememberMe bool) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(raw)
 	st := portal2FAState{
-		UserID: userID, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
+		UserID: userID, Epoch: proofEpoch, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
 		ExpiresAt: time.Now().Add(portal2FATTR).Unix(),
 	}
 	b, _ := json.Marshal(st)
@@ -507,12 +509,19 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		h.render2FA(w, r, http.StatusBadRequest, d)
 		return
 	}
-	ticket, err := h.Auth.sendLoginOTP(ctx, r, st.UserID, st.Email, method)
+	ticket, err := h.Auth.sendLoginOTP(ctx, r, st.UserID, st.Epoch, method)
 	if err != nil {
 		d.Error = "Could not send a code. Try again later."
 		var se *otpSendError
-		if errors.As(err, &se) && se.status == http.StatusTooManyRequests {
-			d.Error = "Please wait before requesting another code."
+		if errors.As(err, &se) {
+			switch se.status {
+			case http.StatusUnauthorized:
+				h.clearPortal2FACookie(w)
+				http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+				return
+			case http.StatusTooManyRequests:
+				d.Error = "Please wait before requesting another code."
+			}
 		}
 		h.render2FA(w, r, http.StatusOK, d)
 		return
@@ -566,7 +575,7 @@ func (h *PortalHandlers) verifyPortal2FA(ctx context.Context, db *sql.DB, st *po
 		}
 	case "email":
 		if st.OTPMethod == "email" && st.OTPTicket != "" {
-			uid, err := auth.VerifyEmailOTP(ctx, h.RDB, st.OTPTicket, code)
+			uid, err := auth.VerifyEmailOTP(ctx, h.RDB, st.UserID, st.Epoch, st.OTPTicket, code)
 			if err == nil && uid == st.UserID {
 				return "email"
 			}
@@ -657,7 +666,11 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 
 	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
-	if err := h.createPortalSession(ctx, w, st.UserID, st.Email, st.Username, st.RememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, st.UserID, st.Email, st.Username, st.RememberMe, st.Epoch); err != nil {
+		if errors.Is(err, auth.ErrUserGone) {
+			http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+			return
+		}
 		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Error: "Could not create session."})
 		return
 	}
@@ -800,7 +813,7 @@ var portalLogoutTmpl = template.Must(template.New("portal_logout").Parse(`<!doct
 </div>
 </body></html>`))
 
-func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID int64, email, username string, rememberMe bool) error {
+func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, userID int64, email, username string, rememberMe bool, proofEpoch int64) error {
 	idb := make([]byte, 32)
 	if _, err := rand.Read(idb); err != nil {
 		return err
@@ -808,9 +821,18 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 	id := base64.RawURLEncoding.EncodeToString(idb)
 	// Stamp the epoch the session is minted against; an unreadable epoch must
 	// not mint a session that can never be revoked.
-	epoch, err := auth.UserEpoch(ctx, h.DB(), userID)
-	if err != nil {
+	db := h.DB()
+	if db == nil {
+		return errors.New("auth: no db")
+	}
+	var epoch int64
+	var active bool
+	if err := db.QueryRowContext(ctx,
+		"SELECT is_active, auth_epoch FROM users WHERE id = ?", userID).Scan(&active, &epoch); err != nil {
 		return err
+	}
+	if !active || (proofEpoch != epochUnbound && epoch != proofEpoch) {
+		return auth.ErrUserGone
 	}
 	now := time.Now().UTC()
 	ttl := h.ttl()

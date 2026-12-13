@@ -2418,6 +2418,13 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
+	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
+	if cfErr != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
+		return
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
@@ -2425,8 +2432,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET email = ?, full_name = ? WHERE id = ?", email, displayName, userID); err != nil {
+	if _, err := auth.SetEmailTx(ctx, tx, userID, email); err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/clients", "", "email already exists")
 			return
@@ -2434,16 +2440,13 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "user update failed")
 		return
 	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET full_name = ? WHERE id = ?", displayName, userID); err != nil {
+		redirectWithFlash(w, r, "/admin/clients", "", "user update failed")
+		return
+	}
 	var extRef sql.NullString
 	if externalRef != "" {
 		extRef = sql.NullString{String: externalRef, Valid: true}
-	}
-	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
-	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
-	if cfErr != nil {
-		tx.Rollback() //nolint:errcheck
-		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
-		return
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE clients SET display_name = ?, external_ref = ?, tag = ?, category = ?, custom_fields = ? WHERE id = ?",
@@ -3448,7 +3451,6 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "new password must be >= 12 chars")
 		return
 	}
-	var execErr error
 	var hash string
 	if newPass != "" {
 		var herr error
@@ -3466,14 +3468,18 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "update failed")
 		return
 	}
-	if newPass != "" {
-		_, execErr = tx.ExecContext(ctx,
-			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1 WHERE id = ?",
-			fullName, email, role, isActive, hash, id)
-	} else {
-		_, execErr = tx.ExecContext(ctx,
-			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ? WHERE id = ?",
-			fullName, email, role, isActive, id)
+	defer tx.Rollback() //nolint:errcheck
+	emailChanged, execErr := auth.SetEmailTx(ctx, tx, id, email)
+	if execErr == nil {
+		if newPass != "" {
+			_, execErr = tx.ExecContext(ctx,
+				"UPDATE users SET full_name = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1 WHERE id = ?",
+				fullName, role, isActive, hash, id)
+		} else {
+			_, execErr = tx.ExecContext(ctx,
+				"UPDATE users SET full_name = ?, role = ?, is_active = ? WHERE id = ?",
+				fullName, role, isActive, id)
+		}
 	}
 	// Promotion to super_admin must drop the confinement in the SAME tx: the role
 	// alone would leave is_restricted/reseller_id/scope rows stamping the new
@@ -3484,7 +3490,7 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 			invalidating = true
 		}
 	}
-	if execErr == nil && invalidating {
+	if execErr == nil && invalidating && !emailChanged {
 		_, execErr = auth.BumpEpochTx(ctx, tx, id)
 	}
 	if execErr != nil {
@@ -3505,7 +3511,7 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	// Committed: the epoch already blocks the old sessions, the purge is just
 	// housekeeping.
 	var killed int
-	if h.Sessions != nil && invalidating {
+	if h.Sessions != nil && (invalidating || emailChanged) {
 		var rerr error
 		if killed, rerr = h.Sessions.PurgeUserSessions(ctx, id); rerr != nil {
 			h.Logger.Error("user update: session purge", "user", id, "err", rerr)
