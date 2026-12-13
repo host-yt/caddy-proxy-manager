@@ -600,6 +600,16 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		return token, recordName, err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
+		// A concurrent check may have verified this same hostname, path and
+		// token first; that is success, not a missing record. A changed proof
+		// identity still fails.
+		var done int
+		if e := s.DB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM routes WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
+			    AND verify_token = ? AND domain_verified = 1`,
+			routeID, domain, pathPrefix, token).Scan(&done); e == nil && done > 0 {
+			return token, recordName, ErrAlreadyVerified
+		}
 		return token, recordName, ErrVerifyTokenMissing
 	}
 
