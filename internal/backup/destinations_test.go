@@ -2,9 +2,12 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
 // insecureTransportAllowed must deny (return false) unless APP_ENV is
@@ -77,6 +80,20 @@ func TestS3UseSSLGate(t *testing.T) {
 	os.Setenv("APP_ENV", "development")
 	if _, err := newS3Dest(cfg); err != nil {
 		t.Errorf("use_ssl=0 outside production: want nil, got %v", err)
+	}
+}
+
+func TestS3TransportUsesGuardedDirectDial(t *testing.T) {
+	tr := newS3Transport(true)
+	if tr.Proxy != nil {
+		t.Fatal("S3 transport must not delegate destination resolution to a proxy")
+	}
+	conn, err := tr.DialContext(context.Background(), "tcp", "127.0.0.1:443")
+	if conn != nil {
+		conn.Close()
+	}
+	if !errors.Is(err, security.ErrSSRFBlocked) {
+		t.Fatalf("S3 dial to loopback with private network enabled: got %v, want SSRF block", err)
 	}
 }
 
