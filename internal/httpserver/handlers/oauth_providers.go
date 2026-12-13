@@ -195,11 +195,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 
 	// Authoritative identity lookup by (provider, issuer, subject). A linked
 	// identity owns the account even if its email differs from this callback.
-	var linkedUID int64
-	linkErr := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
-		provider, issuer, info.Subject,
-	).Scan(&linkedUID)
+	linkedUID, linkErr := linkedIdentityOwner(ctx, db, provider, issuer, info.Subject)
 	// Fail closed: a real DB error must NOT degrade to email-based login (that
 	// would bypass linked-provider ownership). Only a clean ErrNoRows falls back.
 	if linkErr != nil && !errors.Is(linkErr, sql.ErrNoRows) {

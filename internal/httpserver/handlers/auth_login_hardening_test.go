@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,6 +52,35 @@ func TestUpgradeTOTPSecretKeepsNewerEnrollment(t *testing.T) {
 	upgradeTOTPSecret(ctx, db, st, id2, "LEGACYLEGACYLEGAC")
 	if got, ok, migrate := readTOTPSecret(ctx, db, st, id2); !ok || migrate || got != "LEGACYLEGACYLEGAC" {
 		t.Fatalf("migration: got %q ok=%v migrate=%v", got, ok, migrate)
+	}
+}
+
+// exact linked subject may resolve to the linked account.
+func TestLinkedIdentityOwnerRequiresExactMatch(t *testing.T) {
+	db := openTestDBHandlers(t)
+	ctx := context.Background()
+	id, _, cleanup := insertEpochTestUser(t, db, "client")
+	defer cleanup()
+	const iss = "https://idp.example"
+	subj := "SubJ-" + time.Now().Format("150405.000000000")
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO oauth_identities (user_id, provider, subject, issuer) VALUES (?, 'oidc', ?, ?)", id, subj, iss); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := linkedIdentityOwner(ctx, db, "oidc", iss, subj); err != nil || got != id {
+		t.Fatalf("exact subject: got %d, %v; want %d", got, err, id)
+	}
+	for _, s := range []string{strings.ToLower(subj), subj + " "} {
+		if got, err := linkedIdentityOwner(ctx, db, "oidc", iss, s); !errors.Is(err, errIdentityNotExact) {
+			t.Errorf("subject %q: got %d, %v; want errIdentityNotExact", s, got, err)
+		}
+	}
+	if _, err := linkedIdentityOwner(ctx, db, "oidc", strings.ToUpper(iss), subj); !errors.Is(err, errIdentityNotExact) {
+		t.Errorf("case-folded issuer: got %v, want errIdentityNotExact", err)
+	}
+	if _, err := linkedIdentityOwner(ctx, db, "oidc", iss, "unknown-subject"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("unknown subject: got %v, want sql.ErrNoRows", err)
 	}
 }
 

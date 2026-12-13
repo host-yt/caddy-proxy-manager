@@ -1848,11 +1848,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		isActive      bool
 		emailVerified bool
 	)
-	var linkedUID int64
-	linkLookupErr := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = 'oidc' AND issuer = ? AND subject = ? LIMIT 1`,
-		info.Issuer, info.Subject,
-	).Scan(&linkedUID)
+	linkedUID, linkLookupErr := linkedIdentityOwner(ctx, db, "oidc", info.Issuer, info.Subject)
 	// Fail closed: a real error on the authoritative identity table (schema drift,
 	// transient DB) must NOT degrade to email-based login - that would bypass
 	// linked-provider ownership. Only a clean "no such row" may fall back to email.
