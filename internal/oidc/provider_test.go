@@ -48,11 +48,18 @@ func TestTransportRequiresHTTPSAndCapsBody(t *testing.T) {
 	})}}
 
 	// Direct http endpoint (e.g. a discovered http token_endpoint or jwks_uri).
-	if _, err := c.Post("http://idp.example.com/token", "text/plain", strings.NewReader("secret")); err == nil {
+	post := func(url string) error {
+		resp, err := c.Post(url, "text/plain", strings.NewReader("secret"))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	if post("http://idp.example.com/token") == nil {
 		t.Error("http request allowed")
 	}
 	// An https -> http redirect must not reach the http hop.
-	if _, err := c.Post("https://idp.example.com/redirect", "text/plain", strings.NewReader("secret")); err == nil {
+	if post("https://idp.example.com/redirect") == nil {
 		t.Error("redirect to http followed")
 	}
 	if len(seen) != 1 || seen[0] != "https://idp.example.com/redirect" {
