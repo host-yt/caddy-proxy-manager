@@ -5088,6 +5088,25 @@ func apiKeysQueryJSON(q, sort, dir string) string {
 	return string(b)
 }
 
+// applyAPIKeyLimits stores a freshly created key's expiry and rate limit
+// before its plaintext is shown. On failure the key is deleted, so a token
+// without the limits its owner chose is never handed out; should the delete
+// fail as well, nobody holds the secret.
+func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, rateLimitRPM int) error {
+	var err error
+	if rateLimitRPM > 0 {
+		_, err = db.ExecContext(ctx, "UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
+	}
+	if err == nil && expiresDays > 0 {
+		_, err = db.ExecContext(ctx,
+			"UPDATE api_keys SET expires_at = ("+store.DateAddDaysParam()+") WHERE id = ?", expiresDays, id)
+	}
+	if err != nil {
+		_, _ = db.ExecContext(ctx, "DELETE FROM api_keys WHERE id = ?", id)
+	}
+	return err
+}
+
 func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
@@ -5139,14 +5158,10 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
 		return
 	}
-	if rateLimitRPM > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
-	}
-	if expiresDays > 0 {
-		_, _ = db.ExecContext(ctx,
-			"UPDATE api_keys SET expires_at = ("+store.DateAddParam("DAY")+") WHERE id = ?",
-			expiresDays, id)
+	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, rateLimitRPM); err != nil {
+		h.Logger.Error("api key limits", "err", err)
+		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
+		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.create", Entity: "api_key",
