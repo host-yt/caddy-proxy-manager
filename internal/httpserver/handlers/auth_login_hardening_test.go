@@ -137,6 +137,43 @@ func TestLegacyOTPVerifyRequiresEnrolledFactor(t *testing.T) {
 	}
 }
 
+// wrong password; its specific message needs the right one.
+func TestLoginHidesDisabledAccountWithoutPassword(t *testing.T) {
+	db := openTestDBHandlers(t)
+	ctx := context.Background()
+	h := newLoginCSRFHandlers(t, "d")
+	h.DB = func() *sql.DB { return db }
+
+	id, email, cleanup := insertEpochTestUser(t, db, "client")
+	defer cleanup()
+	hash, err := auth.HashPassword("right-password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE users SET password_hash = ?, is_active = 0 WHERE id = ?", hash, id); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	h.LoginPage(w, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	ck := loginCSRFCookieFrom(w)
+	post := func(pw string) *httptest.ResponseRecorder {
+		form := url.Values{"email": {email}, "password": {pw}, "csrf_token": {ck.Value}}
+		r := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(ck)
+		rec := httptest.NewRecorder()
+		h.LoginSubmit(rec, r)
+		return rec
+	}
+	if rec := post("wrong-password-1"); rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "disabled") {
+		t.Errorf("wrong password on disabled account: got %d, want the generic 401", rec.Code)
+	}
+	if rec := post("right-password-1"); rec.Code != http.StatusForbidden {
+		t.Errorf("right password on disabled account: got %d, want 403", rec.Code)
+	}
+}
+
 // loaded must not be laundered into a fresh admin session at the new epoch.
 func TestEndImpersonationRejectsRevokedImpersonator(t *testing.T) {
 	db := openTestDBHandlers(t)

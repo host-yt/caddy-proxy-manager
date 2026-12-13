@@ -413,6 +413,20 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: "Server error."}))
 		return
 	}
+	// The password is checked before any account-specific refusal: a disabled
+	// or SSO-only account must look like a wrong password to someone who does
+	// not know it, or the distinct 403s enumerate those accounts.
+	if err := auth.VerifyPassword(hash, password); err != nil {
+		h.recordFail(ctx, email, ip)
+		audit.Write(ctx, db, h.Logger, r, audit.Entry{
+			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
+			Meta: map[string]any{"reason": "bad_password"},
+		})
+		h.Metrics.LoginEvent("fail", "password", "none")
+		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
+		return
+	}
+
 	if !isActive {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
@@ -435,16 +449,6 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := auth.VerifyPassword(hash, password); err != nil {
-		h.recordFail(ctx, email, ip)
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
-			Meta: map[string]any{"reason": "bad_password"},
-		})
-		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
-		return
-	}
 	h.clearFails(ctx, email, ip)
 
 	var clientID int64
