@@ -1135,6 +1135,25 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 	apiJSON(w, http.StatusCreated, map[string]any{"user_id": userID})
 }
 
+// errStaffClientLogin: staff self-provisioning (ensureAdminClient) links a
+// client row to an admin login for resource ownership only. Client
+// management must never rename, re-email or delete that login.
+var errStaffClientLogin = errors.New("client is linked to a staff login; manage it as a user")
+
+// clientLoginUserID returns the login behind a client record, refusing any
+// login whose role is not client.
+func clientLoginUserID(ctx context.Context, db *sql.DB, clientID int64) (int64, error) {
+	var userID int64
+	var role string
+	err := db.QueryRowContext(ctx,
+		"SELECT u.id, u.role FROM clients c JOIN users u ON u.id = c.user_id WHERE c.id = ?", clientID,
+	).Scan(&userID, &role)
+	if err == nil && role != "client" {
+		err = errStaffClientLogin
+	}
+	return userID, err
+}
+
 func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(r) {
 		apiErr(w, http.StatusForbidden, "admin role required")
@@ -1157,10 +1176,12 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT user_id FROM clients WHERE id = ?", id,
-	).Scan(&userID); err != nil {
+	userID, err := clientLoginUserID(ctx, h.DB(), id)
+	if errors.Is(err, errStaffClientLogin) {
+		apiErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -1189,7 +1210,7 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 			name = strings.TrimSpace(*in.Name)
 		}
 		if _, err := tx.ExecContext(ctx,
-			"UPDATE users SET email=?, full_name=? WHERE id=?", email, name, userID,
+			"UPDATE users SET email=?, full_name=? WHERE id=? AND role='client'", email, name, userID,
 		); err != nil {
 			if strings.Contains(err.Error(), "Duplicate entry") {
 				apiErr(w, http.StatusConflict, "email already exists")
@@ -1253,20 +1274,28 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var userID int64
-	if err := h.DB().QueryRowContext(ctx,
-		"SELECT user_id FROM clients WHERE id = ?", id,
-	).Scan(&userID); err != nil {
+	userID, err := clientLoginUserID(ctx, h.DB(), id)
+	if errors.Is(err, errStaffClientLogin) {
+		apiErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	// Deleting the user cascades to the clients row.
-	if _, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID); err != nil {
+	// Deleting the user cascades to the clients row. The role guard repeats
+	// the check in the statement so a concurrent promotion cannot slip by.
+	res, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		apiErr(w, http.StatusForbidden, errStaffClientLogin.Error())
 		return
 	}
 	uid := apiCallerID(r)
