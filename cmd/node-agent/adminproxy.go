@@ -140,8 +140,11 @@ func adminProxyAllowed(method, path string) bool {
 // adminProxyHandler authenticates the caller and forwards the request to the
 // node-local Caddy admin API.
 func adminProxyHandler(cfg adminProxyConfig, log *slog.Logger) http.Handler {
-	client := &http.Client{Timeout: 30 * time.Second}
+	// Keep forwarded requests on the configured local Admin API.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 	sockClient := unixHTTPClient(cfg.AdminSocket, 30*time.Second)
+	sockClient.CheckRedirect = noRedirect
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		// Constant-time: the key is a bearer secret, so a comparison whose
@@ -186,6 +189,10 @@ func adminProxyHandler(cfg adminProxyConfig, log *slog.Logger) http.Handler {
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			http.Error(w, "unexpected Caddy Admin API redirect", http.StatusBadGateway)
+			return
+		}
 		if ct := resp.Header.Get("Content-Type"); ct != "" {
 			w.Header().Set("Content-Type", ct)
 		}

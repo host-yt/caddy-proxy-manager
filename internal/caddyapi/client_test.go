@@ -89,3 +89,37 @@ func TestDeleteRoute404IsDetectable(t *testing.T) {
 		t.Errorf("want a 404-containing error so callers treat it as success, got %v", err)
 	}
 }
+
+func TestAdminRequestsRejectRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		location string
+	}{
+		{"redirect", "/other"},
+		{"missing location", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/config/example" {
+					t.Error("client followed a redirect")
+					return
+				}
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				_, _ = io.WriteString(w, `{"example":true}`)
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL)
+			ctx := context.Background()
+			if body, err := c.GetRaw(ctx, "/config/example"); err == nil || body != nil {
+				t.Errorf("GetRaw: got (%q, %v), want no body and a redirect error", body, err)
+			}
+			if err := c.PatchPath(ctx, "/config/example", map[string]any{}); err == nil {
+				t.Error("PatchPath accepted a redirect")
+			}
+		})
+	}
+}

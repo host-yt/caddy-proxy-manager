@@ -75,17 +75,20 @@ func AdminSocketPath(adminURL string) string {
 // address a proxy upstream could carry; the placeholder host below is never
 // resolved because the transport dials the socket path directly.
 func AdminHTTPClient(adminURL string, timeout time.Duration) (string, *http.Client) {
+	hc := &http.Client{
+		Timeout: timeout,
+		// A node's reply must not redirect a privileged request to another endpoint.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	if sock := AdminSocketPath(adminURL); sock != "" {
-		return "http://caddy-admin.invalid", &http.Client{
-			Timeout: timeout,
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-				},
+		hc.Transport = &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 			},
 		}
+		return "http://caddy-admin.invalid", hc
 	}
-	return strings.TrimRight(strings.TrimSpace(adminURL), "/"), &http.Client{Timeout: timeout}
+	return strings.TrimRight(strings.TrimSpace(adminURL), "/"), hc
 }
 
 // NewAuthed returns a client that authenticates to a node-agent admin proxy
@@ -234,7 +237,7 @@ func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	c.authorize(req)
-	resp, err := c.hc.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +260,7 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct
 		req.Header.Set("Content-Type", ct)
 	}
 	c.authorize(req)
-	resp, err := c.hc.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return fmt.Errorf("caddy %s %s: %w", method, path, err)
 	}
@@ -269,6 +272,16 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct
 		return fmt.Errorf("caddy %s %s: %s: %s", method, path, resp.Status, string(msg))
 	}
 	return nil
+}
+
+// send rejects 3xx replies before reads or writes can treat them as success.
+func (c *Client) send(req *http.Request) (*http.Response, error) {
+	resp, err := c.hc.Do(req)
+	if err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("unexpected Admin API redirect (HTTP %d)", resp.StatusCode)
+	}
+	return resp, err
 }
 
 // authorize attaches the node-agent bearer token when this client has one.

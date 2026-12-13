@@ -73,6 +73,28 @@ func TestAdminProxy_ForwardsAllowedRequests(t *testing.T) {
 	}
 }
 
+func TestAdminProxy_RejectsUpstreamRedirect(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/config/example" {
+			t.Error("proxy followed a redirect")
+			return
+		}
+		w.Header().Set("Location", "/other")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+
+	h := adminProxyHandler(adminProxyConfig{Key: testProxyKey, AdminURL: upstream.URL}, slog.Default())
+	req := httptest.NewRequest(http.MethodGet, "/config/example", nil)
+	req.Header.Set("Authorization", "Bearer "+testProxyKey)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway || rec.Header().Get("Location") != "" {
+		t.Errorf("got status %d and Location %q, want 502 without Location", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 // TestAdminProxyAllowed pins the allow-list: a leaked key must not be able to
 // stop the node or rewrite its admin configuration.
 func TestAdminProxyAllowed(t *testing.T) {
