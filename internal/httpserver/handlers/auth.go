@@ -105,7 +105,9 @@ func readTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, u
 }
 
 // upgradeTOTPSecret re-encrypts a legacy plaintext TOTP secret into the new
-// column and clears the old one. Idempotent.
+// column and clears the old one. Idempotent. The write only lands while the
+// row still holds the plaintext that was read: an enrollment or reset that
+// committed in between must not be overwritten by the old authenticator.
 func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64, plain string) {
 	if st == nil {
 		return
@@ -115,7 +117,7 @@ func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager
 		return
 	}
 	_, _ = db.ExecContext(ctx,
-		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL WHERE id = ?", enc, userID)
+		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL WHERE id = ? AND totp_secret = ?", enc, userID, plain)
 }
 
 // writeTOTPSecret stores a TOTP secret encrypted at rest. Returns error
@@ -411,6 +413,20 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: "Server error."}))
 		return
 	}
+	// The password is checked before any account-specific refusal: a disabled
+	// or SSO-only account must look like a wrong password to someone who does
+	// not know it, or the distinct 403s enumerate those accounts.
+	if err := auth.VerifyPassword(hash, password); err != nil {
+		h.recordFail(ctx, email, ip)
+		audit.Write(ctx, db, h.Logger, r, audit.Entry{
+			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
+			Meta: map[string]any{"reason": "bad_password"},
+		})
+		h.Metrics.LoginEvent("fail", "password", "none")
+		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
+		return
+	}
+
 	if !isActive {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
@@ -433,16 +449,6 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := auth.VerifyPassword(hash, password); err != nil {
-		h.recordFail(ctx, email, ip)
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
-			Meta: map[string]any{"reason": "bad_password"},
-		})
-		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
-		return
-	}
 	h.clearFails(ctx, email, ip)
 
 	var clientID int64
@@ -869,7 +875,7 @@ func (h *AuthHandlers) TwoFASend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, pend.Email, method)
+	otpTicket, err := h.sendLoginOTP(ctx, r, pend.UserID, method)
 	if err != nil {
 		var se *otpSendError
 		if !errors.As(err, &se) {
@@ -905,8 +911,10 @@ func (e *otpSendError) Error() string { return e.msg }
 
 // sendLoginOTP delivers a login code over an ENROLLED sms|email factor and
 // returns the verification ticket. Shared by the panel and the portal so both
-// apply the same enrolment check, cooldown and daily cap.
-func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, email, method string) (string, error) {
+// apply the same enrolment check, cooldown and daily cap. The email code goes
+// to the address on the account row now, never one cached in the challenge:
+// an address replaced mid-login must stop receiving codes.
+func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, method string) (string, error) {
 	db := h.DB()
 	if db == nil {
 		return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "db unavailable"}
@@ -959,8 +967,11 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if _, over := h.checkDailyCap(ctx, userID, "email"); over {
 			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("daily email limit (%d) reached", otpDailyCap)}
 		}
+		var email string
 		var fullName sql.NullString
-		_ = db.QueryRowContext(ctx, "SELECT full_name FROM users WHERE id = ?", userID).Scan(&fullName)
+		if err := db.QueryRowContext(ctx, "SELECT email, full_name FROM users WHERE id = ?", userID).Scan(&email, &fullName); err != nil || email == "" {
+			return "", serverErr
+		}
 		code, err := auth.GenerateEmailOTP()
 		if err != nil {
 			return "", serverErr
@@ -1182,7 +1193,13 @@ func (h *AuthHandlers) EndImpersonation(w http.ResponseWriter, r *http.Request) 
 	}
 	// Re-read the admin: a demotion or deletion during impersonation must not
 	// be restored from the session's cached identity.
+	// The restored session must carry the epoch that authorized it: a
+	// revocation landing between Load and this reload must not be laundered
+	// into a fresh session stamped with the new epoch.
 	admin, err := loadSessionClaims(ctx, db, sess.ImpersonatorUserID)
+	if err == nil && admin.Epoch != sess.ImpersonatorEpoch {
+		err = auth.ErrUserGone
+	}
 	if err != nil {
 		h.Sessions.Destroy(ctx, w, r)
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
@@ -1244,12 +1261,16 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		userID   int64
-		fullName sql.NullString
-		isActive bool
+		userID      int64
+		storedEmail string
+		fullName    sql.NullString
+		isActive    bool
 	)
-	err := db.QueryRowContext(ctx, "SELECT id, full_name, is_active FROM users WHERE email = ?", email).
-		Scan(&userID, &fullName, &isActive)
+	// MySQL compares email case- and accent-insensitively, so the submitted
+	// address can match an account whose mailbox differs; the link goes to the
+	// stored address only.
+	err := db.QueryRowContext(ctx, "SELECT id, email, full_name, is_active FROM users WHERE email = ?", email).
+		Scan(&userID, &storedEmail, &fullName, &isActive)
 	flash := "If that email exists, a reset link is on its way."
 	if err == nil && isActive {
 		token, terr := auth.CreateResetToken(ctx, db, userID, clientIPFromReq(r))
@@ -1259,7 +1280,7 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			if fullName.Valid && fullName.String != "" {
 				name = fullName.String
 			}
-			if sendErr := h.Mailer.Send(ctx, email, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
+			if sendErr := h.Mailer.Send(ctx, storedEmail, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
 				"Name": name, "AppName": "Hostyt Proxy", "ResetURL": resetURL, "ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			}); sendErr != nil {
 				h.Logger.Warn("password reset email send", "err", sendErr, "user_id", userID)
@@ -1602,7 +1623,10 @@ func (h *AuthHandlers) claimsForPending(ctx context.Context, w http.ResponseWrit
 		h.denyStaleLogin(w, r, err)
 		return sessionClaims{}, false
 	}
-	if c.Epoch != pend.Epoch {
+	// An SSO jump decided its admin-login policy on pend.Role; a role rewritten
+	// without an epoch bump (reseller deletion confines its users that way)
+	// must not complete under the old decision.
+	if c.Epoch != pend.Epoch || (pend.Via == "sso" && c.Role != pend.Role) {
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.stale_ticket", Entity: "auth", EntityID: pend.Email,
 		})
@@ -1831,11 +1855,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		isActive      bool
 		emailVerified bool
 	)
-	var linkedUID int64
-	linkLookupErr := db.QueryRowContext(ctx,
-		`SELECT user_id FROM oauth_identities WHERE provider = 'oidc' AND issuer = ? AND subject = ? LIMIT 1`,
-		info.Issuer, info.Subject,
-	).Scan(&linkedUID)
+	linkedUID, linkLookupErr := linkedIdentityOwner(ctx, db, "oidc", info.Issuer, info.Subject)
 	// Fail closed: a real error on the authoritative identity table (schema drift,
 	// transient DB) must NOT degrade to email-based login - that would bypass
 	// linked-provider ownership. Only a clean "no such row" may fall back to email.
@@ -2178,11 +2198,14 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		role     string
 		clientID int64
 		isActive bool
+		// epoch binds the role decided on below: a promotion that lands before
+		// the session or 2FA ticket exists bumps it and voids this jump.
+		epoch int64
 	)
 	err = db.QueryRowContext(ctx,
-		"SELECT id, role, COALESCE(client_id,0), is_active FROM users WHERE LOWER(email)=? LIMIT 1",
+		"SELECT id, role, COALESCE(client_id,0), is_active, auth_epoch FROM users WHERE LOWER(email)=? LIMIT 1",
 		email,
-	).Scan(&userID, &role, &clientID, &isActive)
+	).Scan(&userID, &role, &clientID, &isActive, &epoch)
 	if err != nil {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			Action: "sso_jump.denied", Entity: "auth", EntityID: email,
@@ -2223,7 +2246,7 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	// enrolled, bounce through /auth/2fa instead of minting a full session.
 	totpEnabled, smsEnabled, emailEnabled, _, _ := h.twoFAOptions(ctx, userID)
 	if totpEnabled || smsEnabled || emailEnabled {
-		ticket, err := h.issuePending2FA(ctx, userID, email, role, clientID, "sso")
+		ticket, err := h.issuePending2FAAt(ctx, userID, email, role, clientID, epoch, "sso")
 		if err != nil {
 			h.Logger.Error("sso_jump: pending 2fa issue", "err", err)
 			http.Error(w, "server error", http.StatusInternalServerError)
@@ -2244,6 +2267,9 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 
 	// No second factor enrolled - create session and redirect.
 	claims, cerr := loadSessionClaims(ctx, db, userID)
+	if cerr == nil && (claims.Epoch != epoch || claims.Role != role) {
+		cerr = auth.ErrUserGone
+	}
 	if cerr != nil {
 		h.Logger.Error("sso_jump: claim load", "err", cerr)
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -2363,6 +2389,13 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only a factor that is still enrolled may complete the login (same rule
+	// as TOTPVerify): disabling it must void codes sent before the change.
+	if _, hasSMS, _, _, _ := h.twoFAOptions(ctx, pend.UserID); !hasSMS {
+		h.Sessions.ClearCookie(w, r, "hpg_smsotp")
+		http.Redirect(w, r, "/auth/login?flash=That+method+is+not+enabled+for+this+account", http.StatusSeeOther)
+		return
+	}
 	ticket := pending2FATicket(r)
 	userID, err := auth.VerifySMSOTP(ctx, h.RDB, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
@@ -2504,6 +2537,13 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		h.consumePending2FA(r)
 		h.Sessions.ClearCookie(w, r, "hpg_emailotp")
 		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+		return
+	}
+	// Only a factor that is still enrolled may complete the login (same rule
+	// as TOTPVerify): disabling it must void codes sent before the change.
+	if _, _, hasEmail, _, _ := h.twoFAOptions(ctx, pend.UserID); !hasEmail {
+		h.Sessions.ClearCookie(w, r, "hpg_emailotp")
+		http.Redirect(w, r, "/auth/login?flash=That+method+is+not+enabled+for+this+account", http.StatusSeeOther)
 		return
 	}
 	ticket := pending2FATicket(r)

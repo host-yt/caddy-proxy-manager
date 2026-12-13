@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -316,6 +317,33 @@ func FormatProviderLabel(p string) string {
 		}
 		return fmt.Sprintf("%s%s", strings.ToUpper(p[:1]), p[1:])
 	}
+}
+
+// errIdentityNotExact is a linked identity that only collation-matched the
+// callback's issuer/subject. Callers fail closed on it like any lookup error.
+var errIdentityNotExact = errors.New("oauth identity matched only under collation")
+
+// linkedIdentityOwner returns the user an exact (provider, issuer, subject)
+// login identity is linked to. MySQL's utf8mb4_unicode_ci compares these
+// case-, accent- and trailing-space-insensitively, so the stored values are
+// re-checked byte for byte: a distinct provider subject that merely collates
+// equal must not sign in as the linked account.
+func linkedIdentityOwner(ctx context.Context, db identityDB, provider, issuer, subject string) (int64, error) {
+	var (
+		uid             int64
+		gotIss, gotSubj string
+	)
+	err := db.QueryRowContext(ctx,
+		`SELECT user_id, issuer, subject FROM oauth_identities WHERE provider = ? AND issuer = ? AND subject = ? LIMIT 1`,
+		provider, issuer, subject,
+	).Scan(&uid, &gotIss, &gotSubj)
+	if err != nil {
+		return 0, err
+	}
+	if gotIss != issuer || gotSubj != subject {
+		return 0, errIdentityNotExact
+	}
+	return uid, nil
 }
 
 // identityDB is satisfied by *sql.DB and *sql.Tx.

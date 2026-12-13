@@ -118,3 +118,33 @@ func TestCSRFExemptPathsAndNoSession(t *testing.T) {
 		t.Fatalf("non-exempt admin POST without token: status = %d, called = %v, want 403/false", rw.Code, called)
 	}
 }
+
+// A sibling subdomain is same-site, so it can plant pre-session login / 2FA
+// cookies; the browser's Sec-Fetch-Site still tells its POST apart.
+func TestRejectCrossSite(t *testing.T) {
+	h := RejectCrossSite(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	cases := []struct {
+		method, site string
+		want         int
+	}{
+		{http.MethodPost, "same-site", http.StatusForbidden},
+		{http.MethodPost, "cross-site", http.StatusForbidden},
+		{http.MethodPost, "same-origin", http.StatusOK},
+		{http.MethodPost, "none", http.StatusOK},
+		{http.MethodPost, "", http.StatusOK}, // curl, old browsers
+		{http.MethodGet, "cross-site", http.StatusOK},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, "/auth/login", nil)
+		if tc.site != "" {
+			req.Header.Set("Sec-Fetch-Site", tc.site)
+		}
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		if rw.Code != tc.want {
+			t.Errorf("%s Sec-Fetch-Site=%q: got %d, want %d", tc.method, tc.site, rw.Code, tc.want)
+		}
+	}
+}

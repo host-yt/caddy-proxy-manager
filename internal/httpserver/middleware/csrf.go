@@ -65,3 +65,23 @@ func VerifyCSRF(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// RejectCrossSite refuses state-changing requests that the browser marks as
+// sent from another origin (Sec-Fetch-Site other than same-origin or none).
+// It covers the pre-session /auth forms, where no session CSRF token exists
+// yet: a sibling subdomain is same-site, so SameSite cookies alone do not stop
+// it from planting its own login or 2FA proofs and posting them. Requests
+// without the header (scripts, old browsers) pass unchanged.
+func RejectCrossSite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
+				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
