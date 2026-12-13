@@ -404,7 +404,15 @@ func (h *AdminHandlers) HostsCheckDNS(w http.ResponseWriter, r *http.Request) {
 	// group - placement is group-scoped, so any group member IP is a valid target.
 	var expectedIPs []string
 	var hostname string
+	// Same placement grants as the create form's pickers: an ungranted pool
+	// reads as missing, so the endpoint cannot enumerate other tenants' nodes.
+	sess := middleware.SessionFromContext(r.Context())
 	if groupID != 0 {
+		if h.checkPlacement(ctx, sess, groupID) != nil {
+			resp["error"] = "group has no eligible nodes"
+			apiJSON(w, http.StatusNotFound, resp)
+			return
+		}
 		rows, err := db.QueryContext(ctx,
 			`SELECT COALESCE(public_ip,''), public_hostname FROM caddy_nodes
 			 WHERE node_group_id = ? AND approved_at IS NOT NULL AND is_enabled = 1
@@ -433,9 +441,10 @@ func (h *AdminHandlers) HostsCheckDNS(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var expectedIP string
+		var nodeGroupID int64
 		if err := db.QueryRowContext(ctx,
-			"SELECT COALESCE(public_ip,''), public_hostname FROM caddy_nodes WHERE id = ?", nodeID,
-		).Scan(&expectedIP, &hostname); err != nil {
+			"SELECT COALESCE(public_ip,''), public_hostname, node_group_id FROM caddy_nodes WHERE id = ?", nodeID,
+		).Scan(&expectedIP, &hostname, &nodeGroupID); err != nil || h.checkPlacement(ctx, sess, nodeGroupID) != nil {
 			resp["error"] = "node not found"
 			apiJSON(w, http.StatusNotFound, resp)
 			return
