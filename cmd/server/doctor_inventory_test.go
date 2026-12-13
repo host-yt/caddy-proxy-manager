@@ -12,6 +12,19 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
+func TestSummarizeHitsEscapesStoredText(t *testing.T) {
+	got := summarizeHits("inventory", []inventoryHit{{
+		routeID: 42,
+		client:  "Café\nClient\r",
+		service: "Service\tLabel\x1b",
+		reason:  "Rejected\b\v\u009b\u2028\u202e",
+	}})
+	want := `1 row(s): route #42 ("Café\nClient\r" / "Service\tLabel\x1b"): "Rejected\b\v\u009b\u2028\u202e"`
+	if got.status != statusWarn || got.detail != want {
+		t.Fatalf("got status %v and detail %q, want WARN and %q", got.status, got.detail, want)
+	}
+}
+
 // openTestDB opens a real MySQL/MariaDB DB using TEST_DB_DSN, or skips - same
 // pattern as internal/domain/routes/fanout_counter_test.go.
 func openTestDB(t *testing.T) *sql.DB {

@@ -53,7 +53,8 @@ type inventoryHit struct {
 }
 
 func (h inventoryHit) String() string {
-	return fmt.Sprintf("route #%d (%s / %s): %s", h.routeID, h.client, h.service, h.reason)
+	// Quote stored text so it cannot introduce terminal controls or table separators.
+	return fmt.Sprintf("route #%d (%q / %q): %q", h.routeID, h.client, h.service, h.reason)
 }
 
 // summarizeHits turns a list of violations into one check row, capped so the
