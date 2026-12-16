@@ -117,6 +117,11 @@ Two compose files ship. Pick by whether you can run the custom Caddy build.
 | WAF (coraza) | yes (flag) | **no** |
 | Origin cache, L4 streams, GeoIP matcher, per-route rate-limit, weighted LB, DNS-01 wildcard | yes (flags) | **no** |
 
+For the Caddy security fixes in v1.19.1, use the full stack. The stock Caddy
+image used by Lite still embeds an affected `golang.org/x/net` version.
+See [CVE-2026-97044](https://pkg.go.dev/vuln/GO-2026-7051) and
+[CVE-2026-97047](https://pkg.go.dev/vuln/GO-2026-7052).
+
 Lite runs everything except the advanced Caddy modules; those surfaces stay
 hidden while their `*_AVAILABLE` flags are `0`. Start it with:
 

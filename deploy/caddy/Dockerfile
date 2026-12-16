@@ -25,15 +25,16 @@ FROM caddy:2.11.9-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114
 # hand with the Go provider registry (internal/caddyapi/dnsproviders.go): a
 # selected provider whose module is NOT built makes Caddy reject the whole
 # /load, so the two MUST match exactly (DNSProviderModules()).
-# x/net is not a Caddy module: --replace (not --with) forces the fixed version
-# (CVE-2026-78669); Caddy 2.11.8 itself resolves v0.60.0. Drop once it doesn't.
+# Use --replace to build Caddy with the x/net fixes for CVE-2026-97044 and
+# CVE-2026-97047 until its dependency graph selects v0.64.0 or later.
 # Same for go-jose (CVE-2026-116587, Caddy resolves v4.1.5) and
 # klauspost/compress (CVE-2026-116591, Caddy resolves v1.20.1).
-# The builder image ships Go 1.27.2 (CVE-2026-111943); take the pinned 1.27.3
-# toolchain from the panel's build image until a newer builder digest lands.
-COPY --from=golang:1.27-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 /usr/local/go /usr/local/go
+# Replace the builder's Go installation with the same patched toolchain used by
+# the panel. Remove the old tree first so only files from this toolchain remain.
+RUN rm -rf /usr/local/go
+COPY --from=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 /usr/local/go /usr/local/go
 RUN xcaddy build \
-      --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
+      --replace golang.org/x/net=golang.org/x/net@v0.64.0 \
       --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v4.1.6 \
       --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.4 \
       --with github.com/caddyserver/cache-handler@v0.16.0 \

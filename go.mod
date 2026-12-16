@@ -1,6 +1,6 @@
 module github.com/host-yt/caddy-proxy-manager
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
