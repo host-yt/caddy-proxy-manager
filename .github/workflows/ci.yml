@@ -124,6 +124,9 @@ jobs:
       - name: Check doc links
         run: python3 scripts/check_docs_links.py
 
+      - name: Check WireGuard Compose profiles and host networking
+        run: python3 scripts/check_wireguard_compose.py
+
       - name: Check migrations layout
         run: make check-migrations
 

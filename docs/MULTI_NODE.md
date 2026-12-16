@@ -118,6 +118,11 @@ call to `wg`). The private key is AES-256-GCM encrypted before being stored in
 the `settings` table. The public key is stored in plaintext and shown in the
 UI for out-of-band verification.
 
+Before starting the sidecar, run `ip link show dev wg0` on the manager. If
+`wg0` exists, confirm that it belongs to this deployment before continuing.
+The sidecar manages `wg0` exclusively and can remove an existing interface
+with that name during startup.
+
 7. Start the WireGuard sidecar profile on the manager if it is not already
    running:
 
@@ -134,6 +139,29 @@ wg syncconf wg0 <(wg-quick strip /config/wg0.conf)
 ```
 
 This adds or removes peers without tearing down the interface.
+
+### IPv4 forwarding on the Linux host
+
+Docker rejects `net.*` container sysctls with `network_mode: host`. When
+mesh packets must pass between `wg0` and another interface, such as a Docker
+bridge, check the setting on the Linux host running Docker Engine:
+
+```bash
+sysctl -n net.ipv4.ip_forward
+```
+
+A value of `1` means forwarding is already enabled. If it is `0` and this host
+needs to forward mesh traffic, configure the host firewall first. Permit only
+the traffic the deployment needs and keep unrelated forwarding blocked. Then
+set the value persistently and apply just that file:
+
+```bash
+printf '%s\n' 'net.ipv4.ip_forward = 1' | sudo tee /etc/sysctl.d/90-hpg-mesh.conf
+sudo sysctl -p /etc/sysctl.d/90-hpg-mesh.conf
+sysctl -n net.ipv4.ip_forward
+```
+
+For firewall behavior with Docker bridge networks, see [Docker's forwarding guidance](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-on-a-router).
 
 ---
 
@@ -694,12 +722,8 @@ Caddy container, On-Demand TLS will refuse all new certificates.
    ```
 
 3. If the bridge gateway is correct but traffic still does not reach `wg0`,
-   check `ip_forward`:
-   ```bash
-   sysctl net.ipv4.ip_forward
-   # Must be 1. Enable permanently:
-   echo 'net.ipv4.ip_forward=1' >> /etc/sysctl.conf && sysctl -p
-   ```
+   check [IPv4 forwarding on the Linux host](#ipv4-forwarding-on-the-linux-host)
+   where the packet must cross between interfaces.
 
 ### wg syncconf fails silently after a new node joins
 
