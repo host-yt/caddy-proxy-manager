@@ -152,6 +152,11 @@ docker compose -f deploy/docker-compose.yml --env-file .env --profile mesh up -d
 docker compose -f deploy/docker-compose.yml logs -f --tail=100
 ```
 
+For `mesh` deployments, check [IPv4 forwarding on the Linux host](MULTI_NODE.md#ipv4-forwarding-on-the-linux-host).
+The `node` profile runs `hpg-node-agent`. Include `wireguard` in a targeted
+`pull` or `up` command only when you use the mesh. Compose activates the
+profile of an explicitly named service.
+
 Open the install wizard through an SSH port-forward (`ssh -L 8080:127.0.0.1:8080 <server>`, then `http://127.0.0.1:8080/install`) or over HTTPS to create the admin account and register the first Caddy node. Plain HTTP to a remote address is refused - see [INSTALL.md](INSTALL.md#24-open-the-install-wizard).
 
 **Environment file tips:**
@@ -394,6 +399,16 @@ and `--format '{{json .Provenance}}'`.
 ---
 
 ## 9. Upgrading
+
+If the v1.19.0 Compose file fails with a host-network `net.ipv4.ip_forward`
+error, update the Compose file as well as the images. In a copied or
+customized stack, remove the `net.ipv4.ip_forward` entry from the `wireguard`
+service's `sysctls` in the Compose file and any overrides. Remove the `sysctls`
+block if it is now empty. If the stack uses the mesh,
+[check which deployment owns `wg0`](MULTI_NODE.md#4-enable-wireguard-on-the-manager), then recreate
+just `wireguard` with `--profile mesh up -d --no-deps wireguard` using the
+existing project's Compose files and `.env`. Expect a brief interruption to
+the mesh while `wg0` restarts.
 
 > **If you run more than one `app` replica: this must be a non-rolling cutover, not a rolling deploy.**
 > An old `app` binary ignores the `Restricted`/`Epoch` session fields a confined admin's session

@@ -23,6 +23,21 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.19.1] - 2026-12-16
+
+### Fixed
+
+- The WireGuard mesh container starts with host networking in both the
+  standard and Lite Compose stacks. Configure IPv4 forwarding on the Linux
+  host when needed. Deployments using a copied Compose file should update it
+  as well as pulling images ([#402](https://github.com/host-yt/caddy-proxy-manager/issues/402)).
+
+### Security
+
+- Build the panel, node agent, and custom Caddy image with Go 1.27.5. Update
+  `golang.org/x/net` for custom Caddy and the Terraform provider to address
+  CVE-2026-97044 and CVE-2026-97047.
+
 ## [1.19.0] - 2026-12-13
 
 ### Added

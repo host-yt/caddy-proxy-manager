@@ -23,7 +23,7 @@ Toolchain: Go 1.26+ (see `go.mod`), `make`, `templ` and the Tailwind CLI
 ```bash
 make build      # templ codegen + Tailwind CSS + server binary
 make check      # fmt, vet, lint, test (race), migration check
-docker build .  # same build in the pinned golang:1.27 image
+docker build .  # same build in the pinned Go 1.27 image
 ```
 
 Node agent: `go build ./cmd/node-agent`. All targets: `make help`.

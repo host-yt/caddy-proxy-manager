@@ -22,7 +22,7 @@
 
 services:
   app:
-    image: ${IMAGE_APP:-ghcr.io/host-yt/caddy-proxy-manager:1.19.0}
+    image: ${IMAGE_APP:-ghcr.io/host-yt/caddy-proxy-manager:1.19.1}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
     healthcheck:
@@ -174,7 +174,7 @@ services:
   # access-log dashboard + analytics rollups) and runs the customer tunnel.
   # No WAF audit log in lite (WAF is off); the access log is enough.
   hpg-node-agent:
-    image: ${IMAGE_NODE_AGENT:-ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.0}
+    image: ${IMAGE_NODE_AGENT:-ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.1}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
     network_mode: host
@@ -205,15 +205,15 @@ services:
     profiles:
       - node
 
+  # The mesh uses the host network. Configure IPv4 forwarding on the Linux
+  # host when needed (docs/MULTI_NODE.md).
   wireguard:
-    image: ${IMAGE_WG:-ghcr.io/host-yt/caddy-proxy-manager-wg:1.19.0}
+    image: ${IMAGE_WG:-ghcr.io/host-yt/caddy-proxy-manager-wg:1.19.1}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
       - SYS_MODULE
-    sysctls:
-      - net.ipv4.ip_forward=1
     network_mode: host
     volumes:
       - wg_config:/config
