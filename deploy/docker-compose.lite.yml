@@ -133,7 +133,7 @@ services:
   # STOCK Caddy - no custom modules. The panel drives it via the admin API;
   # the mounted Caddyfile only configures the admin listener + on-demand-TLS ask.
   caddy:
-    image: caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
     # Real request against the admin API either way - a leftover socket file
