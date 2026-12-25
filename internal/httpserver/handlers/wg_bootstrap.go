@@ -1330,7 +1330,7 @@ LOOPEOF
   systemctl enable dnsmasq 2>/dev/null || true
   systemctl restart dnsmasq 2>/dev/null || rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null || true
   have_systemd || { boot_install || echo "WARN: boot start not configured."; /usr/local/sbin/hostyt-boot; }
-  if if have_systemd; then systemctl is-active --quiet dnsmasq; else pidof dnsmasq >/dev/null 2>&1; fi; then
+  if { have_systemd && systemctl is-active --quiet dnsmasq; } || { ! have_systemd && pidof dnsmasq >/dev/null 2>&1; }; then
     echo "[dns] OK: container DNS live on ${WG_IP}:53 - use container names as backend hosts in the panel."
     echo "[dns] NOTE: names resolve to this peer; the backend PORT must be published on the host (ports: in compose). For 8080:80 use port 8080."
   else
