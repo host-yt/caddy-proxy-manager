@@ -886,14 +886,17 @@ case "${1:-}" in
     # Hosts without systemd: boot hook and background loops.
     for n in hostyt-wstunnel hostyt-dns-loop; do
       p=$(cat "/var/run/$n.pid" 2>/dev/null) || continue
-      if grep -q "$n" "/proc/$p/cmdline" 2>/dev/null; then pkill -P "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true; fi
+      # Children are listed first but killed last, so the loop cannot respawn them.
+      if grep -q "$n" "/proc/$p/cmdline" 2>/dev/null; then
+        kids=$(pgrep -P "$p" 2>/dev/null || true)
+        kill "$p" $kids 2>/dev/null || true
+      fi
       rm -f "/var/run/$n.pid"
     done
     rm -f /etc/local.d/hostyt.start /usr/local/sbin/hostyt-boot /usr/local/sbin/hostyt-wstunnel /usr/local/sbin/hostyt-dns-loop
     if grep -q hostyt-boot /etc/rc.local 2>/dev/null; then
       T=$(mktemp); grep -v hostyt-boot /etc/rc.local > "$T" || true; cat "$T" > /etc/rc.local; rm -f "$T"
     fi
-    if crontab -l 2>/dev/null | grep -q hostyt-boot; then crontab -l | { grep -v hostyt-boot || true; } | crontab -; fi
     systemctl disable --now hostyt-wstunnel.service 2>/dev/null || true
     systemctl disable --now hostyt-dns-sync.timer 2>/dev/null || true
     rm -f /etc/systemd/system/hostyt-wstunnel.service /etc/systemd/system/hostyt-dns-sync.service /etc/systemd/system/hostyt-dns-sync.timer
@@ -1113,7 +1116,13 @@ run_once() {
 }
 run_once /usr/local/sbin/hostyt-wstunnel
 [ "${1:-}" = wstunnel ] && exit 0
-wg show hostyt >/dev/null 2>&1 || wg-quick up hostyt
+# Network or DNS may not be ready this early; a failed "up" is never retried
+# by anything else.
+for i in 1 2 3 4 5 6; do
+  wg show hostyt >/dev/null 2>&1 && break
+  wg-quick up hostyt && break
+  sleep 10
+done
 if [ -f /etc/dnsmasq.d/hostyt-tunnel.conf ]; then
   rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null
 fi
@@ -1125,15 +1134,10 @@ BOOTEOF
     mkdir -p /etc/local.d
     printf '#!/bin/sh\n/usr/local/sbin/hostyt-boot\n' >/etc/local.d/hostyt.start
     chmod 755 /etc/local.d/hostyt.start
-    rc-update add local default || echo "WARN: boot start not configured - the tunnel will not survive a reboot."
-  elif [ -x /etc/rc.local ]; then
-    rc_local_add
-  elif command -v crontab >/dev/null 2>&1; then
-    { crontab -l 2>/dev/null | grep -v hostyt-boot || true; echo '@reboot /usr/local/sbin/hostyt-boot'; } | crontab -
-  else
-    rc_local_add
-    echo "WARN: no known boot mechanism; added /etc/rc.local - reboot once and check the panel."
+    rc-update add local default && return 0
   fi
+  [ -x /etc/rc.local ] || echo "WARN: using /etc/rc.local, which this system may not run - reboot once and check the panel."
+  rc_local_add
 }
 
 # rc_local_add puts the call before a trailing "exit 0".
@@ -1238,9 +1242,15 @@ docker_dns_install() {
   mkdir -p /etc/hostyt-dns
   touch /etc/hostyt-dns/hosts
   # Bind ONLY the WG IP so we never fight systemd-resolved/local resolvers.
+  # bind-dynamic survives dnsmasq starting before the tunnel, but dnsmasq
+  # refuses to mix it with a bind-interfaces set elsewhere.
+  mkdir -p /etc/dnsmasq.d
+  rm -f /etc/dnsmasq.d/hostyt-tunnel.conf
+  BIND=bind-dynamic
+  grep -rqs '^bind-interfaces' /etc/dnsmasq.conf /etc/dnsmasq.d && BIND=bind-interfaces
   cat >/etc/dnsmasq.d/hostyt-tunnel.conf <<DNSCONF
 listen-address=${WG_IP}
-bind-dynamic
+${BIND}
 addn-hosts=/etc/hostyt-dns/hosts
 DNSCONF
   # Sync script: container names + compose aliases -> WG IP. Container IPs

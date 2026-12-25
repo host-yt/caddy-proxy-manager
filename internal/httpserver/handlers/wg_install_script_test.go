@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -69,7 +70,6 @@ func TestInstallScriptBootHookWithoutSystemd(t *testing.T) {
 	cases := []struct{ name, stub, rcLocal, want string }{
 		{"openrc", "rc-update", "", "etc/local.d/hostyt.start"},
 		{"rc.local", "", "#!/bin/sh\nexit 0\n", "etc/rc.local"},
-		{"cron", "crontab", "", "cron"},
 		{"nothing", "", "", "etc/rc.local"},
 	}
 	for _, c := range cases {
@@ -91,8 +91,6 @@ func TestInstallScriptBootHookWithoutSystemd(t *testing.T) {
 		switch c.stub {
 		case "rc-update":
 			must(os.WriteFile(filepath.Join(bin, "rc-update"), []byte("#!/bin/sh\n"), 0o755))
-		case "crontab":
-			must(os.WriteFile(filepath.Join(bin, "crontab"), []byte("#!/bin/sh\n[ \"$1\" = -l ] && exit 1\ncat > "+root+"/cron\n"), 0o755))
 		}
 		if c.rcLocal != "" {
 			must(os.WriteFile(filepath.Join(root, "etc/rc.local"), []byte(c.rcLocal), 0o755))
@@ -115,6 +113,21 @@ func TestInstallScriptBootHookWithoutSystemd(t *testing.T) {
 		}
 		if out, err := exec.Command("sh", "-n", filepath.Join(root, "usr/local/sbin/hostyt-boot")).CombinedOutput(); err != nil {
 			t.Fatalf("%s: boot script: %v\n%s", c.name, err, out)
+		}
+		// Run it: the first "up" fails (no network yet), the retry must win.
+		boot, err := os.ReadFile(filepath.Join(root, "usr/local/sbin/hostyt-boot"))
+		must(err)
+		run := regexp.MustCompile(`(?m)^PATH=.*$`).ReplaceAllString(string(boot), "PATH="+bin)
+		must(os.WriteFile(filepath.Join(bin, "wg"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+		must(os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/sh\n"), 0o755))
+		must(os.WriteFile(filepath.Join(bin, "wg-quick"), []byte("#!/bin/sh\necho x >>"+root+"/up\n[ \"$(grep -c x "+root+"/up)\" -ge 2 ]\n"), 0o755))
+		if out, err := exec.Command("sh", "-c", run).CombinedOutput(); err != nil {
+			t.Fatalf("%s: run boot script: %v\n%s", c.name, err, out)
+		}
+		up, err := os.ReadFile(filepath.Join(root, "up"))
+		must(err)
+		if n := strings.Count(string(up), "x"); n != 2 {
+			t.Fatalf("%s: wg-quick up ran %d times, want 2", c.name, n)
 		}
 	}
 }
