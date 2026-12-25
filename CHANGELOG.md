@@ -25,9 +25,10 @@ is deliberately left as published.
 
 ### Fixed
 
-- The customer tunnel installer now starts the tunnel at boot on Alpine
-  (OpenRC). Before, the tunnel stayed down after a reboot. On an already
-  installed Alpine peer run `ln -sf /etc/init.d/wg-quick /etc/init.d/wg-quick.hostyt && rc-update add wg-quick.hostyt default`.
+- The customer tunnel installer now works on hosts without systemd (Alpine,
+  OpenRC, sysvinit and similar): the tunnel, the WebSocket transport and the
+  container DNS sync come back after a reboot. To repair an installed peer,
+  remove it and install again with a fresh URL from the panel.
 
 ## [1.19.1] - 2026-12-16
 
