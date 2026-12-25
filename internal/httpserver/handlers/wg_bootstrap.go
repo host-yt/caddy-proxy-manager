@@ -895,7 +895,8 @@ case "${1:-}" in
     done
     rm -f /etc/local.d/hostyt.start /usr/local/sbin/hostyt-boot /usr/local/sbin/hostyt-wstunnel /usr/local/sbin/hostyt-dns-loop
     if grep -q hostyt-boot /etc/rc.local 2>/dev/null; then
-      T=$(mktemp); grep -v hostyt-boot /etc/rc.local > "$T" || true; cat "$T" > /etc/rc.local; rm -f "$T"
+      T=$(mktemp); rc=0; grep -v hostyt-boot /etc/rc.local > "$T" || rc=$?
+      [ "$rc" -gt 1 ] || cat "$T" > /etc/rc.local; rm -f "$T"
     fi
     systemctl disable --now hostyt-wstunnel.service 2>/dev/null || true
     systemctl disable --now hostyt-dns-sync.timer 2>/dev/null || true
@@ -1306,11 +1307,9 @@ OnUnitActiveSec=15
 [Install]
 WantedBy=timers.target
 TIMEREOF
+  # With bind-interfaces (EL9) dnsmasq fails until the tunnel is up: retry.
   mkdir -p /etc/systemd/system/dnsmasq.service.d
   cat >/etc/systemd/system/dnsmasq.service.d/hostyt.conf <<DROPEOF
-[Unit]
-After=wg-quick@${IFACE}.service
-Wants=wg-quick@${IFACE}.service
 [Service]
 Restart=on-failure
 RestartSec=5
