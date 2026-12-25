@@ -23,6 +23,12 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Fixed
+
+- The customer tunnel installer now starts the tunnel at boot on Alpine
+  (OpenRC). Before, the tunnel stayed down after a reboot. On an already
+  installed Alpine peer run `ln -sf /etc/init.d/wg-quick /etc/init.d/wg-quick.hostyt && rc-update add wg-quick.hostyt default`.
+
 ## [1.19.1] - 2026-12-16
 
 ### Fixed

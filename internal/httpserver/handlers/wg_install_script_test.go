@@ -35,6 +35,9 @@ func TestRenderInstallScriptBashSyntax(t *testing.T) {
 		if !strings.Contains(s, "docker_dns_install") {
 			t.Fatalf("mode %s: docker DNS helper missing", tr.Mode)
 		}
+		if !strings.Contains(s, "rc-update add wg-quick.${IFACE} default") {
+			t.Fatalf("mode %s: no boot start on OpenRC (Alpine)", tr.Mode)
+		}
 		if strings.Contains(s, "token=") {
 			t.Fatalf("mode %s: token in a URL", tr.Mode)
 		}

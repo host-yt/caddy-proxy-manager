@@ -883,6 +883,8 @@ case "${1:-}" in
   remove|uninstall|--remove|--uninstall)
     echo "Removing hostyt tunnel…"
     systemctl disable --now wg-quick@hostyt 2>/dev/null || true
+    rc-update del wg-quick.hostyt default 2>/dev/null || true
+    rm -f /etc/init.d/wg-quick.hostyt
     systemctl disable --now hostyt-wstunnel.service 2>/dev/null || true
     systemctl disable --now hostyt-dns-sync.timer 2>/dev/null || true
     rm -f /etc/systemd/system/hostyt-wstunnel.service /etc/systemd/system/hostyt-dns-sync.service /etc/systemd/system/hostyt-dns-sync.timer
@@ -1070,6 +1072,24 @@ fi
 
 IFACE=hostyt
 
+# enable_tunnel starts the tunnel and keeps it across reboots. Alpine has
+# OpenRC, not systemd.
+enable_tunnel() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now wg-quick@${IFACE}.service
+    return
+  fi
+  if ! command -v rc-update >/dev/null 2>&1; then
+    echo "WARN: no systemd or OpenRC - the tunnel will NOT come back after a reboot."
+    wg-quick up ${IFACE}
+    return
+  fi
+  ln -sf /etc/init.d/wg-quick /etc/init.d/wg-quick.${IFACE}
+  rc-update add wg-quick.${IFACE} default
+  # An interface that is already up would make the service start fail.
+  wg show ${IFACE} >/dev/null 2>&1 || rc-service wg-quick.${IFACE} start
+}
+
 # health_check validates the tunnel is actually working and prints a CLEAR
 # pass/fail with actionable reasons. Used after first install AND on rerun.
 health_check() {
@@ -1203,7 +1223,7 @@ OnUnitActiveSec=15
 [Install]
 WantedBy=timers.target
 TIMEREOF
-  systemctl daemon-reload
+  systemctl daemon-reload 2>/dev/null || echo "[dns] WARN: no systemd - container names are synced once, not on a timer."
   /usr/local/bin/hostyt-dns-sync "$WG_IP" || true
   systemctl enable --now hostyt-dns-sync.timer 2>/dev/null || true
   systemctl enable dnsmasq 2>/dev/null || true
@@ -1224,7 +1244,7 @@ mkdir -p /etc/wireguard
 # (restart + health check) rather than blindly declaring success.
 if [ -f /etc/wireguard/${IFACE}.conf ]; then
   echo "/etc/wireguard/${IFACE}.conf already exists - validating existing tunnel (token is single-shot, not refetching)."
-` + wstRepairBlock + `  systemctl enable --now wg-quick@${IFACE}.service 2>/dev/null || wg-quick up ${IFACE} 2>/dev/null || true
+` + wstRepairBlock + `  enable_tunnel 2>/dev/null || wg-quick up ${IFACE} 2>/dev/null || true
   if health_check; then
     docker_dns_install
     echo "Tunnel already provisioned and healthy. Nothing to do."
@@ -1263,7 +1283,7 @@ install -m 600 "$TMP" /etc/wireguard/${IFACE}.conf
 rm -f "$TMP"
 
 echo "[3/4] Bringing tunnel up…"
-` + wstForceBlock + `systemctl enable --now wg-quick@${IFACE}.service
+` + wstForceBlock + `enable_tunnel
 ` + wstAutoBlock + `
 echo "[4/4] Verifying tunnel health…"
 if health_check; then HC=0; else HC=1; fi
