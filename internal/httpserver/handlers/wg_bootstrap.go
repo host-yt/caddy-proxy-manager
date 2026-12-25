@@ -902,8 +902,9 @@ case "${1:-}" in
     rm -f /etc/systemd/system/hostyt-wstunnel.service /etc/systemd/system/hostyt-dns-sync.service /etc/systemd/system/hostyt-dns-sync.timer
     rm -f /etc/dnsmasq.d/hostyt-tunnel.conf /usr/local/bin/hostyt-dns-sync
     rm -rf /etc/hostyt-dns
-    systemctl restart dnsmasq 2>/dev/null || true
+    rm -f /etc/systemd/system/dnsmasq.service.d/hostyt.conf
     systemctl daemon-reload 2>/dev/null || true
+    systemctl restart dnsmasq 2>/dev/null || rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null || true
     wg-quick down hostyt 2>/dev/null || true
     rm -f /etc/wireguard/hostyt.conf
     echo "Removed. Reinstall with a fresh installer URL from the panel."
@@ -1001,7 +1002,7 @@ while :; do
 done
 WSTRUN
     chmod 755 /usr/local/sbin/hostyt-wstunnel
-    boot_install
+    boot_install || echo "WARN: boot start not configured."
     /usr/local/sbin/hostyt-boot wstunnel
     echo "[wstunnel] WebSocket client started (` + tr.WssURL + `)."
     return 0
@@ -1143,11 +1144,15 @@ BOOTEOF
 # rc_local_add puts the call before a trailing "exit 0".
 rc_local_add() {
   [ -f /etc/rc.local ] || printf '#!/bin/sh\n' >/etc/rc.local
+  if [ ! -x /etc/rc.local ] && grep -qvE '^[[:space:]]*(#|exit 0|$)' /etc/rc.local; then
+    echo "WARN: /etc/rc.local is disabled but has commands - add /usr/local/sbin/hostyt-boot to your boot yourself."
+    return 1
+  fi
   chmod 755 /etc/rc.local
   grep -q hostyt-boot /etc/rc.local && return 0
-  T=$(mktemp)
-  awk '/^exit 0/ && !d { print "/usr/local/sbin/hostyt-boot || true"; d=1 } { print } END { if (!d) print "/usr/local/sbin/hostyt-boot || true" }' /etc/rc.local >"$T"
-  cat "$T" >/etc/rc.local
+  T=$(mktemp) || return 1
+  awk '/^exit 0/ && !d { print "/usr/local/sbin/hostyt-boot || true"; d=1 } { print } END { if (!d) print "/usr/local/sbin/hostyt-boot || true" }' /etc/rc.local >"$T" || return 1
+  cat "$T" >/etc/rc.local || return 1
   rm -f "$T"
 }
 
@@ -1157,7 +1162,7 @@ enable_tunnel() {
     systemctl enable --now wg-quick@${IFACE}.service
     return
   fi
-  boot_install
+  boot_install || echo "WARN: boot start not configured - the tunnel will not survive a reboot."
   /usr/local/sbin/hostyt-boot
 }
 
@@ -1301,6 +1306,15 @@ OnUnitActiveSec=15
 [Install]
 WantedBy=timers.target
 TIMEREOF
+  mkdir -p /etc/systemd/system/dnsmasq.service.d
+  cat >/etc/systemd/system/dnsmasq.service.d/hostyt.conf <<DROPEOF
+[Unit]
+After=wg-quick@${IFACE}.service
+Wants=wg-quick@${IFACE}.service
+[Service]
+Restart=on-failure
+RestartSec=5
+DROPEOF
   systemctl daemon-reload
   /usr/local/bin/hostyt-dns-sync "$WG_IP" || true
   systemctl enable --now hostyt-dns-sync.timer 2>/dev/null || true
@@ -1315,8 +1329,8 @@ LOOPEOF
   fi
   systemctl enable dnsmasq 2>/dev/null || true
   systemctl restart dnsmasq 2>/dev/null || rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null || true
-  have_systemd || { boot_install; /usr/local/sbin/hostyt-boot; }
-  if pidof dnsmasq >/dev/null 2>&1; then
+  have_systemd || { boot_install || echo "WARN: boot start not configured."; /usr/local/sbin/hostyt-boot; }
+  if if have_systemd; then systemctl is-active --quiet dnsmasq; else pidof dnsmasq >/dev/null 2>&1; fi; then
     echo "[dns] OK: container DNS live on ${WG_IP}:53 - use container names as backend hosts in the panel."
     echo "[dns] NOTE: names resolve to this peer; the backend PORT must be published on the host (ports: in compose). For 8080:80 use port 8080."
   else
