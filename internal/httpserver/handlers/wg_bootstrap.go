@@ -883,13 +883,29 @@ case "${1:-}" in
   remove|uninstall|--remove|--uninstall)
     echo "Removing hostyt tunnel…"
     systemctl disable --now wg-quick@hostyt 2>/dev/null || true
+    # Hosts without systemd: boot hook and background loops.
+    for n in hostyt-wstunnel hostyt-dns-loop; do
+      p=$(cat "/var/run/$n.pid" 2>/dev/null) || continue
+      # Children are listed first but killed last, so the loop cannot respawn them.
+      if grep -q "$n" "/proc/$p/cmdline" 2>/dev/null; then
+        kids=$(pgrep -P "$p" 2>/dev/null || true)
+        kill "$p" $kids 2>/dev/null || true
+      fi
+      rm -f "/var/run/$n.pid"
+    done
+    rm -f /etc/local.d/hostyt.start /usr/local/sbin/hostyt-boot /usr/local/sbin/hostyt-wstunnel /usr/local/sbin/hostyt-dns-loop
+    if grep -q hostyt-boot /etc/rc.local 2>/dev/null; then
+      T=$(mktemp); rc=0; grep -v hostyt-boot /etc/rc.local > "$T" || rc=$?
+      [ "$rc" -gt 1 ] || cat "$T" > /etc/rc.local; rm -f "$T"
+    fi
     systemctl disable --now hostyt-wstunnel.service 2>/dev/null || true
     systemctl disable --now hostyt-dns-sync.timer 2>/dev/null || true
     rm -f /etc/systemd/system/hostyt-wstunnel.service /etc/systemd/system/hostyt-dns-sync.service /etc/systemd/system/hostyt-dns-sync.timer
     rm -f /etc/dnsmasq.d/hostyt-tunnel.conf /usr/local/bin/hostyt-dns-sync
     rm -rf /etc/hostyt-dns
-    systemctl restart dnsmasq 2>/dev/null || true
+    rm -f /etc/systemd/system/dnsmasq.service.d/hostyt.conf
     systemctl daemon-reload 2>/dev/null || true
+    systemctl restart dnsmasq 2>/dev/null || rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null || true
     wg-quick down hostyt 2>/dev/null || true
     rm -f /etc/wireguard/hostyt.conf
     echo "Removed. Reinstall with a fresh installer URL from the panel."
@@ -977,6 +993,21 @@ wstunnel_install() {
   # -P wg-tunnel: client ignores the URL path; without it it upgrades on /v1/events
   # which misses Caddy's /wg-tunnel* route. Prefix -> upgrade path /wg-tunnel/events.
   # Quoted delimiter: no shell expansion in the body (host is also validated).
+  if ! have_systemd; then
+    mkdir -p /usr/local/sbin
+    cat >/usr/local/sbin/hostyt-wstunnel <<'WSTRUN'
+#!/bin/sh
+while :; do
+  /usr/local/bin/wstunnel client --http-upgrade-path-prefix wg-tunnel -L 'udp://51822:127.0.0.1:` + lp + `' ` + tr.WssURL + `
+  sleep 5
+done
+WSTRUN
+    chmod 755 /usr/local/sbin/hostyt-wstunnel
+    boot_install || echo "WARN: boot start not configured."
+    /usr/local/sbin/hostyt-boot wstunnel
+    echo "[wstunnel] WebSocket client started (` + tr.WssURL + `)."
+    return 0
+  fi
   cat >/etc/systemd/system/hostyt-wstunnel.service <<'WSTUNIT'
 [Unit]
 Description=Hostyt WG tunnel WebSocket transport
@@ -1030,7 +1061,7 @@ wstunnel_install || { echo "wstunnel install failed"; exit 1; }
 	if tr.WssURL != "" {
 		wstRepairBlock = `
   if grep -q '127.0.0.1:51822' /etc/wireguard/${IFACE}.conf 2>/dev/null; then
-    if [ ! -x /usr/local/bin/wstunnel ] || ! systemctl is-active --quiet hostyt-wstunnel.service 2>/dev/null; then
+    if [ ! -x /usr/local/bin/wstunnel ] || ! { systemctl is-active --quiet hostyt-wstunnel.service || grep -q hostyt-wstunnel "/proc/$(cat /var/run/hostyt-wstunnel.pid)/cmdline"; } 2>/dev/null; then
       echo "WSS sidecar missing or stopped - reinstalling wstunnel before bringing tunnel up…"
       wstunnel_install || echo "wstunnel repair failed (tunnel may stay down)."
     fi
@@ -1069,6 +1100,72 @@ else
 fi
 
 IFACE=hostyt
+
+have_systemd() { [ -d /run/systemd/system ]; }
+
+# boot_install: without systemd, one script brings everything back after a
+# reboot. It is safe to run twice.
+boot_install() {
+  mkdir -p /usr/local/sbin
+  cat >/usr/local/sbin/hostyt-boot <<'BOOTEOF'
+#!/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+run_once() {
+  [ -x "$1" ] || return 0
+  grep -q "${1##*/}" "/proc/$(cat "/var/run/${1##*/}.pid" 2>/dev/null)/cmdline" 2>/dev/null && return 0
+  nohup "$1" </dev/null >/dev/null 2>&1 &
+  echo $! > "/var/run/${1##*/}.pid"
+}
+run_once /usr/local/sbin/hostyt-wstunnel
+[ "${1:-}" = wstunnel ] && exit 0
+# Network or DNS may not be ready this early; a failed "up" is never retried
+# by anything else.
+for i in 1 2 3 4 5 6; do
+  wg show hostyt >/dev/null 2>&1 && break
+  wg-quick up hostyt && break
+  sleep 10
+done
+if [ -f /etc/dnsmasq.d/hostyt-tunnel.conf ]; then
+  rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null
+fi
+run_once /usr/local/sbin/hostyt-dns-loop
+BOOTEOF
+  chmod 755 /usr/local/sbin/hostyt-boot
+
+  if command -v rc-update >/dev/null 2>&1; then
+    mkdir -p /etc/local.d
+    printf '#!/bin/sh\n/usr/local/sbin/hostyt-boot\n' >/etc/local.d/hostyt.start
+    chmod 755 /etc/local.d/hostyt.start
+    rc-update add local default && return 0
+  fi
+  [ -x /etc/rc.local ] || echo "WARN: using /etc/rc.local, which this system may not run - reboot once and check the panel."
+  rc_local_add
+}
+
+# rc_local_add puts the call before a trailing "exit 0".
+rc_local_add() {
+  [ -f /etc/rc.local ] || printf '#!/bin/sh\n' >/etc/rc.local
+  if [ ! -x /etc/rc.local ] && grep -qvE '^[[:space:]]*(#|exit 0|$)' /etc/rc.local; then
+    echo "WARN: /etc/rc.local is disabled but has commands - add /usr/local/sbin/hostyt-boot to your boot yourself."
+    return 1
+  fi
+  chmod 755 /etc/rc.local
+  grep -q hostyt-boot /etc/rc.local && return 0
+  T=$(mktemp) || return 1
+  awk '/^exit 0/ && !d { print "/usr/local/sbin/hostyt-boot || true"; d=1 } { print } END { if (!d) print "/usr/local/sbin/hostyt-boot || true" }' /etc/rc.local >"$T" || return 1
+  cat "$T" >/etc/rc.local || return 1
+  rm -f "$T"
+}
+
+# enable_tunnel starts the tunnel now and on every boot.
+enable_tunnel() {
+  if have_systemd; then
+    systemctl enable --now wg-quick@${IFACE}.service
+    return
+  fi
+  boot_install || echo "WARN: boot start not configured - the tunnel will not survive a reboot."
+  /usr/local/sbin/hostyt-boot
+}
 
 # health_check validates the tunnel is actually working and prints a CLEAR
 # pass/fail with actionable reasons. Used after first install AND on rerun.
@@ -1151,9 +1248,15 @@ docker_dns_install() {
   mkdir -p /etc/hostyt-dns
   touch /etc/hostyt-dns/hosts
   # Bind ONLY the WG IP so we never fight systemd-resolved/local resolvers.
+  # bind-dynamic survives dnsmasq starting before the tunnel, but dnsmasq
+  # refuses to mix it with a bind-interfaces set elsewhere.
+  mkdir -p /etc/dnsmasq.d
+  rm -f /etc/dnsmasq.d/hostyt-tunnel.conf
+  BIND=bind-dynamic
+  grep -rqs '^bind-interfaces' /etc/dnsmasq.conf /etc/dnsmasq.d && BIND=bind-interfaces
   cat >/etc/dnsmasq.d/hostyt-tunnel.conf <<DNSCONF
 listen-address=${WG_IP}
-bind-interfaces
+${BIND}
 addn-hosts=/etc/hostyt-dns/hosts
 DNSCONF
   # Sync script: container names + compose aliases -> WG IP. Container IPs
@@ -1187,6 +1290,7 @@ fi
 exit 0
 SYNCEOF
   chmod 755 /usr/local/bin/hostyt-dns-sync
+  if have_systemd; then
   cat >/etc/systemd/system/hostyt-dns-sync.service <<SVCEOF
 [Unit]
 Description=Hostyt container DNS sync
@@ -1203,12 +1307,29 @@ OnUnitActiveSec=15
 [Install]
 WantedBy=timers.target
 TIMEREOF
+  # With bind-interfaces (EL9) dnsmasq fails until the tunnel is up: retry.
+  mkdir -p /etc/systemd/system/dnsmasq.service.d
+  cat >/etc/systemd/system/dnsmasq.service.d/hostyt.conf <<DROPEOF
+[Service]
+Restart=on-failure
+RestartSec=5
+DROPEOF
   systemctl daemon-reload
   /usr/local/bin/hostyt-dns-sync "$WG_IP" || true
   systemctl enable --now hostyt-dns-sync.timer 2>/dev/null || true
+  else
+    mkdir -p /usr/local/sbin
+    cat >/usr/local/sbin/hostyt-dns-loop <<LOOPEOF
+#!/bin/sh
+while :; do /usr/local/bin/hostyt-dns-sync ${WG_IP}; sleep 15; done
+LOOPEOF
+    chmod 755 /usr/local/sbin/hostyt-dns-loop
+    /usr/local/bin/hostyt-dns-sync "$WG_IP" || true
+  fi
   systemctl enable dnsmasq 2>/dev/null || true
-  systemctl restart dnsmasq 2>/dev/null || rc-service dnsmasq restart 2>/dev/null || true
-  if systemctl is-active --quiet dnsmasq 2>/dev/null; then
+  systemctl restart dnsmasq 2>/dev/null || rc-service dnsmasq restart 2>/dev/null || service dnsmasq restart 2>/dev/null || true
+  have_systemd || { boot_install || echo "WARN: boot start not configured."; /usr/local/sbin/hostyt-boot; }
+  if { have_systemd && systemctl is-active --quiet dnsmasq; } || { ! have_systemd && pidof dnsmasq >/dev/null 2>&1; }; then
     echo "[dns] OK: container DNS live on ${WG_IP}:53 - use container names as backend hosts in the panel."
     echo "[dns] NOTE: names resolve to this peer; the backend PORT must be published on the host (ports: in compose). For 8080:80 use port 8080."
   else
@@ -1224,14 +1345,14 @@ mkdir -p /etc/wireguard
 # (restart + health check) rather than blindly declaring success.
 if [ -f /etc/wireguard/${IFACE}.conf ]; then
   echo "/etc/wireguard/${IFACE}.conf already exists - validating existing tunnel (token is single-shot, not refetching)."
-` + wstRepairBlock + `  systemctl enable --now wg-quick@${IFACE}.service 2>/dev/null || wg-quick up ${IFACE} 2>/dev/null || true
+` + wstRepairBlock + `  enable_tunnel || wg-quick up ${IFACE} 2>/dev/null || true
   if health_check; then
     docker_dns_install
     echo "Tunnel already provisioned and healthy. Nothing to do."
     exit 0
   fi
   echo "Existing tunnel is unhealthy - attempting restart…"
-  systemctl restart wg-quick@${IFACE}.service 2>/dev/null || { wg-quick down ${IFACE} 2>/dev/null; wg-quick up ${IFACE} 2>/dev/null; }
+  systemctl restart wg-quick@${IFACE}.service 2>/dev/null || { wg-quick down ${IFACE} 2>/dev/null || true; wg-quick up ${IFACE} 2>/dev/null || true; }
   if health_check; then
     docker_dns_install
     echo "Tunnel repaired."
@@ -1239,8 +1360,7 @@ if [ -f /etc/wireguard/${IFACE}.conf ]; then
   fi
   echo "Tunnel still unhealthy after restart. See the FAIL reasons above."
   echo "If credentials are stale, ask the operator to rotate the key in /admin/tunnels, then:"
-  echo "  sudo systemctl disable --now wg-quick@${IFACE}"
-  echo "  sudo rm /etc/wireguard/${IFACE}.conf"
+  echo "  curl -fsSL ` + baseURL + `/api/wg/install.sh | sudo bash -s -- remove"
   echo "and re-run a fresh installer URL."
   exit 1
 fi
@@ -1263,7 +1383,7 @@ install -m 600 "$TMP" /etc/wireguard/${IFACE}.conf
 rm -f "$TMP"
 
 echo "[3/4] Bringing tunnel up…"
-` + wstForceBlock + `systemctl enable --now wg-quick@${IFACE}.service
+` + wstForceBlock + `enable_tunnel
 ` + wstAutoBlock + `
 echo "[4/4] Verifying tunnel health…"
 if health_check; then HC=0; else HC=1; fi
@@ -1280,8 +1400,8 @@ cat <<EOF
 ${STATUS_LINE}
 
 To check status later:    sudo wg show ${IFACE}
-To restart:               sudo systemctl restart wg-quick@${IFACE}
-To remove:                sudo systemctl disable --now wg-quick@${IFACE} && sudo rm /etc/wireguard/${IFACE}.conf
+To restart:               sudo wg-quick down ${IFACE}; sudo wg-quick up ${IFACE}
+To remove:                curl -fsSL ` + baseURL + `/api/wg/install.sh | sudo bash -s -- remove
 
 EOF
 # Non-zero exit so 'curl ... | bash' surfaces a failed install to the caller.

@@ -23,6 +23,15 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Fixed
+
+- The customer tunnel installer now works on hosts without systemd (Alpine,
+  OpenRC, sysvinit and similar): the tunnel, the WebSocket transport and the
+  container DNS sync come back after a reboot. To repair an installed peer,
+  remove it and install again with a fresh URL from the panel. The installer's
+  dnsmasq config now uses `bind-dynamic` (unless the host already sets
+  `bind-interfaces`), so dnsmasq no longer depends on the tunnel being up first.
+
 ## [1.19.1] - 2026-12-16
 
 ### Fixed
