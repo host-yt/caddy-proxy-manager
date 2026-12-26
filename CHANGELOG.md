@@ -23,6 +23,8 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+## [1.19.2] - 2026-12-26
+
 ### Fixed
 
 - The customer tunnel installer now works on hosts without systemd (Alpine,
