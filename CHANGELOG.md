@@ -23,6 +23,15 @@ is deliberately left as published.
 
 ## [Unreleased]
 
+### Security
+
+- The tunnel installer is not served when `APP_URL` holds characters a shell
+  would interpret.
+
+### Fixed
+
+- `install.sh -- remove` also stops background loops that lost their pid file.
+
 ## [1.19.2] - 2026-12-26
 
 ### Fixed

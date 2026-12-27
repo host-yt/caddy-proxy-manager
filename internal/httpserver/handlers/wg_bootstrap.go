@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,6 +234,10 @@ func validWSSHost(h string) bool {
 	return true
 }
 
+// shellSafeURL: url.Parse accepts "$(cmd)", and APP_URL is written into the
+// installer that runs as root.
+var shellSafeURL = regexp.MustCompile(`^https://[A-Za-z0-9._~%:/\[\]-]+$`)
+
 // InstallScript serves GET /api/wg/install.sh. Without a token it returns a
 // stub that prompts for one and re-fetches with it in a header, so the
 // one-command `curl … | sudo bash` never carries the token in a URL or argv.
@@ -255,7 +260,7 @@ func (h *WGBootstrapHandler) InstallScript(w http.ResponseWriter, r *http.Reques
 	// dial-able-by-shell relative-looking host.
 	base := ""
 	if h.AppURL != "" {
-		if u, err := url.Parse(h.AppURL); err == nil && u.Scheme == "https" && u.Host != "" {
+		if u, err := url.Parse(h.AppURL); err == nil && u.Scheme == "https" && u.Host != "" && shellSafeURL.MatchString(h.AppURL) {
 			base = strings.TrimRight(h.AppURL, "/")
 		} else {
 			h.Logger.Warn("install script: AppURL invalid, refusing render",
@@ -884,15 +889,14 @@ case "${1:-}" in
     echo "Removing hostyt tunnel…"
     systemctl disable --now wg-quick@hostyt 2>/dev/null || true
     # Hosts without systemd: boot hook and background loops.
-    for n in hostyt-wstunnel hostyt-dns-loop; do
-      p=$(cat "/var/run/$n.pid" 2>/dev/null) || continue
+    for d in /proc/[0-9]*; do
+      tr '\0' ' ' 2>/dev/null <"$d/cmdline" | grep -qE '/usr/local/sbin/hostyt-(wstunnel|dns-loop) ' || continue
+      p=${d#/proc/}
       # Children are listed first but killed last, so the loop cannot respawn them.
-      if grep -q "$n" "/proc/$p/cmdline" 2>/dev/null; then
-        kids=$(pgrep -P "$p" 2>/dev/null || true)
-        kill "$p" $kids 2>/dev/null || true
-      fi
-      rm -f "/var/run/$n.pid"
+      kids=$(grep -l "^PPid:[[:space:]]*$p\$" /proc/[0-9]*/status 2>/dev/null | cut -d/ -f3 || true)
+      kill "$p" $kids 2>/dev/null || true
     done
+    rm -f /var/run/hostyt-wstunnel.pid /var/run/hostyt-dns-loop.pid
     rm -f /etc/local.d/hostyt.start /usr/local/sbin/hostyt-boot /usr/local/sbin/hostyt-wstunnel /usr/local/sbin/hostyt-dns-loop
     if grep -q hostyt-boot /etc/rc.local 2>/dev/null; then
       T=$(mktemp); rc=0; grep -v hostyt-boot /etc/rc.local > "$T" || rc=$?
@@ -1236,7 +1240,9 @@ health_check() {
 # routes can use them as backends. Best-effort; tunnel works without it.
 docker_dns_install() {
   WG_IP=$(awk -F'= *' '/^Address/ { split($2, a, "/"); print a[1]; exit }' /etc/wireguard/${IFACE}.conf 2>/dev/null)
-  [ -n "$WG_IP" ] || { echo "[dns] no WG address found, skipping container DNS."; return 0; }
+  case "$WG_IP" in
+    ''|*[!0-9.]*) echo "[dns] no IPv4 WG address found, skipping container DNS."; return 0 ;;
+  esac
   echo "[dns] Setting up container DNS on ${WG_IP}:53…"
   if ! command -v dnsmasq >/dev/null 2>&1; then
     if command -v apt >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq
