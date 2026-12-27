@@ -44,6 +44,12 @@ func TestRenderInstallScriptBashSyntax(t *testing.T) {
 			t.Fatalf("mode %s: token in a URL", tr.Mode)
 		}
 	}
+	// deploy/integration/installer_boot.sh runs the real script in containers.
+	if p := os.Getenv("DUMP_INSTALLER"); p != "" {
+		if err := os.WriteFile(p, []byte(renderInstallScript("https://panel.example.com", strings.Repeat("a", 64), modes[0])), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	stub := renderInstallStub("https://panel.example.com")
 	f, err := os.CreateTemp(t.TempDir(), "stub*.sh")
 	if err != nil {
@@ -128,6 +134,21 @@ func TestInstallScriptBootHookWithoutSystemd(t *testing.T) {
 		must(err)
 		if n := strings.Count(string(up), "x"); n != 2 {
 			t.Fatalf("%s: wg-quick up ran %d times, want 2", c.name, n)
+		}
+	}
+}
+
+func TestShellSafeURL(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://panel.example.com":      true,
+		"https://[2001:db8::1]:8443/hpg": true,
+		"https://panel.example.com/$(id)": false,
+		"https://panel.example.com/`id`":  false,
+		`https://panel.example.com/"x`:    false,
+		"https://a.example.com/x y":       false,
+	} {
+		if got := shellSafeURL.MatchString(u); got != want {
+			t.Errorf("%q: got %v, want %v", u, got, want)
 		}
 	}
 }
