@@ -140,8 +140,8 @@ func TestInstallScriptBootHookWithoutSystemd(t *testing.T) {
 
 func TestShellSafeURL(t *testing.T) {
 	for u, want := range map[string]bool{
-		"https://panel.example.com":      true,
-		"https://[2001:db8::1]:8443/hpg": true,
+		"https://panel.example.com":       true,
+		"https://[2001:db8::1]:8443/hpg":  true,
 		"https://panel.example.com/$(id)": false,
 		"https://panel.example.com/`id`":  false,
 		`https://panel.example.com/"x`:    false,
