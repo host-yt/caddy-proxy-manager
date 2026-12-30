@@ -131,3 +131,39 @@ func TestFOSSBillingSuspendAndProvisionScope(t *testing.T) {
 		t.Fatalf("provision client: status = %d, want 403 (body %s)", rw.Code, rw.Body.String())
 	}
 }
+
+func TestRouteCreateRejectsForeignTunnelForAdminKeys(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'b@b.c', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 2, 'other')`,
+		`INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip, status)
+		   VALUES (2, 1, 'other', '100.96.0.7', 'active')`,
+		`UPDATE services SET backend_ip = '::ffff:100.96.0.7' WHERE id = 1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getDB := func() *sql.DB { return db }
+	svc := &routes.Service{DB: db, Logger: slog.Default()}
+	api := &APIHandlers{DB: getDB, Routes: svc}
+	fb := &FOSSBillingHandlers{DB: getDB, Routes: svc}
+	for path, handler := range map[string]http.HandlerFunc{
+		"/api/v1/routes":             api.RouteCreate,
+		"/api/v1/provisioning/route": fb.ProvisionRoute,
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(
+			`{"service_id":1,"domain":"new.example","upstream_port":10002}`))
+		ctx := middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"})
+		rec := httptest.NewRecorder()
+		handler(rec, req.WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "upstream target is not allowed") {
+			t.Errorf("%s: got %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM routes WHERE domain = 'new.example'").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("refused route count = %d, err = %v", n, err)
+	}
+}

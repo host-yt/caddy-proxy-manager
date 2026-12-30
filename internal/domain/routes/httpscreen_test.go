@@ -13,6 +13,10 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
+func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin pinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
+	return screenOwnedHTTPSet(context.Background(), infra, built, ids, pin, nil, nil)
+}
+
 // noPin stands in for a resolver that is never consulted (IP-literal fixtures).
 func noPin(host string, _ int) (string, error) { return host, nil }
 

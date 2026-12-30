@@ -236,11 +236,28 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			`SELECT COALESCE(p_base.assigned_ip,'') FROM customer_wg_peer p_base
 			  WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
 			    AND EXISTS (SELECT 1 FROM customer_wg_peer p_use
-			                 WHERE p_use.status <> 'revoked' AND p_use.node_id = ?
+			                 WHERE p_use.status <> 'revoked' AND p_use.node_id = ? AND p_use.client_id = p_base.client_id
 			                   AND (p_use.id = p_base.id OR
 			                        (p_base.peer_group_id IS NOT NULL AND p_use.peer_group_id = p_base.peer_group_id)))`,
 			in.ViaWGPeerID, ownerClient, nodeID).Scan(&tunnelPeerIP); err != nil {
 			return 0, ErrTunnelNotOnNode
+		}
+	}
+
+	// A selected peer is already bound to this client. Its address can
+	// differ on every HA node, so only check independently dialed targets.
+	if in.Kind != "redirect" {
+		target := backendIP
+		if in.External {
+			target = externalHost
+		} else if sameTunnelAddr(backendIP, tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, tunnelPeerIP) != backendIP {
+			target = ""
+		}
+		if target != "" {
+			err := CheckServiceBackend(ctx, s.DB, in.ServiceID, nodeGroupID, ownerClient, target)
+			if err != nil && !(in.BackendResolveNodeSide && errors.Is(err, streamguard.ErrUnresolved)) {
+				return 0, err
+			}
 		}
 	}
 
@@ -250,6 +267,20 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	// DNS screening happens outside the transaction. Bind the write to
+	// the service state it checked, including for platform callers.
+	if in.Kind != "redirect" {
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM services
+			WHERE id = ? AND client_id = ? AND node_group_id = ? AND backend_ip = ?`+store.ForUpdate(),
+			in.ServiceID, ownerClient, nodeGroupID, backendIP).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrServiceChanged
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 	if err := CheckLockedPort(ctx, tx, in.ServiceID, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 	}); err != nil {
@@ -297,7 +328,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	var viaPeer, dnsResolverPeer sql.NullInt64
 	if in.ViaWGPeerID > 0 && kind == "proxy" && !in.External {
 		viaPeer = sql.NullInt64{Int64: in.ViaWGPeerID, Valid: true}
-		if backendIP != "" && backendIP != tunnelPeerIP {
+		if backendIP != "" && !sameTunnelAddr(backendIP, tunnelPeerIP) {
 			backendOverride = sql.NullString{String: backendIP, Valid: true}
 			if !looksLikeIP(backendIP) {
 				dnsResolverPeer = viaPeer

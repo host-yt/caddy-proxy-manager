@@ -852,10 +852,10 @@
             "description": "Route created",
             "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer", "format": "int64" } } } } }
           },
-          "400": { "description": "Invalid domain or port out of allowed range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "400": { "description": "Invalid domain, port out of allowed range, or upstream assigned to another client's tunnel", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Service not yours", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Domain already mapped, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Domain already mapped, no node available, plan domain limit reached, or service changed during route creation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1854,6 +1854,8 @@
         },
         "responses": {
           "200": { "description": "Provisioned", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RouteObject" } } } },
+          "400": { "description": "Invalid route or upstream assigned to another client's tunnel", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Route conflict or service changed during route creation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin key required / source IP not allowed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }

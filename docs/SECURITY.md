@@ -161,6 +161,25 @@ guarantee admin and client sessions get.
 
 ---
 
+## Customer tunnel ownership
+
+The service client must own any customer WireGuard peer used as a destination.
+This applies to all plans and to routes created by administrators. Route creation
+checks the service group and current placements. Each config build checks the
+address that the local node will dial, including cached DNS results. HA tunnels
+use the selected group's local member. Revoked addresses remain allocated until
+the peer row is removed.
+
+An HTTP route with a refused primary or SSO provider returns a terminal 503.
+A refused proxy path stays blocked. The build removes refused pool members
+and checks the primary again if the pool becomes empty. A stream with a refused
+destination enters quarantine. Correct the destination and save the stream
+before resyncing.
+
+For names that remain subject to node-side resolution, the panel can check
+only the answers visible to its own resolver. Use a selected tunnel peer for
+node-local addressing.
+
 ## L4 stream target screening
 
 An L4 stream forwards raw TCP/UDP from a public port to a destination. The
@@ -177,12 +196,12 @@ Built fresh from the database on every screen (no cache):
 |---|---|
 | `caddy_nodes.public_ip`, `wg_ip`, `public_hostname` | exact address / hostname |
 | `caddy_nodes.api_url` | the host part of the URL |
-| `caddy_nodes.tunnel_subnet` | the subnet's network base and the `.1` bridge - the node's own address inside a customer tunnel. Tenant peer addresses in that subnet stay allowed. |
+| `caddy_nodes.tunnel_subnet` | the subnet's network base and the `.1` bridge - the node's own address inside a customer tunnel. Peer addresses are checked separately for ownership. |
 | `settings.wireguard.control_ip` | exact address |
 | `settings.wireguard.subnet` | the **whole** control-plane prefix, because node admin APIs bind their `wg_ip` inside it |
 | any host | port **2019** - this repo publishes Caddy's unauthenticated admin API there |
 
-Ordinary private-network backends and customer tunnel peers are unaffected.
+Ordinary private-network backends and the client's own tunnel peers stay allowed.
 
 ### Fail-closed
 

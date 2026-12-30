@@ -28,7 +28,7 @@ type httpDrop struct {
 // emission time, so a row stored before its target became control-plane
 // infrastructure (or stored through a path that predates the screener) is not
 // re-emitted. A deny set that cannot be loaded fails the whole push closed.
-func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route, ids []int64) ([]caddyapi.Route, []int64, []httpDrop, error) {
+func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route, ids []int64, owners tunnelOwners, clients map[int64]int64) ([]caddyapi.Route, []int64, []httpDrop, error) {
 	if len(built) == 0 {
 		return built, ids, nil, nil
 	}
@@ -36,7 +36,7 @@ func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route,
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("http target screening unavailable: %w", err)
 	}
-	outRoutes, outIDs, drops := screenHTTPSet(infra, built, ids, s.pinner(ctx, infra))
+	outRoutes, outIDs, drops := screenOwnedHTTPSet(ctx, infra, built, ids, s.pinner(ctx, infra), owners, clients)
 	for _, d := range drops {
 		if s.Logger != nil {
 			s.Logger.Warn("unsafe HTTP target dropped from config",
@@ -63,7 +63,7 @@ type screenMode int
 const (
 	modePin     screenMode = iota // dialed and pinnable: resolve, screen, emit the address
 	modeScreen                    // dialed but not pinnable: resolve and screen, emit the name
-	modeLiteral                   // not dialed here, or resolved on the node: deny set only
+	modeLiteral                   // unused primary: deny set only
 )
 
 // pinFunc screens one dial target and returns the address to emit for it:
@@ -135,13 +135,12 @@ func pinHTTPTarget(ctx context.Context, infra *streamguard.InfraTargets, host st
 	return addr, nil
 }
 
-// screenHTTPSet screens every built route and pins every backend name the
+// screenOwnedHTTPSet screens every built route and pins every backend name the
 // panel can resolve to the address it screened. A route whose primary or SSO
 // target is refused stays in the set flagged TargetRejected, so it is emitted
 // as a terminal 503 for its host/path rather than left to a broader route.
-// Pure apart from pin, so the policy is testable without a DB or a resolver.
 // ids follows the same permutation as built.
-func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin pinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
+func screenOwnedHTTPSet(ctx context.Context, infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin pinFunc, owners tunnelOwners, clients map[int64]int64) ([]caddyapi.Route, []int64, []httpDrop) {
 	outRoutes := make([]caddyapi.Route, 0, len(built))
 	outIDs := make([]int64, 0, len(ids))
 	var drops []httpDrop
@@ -151,7 +150,8 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			r.TargetRejected = true
 			outRoutes, outIDs = append(outRoutes, r), append(outIDs, idAt(ids, i))
 		}
-		screen := screenerFor(infra, r, pin)
+		client := clients[idAt(ids, i)]
+		screen := screenerFor(ctx, infra, r, pin, owners, client)
 		// A redirect route still emits the SSO subroutes, so the provider is
 		// screened before any shortcut.
 		if err := screenSSO(&r, screen); err != nil {
@@ -162,10 +162,22 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 			outRoutes, outIDs = append(outRoutes, r), append(outIDs, idAt(ids, i))
 			continue
 		}
-		// A pool overrides the single dial, so with one present the primary
-		// is deny-set screened only: nothing dials it, and a name nobody
-		// dials must not be able to drop the route.
-		poolActive := !r.External && len(r.Upstreams) > 0
+		// A dynamic resolver takes precedence over a static pool in Caddy.
+		resolver := r.BackendResolver
+		if resolver == "" {
+			resolver = r.DNSResolverIP
+		}
+		if resolver == "" {
+			resolver = r.DNSResolverViaWGPeerIP
+		}
+		dynamic := nodeResolves(r) && resolver != "" && net.ParseIP(r.UpstreamIP) == nil
+		if dynamic {
+			if err := owners.check(ctx, client, resolver); err != nil {
+				reject("primary backend", err)
+				continue
+			}
+		}
+		poolActive := !dynamic && !r.External && len(r.Upstreams) > 0
 		primaryMode := modePin
 		if poolActive {
 			primaryMode = modeLiteral
@@ -241,7 +253,7 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 // keeps a screened destination from moving under a later DNS answer, so it is
 // skipped only where an operator accepted that nothing screens the answer:
 // the super_admin node-side waiver and allow-listed external origins.
-func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc) func(host string, port int, mode screenMode) (string, string, error) {
+func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, owners tunnelOwners, client int64) func(host string, port int, mode screenMode) (string, string, error) {
 	// The super_admin waiver covers the whole route. An allow-listed external
 	// origin covers only that origin: location and SSO targets on the same
 	// route were never approved, so they are pinned like any other name.
@@ -254,15 +266,34 @@ func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc)
 		if host == "" {
 			return host, "", nil
 		}
-		if r.ResolveNodeSide || (waivedOrigin != "" && strings.EqualFold(host, waivedOrigin)) {
-			mode = modeLiteral
-		}
-		if mode == modeLiteral || net.ParseIP(host) != nil {
-			// Deny set only: a name the node resolves has to reach it as a
-			// name, and a target nobody dials must not drop the route.
+		if mode == modeLiteral {
+			// A pool replaces this primary. Recheck if the pool empties.
 			return host, "", screenEmitted(infra, host, port)
 		}
+		// Legacy numeric peer addresses must be screened and dialed alike.
+		if a := tunnelAddr(host); a.IsValid() && net.ParseIP(host) == nil {
+			if _, peer := owners[a]; peer {
+				host = a.String()
+			}
+		}
+		waived := r.ResolveNodeSide || (waivedOrigin != "" && strings.EqualFold(host, waivedOrigin))
+		if waived || net.ParseIP(host) != nil {
+			if err := screenEmitted(infra, host, port); err != nil {
+				return host, "", err
+			}
+			err := owners.check(ctx, client, host)
+			if waived && errors.Is(err, streamguard.ErrUnresolved) {
+				err = nil
+			}
+			return host, "", err
+		}
 		addr, err := pin(host, port)
+		if err == nil {
+			err = owners.check(ctx, client, addr)
+		}
+		if err == nil && mode == modeScreen && addr != host {
+			err = owners.check(ctx, client, host)
+		}
 		if err == nil && r.ExternalWildcard {
 			// The deny set allows RFC1918; a wildcard origin must stay public.
 			err = security.ValidateOutboundHost(context.Background(), addr)
@@ -310,7 +341,7 @@ func nodeResolves(r caddyapi.Route) bool {
 // backend: a name collapses to the peer address the panel already screened,
 // unless the operator waived panel-side resolution (HPG-SEC-001a).
 func tunnelBackendDial(external, resolveNodeSide bool, backend, peerIP string) string {
-	if external || resolveNodeSide || peerIP == "" || backend == "" || looksLikeIP(backend) {
+	if external || resolveNodeSide || peerIP == "" || backend == "" || tunnelAddr(backend).IsValid() {
 		return backend
 	}
 	return peerIP

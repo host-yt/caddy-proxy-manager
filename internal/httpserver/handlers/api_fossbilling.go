@@ -337,6 +337,10 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, routes.ErrForeignTunnel):
+			fbErr(w, http.StatusBadRequest, "upstream target is not allowed")
+		case errors.Is(err, routes.ErrServiceChanged):
+			fbErr(w, http.StatusConflict, routes.ErrServiceChanged.Error())
 		case errors.Is(err, routes.ErrPortOutOfRange):
 			fbErr(w, http.StatusBadRequest, "port out of range")
 		case errors.Is(err, routes.ErrPortInUse):
