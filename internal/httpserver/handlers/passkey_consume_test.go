@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -81,6 +83,40 @@ func TestPasskeyConsumeSingleUse(t *testing.T) {
 	}
 }
 
+func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
+	wa, err := auth.NewWebAuthn("https://panel.example", "Panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := &auth.WAUser{
+		ID:    7,
+		Email: "owner@example.com",
+		Creds: []webauthn.Credential{{ID: []byte("legacy-key")}},
+	}
+	_, sd, err := wa.Lib().BeginLogin(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := passkeyLogin{
+		SessionData: *sd,
+		AccountID:   user.ID,
+		Epoch:       2,
+		Generation:  3,
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got passkeyLogin
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionData.Challenge != sd.Challenge || !bytes.Equal(got.SessionData.UserID, user.WebAuthnID()) ||
+		got.AccountID != want.AccountID || got.Epoch != want.Epoch || got.Generation != want.Generation {
+		t.Fatal("login ticket lost its challenge or password proof")
+	}
+}
+
 func TestLegacyLoginTicketMatchesChallenge(t *testing.T) {
 	h := &PasskeyHandlers{RDB: portalTestRedis(t)}
 	ctx := t.Context()
@@ -98,8 +134,8 @@ func TestLegacyLoginTicketMatchesChallenge(t *testing.T) {
 	if c == nil || c.Value != ticket {
 		t.Fatal("matching pre-upgrade ticket unavailable")
 	}
-	var login passkeyLogin
-	if err := h.consume(ctx, "wa:login:"+c.Value, &login); err != nil || login.Challenge != sd.Challenge {
-		t.Fatalf("consume pre-upgrade ticket: %v %q", err, login.Challenge)
+	login, err := h.consumeLogin(ctx, "wa:login:", c)
+	if err != nil || login.SessionData.Challenge != sd.Challenge || login.AccountID != 0 {
+		t.Fatalf("consume pre-upgrade ticket: %v %q, account %d", err, login.SessionData.Challenge, login.AccountID)
 	}
 }

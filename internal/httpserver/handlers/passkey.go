@@ -251,13 +251,13 @@ func (h *PasskeyHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 
 // ---- login --------------------------------------------------------------
 
-// Keep the original SessionData JSON shape for outstanding passwordless
-// challenges. Only a verified password can add an account binding.
+// Keep SessionData named so its JSON methods only handle the WebAuthn
+// session. The password proof must survive the same Redis round trip.
 type passkeyLogin struct {
-	webauthn.SessionData
-	AccountID  int64 `json:"account_id,omitempty"`
-	Epoch      int64 `json:"epoch,omitempty"`
-	Generation int64 `json:"generation,omitempty"`
+	SessionData webauthn.SessionData `json:"session"`
+	AccountID   int64                `json:"account_id,omitempty"`
+	Epoch       int64                `json:"epoch,omitempty"`
+	Generation  int64                `json:"generation,omitempty"`
 }
 
 // Older security keys need an allowCredentials list and may return no
@@ -310,7 +310,7 @@ func (h *PasskeyHandlers) stashLogin(ctx context.Context, w http.ResponseWriter,
 	if h.Sessions == nil {
 		return errors.New("session store unavailable")
 	}
-	name, prefix := loginTicketNames(login.Challenge)
+	name, prefix := loginTicketNames(login.SessionData.Challenge)
 	ticket, err := h.stash(ctx, prefix, login)
 	if err != nil {
 		return err
@@ -331,11 +331,23 @@ func (h *PasskeyHandlers) legacyLoginTicket(ctx context.Context, r *http.Request
 		return nil
 	}
 	b, err := h.RDB.Get(ctx, "wa:login:"+c.Value).Bytes()
-	var login passkeyLogin
-	if err != nil || json.Unmarshal(b, &login) != nil || login.Challenge != challenge {
+	var sd webauthn.SessionData
+	if err != nil || json.Unmarshal(b, &sd) != nil || sd.Challenge != challenge {
 		return nil
 	}
 	return c
+}
+
+func (h *PasskeyHandlers) consumeLogin(ctx context.Context, prefix string, c *http.Cookie) (passkeyLogin, error) {
+	var login passkeyLogin
+	var err error
+	if c.Name == "hpg_wa_login" {
+		// Generation 2 stored only SessionData and never had a password proof.
+		err = h.consume(ctx, prefix+c.Value, &login.SessionData)
+	} else {
+		err = h.consume(ctx, prefix+c.Value, &login)
+	}
+	return login, err
 }
 
 // maxPasskeyAssertionBytes caps a login assertion (client data, authenticator
@@ -385,8 +397,8 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no login in progress", http.StatusBadRequest)
 		return
 	}
-	var login passkeyLogin
-	if err := h.consume(ctx, prefix+c.Value, &login); err != nil {
+	login, err := h.consumeLogin(ctx, prefix, c)
+	if err != nil {
 		http.Error(w, "login expired", http.StatusBadRequest)
 		return
 	}
