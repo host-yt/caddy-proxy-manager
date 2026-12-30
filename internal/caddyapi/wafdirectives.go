@@ -46,17 +46,52 @@ func SanitizeWAFDirectives(raw string) (string, bool) {
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "#") || wafLineOK(trimmed) == nil {
+		if strings.HasPrefix(trimmed, "#") {
 			kept = append(kept, trimmed)
 			continue
 		}
-		dropped = true
+		if wafLineShape(trimmed) != nil {
+			dropped = true
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if fields[0] == "SecRuleRemoveById" {
+			valid := fields[:1]
+			for _, id := range fields[1:] {
+				if normalized, ok := NormalizeWAFRuleID(id); ok {
+					valid = append(valid, normalized)
+					continue
+				}
+				// A reversed legacy range must not discard adjacent valid IDs.
+				lo, hi, isRange := strings.Cut(id, "-")
+				if isRange && wafNumericID(lo) && wafNumericID(hi) {
+					dropped = true
+					continue
+				}
+				valid = append(valid, id)
+			}
+			fields = valid
+			trimmed = strings.Join(fields, " ")
+		}
+		if len(fields) < 2 || wafArgsOK(fields[0], fields[1:]) != nil {
+			dropped = true
+			continue
+		}
+		kept = append(kept, trimmed)
 	}
 	return strings.Join(kept, "\n"), dropped
 }
 
-// wafLineOK is the structural screen every stored line must pass.
 func wafLineOK(line string) error {
+	if err := wafLineShape(line); err != nil {
+		return err
+	}
+	fields := strings.Fields(line)
+	return wafArgsOK(fields[0], fields[1:])
+}
+
+// Check the original line before normalizing whitespace or IDs.
+func wafLineShape(line string) error {
 	if len(line) > 2048 {
 		return fmt.Errorf("WAF directive line too long (2048 max)")
 	}
@@ -86,7 +121,7 @@ func wafLineOK(line string) error {
 	if strings.TrimSpace(line[len(name):]) == "" {
 		return fmt.Errorf("WAF directive %q has no argument", name)
 	}
-	return wafArgsOK(name, strings.Fields(line)[1:])
+	return nil
 }
 
 // wafArgsOK rejects arguments that cannot possibly be valid. Deliberately not a
@@ -95,15 +130,11 @@ func wafLineOK(line string) error {
 func wafArgsOK(name string, args []string) error {
 	switch name {
 	case "SecRuleRemoveById", "SecRuleUpdateActionById", "SecRuleUpdateTargetById":
-		// An id argument is always numeric (RemoveById also takes lo-hi ranges);
-		// "SecRuleRemoveById abc" passed the old screen and killed the /load.
-		ids := args
 		if name != "SecRuleRemoveById" {
-			ids = args[:1]
+			args = args[:1]
 		}
-		for _, id := range ids {
-			lo, hi, isRange := strings.Cut(id, "-")
-			if !wafNumericID(lo) || (isRange && !wafNumericID(hi)) {
+		for _, id := range args {
+			if _, ok := NormalizeWAFRuleID(id); !ok {
 				return fmt.Errorf("%s takes numeric rule ids, got %q", name, id)
 			}
 		}
@@ -176,13 +207,24 @@ func wafRemoveByIDOnly(line string) error {
 	if len(fields) < 2 || fields[0] != "SecRuleRemoveById" {
 		return fmt.Errorf("only SecRuleRemoveById with numeric rule ids is allowed here (got %q)", fields[0])
 	}
-	for _, id := range fields[1:] {
-		lo, hi, isRange := strings.Cut(id, "-")
-		if !wafNumericID(lo) || (isRange && !wafNumericID(hi)) {
-			return fmt.Errorf("SecRuleRemoveById takes numeric rule ids, got %q", id)
-		}
+	return wafArgsOK(fields[0], fields[1:])
+}
+
+// NormalizeWAFRuleID gives stored directives and suppressions the same decimal form.
+func NormalizeWAFRuleID(id string) (string, bool) {
+	lo, hi, isRange := strings.Cut(id, "-")
+	l, err := strconv.Atoi(lo)
+	if err != nil || l <= 0 || l > 999999999 {
+		return "", false
 	}
-	return nil
+	if !isRange {
+		return strconv.Itoa(l), true
+	}
+	h, err := strconv.Atoi(hi)
+	if err != nil || h < l || h > 999999999 {
+		return "", false
+	}
+	return strconv.Itoa(l) + "-" + strconv.Itoa(h), true
 }
 
 func wafNumericID(s string) bool {

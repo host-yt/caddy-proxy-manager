@@ -169,12 +169,46 @@ func StripTenantCredentialPlaceholders(r Route) (Route, []string) {
 	return r, changed
 }
 
+// ValidPathMatcher rejects all braces on new writes.
+func ValidPathMatcher(path string) bool { return !strings.ContainsAny(path, "{}") }
+
+// Stored paths predate the write check. Only unmatched braces are unambiguously
+// literal. Keep quarantining any possible pair, even within a malformed run.
+func hasPathPlaceholder(path string) bool {
+	_, tail, found := strings.Cut(path, "{")
+	return found && strings.Contains(tail, "}")
+}
+
+var pathBraceEscaper = strings.NewReplacer("{", "%7B", "}", "%7D")
+
+func literalPathMatchers(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, path := range paths {
+		out[i] = pathBraceEscaper.Replace(path)
+	}
+	return out
+}
+
 // TenantTemplateQuarantine returns why a route's stored strings cannot be
-// emitted, or "" when they are safe. Every field listed here ends up in a
-// static_response header/body or a rewrite target, all of which Caddy expands
-// through the replacer - so one unsafe value quarantines the whole route
-// rather than publishing a placeholder that reads the node's disk or env.
+// emitted, or "" when they are safe.
 func TenantTemplateQuarantine(r Route) string {
+	if hasPathPlaceholder(r.PathPrefix) {
+		return "path_prefix contains braces"
+	}
+	if r.SSOProviderURL != "" && !r.SSOStrictMode {
+		for _, path := range r.SSOPaths {
+			if hasPathPlaceholder(path) {
+				return "sso_paths contains braces"
+			}
+		}
+	}
+	if r.PortalProtect {
+		for _, path := range r.PortalPublicPaths {
+			if hasPathPlaceholder(path) {
+				return "portal_public_paths contains braces"
+			}
+		}
+	}
 	check := func(what, v string) string {
 		if err := ScreenTenantTemplate(v); err != nil {
 			return what + ": " + err.Error()
@@ -198,6 +232,9 @@ func TenantTemplateQuarantine(r Route) string {
 		}
 	}
 	for _, rule := range r.LocationRules {
+		if r.Kind != "redirect" && hasPathPlaceholder(rule.Path) {
+			return "location path contains braces"
+		}
 		for _, c := range []struct{ what, v string }{
 			{"location " + rule.Path + " redirect_url", rule.RedirectURL},
 			{"location " + rule.Path + " rewrite_uri", rule.RewriteURI},

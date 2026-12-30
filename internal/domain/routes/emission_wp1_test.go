@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -164,6 +165,35 @@ func TestStoredPlaceholderQuarantinesAtCompile(t *testing.T) {
 	res, _ := svc.CompileResults(ctx, []int64{id})
 	if res[id].Status != compileQuarantined || !strings.Contains(res[id].Reason, "placeholder") {
 		t.Fatalf("unsafe stored header was not quarantined: %+v", res[id])
+	}
+}
+
+// A location saved before the brace check must keep its block in place
+// without taking down the proxy for unrelated paths on upgrade.
+func TestStoredLiteralLocationBraceSurvivesUpgrade(t *testing.T) {
+	db := migratedSQLite(t)
+	id := seedWP1(t, db, "", "")
+	if _, err := db.Exec(`INSERT INTO route_location_rules (route_id, path_glob, action)
+		VALUES (?, '/archive{2025/*', 'block')`, id); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default()}
+	built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.CompileResults(t.Context(), ids)
+	if err != nil || res[id].Status != compileOK {
+		t.Fatalf("compile result = %+v, err = %v", res[id], err)
+	}
+	body, err := json.Marshal(caddyapi.BuildRoute(pickWP1(t, built, ids, id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(body)
+	if strings.Contains(out, "X-Hpg-Quarantine") || !strings.Contains(out, `"dial":"10.0.0.9:8080"`) ||
+		!strings.Contains(out, `"path":["/archive%7B2025","/archive%7B2025/*"]`) || !strings.Contains(out, `"status_code":403`) {
+		t.Fatalf("expected a literal location block and a working default proxy: %s", out)
 	}
 }
 

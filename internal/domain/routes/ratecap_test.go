@@ -64,4 +64,29 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 	if r := built[0]; !r.RateLimitEnabled || r.RateLimitWindow != "1m" || r.RateLimitMaxEvents != 60 {
 		t.Fatalf("not clamped: %v %q %d", r.RateLimitEnabled, r.RateLimitWindow, r.RateLimitMaxEvents)
 	}
+	for _, tc := range []struct {
+		rpm       int
+		key, want string
+	}{
+		{60, "{http.request.uuid}", ""},
+		{60, "{http.request.uri}", ""},
+		{60, "{http.request.header.X-API-Key}", ""},
+		{60, "static", "static"},
+		{60, "{http.request.remote.host}", "{http.request.remote.host}"},
+		{0, "{http.request.uri}", "{http.request.uri}"},
+	} {
+		if _, err := db.Exec("UPDATE plans SET rate_limit_rpm = ? WHERE id = 1", tc.rpm); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("UPDATE routes SET rate_window = '1m', rate_max_events = 60, rate_key = ? WHERE id = ?", tc.key, id); err != nil {
+			t.Fatal(err)
+		}
+		built, _, err := svc.buildRoutesForNode(ctx, 1)
+		if err != nil || len(built) != 1 {
+			t.Fatalf("build: %v (%d routes)", err, len(built))
+		}
+		if got := built[0].RateLimitKey; got != tc.want {
+			t.Errorf("cap %d, key %q: got %q, want %q", tc.rpm, tc.key, got, tc.want)
+		}
+	}
 }

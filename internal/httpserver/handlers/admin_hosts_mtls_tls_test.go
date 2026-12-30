@@ -626,9 +626,9 @@ func TestAPIServicePorts_RefusesRangeExcludingRoute(t *testing.T) {
 // A plan without path routing must not gain it through the tenant edit form.
 func TestClientRouteEditSave_PathNeedsPlan(t *testing.T) {
 	db := mtlsTLSEditDB(t)
-	post := func() string {
+	post := func(path string) string {
 		h := &ClientHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-		form := url.Values{"domain": {"locked.example"}, "upstream_port": {"10001"}, "path_prefix": {"api"}}
+		form := url.Values{"domain": {"locked.example"}, "upstream_port": {"10001"}, "path_prefix": {path}}
 		req := httptest.NewRequest(http.MethodPost, "/app/routes/7/edit", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rctx := chi.NewRouteContext()
@@ -646,13 +646,19 @@ func TestClientRouteEditSave_PathNeedsPlan(t *testing.T) {
 	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 0 WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
-	if loc := post(); !strings.Contains(loc, "err=") || pathOf() != "" {
+	if loc := post("api"); !strings.Contains(loc, "err=") || pathOf() != "" {
 		t.Fatalf("path saved without plan entitlement: %q path=%q", loc, pathOf())
 	}
 	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
-	if loc := post(); strings.Contains(loc, "err=") || pathOf() != "/api" {
+	if rec := patchRoute7(t, db, `{"path_prefix":"/{file./x}"}`); rec.Code != http.StatusBadRequest || pathOf() != "" {
+		t.Fatalf("unexpected API path edit: status=%d path=%q", rec.Code, pathOf())
+	}
+	if loc := post("/{env.X}"); !strings.Contains(loc, "err=") || pathOf() != "" {
+		t.Fatalf("unexpected path edit: %q path=%q", loc, pathOf())
+	}
+	if loc := post("api"); strings.Contains(loc, "err=") || pathOf() != "/api" {
 		t.Fatalf("entitled path edit rejected: %q path=%q", loc, pathOf())
 	}
 }

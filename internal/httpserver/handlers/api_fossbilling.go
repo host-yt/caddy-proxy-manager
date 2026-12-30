@@ -343,6 +343,8 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 			fbErr(w, http.StatusConflict, "port already in use by another route")
 		case errors.Is(err, routes.ErrInvalidDomain):
 			fbErr(w, http.StatusBadRequest, "invalid domain")
+		case errors.Is(err, routes.ErrUnsafePlaceholder):
+			fbErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, routes.ErrDomainTaken):
 			fbErr(w, http.StatusConflict, "domain already mapped")
 		case errors.Is(err, routes.ErrNoNodeFound):

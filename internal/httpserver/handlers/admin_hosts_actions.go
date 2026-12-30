@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -145,6 +147,7 @@ var cloneSkipColumns = map[string]bool{
 	"id": true, "created_at": true, "updated_at": true,
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
 	"custom_config": true, "waf_directives": true,
+	"waf_quarantined_at": true, "waf_quarantine_reason": true, "waf_quarantine_fingerprint": true,
 	"aliases": true, "aliases_verified": true,
 	"domain_verified": true, "verify_token": true,
 }
@@ -218,7 +221,11 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) && h.Logger != nil {
+			h.Logger.Warn("clone rollback failed", "err", err)
+		}
+	}()
 	// The copied port must still be inside the service range, checked under the
 	// same service lock a range change takes.
 	var st routes.RouteState
@@ -231,6 +238,19 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := routes.CheckLockedPort(ctx, tx, serviceID, st); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	// Lock the source after the service, in the same order as edits.
+	var prefix, ssoPaths, publicPaths string
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT COALESCE(path_prefix,''), COALESCE(sso_paths,''), COALESCE(portal_public_paths,'')
+		   FROM routes WHERE id=?`+store.ForUpdate(), id,
+	).Scan(&prefix, &ssoPaths, &publicPaths); err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	if !caddyapi.ValidPathMatcher(prefix) || !caddyapi.ValidPathMatcher(ssoPaths) || !caddyapi.ValidPathMatcher(publicPaths) {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+routes.ErrUnsafePlaceholder.Error())
 		return
 	}
 	res, err := tx.ExecContext(ctx, cloneSQL, id)

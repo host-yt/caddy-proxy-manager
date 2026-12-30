@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -475,8 +476,12 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		}
 		// The plan's rate_limit_rpm caps the route limiter at build time, so
 		// lowering it also clamps routes saved before the cap existed.
-		if planRateRPM > 0 && !rateEnabled {
-			rateKey = "" // plan-applied limit buckets per client IP
+		if planRateRPM > 0 {
+			// A plan bucket may group visitors together but must never split one.
+			allowed := []string{"static", "{http.request.remote.host}", "{http.request.client_ip}", "{http.vars.client_ip}"}
+			if !rateEnabled || !slices.Contains(allowed, rateKey) {
+				rateKey = ""
+			}
 		}
 		rateEnabled, rateWindow, rateMaxEvents = PlanRateLimit(rateEnabled, rateWindow, rateMaxEvents, planRateRPM)
 		var ssoCopyHeaders []string
@@ -644,11 +649,11 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		portalReady := s.PanelInternalHost != "" && s.PanelInternalPort != 0
 		mtlsEnforceable := sslEnabled && mtlsCACertPEM != "" && caddyapi.MTLSCAUsable(mtlsCACertPEM)
 		if wafEnabled {
-			if clean, dropped := caddyapi.SanitizeWAFDirectives(wafDirectives); dropped {
+			clean, dropped := caddyapi.SanitizeWAFDirectives(wafDirectives)
+			if dropped {
 				s.Logger.Warn("unparseable WAF directives dropped from config", "route_id", id)
-				wafDirectives = clean
 			}
-			wafDirectives = appendWAFDirectives(wafDirectives, wafSuppressionDirectives(wafSups, id))
+			wafDirectives = appendWAFDirectives(clean, wafSuppressionDirectives(wafSups, id))
 		}
 		built = append(built, caddyapi.Route{
 			ID:           fmt.Sprintf("%d", id),
@@ -867,6 +872,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		}
 	}
 	s.recordCompileNotes(ctx, ids, notes)
+	s.applyWAFQuarantine(ctx, built, ids)
 	// Emission order, not DB id order: a catch-all ahead of a narrower sibling
 	// on the same host would shadow it. ids must follow the same permutation -
 	// buildOneRoute pairs ids[i] with built[i].

@@ -19,6 +19,10 @@ func TestValidateWAFDirectives(t *testing.T) {
 		{"scoped arbitrary seclang", "SecRule REQUEST_URI \"@rx x\" \"id:1,deny\"", false, true},
 		{"scoped rule engine off", "SecRuleEngine Off", false, true},
 		{"scoped non-numeric id", "SecRuleRemoveById foo", false, true},
+		{"scoped reversed range", "SecRuleRemoveById 9-1", false, true},
+		{"admin reversed range", "SecRuleRemoveById 9-1", true, true},
+		{"zero id", "SecRuleRemoveById 0", false, true},
+		{"nonbreaking space", "SecRuleRemoveById\u00a012", false, true},
 		{"admin arbitrary seclang", "SecRule REQUEST_URI \"@rx x\" \"id:1,deny\"", true, false},
 		{"include is never a directive", "Include /etc/passwd", true, true},
 		{"unbalanced quote breaks the parser", "SecRule REQUEST_URI \"@rx x", true, true},
@@ -44,6 +48,17 @@ func TestValidateWAFDirectives(t *testing.T) {
 				t.Fatalf("ValidateWAFDirectives(%q, %v) = %v, wantErr=%v", tc.raw, tc.unrestricted, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestNormalizeWAFDirectives(t *testing.T) {
+	got, dropped := SanitizeWAFDirectives("SecRuleRemoveById\t0012  \u00a0013-014")
+	if dropped || got != "SecRuleRemoveById 12 13-14" {
+		t.Fatalf("got %q, dropped=%v", got, dropped)
+	}
+	got, dropped = SanitizeWAFDirectives("SecRuleRemoveById 12 9-1 14")
+	if !dropped || got != "SecRuleRemoveById 12 14" {
+		t.Fatalf("mixed range got %q, dropped=%v", got, dropped)
 	}
 }
 

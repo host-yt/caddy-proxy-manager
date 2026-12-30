@@ -79,6 +79,9 @@ func (s *Service) loadRoutePlan(ctx context.Context, serviceID int64) (routePlan
 // routes target the origin's own port, so neither is bound by the customer port
 // allocation.
 func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64, st RouteState, p routePlan) error {
+	if !caddyapi.ValidPathMatcher(st.PathPrefix) {
+		return ErrUnsafePlaceholder
+	}
 	dials := st.Kind != "redirect" && !st.External
 	if dials {
 		if st.UpstreamPort < p.portStart || st.UpstreamPort > p.portEnd {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -514,8 +515,6 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 	if err != nil {
 		return nil, err
 	}
-	// Directives a node already refused stay parked until they are edited.
-	s.applyWAFQuarantine(ctx, built, routeIDs)
 	var (
 		apiURL              string
 		transport           sql.NullString
@@ -683,8 +682,13 @@ func (s *Service) loadNodeConfig(ctx context.Context, nodeID int64, np *nodePush
 	if err := client.Load(ctx, np.cfg); err != nil {
 		// One tenant's custom SecLang must not hold a whole node's config
 		// hostage: park it and publish the rest (SEC-006).
-		recovered := s.isolateWAFFailure(ctx, nodeID, client, np, err)
-		if recovered == nil {
+		recovered, err := s.isolateWAFFailure(ctx, nodeID, client, np, err)
+		if err != nil {
+			if err == errWAFProbePending {
+				// A bounded search yielded with a durable continuation. Don't
+				// exponentially back off a node making progress.
+				return err
+			}
 			s.Logger.Error("caddy push failed", "node_id", nodeID, "err", err)
 			if s.Metrics != nil {
 				s.Metrics.CaddyPushFail()
@@ -753,6 +757,60 @@ func (s *Service) markRoutesPushed(ctx context.Context, ids []int64, hash string
 // that lose their turn have already scheduled their own push.
 const maxPushGenerations = 3
 
+// Session locks pin connections. Leave pool capacity for the queries a
+// publisher must run while holding its lock, even during a fleet-wide edit.
+var publishSessions = make(chan struct{}, 2*pushWorkers)
+
+// lockPublish covers the entire build, including any WAF probes and rollback.
+// SQLite runs in a single process. On MariaDB, all replicas must also take
+// the same session lock before writing a node, including incremental writes.
+func (s *Service) lockPublish(ctx context.Context, nodeID int64) (func(), error) {
+	local := s.nodeLock(nodeID)
+	local.Lock()
+	if s.DB == nil || store.Driver() == "sqlite3" {
+		return local.Unlock, nil
+	}
+	select {
+	case publishSessions <- struct{}{}:
+	case <-ctx.Done():
+		local.Unlock()
+		return nil, ctx.Err()
+	}
+	releaseSlot := func() {
+		<-publishSessions
+		local.Unlock()
+	}
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		releaseSlot()
+		return nil, err
+	}
+	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
+	name := fmt.Sprintf("hpg_publish_%d", nodeID)
+	var got int
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 5)", name).Scan(&got); err != nil {
+		discard()
+		releaseSlot()
+		return nil, fmt.Errorf("acquire node publish lock: %w", err)
+	}
+	if got != 1 {
+		_ = conn.Close()
+		releaseSlot()
+		return nil, fmt.Errorf("node %d publish lock busy", nodeID)
+	}
+	return func() {
+		defer releaseSlot()
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.ExecContext(release, "DO RELEASE_LOCK(?)", name); err != nil {
+			// Never return a possibly locked session to the pool.
+			discard()
+			return
+		}
+		_ = conn.Close()
+	}, nil
+}
+
 // pushNodeConfig loads the node's full config, building it UNDER the per-node
 // lock and re-checking the config generation afterwards.
 //
@@ -766,9 +824,11 @@ const maxPushGenerations = 3
 // converges immediately instead of waiting for the next debounce or drift
 // sweep.
 func (s *Service) pushNodeConfig(ctx context.Context, nodeID int64) error {
-	lock := s.nodeLock(nodeID)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := s.lockPublish(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	for attempt := 0; attempt < maxPushGenerations; attempt++ {
 		gen := s.currentGen(nodeID)
@@ -785,10 +845,7 @@ func (s *Service) pushNodeConfig(ctx context.Context, nodeID int64) error {
 		s.recordApplied(nodeID, gen)
 		// The generation is replica-local; the durable marker seq is shared. A
 		// change committed on another replica after this snapshot was built
-		// bumps seq, and that replica's push may already have landed - so our
-		// older /load just replaced it. Rebuild in either case.
-		// ponytail: closes the cross-replica stale-load window to one rebuild;
-		// a shared per-node lock (Redis) if that window ever matters.
+		// bumps seq even while its push is waiting for the publish lock.
 		if s.currentGen(nodeID) == gen && s.pendingSeq(ctx, nodeID) == seq {
 			return nil
 		}
@@ -903,9 +960,11 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 	client := s.NodeClient(ctx, nodeID, apiURL)
 	caddyID := fmt.Sprintf("route_%d", routeID)
 
-	lock := s.nodeLock(nodeID)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := s.lockPublish(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	switch op {
 	case routeRemove:
@@ -1172,6 +1231,11 @@ func ensureStableHash(rs []caddyapi.Route) string {
 // ClearNode pushes an empty config to a node being removed, keeping the admin
 // bind the regular push uses (the node-agent proxy may sit on a socket).
 func (s *Service) ClearNode(ctx context.Context, nodeID int64, apiURL string) error {
+	unlock, err := s.lockPublish(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return s.nodeClient(ctx, nodeID, apiURL, false).Load(ctx, caddyapi.EmptyNodeConfig(s.adminListenFor(nodeID)))
 }
 

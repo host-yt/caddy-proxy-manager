@@ -521,13 +521,21 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "maintenance_allow", "maintenance allow: "+sanitizeErr(errMA))
 		return
 	}
-	ssoPaths := sanitizePathList(r.FormValue("sso_paths"))
+	ssoPaths, pathErr := sanitizePathList(r.FormValue("sso_paths"))
+	if pathErr != nil {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "sso_paths", pathErr.Error())
+		return
+	}
 	ssoHosts := sanitizeHostList(r.FormValue("sso_hosts"))
 	ssoViaPeerID, _ := strconv.ParseInt(r.FormValue("sso_via_wg_peer_id"), 10, 64)
 	// Built-in portal toggle + selected group IDs.
 	portalProtect := r.FormValue("portal_protect") == "1"
 	// Empty = no exceptions; every protected request hits the verifier.
-	portalPublicPathsVal := sanitizePathList(r.FormValue("portal_public_paths"))
+	portalPublicPathsVal, pathErr := sanitizePathList(r.FormValue("portal_public_paths"))
+	if pathErr != nil {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "portal_public_paths", pathErr.Error())
+		return
+	}
 	var portalGroupIDs []int64
 	for _, v := range r.Form["portal_group_ids"] {
 		if gid, perr := strconv.ParseInt(v, 10, 64); perr == nil && gid > 0 {
@@ -646,7 +654,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(pathPrefix, "/") {
 			pathPrefix = "/" + pathPrefix
 		}
-		if strings.Contains(pathPrefix, "..") {
+		if strings.Contains(pathPrefix, "..") || !caddyapi.ValidPathMatcher(pathPrefix) {
 			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "path_prefix", "invalid path prefix")
 			return
 		}

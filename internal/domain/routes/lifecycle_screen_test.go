@@ -14,12 +14,22 @@ func TestCreateRefusesUnsafePlaceholders(t *testing.T) {
 		name string
 		in   CreateInput
 	}{
+		{"path prefix", CreateInput{Domain: "a.example", PathPrefix: "/{file./x}"}},
 		{"redirect url", CreateInput{Domain: "a.example", Kind: "redirect", RedirectURL: "https://x/{env.DB_PASSWORD}"}},
 		{"upstream host header", CreateInput{Domain: "a.example", UpstreamHostHeader: " {file./etc/passwd} "}},
 	}
 	for _, c := range cases {
 		if _, err := (&Service{}).Create(context.Background(), 1, c.in); !errors.Is(err, ErrUnsafePlaceholder) {
 			t.Errorf("%s: want ErrUnsafePlaceholder, got %v", c.name, err)
+		}
+	}
+}
+
+func TestRouteStateRejectsPathBraces(t *testing.T) {
+	for _, path := range []string{"/{env.X}", "/{http.request.uri}", "/a{", "/b}"} {
+		st := RouteState{Kind: "redirect", PathPrefix: path}
+		if err := (&Service{}).checkRouteState(t.Context(), 1, 7, st, routePlan{path: true}); !errors.Is(err, ErrUnsafePlaceholder) {
+			t.Errorf("path %q: got %v", path, err)
 		}
 	}
 }

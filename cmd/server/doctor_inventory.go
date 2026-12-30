@@ -216,7 +216,8 @@ func doctorStoredPlaceholders(ctx context.Context, db *sql.DB) []check {
 	rows, err := db.QueryContext(qCtx, `
 		SELECT r.id, COALESCE(cl.display_name,''), COALESCE(sv.name,''),
 		       COALESCE(r.redirect_url,''), COALESCE(r.upstream_host_header,''),
-		       COALESCE(r.custom_headers,''), COALESCE(r.rate_key,'')
+		       COALESCE(r.custom_headers,''), COALESCE(r.rate_key,''),
+		       COALESCE(r.path_prefix,''), COALESCE(r.sso_paths,''), COALESCE(r.portal_public_paths,'')
 		  FROM routes r
 		  JOIN services sv ON sv.id = r.service_id
 		  LEFT JOIN clients cl ON cl.id = sv.client_id
@@ -229,8 +230,16 @@ func doctorStoredPlaceholders(ctx context.Context, db *sql.DB) []check {
 		for rows.Next() {
 			var id int64
 			var client, service, redirectURL, hostHeader, headersJSON, rateKey string
-			if err := rows.Scan(&id, &client, &service, &redirectURL, &hostHeader, &headersJSON, &rateKey); err != nil {
+			var prefix, ssoPaths, publicPaths string
+			if err := rows.Scan(&id, &client, &service, &redirectURL, &hostHeader, &headersJSON, &rateKey, &prefix, &ssoPaths, &publicPaths); err != nil {
 				continue
+			}
+			for _, c := range []struct{ field, value string }{
+				{"path_prefix", prefix}, {"sso_paths", ssoPaths}, {"portal_public_paths", publicPaths},
+			} {
+				if !caddyapi.ValidPathMatcher(c.value) {
+					hits = append(hits, inventoryHit{id, client, service, c.field + " contains braces"})
+				}
 			}
 			checkField := func(what, v string) {
 				if v == "" {
@@ -273,6 +282,9 @@ func doctorStoredPlaceholders(ctx context.Context, db *sql.DB) []check {
 			var client, service, path, redirectURL, rewriteURI string
 			if err := lrows.Scan(&id, &client, &service, &path, &redirectURL, &rewriteURI); err != nil {
 				continue
+			}
+			if !caddyapi.ValidPathMatcher(path) {
+				hits = append(hits, inventoryHit{id, client, service, "location path contains braces"})
 			}
 			for _, c := range []struct{ what, v string }{
 				{"location " + path + " redirect_url", redirectURL},

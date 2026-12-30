@@ -7,6 +7,19 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/wafevents"
 )
 
+func TestValidWAFRuleID(t *testing.T) {
+	for _, id := range []string{"0", "9-1", "1-0", "01", "+1", "1000000000", "1-2-3"} {
+		if ValidWAFRuleID(id) {
+			t.Errorf("accepted %q", id)
+		}
+	}
+	for _, id := range []string{"1", "1-1", "2-999999999"} {
+		if !ValidWAFRuleID(id) {
+			t.Errorf("rejected %q", id)
+		}
+	}
+}
+
 func TestWAFSuppressionDirectives(t *testing.T) {
 	route := func(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: true} }
 	sups := []wafevents.Suppression{
@@ -14,7 +27,9 @@ func TestWAFSuppressionDirectives(t *testing.T) {
 		{RuleID: "920350", RouteID: route(7)}, // this route
 		{RuleID: "941100", RouteID: route(8)}, // other route
 		{RuleID: "942100"},                    // duplicate
-		{RuleID: "930100-930199"},             // range is valid seclang
+		{RuleID: "0930100-0930199"},           // legacy range
+		{RuleID: "9-1"},
+		{RuleID: "0"},
 		{RuleID: "942100; SecRuleEngine Off"}, // injection attempt
 		{RuleID: "abc"},
 	}

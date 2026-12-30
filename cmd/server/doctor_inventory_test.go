@@ -62,8 +62,9 @@ func TestDoctorStoredRoutesInventory(t *testing.T) {
 	domain := fmt.Sprintf("doctorinv%d.example.com", time.Now().UnixNano())
 	res, err = db.ExecContext(ctx,
 		`INSERT INTO routes (service_id, caddy_node_id, domain, upstream_port,
-		   backend_ip_override, redirect_url, waf_enabled, waf_directives)
-		 VALUES (?, 9999, ?, 80, '127.0.0.1', 'https://evil.example/{env.SECRET}', 1, 'Include /etc/evil.conf')`,
+		   backend_ip_override, redirect_url, waf_enabled, waf_directives, path_prefix, sso_paths, portal_public_paths)
+		 VALUES (?, 9999, ?, 80, '127.0.0.1', 'https://evil.example/{env.SECRET}', 1, 'Include /etc/evil.conf',
+		         '/{file./x}', '/{env.X}', '/x}')`,
 		serviceID, domain)
 	if err != nil {
 		t.Fatalf("insert route: %v", err)
@@ -99,6 +100,11 @@ func TestDoctorStoredRoutesInventory(t *testing.T) {
 	if ph == nil || ph.status != statusWarn || !strings.Contains(ph.detail, fmt.Sprintf("route #%d", routeID)) ||
 		!strings.Contains(ph.detail, "env.SECRET") {
 		t.Fatalf("expected the redirect_url placeholder to be flagged, got %+v", ph)
+	}
+	for _, field := range []string{"path_prefix", "sso_paths", "portal_public_paths"} {
+		if !strings.Contains(ph.detail, field) {
+			t.Errorf("missing %s in %s", field, ph.detail)
+		}
 	}
 
 	waf := find("routes: stored WAF directives")

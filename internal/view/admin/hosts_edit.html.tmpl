@@ -608,7 +608,7 @@
       <div>
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_copy_headers">Copy headers (one per line)</label>
         <textarea id="f-sso_copy_headers" aria-describedby="f-sso_copy_headers-help" name="sso_copy_headers" rows="6" placeholder="X-Authentik-Username&#10;X-Authentik-Email&#10;X-Authentik-Groups" class="r-input w-full font-mono text-xs">{{.SSOCopyHeaders}}</textarea>
-        <p id="f-sso_copy_headers-help" class="t-caption text-muted mt-1">Headers from the auth subrequest that get lifted into the upstream request. Default Authentik set:
+        <p id="f-sso_copy_headers-help" class="t-caption text-muted mt-1">The proxy removes incoming copies even on ungated requests, except for Cookie and Authorization. A successful auth response supplies the configured headers. Authentik examples include
           <code>X-Authentik-Username</code>, <code>X-Authentik-Groups</code>, <code>X-Authentik-Email</code>, <code>X-Authentik-Name</code>, <code>X-Authentik-Uid</code>, <code>X-Authentik-Jwt</code>.
         </p>
       </div>
@@ -623,6 +623,7 @@
         <div>
           <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_paths">Gate only these paths</label>
           <textarea id="f-sso_paths" aria-describedby="f-sso_paths-help" name="sso_paths" rows="3" placeholder="/admin/*&#10;/dashboard/*" class="r-input w-full font-mono text-xs">{{.SSOPaths}}</textarea>
+          {{with index .FieldErrors "sso_paths"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
           <p id="f-sso_paths-help" class="t-caption text-muted mt-1">One glob per line. Empty = gate every path on the matched hosts.</p>
         </div>
         <div>
@@ -678,6 +679,7 @@ X-Authentik-Meta-Version</pre>
       <div>
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-portal_public_paths">Public paths (bypass the portal)</label>
         <textarea id="f-portal_public_paths" aria-describedby="f-portal_public_paths-help" name="portal_public_paths" rows="3" placeholder="/assets/*&#10;*.js&#10;*.css" class="r-input w-full font-mono text-xs">{{.PortalPublicPaths}}</textarea>
+        {{with index .FieldErrors "portal_public_paths"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
         <p id="f-portal_public_paths-help" class="t-caption text-muted mt-1">One glob per line. Empty means NO exceptions - every request to a protected route hits the verifier. If you're upgrading from the old implicit .js/.css/assets bypass, fill this in first, or SPA hard-refreshes will stampede the verifier.</p>
       </div>
     </section>
@@ -906,7 +908,7 @@ X-Authentik-Meta-Version</pre>
         <div id="hpg-rl-custom-key" class="{{if or (eq .RateLimitKey "") (eq .RateLimitKey "{http.request.remote.host}") (eq .RateLimitKey "static") (eq .RateLimitKey "{http.request.uri}")}}hidden{{end}}">
           <input name="rate_key_custom" value="{{if and (ne .RateLimitKey "") (ne .RateLimitKey "{http.request.remote.host}") (ne .RateLimitKey "static") (ne .RateLimitKey "{http.request.uri}")}}{{.RateLimitKey}}{{end}}" placeholder="{http.request.header.X-API-Key}" class="r-input w-full font-mono text-sm">
         </div>
-        <p class="t-caption text-muted">On limit Caddy returns 429 with Retry-After; upstream is never reached.</p>
+        <p class="t-caption text-muted">A capped plan uses the client IP for keys other than IP or global counters. Caddy returns 429 with Retry-After at the limit.</p>
       </div>
     </section>
 

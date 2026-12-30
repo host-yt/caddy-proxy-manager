@@ -125,7 +125,7 @@ func sanitizeLocationPath(raw string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	if strings.Contains(path, "://") || strings.ContainsAny(path, "?#") || strings.Contains(path, "..") {
+	if !caddyapi.ValidPathMatcher(path) || strings.Contains(path, "://") || strings.ContainsAny(path, "?#") || strings.Contains(path, "..") {
 		return "", fmt.Errorf("invalid path %q", raw)
 	}
 	if !strings.HasPrefix(path, "/") {
@@ -308,10 +308,13 @@ func sanitizeHeaderList(raw string) string {
 // sanitizePathList accepts newline- / comma- / space-separated paths
 // (e.g. "/dashboard/*", "/api/admin") and returns a comma-joined,
 // deduped form. Each token must start with "/" and stay under 200
-// chars. Used by per-route SSO scope.
-func sanitizePathList(raw string) string {
+// chars. Reject the entire list to preserve the scope of the gate.
+func sanitizePathList(raw string) (string, error) {
+	if !caddyapi.ValidPathMatcher(raw) {
+		return "", routes.ErrUnsafePlaceholder
+	}
 	if strings.TrimSpace(raw) == "" {
-		return ""
+		return "", nil
 	}
 	splitter := func(r rune) bool {
 		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
@@ -332,7 +335,7 @@ func sanitizePathList(raw string) string {
 		seen[p] = true
 		out = append(out, p)
 	}
-	return strings.Join(out, ",")
+	return strings.Join(out, ","), nil
 }
 
 // sanitizeHostList accepts comma/space/newline-separated host names.

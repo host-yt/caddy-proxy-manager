@@ -96,6 +96,24 @@ The position matters for directives that reference an already-parsed rule.
 SecRuleRemoveById 920420
 ```
 
+Use positive decimal IDs up to 999999999 or inclusive ranges with the
+lower bound first. The panel normalizes spacing and leading zeros in
+`SecRuleRemoveById` before publishing. Suppression forms and the API require
+IDs without leading zeros. Review old zero IDs and reversed ranges before
+upgrading. They no longer produce suppression directives.
+
+If a node refuses a config, the panel can retry without extra directives
+and restore them in groups. Each successful probe changes the live config.
+The panel tries up to three groups per push. If more work remains, it
+attempts to restore the previous config and queues another push. The next
+worker rechecks the accepted group against the latest routes before
+continuing. Changes to the candidate routes or directives reset the search.
+Only a refusal isolated to one route quarantines its extra directives and
+applicable suppressions. The base CRS and engine mode remain active.
+Changing the effective directives retries them on the next push. Otherwise
+the panel retries on the first build after one hour. Older group quarantines
+are retried on the next build.
+
 Before v1.4.7 these were emitted before `Include @owasp_crs/*.conf`, so they
 targeted rules that did not exist yet and were silently ignored. If you worked
 around that by disabling the WAF on a route, re-enable it and use the exclusion.

@@ -73,8 +73,9 @@ func (s *Service) settlePending(ctx context.Context, nodeID, seq int64, pushErr 
 	var err error
 	if pushErr == nil {
 		_, err = s.DB.ExecContext(ctx,
-			`UPDATE node_push_pending SET pushed_seq = ?, attempts = 0, last_error = NULL
-			  WHERE node_id = ? AND pushed_seq < ?`, seq, nodeID, seq)
+			`UPDATE node_push_pending SET pushed_seq = ?, attempts = 0, last_error = NULL,
+			        waf_probe = CASE WHEN seq = ? THEN NULL ELSE waf_probe END
+			  WHERE node_id = ? AND pushed_seq < ?`, seq, seq, nodeID, seq)
 	} else {
 		var attempts int
 		if s.DB.QueryRowContext(ctx,
