@@ -53,6 +53,9 @@ func TestProvisionSSOUserCreatesClientRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE email_verified = 1") != 1 {
+		t.Fatal("verified provider address was not recorded")
+	}
 	if n := countRows(t, db, "SELECT COUNT(*) FROM clients WHERE user_id = "+itoa64(uid)); n != 1 {
 		t.Fatalf("clients rows = %d, want 1", n)
 	}

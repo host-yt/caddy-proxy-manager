@@ -40,9 +40,10 @@ sign-in on the panel. The access portal has no OIDC flow, so it blocks
 password sign-in for these users only when SSO-only mode is on and the
 portal offers GitHub or Google sign-in. Admins can always use a password.
 
-When enabled, CAPTCHA applies to panel password sign-in and password
-reset requests. The access portal serves tenant hostnames outside the
-panel's CAPTCHA registration, so it never loads or requires CAPTCHA.
+When enabled, CAPTCHA applies to panel password sign-in, password reset
+requests and mailbox verification requests. The access portal serves tenant
+hostnames outside the panel's CAPTCHA registration, so it never loads or
+requires CAPTCHA.
 
 Panel and portal password and recovery checks have separate pools of two
 to four slots per process, sized from `GOMAXPROCS`. A client can have one
@@ -79,6 +80,15 @@ fresh challenge. Enrolling, replacing, disabling or resetting a factor, or
 changing an enrolled SMS number, invalidates device trust and pending panel
 challenges. These changes alone leave sessions and API keys in place.
 
+### Self-registration
+
+When enabled, registration asks for an email address. Opening the emailed
+link shows a password form. Submitting it within 30 minutes verifies the
+address, sets the password and activates an untouched signup. A suspension
+remains in effect. Migration `00178` invalidates links without a recorded
+address. Register again to get a new link for a pending signup. Completing
+one link retires all of that signup's links.
+
 ### Password reset
 
 A new reset link can be issued through the public form once per minute
@@ -88,7 +98,9 @@ addresses. Account lookup, token issuance and mail delivery run in the
 background. If all four workers are busy, the request is skipped before
 token issuance. A failed delivery can be retried after the cooldown.
 
-Changing a login email retires outstanding reset and invitation links.
+Changing a login email clears email verification and retires outstanding
+verification, reset and invitation links. Completing an emailed password reset
+or invitation verifies the current address.
 The upgrade retires existing links because their destination was never
 recorded. Request a fresh link at the current address. A completed reset
 or staff password replacement removes passkeys and linked providers,
@@ -126,8 +138,20 @@ start links. The panel emails the account when a method is added.
 
 ### OAuth2 / OIDC
 
-- An existing link takes precedence over the provider email. If a client has
-  no links, the first automatic match by email through OIDC, GitHub or Google
+- On the panel, an existing link takes precedence over the provider email.
+  Matching by email through GitHub, Google or OIDC requires a verified local address.
+  For an active account, select **Verify your email for SSO** on the login
+  page (`/auth/forgot?verify=1`), open the emailed link and confirm within
+  30 minutes. Then retry sign-in with your provider. This works in SSO-only
+  mode with self-registration disabled. It requires SMTP and allows one link
+  per minute. Confirmation alone leaves credentials unchanged and grants no
+  session. A different subject from the same provider needs an explicit
+  link. Newly provisioned accounts record the provider's verification claim.
+- If the account uses TOTP, SMS or email codes, an email match starts a
+  local challenge. After signing in, link the provider from the account page
+  to use it directly next time. The access portal also challenges email
+  matches and never links accounts.
+- For a client with no links or enrolled codes, the first automatic link
   retires the previous password, passkeys, reset links, API keys and sessions
   in the same transaction as the link. To keep existing methods, sign in
   locally and link the provider explicitly from the account page first.

@@ -286,7 +286,13 @@ func (h *PortalHandlers) PortalOAuthComplete(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if ok, err := h.Portal.IdentityStillValid(ctx, hf.UserID, hf.Epoch); err != nil || !ok {
+	db := h.DB()
+	if db == nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	needs2FA, err := loginOTPRequired(ctx, db, hf.UserID, hf.Epoch, hf.Email)
+	if err != nil {
 		h.auditPortalLogin(ctx, r, &hf.UserID, "portal.oauth.deny", hf.Email, host, "account_changed")
 		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Your account is disabled.", Back: back, Host: host})
 		return
@@ -300,14 +306,6 @@ func (h *PortalHandlers) PortalOAuthComplete(w http.ResponseWriter, r *http.Requ
 	}
 
 	// A provider confirms the primary identity. Local factors still apply.
-	db := h.DB()
-	var needs2FA bool
-	if db == nil || db.QueryRowContext(ctx,
-		`SELECT totp_enabled OR sms_otp_enabled OR email_otp_enabled FROM users WHERE id = ? AND is_active = 1 AND auth_epoch = ?`,
-		hf.UserID, hf.Epoch).Scan(&needs2FA) != nil {
-		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-		return
-	}
 	if needs2FA {
 		if h.Auth == nil || h.startPortal2FA(ctx, w, r, hf.UserID, hf.Epoch, hf.Email, hf.Name, back, host, false) != nil {
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})

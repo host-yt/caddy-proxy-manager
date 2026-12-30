@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forgot password - Hostyt Proxy</title>
+<title>{{if .VerifyMailbox}}Verify email{{else}}Forgot password{{end}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
@@ -13,7 +13,7 @@
 <div class="w-full max-w-sm mx-auto">
 
   <header class="text-center mb-6">
-    <h1 class="t-h2">Reset password</h1>
+    <h1 class="t-h2">{{if .VerifyMailbox}}Verify your email for SSO{{else}}Reset password{{end}}</h1>
     <p class="t-small mt-1" style="color:rgb(var(--muted))">Enter your account email.</p>
   </header>
 
@@ -25,13 +25,13 @@
     <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
     {{end}}
 
-    <form method="POST" action="/auth/forgot" class="space-y-4">
+    <form method="POST" action="/auth/forgot{{if .VerifyMailbox}}?verify=1{{end}}" class="space-y-4">
       <div>
         <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Email</label>
         <input name="email" type="email" required autofocus value="{{.Email}}" class="r-input w-full">
       </div>
       {{template "captchaWidget" .}}
-      <button class="r-btn-primary w-full cursor-pointer">Send reset link</button>
+      <button class="r-btn-primary w-full cursor-pointer">{{if .VerifyMailbox}}Send verification link{{else}}Send reset link{{end}}</button>
     </form>
 
     <p class="text-center t-small mt-4">

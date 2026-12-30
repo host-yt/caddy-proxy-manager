@@ -28,7 +28,7 @@ func openLimitedAdminDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	for _, s := range []string{
-		`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, password_hash TEXT, password_set INTEGER DEFAULT 0,
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, email_verified INTEGER DEFAULT 0, password_hash TEXT, password_set INTEGER DEFAULT 0,
 		   role TEXT DEFAULT 'admin', full_name TEXT, is_active INTEGER DEFAULT 1,
 		   reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, auth_epoch INTEGER DEFAULT 0)`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,

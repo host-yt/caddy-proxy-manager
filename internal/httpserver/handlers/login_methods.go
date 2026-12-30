@@ -217,7 +217,8 @@ func (h *AuthHandlers) resetPassword(ctx context.Context, db *sql.DB, token, pas
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = ?, password_set = 1 WHERE id = ?", hash, uid); err != nil {
+	// Reset and invitation links are delivered to the stored address.
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = ?, password_set = 1, email_verified = 1 WHERE id = ?", hash, uid); err != nil {
 		return 0, 0, 0, err
 	}
 	epoch, revoked, err := revokeLoginMethodsTx(ctx, tx, uid, true)

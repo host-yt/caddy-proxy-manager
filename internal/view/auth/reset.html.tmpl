@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set new password - Hostyt Proxy</title>
+<title>{{if .VerifyMailbox}}Verify email{{else}}Set new password{{end}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
@@ -12,8 +12,13 @@
 <div class="w-full max-w-sm mx-auto">
 
   <header class="text-center mb-6">
+    {{if .VerifyMailbox}}
+    <h1 class="t-h2">Verify your email for SSO</h1>
+    <p class="t-small mt-1">Confirm this address for your existing account, then sign in with your provider. Your password stays the same.</p>
+    {{else}}
     <h1 class="t-h2">Choose a new password</h1>
     <p class="t-small mt-1" style="color:rgb(var(--muted))">Must be at least 12 characters.</p>
+    {{end}}
   </header>
 
   <div class="r-card">
@@ -21,8 +26,11 @@
     <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
     {{end}}
 
-    <form method="POST" action="/auth/reset" class="space-y-4">
+    <form method="POST" action="{{if .Verify}}/auth/verify{{else}}/auth/reset{{end}}" class="space-y-4">
       <input type="hidden" name="token" value="{{.Token}}">
+      {{if .VerifyMailbox}}
+      <button class="r-btn-primary w-full cursor-pointer">Verify email</button>
+      {{else}}
       <div>
         <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">New password</label>
         <input name="password" type="password" autocomplete="new-password" minlength="12" required autofocus class="r-input w-full">
@@ -31,7 +39,8 @@
         <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Confirm password</label>
         <input name="password_confirm" type="password" autocomplete="new-password" minlength="12" required class="r-input w-full">
       </div>
-      <button class="r-btn-primary w-full cursor-pointer">Set password</button>
+      <button class="r-btn-primary w-full cursor-pointer">{{if .Verify}}Verify email and set password{{else}}Set password{{end}}</button>
+      {{end}}
     </form>
   </div>
 

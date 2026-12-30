@@ -74,3 +74,11 @@ func TestLegacyDomainClaimsMySQL(t *testing.T) {
 	t.Cleanup(func() { store.SetDriver(prev) })
 	checkLegacyDomainClaims(t, db)
 }
+
+func TestMigrationSignupPendingBackfillMySQL(t *testing.T) {
+	db := openIsolatedMySQL(t)
+	prev := store.Driver()
+	store.SetDriver("mysql")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	checkSignupPendingBackfill(t, db)
+}

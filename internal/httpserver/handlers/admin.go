@@ -3736,8 +3736,8 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	invalidating := role != curRole || !isActive || newPass != "" || email != oldEmail
 	if execErr == nil && newPass != "" {
 		_, execErr = tx.ExecContext(ctx,
-			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1 WHERE id = ?",
-			fullName, email, role, isActive, hash, id)
+			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1, email_verified = CASE WHEN ? THEN 0 ELSE email_verified END WHERE id = ?",
+			fullName, email, role, isActive, hash, email != oldEmail, id)
 	} else if execErr == nil {
 		_, execErr = tx.ExecContext(ctx,
 			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ? WHERE id = ?",
@@ -3995,9 +3995,20 @@ func (h *AdminHandlers) UsersToggle(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "update failed")
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET is_active = NOT is_active WHERE id = ?", id); err != nil {
+	res, err := tx.ExecContext(ctx, `UPDATE users SET is_active = NOT is_active
+		WHERE id = ? AND NOT `+pendingSignupSQL, id)
+	if err != nil {
 		_ = tx.Rollback()
 		redirectWithFlash(w, r, "/admin/users", "", "update failed")
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		_ = tx.Rollback()
+		msg := "update failed"
+		if err == nil && n == 0 {
+			msg = "user not found or signup still pending"
+		}
+		redirectWithFlash(w, r, "/admin/users", "", msg)
 		return
 	}
 	if _, err := auth.BumpEpochTx(ctx, tx, id); err != nil {
