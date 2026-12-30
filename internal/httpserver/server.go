@@ -149,6 +149,9 @@ func (s *Server) Handler() http.Handler { return s.mux }
 // operators can flip 2FA enforcement without a restart. A missing row means
 // "not required"; a query error fails closed (see mw.Admin2FAPolicy).
 func (s *Server) admin2FARequired() (bool, error) {
+	if s.deps.Config.Security.RequireAdmin2FA {
+		return true, nil
+	}
 	db := s.deps.Wizard.DB()
 	if db == nil {
 		return false, nil
@@ -338,6 +341,7 @@ func (s *Server) routes() {
 	})
 
 	// Auth.
+	s.deps.Auth.Admin2FARequired = s.admin2FARequired
 	r.Route("/auth", func(r chi.Router) {
 		r.Use(mw.RejectCrossSite)
 		r.Get("/login", s.deps.Auth.LoginPage)
@@ -473,12 +477,7 @@ func (s *Server) routes() {
 		r.Use(mw.RequireAdmin2FA(
 			s.deps.Wizard.DB,
 			s.deps.RDB,
-			func() (bool, error) {
-				if s.deps.Config.Security.RequireAdmin2FA {
-					return true, nil
-				}
-				return s.admin2FARequired()
-			},
+			s.admin2FARequired,
 			s.deps.Config.Security.Admin2FAGraceHours,
 		))
 		r.Get("/2fa/required", s.deps.Admin.TwoFARequired)

@@ -351,6 +351,8 @@ var (
 	errLocalEmailUnverified = errors.New("local email unverified")
 	errProviderOTPRequired  = errors.New("provider login requires local 2FA")
 	errProviderMismatch     = errors.New("different identity already linked")
+	errProviderPasskey      = errors.New("provider login requires a passkey")
+	errProviderPolicy       = errors.New("provider login policy unavailable")
 )
 
 // A pending challenge grants no persistent link. The user can link after sign-in.
@@ -359,6 +361,14 @@ func (h *AuthHandlers) prepareProviderLogin(ctx context.Context, w http.Response
 	next, err := h.saveProviderIdentity(ctx, uid, epoch, ident, byEmail, nil)
 	if err == nil {
 		return next, true
+	}
+	if errors.Is(err, errProviderPolicy) {
+		http.Error(w, "2FA policy unavailable, retry shortly", http.StatusServiceUnavailable)
+		return 0, false
+	}
+	if errors.Is(err, errProviderPasskey) {
+		h.promptPasskey(ctx, w, r, role, nil)
+		return 0, false
 	}
 	if errors.Is(err, errProviderOTPRequired) {
 		h.startLogin2FA(ctx, w, r, uid, epoch, 0, email, role, ident.provider)
@@ -392,6 +402,12 @@ func (h *AuthHandlers) prepareProviderLogin(ctx context.Context, w http.Response
 // saveProviderIdentity serializes first use and explicit links with account recovery.
 // A returning provider must still own its link when the account row is locked.
 func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int64, ident providerIdentity, byEmail bool, sess *auth.Session) (int64, error) {
+	// Read policy before taking SQLite's connection. Check enrollment under the account lock.
+	var required bool
+	var policyErr error
+	if byEmail && h.Admin2FARequired != nil {
+		required, policyErr = h.Admin2FARequired()
+	}
 	db := h.DB()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -445,6 +461,20 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 		}
 		if challenge {
 			return 0, errProviderOTPRequired
+		}
+		if middleware.Admin2FARole(role) {
+			if policyErr != nil {
+				return 0, errProviderPolicy
+			}
+			if required {
+				enrolled, err := hasLoginPasskey(ctx, tx, uid)
+				if err != nil {
+					return 0, errProviderPolicy
+				}
+				if enrolled {
+					return 0, errProviderPasskey
+				}
+			}
 		}
 		adopt = role == "client" && total == 0
 	}

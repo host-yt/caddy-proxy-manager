@@ -87,6 +87,14 @@ func VerifyCSRF(next http.Handler) http.Handler {
 		}
 		// Constant-time compare keeps timing oracles from leaking partial token bytes.
 		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRFToken)) != 1 {
+			// A different tab can sign in while the authenticator is open.
+			// Only a same-origin passkey fetch may learn the current token.
+			// Reject this POST before the single-use ticket is consumed.
+			if got == "" && r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
+				(r.URL.Path == "/auth/passkey/login/begin" || r.URL.Path == "/auth/passkey/login/finish") {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-CSRF-Token", sess.CSRFToken)
+			}
 			http.Error(w, "CSRF token mismatch", http.StatusForbidden)
 			return
 		}

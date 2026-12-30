@@ -65,6 +65,35 @@ func TestFleetGenerationOlderPeerDoesNotBlockUs(t *testing.T) {
 	}
 }
 
+// Generation 2 only knows the single hpg_wa_login cookie. Pin the actual
+// previous generation so this catches a rollout with no generation bump.
+func TestPasskeyRolloutFencesLegacyLoginReplica(t *testing.T) {
+	ctx := t.Context()
+	r := newTTLRedis()
+	legacy := startedManagerReady(t, r, 2, nil)
+	if err := legacy.FleetGenerationReady(ctx); err != nil {
+		t.Fatalf("legacy replica before rollout: %v", err)
+	}
+
+	current := NewSessionManager(nil, "hpg_session", false, "lax", time.Hour)
+	current.rdb = r
+	current.StartGenerationHeartbeat(ctx, nil, nil)
+	t.Cleanup(func() { <-current.fleet.Load().stopped })
+	if err := current.FleetGenerationReady(ctx); err != nil {
+		t.Fatalf("current replica alongside legacy replica: %v", err)
+	}
+
+	// Even without a readiness probe, the next heartbeat must stop the
+	// legacy handler from receiving a challenge-specific login finish.
+	legacy.refreshFleetBeat(ctx, nil)
+	if !legacy.FleetFenceActive() {
+		t.Fatal("legacy replica still accepts requests after seeing the new passkey generation")
+	}
+	if err := legacy.FleetGenerationReady(ctx); !errors.Is(err, ErrFleetNewerGeneration) {
+		t.Fatalf("legacy replica must yield to the new passkey generation, got %v", err)
+	}
+}
+
 // TestFleetGenerationYieldsToNewer: the older replica steps aside so the
 // stricter binary owns the traffic.
 func TestFleetGenerationYieldsToNewer(t *testing.T) {
