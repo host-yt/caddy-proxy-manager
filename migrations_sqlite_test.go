@@ -497,7 +497,8 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 	for _, q := range []string{
 		`INSERT INTO node_groups (id, name) VALUES (1, 'default')`,
 		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, is_enabled) VALUES (1, 'edge', 'http://127.0.0.1:1', 1, 1)`,
-		`INSERT INTO plans (id, name, node_group_id) VALUES (1, 'basic', 1)`,
+		// Service 2 resumes five routes and then claims pending.example as its sixth.
+		`INSERT INTO plans (id, name, node_group_id, max_domains) VALUES (1, 'basic', 1, 6)`,
 		`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@x', 'h', 'client'), (2, 'b@x', 'h', 'client')`,
 		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'first'), (2, 2, 'second')`,
 		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
@@ -517,12 +518,15 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 		        (13, 2, 1, 'suspended-incremental.example', 8013, 'active', NULL),
 		        (14, 1, 1, 'pushed-tls.example', 8014, 'pending_dns', NULL),
 		        (15, 1, 1, 'http-to-tls.example', 8015, 'active', NULL),
-		        (16, 2, 1, 'suspended-http-to-tls.example', 8016, 'active', NULL)`,
+		        (16, 2, 1, 'suspended-http-to-tls.example', 8016, 'active', NULL),
+		        (17, 1, 1, 'unchecked-http.example', 8017, 'pending_dns', NULL),
+		        (18, 2, 1, 'failed-suspended.example', 8018, 'disabled', NULL)`,
 		`UPDATE routes SET ssl_enabled=0, last_pushed_at=CURRENT_TIMESTAMP WHERE id IN (9,11)`,
 		`UPDATE routes SET last_pushed_at=CURRENT_TIMESTAMP WHERE id=14`,
-		// v1.2.1 activated HTTP routes after incremental pushes without
-		// stamping last_pushed_at. The API could then enable TLS without
-		// another push before DNS failure or suspension hid the active status.
+		`UPDATE routes SET ssl_enabled=0 WHERE id=17`,
+		`UPDATE routes SET dns_checked_at=CURRENT_TIMESTAMP, last_error='DNS mismatch' WHERE id=18`,
+		// Incremental HTTP pushes left no push timestamp. A later DNS failure
+		// can hide the deployment even after switching to TLS (route 15).
 		`UPDATE routes SET ssl_enabled=0, force_https=0, dns_checked_at=CURRENT_TIMESTAMP WHERE id IN (12,13,15,16)`,
 		`UPDATE routes SET ssl_enabled=1, force_https=1 WHERE id IN (15,16)`,
 		`UPDATE routes SET status='pending_dns', last_error='DNS mismatch', dns_checked_at=CURRENT_TIMESTAMP WHERE id IN (12,15)`,
@@ -558,31 +562,35 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 	var reset, suspended, tokens, preserved, modern int
 	if err := db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
-		 WHERE r.id IN (2,3) AND l.proof_reset=1 AND r.domain_verified=0 AND r.status='pending_dns'
+		 WHERE r.id IN (2,3,17) AND l.proof_reset=1 AND l.review_required=0 AND r.domain_verified=0 AND r.status='pending_dns'
 		   AND LENGTH(r.verify_token)=32 AND r.claim_scope=r.service_id),
 		(SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
-		 WHERE r.id=10 AND l.proof_reset=1 AND r.domain_verified=0 AND r.status='disabled'
+		 WHERE r.id=10 AND l.proof_reset=1 AND l.review_required=0 AND r.domain_verified=0 AND r.status='disabled'
 		   AND r.disabled_reason='service_suspended' AND LENGTH(r.verify_token)=32 AND r.claim_scope=r.service_id),
-		(SELECT COUNT(DISTINCT verify_token) FROM routes WHERE id IN (2,3,10)),
+		(SELECT COUNT(DISTINCT verify_token) FROM routes WHERE id IN (2,3,10,17)),
 		(SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
-		 WHERE r.id IN (1,4,5,6,7,9,11,14) AND l.proof_reset=0 AND r.domain_verified=1
+		 WHERE r.id IN (1,4,5,6,7,9,11,14) AND l.proof_reset=0 AND l.review_required=0 AND r.domain_verified=1
 		   AND r.verify_token='' AND r.status=l.prior_status),
-		(SELECT COUNT(*) FROM routes WHERE id=8 AND domain_verified=1 AND verify_token='')`).Scan(&reset, &suspended, &tokens, &preserved, &modern); err != nil {
+		(SELECT COUNT(*) FROM routes r LEFT JOIN route_domain_legacy_claims l ON l.route_id=r.id
+		 WHERE r.id=8 AND l.route_id IS NULL AND r.domain_verified=1 AND r.verify_token='')`).Scan(&reset, &suspended, &tokens, &preserved, &modern); err != nil {
 		t.Fatal(err)
 	}
-	if reset != 2 || suspended != 1 || tokens != 3 || preserved != 8 || modern != 1 {
+	if reset != 3 || suspended != 1 || tokens != 4 || preserved != 8 || modern != 1 {
 		t.Fatalf("reset=%d suspended=%d unique tokens=%d preserved=%d modern=%d", reset, suspended, tokens, preserved, modern)
 	}
-	var incremental int
+	// A failed check alone (18) is indistinguishable from an incremental
+	// deployment. Preserve both for operator review, including the DNS error.
+	var review int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
-		WHERE l.proof_reset=0 AND r.domain_verified=1 AND r.verify_token='' AND r.claim_scope=0
-		  AND ((r.id IN (12,13) AND r.ssl_enabled=0) OR (r.id IN (15,16) AND r.ssl_enabled=1))
+		WHERE l.proof_reset=0 AND l.review_required=1 AND r.domain_verified=1 AND r.verify_token='' AND r.claim_scope=0
+		  AND ((r.id IN (12,13) AND r.ssl_enabled=0) OR (r.id IN (15,16,18) AND r.ssl_enabled=1))
 		  AND r.dns_checked_at IS NOT NULL AND r.ssl_issued_at IS NULL AND r.last_pushed_at IS NULL AND r.last_compile_status=''
-		  AND r.status=l.prior_status AND ((r.id IN (12,15) AND r.status='pending_dns' AND r.last_error='DNS mismatch')
-		    OR (r.id IN (13,16) AND r.status='disabled' AND r.disabled_reason='service_suspended'))`).Scan(&incremental); err != nil || incremental != 4 {
-		t.Fatalf("incrementally pushed HTTP routes retained for review=%d, err=%v", incremental, err)
+		  AND ((r.id IN (12,15,18) AND r.last_error='DNS mismatch') OR (r.id IN (13,16) AND r.last_error IS NULL))
+		  AND r.status=l.prior_status AND ((r.id IN (12,15) AND r.status='pending_dns')
+		    OR (r.id IN (13,16,18) AND r.status='disabled' AND r.disabled_reason='service_suspended'))`).Scan(&review); err != nil || review != 5 {
+		t.Fatalf("DNS-checked routes retained for review=%d, err=%v", review, err)
 	}
-	if _, err := db.ExecContext(ctx, "UPDATE routes SET telemetry_since='2020-01-01' WHERE id IN (10,11,13,16)"); err != nil {
+	if _, err := db.ExecContext(ctx, "UPDATE routes SET telemetry_since='2020-01-01' WHERE id IN (10,11,13,16,18)"); err != nil {
 		t.Fatal(err)
 	}
 	svc := routes.Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000}
@@ -592,7 +600,7 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 	var resumed int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routes WHERE disabled_reason IS NULL
 		AND ((id=10 AND domain_verified=0 AND status='pending_dns' AND LENGTH(verify_token)=32 AND telemetry_since='2020-01-01')
-		  OR (id IN (11,13,16) AND domain_verified=1 AND status='active' AND telemetry_since>'2020-01-01'))`).Scan(&resumed); err != nil || resumed != 4 {
+		  OR (id IN (11,13,16,18) AND domain_verified=1 AND status='active' AND telemetry_since>'2020-01-01'))`).Scan(&resumed); err != nil || resumed != 5 {
 		t.Fatalf("resume preserved verification decisions on %d routes, err=%v", resumed, err)
 	}
 	if _, err := svc.Create(ctx, 2, routes.CreateInput{

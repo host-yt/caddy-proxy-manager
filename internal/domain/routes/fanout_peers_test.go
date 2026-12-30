@@ -102,10 +102,25 @@ func TestEvictUnverifiedRoute_ReleasesFanoutSlots(t *testing.T) {
 	if _, err := db.Exec(`UPDATE routes SET domain_verified = 0 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
+	for _, q := range []string{
+		"UPDATE caddy_nodes SET current_routes=2",
+		`INSERT INTO services (id,client_id,name,backend_ip,allowed_port_start,allowed_port_end,plan_id,node_group_id)
+		 VALUES (2,1,'other','198.51.100.10',1,65535,1,1)`,
+		`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,domain_verified)
+		 VALUES (2,2,2,'app.example.com',8081,0)`,
+		"INSERT INTO route_node_assignments (route_id,node_id) VALUES (2,1),(2,2)",
+		"CREATE TABLE writes (node_id INTEGER UNIQUE)",
+		`CREATE TRIGGER record_counter AFTER UPDATE OF current_routes ON caddy_nodes
+		 BEGIN INSERT INTO writes VALUES (NEW.id); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	svc := quietService(db)
-	nodes, err := svc.evictUnverifiedRouteTx(context.Background(), 1)
-	if err != nil || len(nodes) != 2 {
-		t.Fatalf("evict: nodes=%v err=%v, want both nodes", nodes, err)
+	retired, err := svc.retireTestClaims(t.Context())
+	if err != nil || len(retired[1]) != 2 || len(retired[2]) != 2 {
+		t.Fatalf("evict: nodes=%v err=%v, want both nodes per route", retired, err)
 	}
 	var sum int
 	if err := db.QueryRow(`SELECT SUM(current_routes) FROM caddy_nodes`).Scan(&sum); err != nil {
@@ -115,13 +130,12 @@ func TestEvictUnverifiedRoute_ReleasesFanoutSlots(t *testing.T) {
 		t.Errorf("current_routes sum = %d after eviction, want 0", sum)
 	}
 	// A second eviction of the same id is a no-op, not a second decrement.
-	if nodes, err := svc.evictUnverifiedRouteTx(context.Background(), 1); err != nil || nodes != nil {
-		t.Errorf("re-evict: nodes=%v err=%v, want nil", nodes, err)
+	if nodes, err := svc.retireTestClaims(t.Context()); err != nil || len(nodes) != 0 {
+		t.Errorf("re-evict: nodes=%v err=%v, want none", nodes, err)
 	}
 }
 
-// evictUnverifiedRouteTx runs evictUnverifiedRoute in its own transaction.
-func (s *Service) evictUnverifiedRouteTx(ctx context.Context, routeID int64) (nodes []int64, err error) {
+func (s *Service) retireTestClaims(ctx context.Context) (nodes map[int64][]int64, err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -131,7 +145,7 @@ func (s *Service) evictUnverifiedRouteTx(ctx context.Context, routeID int64) (no
 			err = errors.Join(err, rollbackErr)
 		}
 	}()
-	nodes, err = evictUnverifiedRoute(ctx, tx, routeID)
+	nodes, err = retireClaims(ctx, tx, 0, "app.example.com", "")
 	if err != nil || nodes == nil {
 		return nil, err
 	}

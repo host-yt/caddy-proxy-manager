@@ -117,10 +117,15 @@ func (s *Service) CanCreateClient(ctx context.Context, db Querier, resellerID in
 
 // NULL exempts only the platform hosts plans created by ensureAdminPlan.
 // Match their exact names even under MySQL's case-insensitive collation
-// (see migration 00185). Zero represents an unlimited subscription.
+// (see migration 00185). Rebuild the collision suffix as a positive decimal
+// so padded or nonnumeric lookalikes still count. Zero is unlimited.
 const planAllocationSQL = `CASE
 	WHEN p.reseller_id IS NULL AND p.kind='npm'
-	 AND HEX(p.name) IN (HEX('_admin-self'), HEX(CONCAT('_admin-self-', p.node_group_id))) THEN NULL
+	 AND (HEX(p.name) IN (HEX('_admin-self'), HEX(CONCAT('_admin-self-', p.node_group_id)))
+	      OR (p.node_group_id > 0 AND p.name LIKE '_admin-self-0-%'
+	          AND HEX(p.name) = HEX(CONCAT('_admin-self-0-', p.node_group_id, '-',
+	              GREATEST(1, CAST(SUBSTRING_INDEX(p.name, '-', -1) AS SIGNED INTEGER))))))
+	THEN NULL
 	WHEN p.max_domains < 0 THEN 0 ELSE p.max_domains END`
 
 const allocationSumSQL = `COALESCE(SUM(` + planAllocationSQL + `),0)`

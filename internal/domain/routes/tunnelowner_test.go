@@ -474,7 +474,8 @@ func TestServiceBackendChecksOnlyInheritingPlacements(t *testing.T) {
 		{"INSERT INTO route_node_assignments (route_id, node_id) VALUES (10, 1)", ErrForeignTunnel},
 		{"DELETE FROM route_node_assignments WHERE route_id = 10", nil},
 		{"INSERT INTO stream_routes (id, service_id, caddy_node_id, listen_port, upstream_port) VALUES (1, 1, 1, 10010, 80)", ErrForeignTunnel},
-		{"INSERT INTO stream_upstreams (stream_route_id, address) VALUES (1, '10.0.0.8:80')", ErrForeignTunnel},
+		{"INSERT INTO stream_upstreams (stream_route_id, address) VALUES (1, '10.0.0.8:80')", nil},
+		{"DELETE FROM stream_upstreams WHERE stream_route_id = 1", ErrForeignTunnel},
 		{"UPDATE stream_routes SET backend_ip_override = '10.0.0.8' WHERE id = 1", nil},
 	} {
 		if _, err := db.Exec(tc.change); err != nil {
@@ -622,11 +623,12 @@ func TestBuildStreamTunnelOwnerChecksEffectiveTargets(t *testing.T) {
 	}
 	svc := &Service{DB: db, Logger: slog.Default()}
 	streams, err := svc.buildStreamsForNode(context.Background(), 1)
-	if err != nil || len(streams) != 1 || streams[0].ID != 5 {
-		t.Fatalf("want only the owned primary, got %+v, err %v", streams, err)
+	if err != nil || len(streams) != 2 || streams[0].ID != 3 || streams[1].ID != 5 ||
+		len(streams[0].Upstreams) != 1 || streams[0].Upstreams[0].Address != "100.96.0.4:80" {
+		t.Fatalf("want the owned pool and owned primary, got %+v, err %v", streams, err)
 	}
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes WHERE quarantined_at IS NOT NULL").Scan(&n); err != nil || n != 4 {
+	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes WHERE quarantined_at IS NOT NULL").Scan(&n); err != nil || n != 3 {
 		t.Fatalf("quarantines = %d, err %v", n, err)
 	}
 }

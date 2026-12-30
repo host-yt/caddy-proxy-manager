@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
@@ -542,7 +544,8 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 		return nil
 	}
 	const changed = "routes changed during migration, retry"
-	count := 0
+	// Even if every moved route was deleted, rollback must enter restore.
+	releases := map[int64]int{src: 0}
 	for _, m := range moves {
 		// Deletion during a push already released the destination slot.
 		var binding string
@@ -557,7 +560,7 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 			}
 			return errors.New(changed)
 		}
-		count++
+		releases[src]++
 		from, to := src, m.dest
 		if revert {
 			from, to = m.dest, src
@@ -574,11 +577,10 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 				return fmt.Errorf("surviving replica changed: %w", err)
 			}
 		}
-		if !m.shared {
+		if !m.shared && revert {
+			releases[m.dest]++
+		} else if !m.shared {
 			q := "UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND is_enabled = 1 AND is_draining = 0 AND current_routes + 1 <= max_routes"
-			if revert {
-				q = "UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?"
-			}
 			if err := exec(fmt.Sprintf("node %d ran out of capacity, retry", m.dest), q, m.dest); err != nil {
 				return err
 			}
@@ -602,20 +604,26 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 			return err
 		}
 	}
-	if revert {
-		_, err = tx.ExecContext(ctx, `UPDATE caddy_nodes SET current_routes = current_routes + ?,
-			migration_phase = 'restore' WHERE id = ?`, count, src)
-	} else {
-		targets, jerr := json.Marshal(nodeHandoff{Moved: count, Destinations: dests})
-		if jerr != nil {
-			return jerr
+	for _, id := range slices.Sorted(maps.Keys(releases)) {
+		count := releases[id]
+		switch {
+		case id != src:
+			_, err = tx.ExecContext(ctx, "UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - ?) WHERE id = ?", count, id)
+		case revert:
+			_, err = tx.ExecContext(ctx, `UPDATE caddy_nodes SET current_routes = current_routes + ?,
+				migration_phase = 'restore' WHERE id = ?`, count, src)
+		default:
+			targets, jerr := json.Marshal(nodeHandoff{Moved: count, Destinations: dests})
+			if jerr != nil {
+				return jerr
+			}
+			err = exec(changed, `UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - ?),
+				migration_phase = 'handoff', migration_targets = ?
+				WHERE id = ? AND is_draining = 1 AND migration_phase = 'planning'`, count, string(targets), src)
 		}
-		err = exec(changed, `UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - ?),
-			migration_phase = 'handoff', migration_targets = ?
-			WHERE id = ? AND is_draining = 1 AND migration_phase = 'planning'`, count, string(targets), src)
-	}
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

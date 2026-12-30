@@ -244,6 +244,11 @@ jobs:
       # fails the gate rather than shipping.
       # Trivy's own image, pinned, rather than a third-party action: one less
       # party that can change what runs here.
+      - name: Verify the scanner index covers both release platforms
+        run: |
+          scanner=$(awk '$2 == "image" && $1 ~ /@sha256:/ { print $1; exit }' .github/workflows/ci.yml)
+          docker buildx imagetools inspect "$scanner" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | contains(["amd64","arm64"])'
       - name: Scan image
         run: |
           docker run --rm \

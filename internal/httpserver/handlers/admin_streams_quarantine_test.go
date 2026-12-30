@@ -129,15 +129,10 @@ func TestStreamTunnelOwnershipOnSaveAndRecheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantParked()
-	// Saving the pool also screens the stored primary. The member belongs
-	// to this client on node 1 despite the different owner on node 2.
+	// Only the member on node 1 is dialed while the pool is present.
 	safe := testStreamUpdate(streamDestination{BackendIP: "100.96.0.3", UpstreamPort: 8080,
 		Upstreams: []upstreamEntry{{Address: "100.96.0.4:80", Weight: 1}}})
 	safe.Revision = 2 // both failed rechecks updated the quarantine reason
-	if err := saveStreamUpdate(ctx, db, logger, 1, safe); !errors.Is(err, routes.ErrForeignTunnel) {
-		t.Fatalf("pool hid foreign primary: %v", err)
-	}
-	safe.Dest.BackendIP = "::ffff:100.96.0.4"
 	if err := saveStreamUpdate(ctx, db, logger, 1, safe); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +147,10 @@ func TestStreamTunnelOwnershipOnSaveAndRecheck(t *testing.T) {
 	}
 	if cleared, reason, err := recheckStreamQuarantine(ctx, db, logger, 1); !cleared || err != nil {
 		t.Fatalf("safe pool failed recheck: %q, %v", reason, err)
+	}
+	safe.Dest.Upstreams = nil
+	if err := saveStreamUpdate(ctx, db, logger, 1, safe); !errors.Is(err, routes.ErrForeignTunnel) {
+		t.Fatalf("removing the pool must recheck the primary: %v", err)
 	}
 }
 

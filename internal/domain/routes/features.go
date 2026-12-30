@@ -162,7 +162,9 @@ nextKey:
 		}
 		if locations {
 			for pattern := range old {
-				if strings.HasSuffix(pattern, "/*") && strings.HasPrefix(k, strings.TrimSuffix(pattern, "*")) {
+				// Location subtrees also match their exact base path.
+				base, subtree := strings.CutSuffix(pattern, "/*")
+				if pattern == "/" || (subtree && (k == base || strings.HasPrefix(k, base+"/"))) {
 					continue nextKey
 				}
 			}

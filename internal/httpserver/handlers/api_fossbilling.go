@@ -425,7 +425,7 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, routes.ErrForeignTunnel):
+		case errors.Is(err, routes.ErrForeignTunnel), errors.Is(err, routes.ErrInvalidRouteField):
 			fbErr(w, http.StatusBadRequest, "upstream target is not allowed")
 		case errors.Is(err, routes.ErrServiceChanged):
 			fbErr(w, http.StatusConflict, routes.ErrServiceChanged.Error())

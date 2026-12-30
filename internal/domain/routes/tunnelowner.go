@@ -488,7 +488,7 @@ func checkServiceUpdate(ctx context.Context, db tunnelQuerier, serviceID, groupI
 
 func checkServicePlacements(ctx context.Context, db tunnelQuerier, serviceID, clientID int64, host string, lookup hostLookup, answers *PlacementDNS) error {
 	// Load copies and members separately to avoid multiplying the pool by
-	// the fan-out. External and stream routes always inherit the primary.
+	// the fan-out. A stream pool has no fallback to the service backend.
 	const inherited = `r.service_id = ? AND r.kind <> 'redirect' AND r.via_wg_peer_id IS NULL
 		AND COALESCE(r.backend_ip_override, '') = ''`
 	const query = `SELECT r.id, r.caddy_node_id, a.node_id, COALESCE(r.backend_resolve_node_side,0), NULL, 0
@@ -497,8 +497,9 @@ func checkServicePlacements(ctx context.Context, db tunnelQuerier, serviceID, cl
 		SELECT r.id, NULL, NULL, 0, u.host, u.port FROM routes r JOIN route_upstreams u ON u.route_id = r.id
 		WHERE ` + inherited + ` AND COALESCE(r.upstream_external,0) = 0 AND u.enabled = 1
 		UNION ALL
-		SELECT 0, caddy_node_id, NULL, 0, NULL, 0 FROM stream_routes
-		WHERE service_id = ? AND COALESCE(backend_ip_override, '') = ''`
+		SELECT 0, sr.caddy_node_id, NULL, 0, NULL, 0 FROM stream_routes sr
+		WHERE sr.service_id = ? AND COALESCE(sr.backend_ip_override, '') = ''
+		  AND NOT EXISTS (SELECT 1 FROM stream_upstreams u WHERE u.stream_route_id = sr.id)`
 	rows, err := db.QueryContext(ctx, query, serviceID, serviceID, serviceID)
 	if err != nil {
 		return err

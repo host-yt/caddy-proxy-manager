@@ -1082,6 +1082,11 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 	// issue a fresh TXT token so the moved route holds at pending_dns instead
 	// of inheriting the old host's verified flag (cert/serving takeover).
 	domainChanged := newDomain != oldDomain || newPath != oldPath
+	checkPort, err := routes.PrepareRoutePort(ctx, db, serviceID, id)
+	if err != nil {
+		redirectWithFlash(w, r, editURL, "", "destination screening unavailable")
+		return
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, editURL, "", "update failed")
@@ -1090,6 +1095,10 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 	defer rollbackTx(tx)
 	// A range change or clone may have taken this port since preflight.
 	if err := routes.CheckLockedPort(ctx, tx, serviceID, id, routes.RouteState{UpstreamPort: newPort}); err != nil {
+		redirectWithFlash(w, r, editURL, "", mapRouteErr(err))
+		return
+	}
+	if err := checkPort(tx, newPort); err != nil {
 		redirectWithFlash(w, r, editURL, "", mapRouteErr(err))
 		return
 	}
@@ -1160,8 +1169,10 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 
 func mapRouteErr(err error) string {
 	switch {
-	case errors.Is(err, routes.ErrUnsafePlaceholder), errors.As(err, &reseller.ErrPlanBounds{}):
+	case errors.Is(err, routes.ErrUnsafePlaceholder), errors.Is(err, routes.ErrInvalidRouteField), errors.As(err, &reseller.ErrPlanBounds{}):
 		return err.Error()
+	case errors.Is(err, routes.ErrServiceChanged):
+		return "Upstream changed. Please retry."
 	case errors.Is(err, routes.ErrPortOutOfRange):
 		return "Port is outside your allowed range."
 	case errors.Is(err, routes.ErrPortInUse):

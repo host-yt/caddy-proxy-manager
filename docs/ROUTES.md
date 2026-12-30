@@ -49,27 +49,27 @@ issue a new token and reset the proof.
 ### Upgrading older primary domains
 
 Migration 00182 reviews verified routes with empty tokens created by the time
-00121 ran. Only TLS-enabled routes in `pending_dns` or disabled by service
-suspension can require fresh TXT proof. The migration resets proof only when
-there is no recorded DNS check, certificate issuance or push and the last
-compile failed or has no recorded result. This can include old routes created
-by administrators.
+00121 ran. For routes in `pending_dns` or disabled by service suspension,
+the migration resets proof if there is no recorded DNS check, certificate
+issuance or push and the last compile failed or has no result.
+This includes HTTP-only routes and routes created by administrators.
 
-HTTP-only routes and routes with any recorded DNS check retain verification
-for manual review. A failed check can hide an earlier successful HTTP deployment,
-even if TLS is now enabled. Manually disabled routes also retain verification.
+A failed DNS check and an incremental HTTP deployment can both leave
+only a DNS timestamp, even if TLS was enabled later. The migration preserves
+verification for these claims and sets `review_required = 1` and `proof_reset = 0`.
+Manually disabled routes also retain verification.
 Suspended routes stay disabled during the upgrade. On resume, verified
 routes return to `active` and unverified routes enter `pending_dns`.
 
-A super admin can review the migration decisions with this query. The list
-follows the lifetime of each route. Check ownership manually for retained
-routes, especially before enabling a disabled route.
+The query lists flagged routes first. Review their ownership and deployment
+history before resetting proof or resuming a suspended service. A failed
+check alone can leave a route marked as verified.
 
 ```sql
 SELECT l.route_id, r.domain, r.path_prefix, r.service_id, l.prior_status,
-       l.proof_reset, r.domain_verified
+       l.review_required, l.proof_reset, r.domain_verified
   FROM route_domain_legacy_claims l JOIN routes r ON r.id = l.route_id
- ORDER BY l.route_id;
+ ORDER BY l.review_required DESC, l.route_id;
 ```
 
 For `proof_reset = 1`, publish the TXT value from the client routes list or

@@ -322,16 +322,25 @@ func ensureAdminClientTx(ctx context.Context, tx *sql.Tx, userID, resellerID int
 // no caps so admin hosts never trip plan limits.
 func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64, error) {
 	// The name is unique across pools. Keep the original name where possible.
-	for _, name := range []string{internalAdminPlanName, internalAdminPlanName + "-" + strconv.FormatInt(nodeGroupID, 10)} {
+	pool := strconv.FormatInt(nodeGroupID, 10)
+	for attempt := 0; ; attempt++ {
+		name := internalAdminPlanName
+		if attempt == 1 {
+			name += "-" + pool
+		} else if attempt > 1 {
+			// Older plans may occupy both names. Stay within the reserved range.
+			name += "-0-" + pool + "-" + strconv.Itoa(attempt-1)
+		}
 		var id int64
 		var stored string
+		var platform bool
 		lookup := func() error {
 			return db.QueryRowContext(ctx,
-				"SELECT id, name FROM plans WHERE name=? AND node_group_id=? AND reseller_id IS NULL",
-				name, nodeGroupID).Scan(&id, &stored)
+				"SELECT id, name, node_group_id=? AND reseller_id IS NULL AND kind='npm' FROM plans WHERE name=?",
+				nodeGroupID, name).Scan(&id, &stored, &platform)
 		}
 		if err := lookup(); err == nil {
-			if stored == name {
+			if platform && stored == name {
 				return id, nil
 			}
 			continue
@@ -346,14 +355,13 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 			return res.LastInsertId()
 		}
 		// A concurrent first use may have won the insert.
-		if lookup() == nil && stored == name {
+		if lookup() == nil && platform && stored == name {
 			return id, nil
 		}
 		if !strings.Contains(err.Error(), "Duplicate entry") && !strings.Contains(err.Error(), "UNIQUE constraint") {
 			return 0, err
 		}
 	}
-	return 0, errors.New("admin plan name unavailable")
 }
 
 // Hosts and imports both provision inside the route creation transaction.

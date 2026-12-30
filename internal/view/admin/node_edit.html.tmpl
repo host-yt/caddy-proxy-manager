@@ -40,7 +40,13 @@
       <!-- Module capabilities: which custom Caddy modules are present on this node -->
       <fieldset class="space-y-3 border-t border-[rgb(var(--border))] pt-4">
         <legend class="t-eyebrow mb-2">Module capabilities</legend>
-        <p class="t-caption -mt-1">Which custom Caddy modules are installed on this node. Caddy's admin API cannot enumerate modules, so declare them here. Ticking any box makes this node's flags authoritative over the fleet-wide defaults.</p>
+        <input type="hidden" name="modules_form_version" value="1">
+        <label class="flex items-center gap-2 cursor-pointer t-body">
+          <input type="checkbox" name="declare_modules" value="1" {{if .ModulesDeclared}}checked{{end}}
+            class="rounded accent-[rgb(var(--accent))]">
+          Override fleet defaults for this node
+        </label>
+        <p class="t-caption -mt-1">Enable the override to save the module choices below. Confirm each installed module, including rate limiting for WSS tunnels. Leave the override off to inherit fleet settings for ordinary routes.</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label class="flex items-center gap-2 cursor-pointer t-body">
             <input type="checkbox" name="has_waf" value="1" {{if .HasWAF}}checked{{end}}
