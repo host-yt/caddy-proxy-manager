@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,6 +46,8 @@ func TestStreamsCreateRollsBackOnUpstreamFailure(t *testing.T) {
 		t.Fatalf("trigger: %v", err)
 	}
 	h := editFormHandlers(t, db)
+	var logs strings.Builder
+	h.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	h.Routes.Layer4ModuleAvailable = true
 
 	form := url.Values{
@@ -70,5 +73,11 @@ func TestStreamsCreateRollsBackOnUpstreamFailure(t *testing.T) {
 	}
 	if loc := rec.Header().Get("Location"); strings.Contains(loc, "created") {
 		t.Errorf("reported success after upstream failure: %s", loc)
+	}
+	if !strings.Contains(logs.String(), "boom") {
+		t.Errorf("missing upstream failure in server log: %s", logs.String())
+	}
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/admin/streams?err=could+not+create+stream" {
+		t.Errorf("expected a generic failure redirect, got %d %q", rec.Code, loc)
 	}
 }

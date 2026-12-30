@@ -448,9 +448,14 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	if store.ForUpdate() != "" {
 		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	}
+	// Database errors can include submitted values. Keep them out of the redirect URL.
+	createFailed := func(operation string, err error) {
+		h.Logger.Warn(operation, "err", sanitizeErr(err))
+		redirectWithFlash(w, r, "/admin/streams", "", "could not create stream")
+	}
 	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err))
+		createFailed("stream create begin", err)
 		return
 	}
 	defer rollbackTx(tx)
@@ -467,7 +472,8 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg, err := lockedPortClash(ctx, tx, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
-			msg = "could not save the stream: " + sanitizeErr(err)
+			createFailed("stream port check", err)
+			return
 		}
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
@@ -489,24 +495,21 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 			redirectWithFlash(w, r, "/admin/streams", "", fmt.Sprintf("port %d/%s already mapped on this node", listenPort, form.Protocol))
 			return
 		}
-		h.Logger.Warn("stream insert", "err", err)
-		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
+		createFailed("stream insert", err)
 		return
 	}
 	streamID, err := res.LastInsertId()
 	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err))
+		createFailed("stream insert ID", err)
 		return
 	}
 
 	if err := insertStreamUpstreams(ctx, tx, streamID, extraUpstreams); err != nil {
-		h.Logger.Warn("stream_upstreams insert", "err", err)
-		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
+		createFailed("stream_upstreams insert", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		h.Logger.Warn("stream create commit", "err", err)
-		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err))
+		createFailed("stream create commit", err)
 		return
 	}
 
