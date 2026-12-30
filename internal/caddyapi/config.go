@@ -63,6 +63,8 @@ type NodeSettings struct {
 	// (mholt/caddy-ratelimit). Env: RATE_LIMIT_AVAILABLE=1. Stock Caddy
 	// rejects the unknown handler name, taking the node offline.
 	RateLimitModuleAvailable bool
+	// The automatic WSS limiter requires an explicit node declaration.
+	WstunnelRateLimit bool
 
 	// WAFModuleAvailable gates the per-route coraza WAF handler. Env:
 	// WAF_MODULE_AVAILABLE=1. Non-stock (corazawaf/coraza-caddy).
@@ -350,7 +352,7 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 		out = append(out, BuildRoute(pr))
 	}
 	if wr := s.WstunnelRoute; wr != nil && wr.Hostname != "" && wr.Port > 0 {
-		out = append(out, buildWstunnelCaddyRoute(wr))
+		out = append(out, buildWstunnelCaddyRoute(wr, s.WstunnelRateLimit))
 	}
 	for _, r := range routes {
 		r.CacheModuleAvailable = s.CacheModuleAvailable
@@ -894,24 +896,36 @@ func pemCertsToBase64DER(pemBundle string) []string {
 // buildWstunnelCaddyRoute returns a raw Caddy route object that proxies
 // WebSocket connections from /wg-tunnel on the node hostname to the local
 // wstunnel server. Caddy's reverse_proxy handles WebSocket upgrade automatically.
-func buildWstunnelCaddyRoute(wr *WstunnelRoute) map[string]any {
+func buildWstunnelCaddyRoute(wr *WstunnelRoute, rateLimit bool) map[string]any {
+	id := fmt.Sprintf("hpg_wstunnel_%d", wr.NodeID)
+	var handlers []any
+	if rateLimit {
+		// Only Caddy still knows the client IP before the loopback UDP hop.
+		handlers = append(handlers, map[string]any{
+			"handler": "rate_limit",
+			"rate_limits": map[string]any{
+				id: map[string]any{
+					"key":        "{http.vars.client_ip}",
+					"window":     "3s",
+					"max_events": 30,
+				},
+			},
+		})
+	}
+	handlers = append(handlers, map[string]any{
+		"handler": "reverse_proxy",
+		"upstreams": []any{
+			map[string]any{"dial": fmt.Sprintf("host.docker.internal:%d", wr.Port)},
+		},
+	})
 	return map[string]any{
-		"@id": fmt.Sprintf("hpg_wstunnel_%d", wr.NodeID),
+		"@id": id,
 		"match": []any{
 			map[string]any{
 				"host": []string{wr.Hostname},
 				"path": []string{"/wg-tunnel*"},
 			},
 		},
-		"handle": []any{
-			map[string]any{
-				"handler": "reverse_proxy",
-				"upstreams": []any{
-					map[string]any{
-						"dial": fmt.Sprintf("host.docker.internal:%d", wr.Port),
-					},
-				},
-			},
-		},
+		"handle": handlers,
 	}
 }

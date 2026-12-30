@@ -3,12 +3,28 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/wireguard"
 )
+
+func TestMeshWriterRunsBeforeFirstTick(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	writes := 0
+	runMeshWriter(ctx, slog.Default(), func(context.Context) error {
+		writes++
+		cancel()
+		return nil
+	})
+	if writes != 1 {
+		t.Fatalf("got %d startup writes, want 1", writes)
+	}
+}
 
 // Mesh mode off must not freeze a wg0.conf the sidecar is already running:
 // node removals would never reach the live interface.

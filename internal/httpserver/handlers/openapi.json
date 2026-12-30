@@ -310,7 +310,7 @@
           "firewall_backend": { "type": "string", "example": "nftables" },
           "mtu": { "type": "integer", "example": 1420 },
           "listen_port": { "type": "string", "example": "51821" },
-          "last_setup_error": { "type": "string", "example": "" },
+          "last_setup_error": { "type": "string", "description": "Most recent firewall setup error. Updated agents clear it after a successful poll.", "example": "" },
           "wstunnel_healthy": {
             "type": "boolean",
             "description": "True when wstunnel sidecar is running and bridge→host iptables rule accepted. Triggers WSS route resync on any transition."
@@ -422,7 +422,7 @@
         "tags": ["Node Agent"],
         "summary": "Pull WireGuard peer list",
         "operationId": "nodePeersPull",
-        "description": "Called by `hpg-node-agent` every ~30 s. Returns the full list of customer WireGuard peers the node should configure.",
+        "description": "Returns the desired customer WireGuard peers. The agent normally polls every 30 seconds. By default it suspends local peers and skips the pull while tunnel firewall isolation is unverified.",
         "security": [{ "nodeAuthToken": [] }],
         "responses": {
           "200": {

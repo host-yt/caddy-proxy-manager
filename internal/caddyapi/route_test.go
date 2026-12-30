@@ -712,6 +712,33 @@ func TestBuildNodeConfigNeverEnablesH3(t *testing.T) {
 	}
 }
 
+func TestWstunnelRateLimitByClientIP(t *testing.T) {
+	for _, available := range []bool{false, true} {
+		cfg := BuildNodeConfig(nil, NodeSettings{
+			RateLimitModuleAvailable: true, // global fallback alone cannot enable WSS limiting
+			WstunnelRateLimit:        available,
+			WstunnelRoute:            &WstunnelRoute{NodeID: 7, Hostname: "wg.example.com", Port: 51823},
+		})
+		srv := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["srv0"].(map[string]any)
+		route := srv["routes"].([]any)[0].(map[string]any)
+		handlers := route["handle"].([]any)
+		if available {
+			limit := handlers[0].(map[string]any)
+			if limit["handler"] != "rate_limit" {
+				t.Fatalf("missing limiter before proxy: %v", handlers)
+			}
+			zone := limit["rate_limits"].(map[string]any)["hpg_wstunnel_7"].(map[string]any)
+			if zone["key"] != "{http.vars.client_ip}" || zone["window"] != "3s" || zone["max_events"] != 30 {
+				t.Fatalf("unexpected WSS limit: %v", zone)
+			}
+			handlers = handlers[1:]
+		}
+		if len(handlers) != 1 || handlers[0].(map[string]any)["handler"] != "reverse_proxy" {
+			t.Fatalf("module available=%v: %v", available, handlers)
+		}
+	}
+}
+
 func TestBuildNodeConfigPrependsPanelRoute(t *testing.T) {
 	panel := &Route{
 		ID: "panel_self", Hosts: []string{"proxy.example.com"},

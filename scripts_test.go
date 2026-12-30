@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+func TestAgentComposeForwardsTunnelOverride(t *testing.T) {
+	for _, path := range []string{
+		"deploy/docker-compose.yml", "deploy/docker-compose.lite.yml",
+		"deploy/portainer-external-db.yml", "deploy/node-agent/docker-compose.example.yml",
+	} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, agent, found := strings.Cut(string(b), "\n  hpg-node-agent:\n")
+		_, env, _ := strings.Cut(agent, "\n    environment:\n")
+		env, _, _ = strings.Cut(env, "\n    volumes:")
+		if !found || !strings.Contains(env, `      HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"`) {
+			t.Errorf("%s: missing agent tunnel override with safe default", path)
+		}
+	}
+}
+
 // The WireGuard sidecar must apply a config rewrite that keeps the same
 // whole-second mtime - such a rewrite can be the removal of a revoked peer.
 func TestWGSidecarAppliesSameSecondRewrite(t *testing.T) {
@@ -34,10 +52,16 @@ func TestWGSidecarAppliesSameSecondRewrite(t *testing.T) {
 		t.Skip("sleep not available")
 	}
 	fakes := map[string]string{
-		"ip":       "#!/bin/sh\nexit 1\n",
-		"wg-quick": "#!/bin/sh\n[ \"$1\" = strip ] && cat \"$2\"\nexit 0\n",
-		"wg":       "#!/bin/sh\n[ \"$1\" = syncconf ] && cat \"$3\" >> " + synced + "\nexit 0\n",
-		"sleep":    "#!/bin/sh\nexec " + realSleep + " 0.2\n",
+		"ip": "#!/bin/sh\nexit 1\n",
+		"wg-quick": `#!/bin/sh
+if [ "$1" = strip ]; then
+  grep -v '^Post' "$2"
+else
+  echo "$1 $(grep -E '^(Pre|Post)' "$2")"
+fi
+`,
+		"wg":    "#!/bin/sh\n[ \"$1\" = syncconf ] && cat \"$3\" >> " + synced + "\nexit 0\n",
+		"sleep": "#!/bin/sh\nexec " + realSleep + " 0.2\n",
 	}
 	for n, body := range fakes {
 		if err := os.WriteFile(filepath.Join(bin, n), []byte(body), 0o755); err != nil {
@@ -47,14 +71,21 @@ func TestWGSidecarAppliesSameSecondRewrite(t *testing.T) {
 	mtime := time.Unix(1_700_000_000, 0)
 	write := func(body string) {
 		t.Helper()
-		if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(conf+".tmp", []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chtimes(conf, mtime, mtime); err != nil {
+		if err := os.Chtimes(conf+".tmp", mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(conf+".tmp", conf); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("[Interface]\n# peer-revoked\n")
+	const legacy = `[Interface]
+PostUp   = iptables -I FORWARD -i wg0 -j ACCEPT; iptables -I FORWARD -o wg0 -j ACCEPT
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT
+`
+	write(legacy)
 
 	logPath := filepath.Join(dir, "sidecar.log")
 	logFile, err := os.Create(logPath)
@@ -64,7 +95,7 @@ func TestWGSidecarAppliesSameSecondRewrite(t *testing.T) {
 	defer logFile.Close()
 	output := func() string { b, _ := os.ReadFile(logPath); return string(b) }
 	cmd := exec.Command("bash", "-c", script)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "TMPDIR="+dir)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -80,12 +111,34 @@ func TestWGSidecarAppliesSameSecondRewrite(t *testing.T) {
 		}
 		t.Fatalf("timed out waiting for %s\nsidecar output:\n%s", what, output())
 	}
-	waitFor("the watch loop", func() bool { return strings.Contains(output(), "entering watch loop") })
+	waitFor("the watch loop on a legacy volume", func() bool { return strings.Contains(output(), "entering watch loop") })
+	if got := output(); strings.Contains(got, "PostUp") || strings.Contains(got, "PostDown = iptables -D FORWARD") ||
+		!strings.Contains(got, "PreUp = iptables -w -t mangle -A HPG-WG0 -j DROP") ||
+		!strings.Contains(got, "-t mangle -I FORWARD -i wg0 -j HPG-WG0") {
+		t.Fatalf("unsafe legacy startup: %s", got)
+	}
+	if b, err := os.ReadFile(conf); err != nil || string(b) != legacy {
+		t.Fatal("legacy upgrade modified the shared config")
+	}
+	write("[Interface]\nPreUp = first\n# peer-revoked\n")
+	waitFor("panel hooks", func() bool { return strings.Contains(output(), "up PreUp = first") })
 	time.Sleep(500 * time.Millisecond) // a couple of idle ticks
-	write("[Interface]\n# peer-removed\n")
+	write("[Interface]\nPreUp = first\n# peer-removed\n")
 	waitFor("the same-second rewrite to be synced", func() bool {
 		b, _ := os.ReadFile(synced)
 		return strings.Contains(string(b), "peer-removed")
+	})
+	write(legacy + "# legacy-revocation\n")
+	waitFor("legacy peer changes", func() bool {
+		b, _ := os.ReadFile(synced)
+		return strings.Contains(string(b), "legacy-revocation")
+	})
+	if strings.Contains(output(), "down PreUp = first") {
+		t.Fatalf("legacy render restarted a working interface: %s", output())
+	}
+	write("[Interface]\nPreUp = second\n")
+	waitFor("new hooks", func() bool {
+		return strings.Contains(output(), "down PreUp = first\nup PreUp = second")
 	})
 }
 
