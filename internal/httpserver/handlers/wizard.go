@@ -49,6 +49,10 @@ type Wizard struct {
 	// before the operator reaches later steps (e.g. the Caddy self-bootstrap push).
 	OnDBReady func(*sql.DB)
 
+	// Serialize pool replacement through OnDBReady and state persistence.
+	// Keep this separate from mu so callbacks can still call DB().
+	dbSetupMu sync.Mutex
+
 	mu sync.Mutex
 	db *sql.DB // opened after DB step
 }
@@ -63,6 +67,8 @@ func (w *Wizard) DB() *sql.DB {
 // Connect (re)opens the DB pool using saved credentials.
 // Used at boot if state already has DB credentials.
 func (w *Wizard) Connect(ctx context.Context) error {
+	w.dbSetupMu.Lock()
+	defer w.dbSetupMu.Unlock()
 	s := w.State.Get()
 	if s.DB == nil {
 		return errors.New("no DB credentials saved")
@@ -367,6 +373,8 @@ type dbForm struct {
 }
 
 func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
+	w.dbSetupMu.Lock()
+	defer w.dbSetupMu.Unlock()
 	if w.State.IsInstalled() { // wizard locked: never repoint the live DB
 		http.NotFound(rw, r)
 		return

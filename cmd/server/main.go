@@ -147,6 +147,60 @@ func main() {
 	}
 }
 
+func reconnectDatabase(ctx context.Context, wizard *handlers.Wizard) error {
+	s := wizard.State.Get()
+	if s.DB == nil {
+		if s.Installed {
+			return errors.New("installed database configuration missing")
+		}
+		return nil
+	}
+	if err := wizard.Connect(ctx); err != nil {
+		if errors.Is(err, installstate.ErrPlaintextRemoteDB) {
+			wizard.Logger.Error("refusing to start: remote database without TLS and DB_REQUIRE_TLS=true; enable TLS or unset DB_REQUIRE_TLS", "host", s.DB.Host)
+			return installstate.ErrPlaintextRemoteDB
+		}
+		// Once installed, the wizard is locked and cannot retry a failed connection.
+		if s.Installed {
+			return fmt.Errorf("reconnect installed database: %w", err)
+		}
+		wizard.Logger.Warn("reconnect db failed (wizard can retry)", "err", err)
+		return nil
+	}
+	wizard.Logger.Info("db reconnected from saved state", "host", s.DB.Host, "name", s.DB.Name)
+	if err := store.RunMigrations(ctx, wizard.DB(), wizard.Migrations, wizard.MigDir); err != nil {
+		wizard.Logger.Error("auto-migrate on boot failed — refusing to start", "err", err)
+		return fmt.Errorf("migrate: %w", err)
+	}
+	wizard.Logger.Info("migrations up-to-date")
+	return nil
+}
+
+func bindPanelServices(h *handlers.AdminHandlers, db *sql.DB) {
+	h.WGPeers.DB = db
+	h.SMS.SetDB(db)
+	h.AIFactory = aichat.NewFactory(db, h.State.Decrypt)
+	h.ChatStore = chatstore.New(db)
+	h.AITools = aitools.New(db)
+}
+
+// Register each service for every pool the wizard opens. A resumed install
+// already has a pool, but resubmitting the DB step closes and replaces it.
+func newDBBinder(wizard *handlers.Wizard) func(func(*sql.DB)) {
+	var binders []func(*sql.DB)
+	wizard.OnDBReady = func(db *sql.DB) {
+		for _, bind := range binders {
+			bind(db)
+		}
+	}
+	return func(bind func(*sql.DB)) {
+		binders = append(binders, bind)
+		if db := wizard.DB(); db != nil {
+			bind(db)
+		}
+	}
+}
+
 func run(cfg *config.Config, logger *slog.Logger) error {
 	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -210,26 +264,8 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		DefaultTLS: cfg.DB.TLS,
 	}
 
-	if s := state.Get(); s.DB != nil {
-		if err := wizard.Connect(rootCtx); errors.Is(err, installstate.ErrPlaintextRemoteDB) {
-			// Not retryable: only the operator's env change fixes it. Log and
-			// return the sentinel only: err is built from the saved DB state,
-			// which also holds the password cipher.
-			logger.Error("refusing to start: remote database without TLS and DB_REQUIRE_TLS=true; enable TLS or unset DB_REQUIRE_TLS", "host", s.DB.Host)
-			return installstate.ErrPlaintextRemoteDB
-		} else if err != nil {
-			logger.Warn("reconnect db failed (wizard can retry)", "err", err)
-		} else {
-			logger.Info("db reconnected from saved state", "host", s.DB.Host, "name", s.DB.Name)
-			if err := store.RunMigrations(rootCtx, wizard.DB(), proxygateway.MigrationsFS, "migrations"); err != nil {
-				// Fatal: a half-migrated schema causes opaque 500s in
-				// features that depend on new tables (e.g. passkeys).
-				// Fail loudly so the operator notices immediately.
-				logger.Error("auto-migrate on boot failed — refusing to start", "err", err)
-				return fmt.Errorf("migrate: %w", err)
-			}
-			logger.Info("migrations up-to-date")
-		}
+	if err := reconnectDatabase(rootCtx, wizard); err != nil {
+		return err
 	}
 
 	// MAC key for the per-(node, route) mTLS RBAC check token. Derived from
@@ -247,7 +283,8 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		MTLSRBACKey:              mtlsRBACKey,
 		Quota:                    &quota.Service{DB: wizard.DB},
 		Logger:                   logger,
-		AskURL:                   buildAskURL(cfg),
+		AskURL:                   buildAskURL(cfg, false),
+		RemoteAskURL:             buildAskURL(cfg, true),
 		ACMEEmail:                cfg.Caddy.ACMEEmail,
 		ACMEStaging:              cfg.Caddy.ACMEStaging,
 		PanelPublicHost:          panelPublicHost(cfg.App.URL),
@@ -288,26 +325,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		// bind can be moved one node at a time. Empty = all nodes.
 		CaddyAdminListenNodes: os.Getenv("HPG_CADDY_ADMIN_LISTEN_NODES"),
 	}
-	// bindDBWhenReady binds the live pool to a service. If the pool already
-	// exists (already-installed boot) it binds now; otherwise it queues the
-	// binder and the wizard fires it synchronously the moment it connects the
-	// pool mid-install (OnDBReady) - a poll would race a fast install and leave
-	// e.g. routesSvc.DB nil when the Caddy step pushes config.
-	var dbBinders []func(*sql.DB)
-	bindDBWhenReady := func(assign func(*sql.DB)) {
-		if db := wizard.DB(); db != nil {
-			assign(db)
-			return
-		}
-		dbBinders = append(dbBinders, assign)
-	}
-	wizard.OnDBReady = func(db *sql.DB) {
-		for _, b := range dbBinders {
-			b(db)
-		}
-	}
-
-	// If DB wasn't ready at boot, swap it in once available.
+	bindDBWhenReady := newDBBinder(wizard)
 	bindDBWhenReady(func(db *sql.DB) { routesSvc.DB = db })
 	// Authoritative auth-epoch source for the per-request session check.
 	bindDBWhenReady(func(db *sql.DB) { sessions.SetEpochSource(db) })
@@ -425,7 +443,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	whSvc := webhook.New(wizard.DB, state, logger)
 	whSvc.Metrics = mtr
 	backupSvc.Webhooks = whSvc
-	smsSvc := sms.New(wizard.DB(), logger)
+	smsSvc := sms.New(nil, logger)
 	smsSvc.State = state
 	authH.SMS = smsSvc
 	notifier := &notify.Customer{DB: wizard.DB, Mail: mailer, SMS: smsSvc, Logger: logger}
@@ -508,9 +526,6 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		AccessLogs:            alStore,
 		AccessLogBroker:       alBroker,
 		WAFEvents:             wafStore,
-		AIFactory:             aichat.NewFactory(wizard.DB(), state.Decrypt),
-		ChatStore:             chatstore.New(wizard.DB()),
-		AITools:               aitools.New(wizard.DB()),
 	}
 
 	// Bash bootstrap script served at GET /install/node.sh.
@@ -522,7 +537,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		DB:          wizard.DB,
 		Logger:      logger,
 		Joiner:      joinSvc,
-		AskURL:      buildAskURL(cfg),
+		AskURL:      routesSvc.RemoteAskURL,
 		ACMEEmail:   cfg.Caddy.ACMEEmail,
 		ScriptBody:  scriptBody,
 		ScriptName:  "node-join.sh",
@@ -618,7 +633,6 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 
 	// Customer-WG bootstrap + node-agent endpoints.
 	wgPeerSvc := &wgpeer.Service{
-		DB:     wizard.DB(),
 		Logger: logger,
 		Enc:    wgEnc,
 	}
@@ -643,6 +657,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		},
 	}
 	adminH.WGPeers = wgPeerSvc
+	bindDBWhenReady(func(db *sql.DB) { bindPanelServices(adminH, db) })
 	clientH.SetWGPeers(wgPeerSvc)
 	clientH.ReissueRDB = rdb
 
@@ -1128,9 +1143,6 @@ func runOneLeaderTerm(parent context.Context, le *leader.Election, fn func(conte
 	}
 }
 
-// buildAskURL points Caddy nodes at this app's /internal/ask endpoint.
-// In Docker Compose this is "http://app:8080/internal/ask". Fall back to
-// APP_URL if APP_INTERNAL_URL is unset.
 // pushDebounceMs reads HPG_PUSH_DEBOUNCE_MS; returns 500 when unset or invalid.
 func pushDebounceMs() int {
 	v := os.Getenv("HPG_PUSH_DEBOUNCE_MS")
@@ -1144,12 +1156,16 @@ func pushDebounceMs() int {
 	return n
 }
 
-func buildAskURL(cfg *config.Config) string {
-	if v := os.Getenv("APP_INTERNAL_URL"); v != "" {
-		return v + "/internal/ask"
+func buildAskURL(cfg *config.Config, remote bool) string {
+	base := strings.TrimSpace(os.Getenv("APP_INTERNAL_URL"))
+	// A mesh IP or private DNS name can reach the manager from joined
+	// nodes. Compose service names and loopback only work locally.
+	if remote && !security.RemoteNodeAdminURL(base) {
+		base = strings.TrimSpace(cfg.App.URL)
+	} else if base == "" {
+		base = "http://app:8080"
 	}
-	// app service name on the internal Docker network.
-	return "http://app:8080/internal/ask"
+	return strings.TrimRight(base, "/") + "/internal/ask"
 }
 
 // panelDomainFromURL extracts the bare hostname of the panel's own APP_URL so

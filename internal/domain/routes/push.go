@@ -514,6 +514,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 	}
 	var (
 		apiURL              string
+		meshIP              string
 		transport           sql.NullString
 		wstunnelPort        sql.NullInt64
 		tunnelEndpoint      sql.NullString
@@ -537,13 +538,13 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		        CASE WHEN modules_probed_at IS NOT NULL THEN has_dns_module ELSE NULL END,
 		        geoip_db_present,
 		        proxy_protocol_in, proxy_protocol_allow, proxy_protocol_timeout_ms,
-		        COALESCE(caddy_version,'')
+		        COALESCE(caddy_version,''), COALESCE(wg_ip,'')
 		   FROM caddy_nodes WHERE id = ?`,
 		nodeID).Scan(&apiURL, &transport, &wstunnelPort, &tunnelEndpoint, &tunnelEnabled,
 		&wstHealthy, &wstFresh,
 		&nodeHasWAF, &nodeHasL4, &nodeHasGeoIP, &nodeHasRateLimit, &nodeHasDNS, &nodeGeoDB,
 		&proxyProtoIn, &proxyProtoAllow, &proxyProtoTimeoutMs,
-		&nodeCaddyVersion); err != nil {
+		&nodeCaddyVersion, &meshIP); err != nil {
 		return nil, err
 	}
 	// If the node has been probed, its per-node capability flags are authoritative.
@@ -608,13 +609,18 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 
 	mtlsFailOpen := s.loadMTLSFailOpen(ctx)
 	trustCFIP := s.loadTrustCloudflareIP(ctx)
+	askURL := s.AskURL
+	// Manually registered nodes can have a remote admin URL without a mesh IP.
+	if s.RemoteAskURL != "" && (meshIP != "" || security.RemoteNodeAdminURL(apiURL)) {
+		askURL = s.RemoteAskURL
+	}
 	settings := caddyapi.NodeSettings{
 		ACMEEmail:                s.ACMEEmail,
 		ACMEStaging:              s.ACMEStaging,
 		ACMECaURL:                s.ACMECaURL,
 		ACMEEabKID:               s.ACMEEabKID,
 		ACMEEabHMAC:              s.ACMEEabHMAC,
-		AskURL:                   s.AskURL,
+		AskURL:                   askURL,
 		PanelRoute:               s.panelRoute(),
 		CacheModuleAvailable:     s.CacheModuleAvailable,
 		Layer4ModuleAvailable:    probedOr(nodeHasL4, s.Layer4ModuleAvailable),
@@ -1110,6 +1116,7 @@ func canonHashBytes(b []byte) string {
 var managedConfigPaths = []string{
 	"apps/http/servers/srv0",
 	"apps/tls/automation/policies",
+	"apps/tls/automation/on_demand",
 	"apps/layer4",
 }
 

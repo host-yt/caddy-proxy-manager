@@ -104,6 +104,11 @@ if [[ "$need_apt" -eq 1 ]]; then
   fi
 fi
 
+conf=/etc/wireguard/wg0.conf
+if [[ -e "$conf" || -L "$conf" ]] || wg show wg0 >/dev/null 2>&1; then
+  die "wg0 already exists - resolve the existing WireGuard installation before joining"
+fi
+
 # 2. Request bootstrap payload from the manager --------------------------
 log "Asking $MANAGER to register this node"
 # Token via the environment, not --arg: /proc/<pid>/environ is owner-only, argv is not.
@@ -157,11 +162,13 @@ done
 log "Registered as ${node_name} (id=${node_id}) on WG ${wg_addr}"
 
 # 3. Write WireGuard config ----------------------------------------------
-log "Writing /etc/wireguard/wg0.conf"
+log "Writing $conf"
 mkdir -p /etc/wireguard
 chmod 700 /etc/wireguard
 umask 077
-cat > /etc/wireguard/wg0.conf <<EOF
+tmp=$(mktemp "${conf}.new.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" <<EOF
 [Interface]
 Address    = ${wg_addr}
 ListenPort = ${WG_LISTEN_PORT}
@@ -180,9 +187,12 @@ EOF
 if [[ -n "$peer_psk" ]]; then
   [[ "$peer_psk" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
     || die "manager returned a malformed preshared key - refusing to join with a half-applied key"
-  echo "PresharedKey = ${peer_psk}" >> /etc/wireguard/wg0.conf
+  echo "PresharedKey = ${peer_psk}" >> "$tmp"
 fi
-chmod 600 /etc/wireguard/wg0.conf
+# A concurrent install must never replace a config published during the join.
+ln -T "$tmp" "$conf" || die "could not install $conf without overwriting an existing file"
+rm -f "$tmp"
+trap - EXIT
 
 log "Bringing up WireGuard"
 systemctl enable --now wg-quick@wg0 || {

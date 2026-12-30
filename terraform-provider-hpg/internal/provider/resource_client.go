@@ -107,17 +107,23 @@ func (r *clientResource) Create(ctx context.Context, req resource.CreateRequest,
 		"password":     password,
 		"external_ref": plan.ExternalRef.ValueString(),
 	}
-	var created struct {
-		UserID int64 `json:"user_id"`
-	}
+	var created apiClient
 	if err := r.client.Post(ctx, "/clients", body, &created); err != nil {
 		resp.Diagnostics.AddError("Create client failed", err.Error())
 		return
 	}
-	// The create response returns user_id; resolve the client id via the list.
-	clientID, err := r.clientIDForUser(ctx, created.UserID)
-	if err != nil {
-		resp.Diagnostics.AddError("Resolve client id failed", err.Error())
+	clientID := created.ID
+	if clientID == 0 && created.UserID > 0 {
+		// Older panels only returned user_id.
+		var err error
+		clientID, err = r.clientIDForUser(ctx, created.UserID)
+		if err != nil {
+			resp.Diagnostics.AddError("Resolve client id failed", err.Error())
+			return
+		}
+	}
+	if clientID <= 0 {
+		resp.Diagnostics.AddError("Create client failed", "Missing client id in create response")
 		return
 	}
 	// Persist the id first so a failed read leaves the created object tracked.

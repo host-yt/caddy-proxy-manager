@@ -92,6 +92,7 @@ services:
       # to flip the per-node capability instead.
       WAF_MODULE_AVAILABLE: ${WAF_MODULE_AVAILABLE:-1}
       GEOIP_AVAILABLE: ${GEOIP_AVAILABLE:-1}
+      DNS01_AVAILABLE: ${DNS01_AVAILABLE:-0}
       RATE_LIMIT_AVAILABLE: ${RATE_LIMIT_AVAILABLE:-1}
       WEIGHTED_LB_AVAILABLE: ${WEIGHTED_LB_AVAILABLE:-1}
     # Reports readiness; it does not restart anything on its own (Compose has
@@ -252,6 +253,7 @@ services:
       HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: ${HPG_TUNNEL_TRANSPORT:-auto}
       HPG_WSTUNNEL_PORT: ${HPG_WSTUNNEL_PORT:-51823}
+      HPG_WSTUNNEL_BIND_ADDR: ${HPG_WSTUNNEL_BIND_ADDR:-172.18.0.1}
       HPG_CADDY_ACCESS_LOG: /var/log/caddy/access.log
       HPG_CADDY_WAF_AUDIT_LOG: /var/log/caddy/waf-audit.log
       # Writable dir for the forwarders' read-offset sidecars. The log volume is

@@ -1127,15 +1127,25 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "user insert failed")
 		return
 	}
-	userID, _ := res.LastInsertId()
+	userID, err := res.LastInsertId()
+	if err != nil || userID <= 0 {
+		apiErr(w, http.StatusInternalServerError, "user id unavailable")
+		return
+	}
 	var extRef sql.NullString
 	if in.ExternalRef != "" {
 		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
 	}
-	if _, err := tx.ExecContext(ctx,
+	res, err = tx.ExecContext(ctx,
 		"INSERT INTO clients (user_id, display_name, external_ref, reseller_id) VALUES (?, ?, ?, ?)",
-		userID, in.Name, extRef, resellerCol); err != nil {
+		userID, in.Name, extRef, resellerCol)
+	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "client insert failed")
+		return
+	}
+	clientID, err := res.LastInsertId()
+	if err != nil || clientID <= 0 {
+		apiErr(w, http.StatusInternalServerError, "client id unavailable")
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -1148,7 +1158,7 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 		EntityID: strconv.FormatInt(userID, 10), Meta: map[string]any{"email": in.Email},
 	})
 	// Return both IDs so callers can reference either record.
-	apiJSON(w, http.StatusCreated, map[string]any{"user_id": userID})
+	apiJSON(w, http.StatusCreated, map[string]any{"id": clientID, "user_id": userID})
 }
 
 // errStaffClientLogin: staff self-provisioning (ensureAdminClient) links a
