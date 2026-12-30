@@ -89,7 +89,7 @@ func (rc *Reconciler) Reconcile(ctx context.Context) {
 	if db == nil {
 		return
 	}
-	// Orphans first, so an IP that moved to another node is freed before re-add.
+	// Retired names need no replacement. Active names are handled in diffAndApply.
 	rc.cleanupOrphans(ctx, db)
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, domain, caddy_node_id, dns_provider_id, dns_steering_ttl
@@ -199,8 +199,7 @@ type ownedRecord struct {
 }
 
 // cleanupOrphans deletes owned records whose route was deleted, disabled or
-// un-steered, whose provider/domain changed, or whose node no longer serves
-// the route at that IP. Ownership is dropped only once the record is gone.
+// un-steered, or whose provider/domain changed.
 func (rc *Reconciler) cleanupOrphans(ctx context.Context, db *sql.DB) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT o.route_id, o.node_id, o.dns_provider_id, o.record_name, o.record_value, o.record_id
@@ -213,9 +212,6 @@ func (rc *Reconciler) cleanupOrphans(ctx context.Context, db *sql.DB) {
 		    OR r.dns_provider_id IS NULL
 		    OR r.dns_provider_id <> o.dns_provider_id
 		    OR r.domain <> o.record_name
-		    OR (r.caddy_node_id <> o.node_id AND NOT EXISTS (
-		        SELECT 1 FROM route_node_assignments rna WHERE rna.route_id = o.route_id AND rna.node_id = o.node_id))
-		    OR NOT EXISTS (SELECT 1 FROM caddy_nodes n WHERE n.id = o.node_id AND n.public_ip = o.record_value)
 		 ORDER BY o.dns_provider_id LIMIT ?`, routeLimit)
 	if err != nil {
 		rc.logger().Warn("dnssteer: list orphaned records", "err", err)
@@ -265,9 +261,17 @@ func (rc *Reconciler) cleanupProvider(ctx context.Context, db *sql.DB, providerI
 		rc.logger().Warn("dnssteer: cleanup list records", "dns_provider_id", providerID, "err", err)
 		return
 	}
+	rc.cleanupRecords(ctx, db, provider, zone, owned, live, nil)
+}
+
+func (rc *Reconciler) cleanupRecords(ctx context.Context, db *sql.DB, provider Provider, zone string, owned []ownedRecord, live []Record, keep map[string]bool) {
 	for _, o := range owned {
 		rec, found := matchOwned(o, live)
 		if found {
+			// A provider may have updated the value under the same ID.
+			if keep[rec.Value] {
+				continue
+			}
 			if _, err := provider.DeleteRecords(ctx, zone, []Record{rec}); err != nil {
 				rc.logger().Warn("dnssteer: cleanup delete", "route_id", o.routeID, "node_id", o.nodeID, "err", err)
 				continue
@@ -404,6 +408,17 @@ func recordType(ip string) string {
 // persisting the per-node outcome to dns_steering_state and auditing changes.
 func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Provider, zone string, sr steeredRoute, candidates []nodeCandidate, existing []Record) {
 	ttl := time.Duration(sr.ttlSeconds) * time.Second
+	// A retired address cannot cover removal of the last current candidate.
+	current := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		current[c.ip] = true
+	}
+	confirmed := make(map[string]bool)
+	for _, rec := range existing {
+		if rec.Name == sr.domain && current[rec.Value] {
+			confirmed[rec.Value] = true
+		}
+	}
 	for _, a := range planActions(sr.domain, candidates, existing) {
 		switch a.kind {
 		case "add":
@@ -416,7 +431,8 @@ func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Pro
 			// On failure the ledger row stays: the call may have applied anyway,
 			// and cleanup drops the row once the record is confirmed absent.
 			created, err := provider.AppendRecords(ctx, zone, []Record{rec})
-			if err != nil || len(created) == 0 {
+			if err != nil || len(created) == 0 || created[0].Name != rec.Name ||
+				created[0].Type != rec.Type || !net.ParseIP(created[0].Value).Equal(net.ParseIP(rec.Value)) {
 				msg := "append failed"
 				if err != nil {
 					msg = err.Error()
@@ -424,6 +440,7 @@ func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Pro
 				rc.recordError(ctx, db, sr.id, a.nodeID, msg)
 				continue
 			}
+			confirmed[rec.Value] = true
 			if _, err := db.ExecContext(ctx,
 				`UPDATE dns_steering_records SET record_id=? WHERE route_id=? AND node_id=? AND record_value=?`,
 				created[0].ID, sr.id, a.nodeID, rec.Value); err != nil {
@@ -432,6 +449,10 @@ func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Pro
 			rc.recordSuccess(ctx, db, sr.id, a.nodeID, rec.Value, true)
 			auditWrite(ctx, db, rc.logger(), "dns.steering.record_added", sr.id, a.nodeID, rec.Value, sr.domain)
 		case "remove":
+			if len(confirmed) <= 1 || !confirmed[a.rec.Value] {
+				continue
+			}
+			delete(confirmed, a.rec.Value)
 			if _, err := provider.DeleteRecords(ctx, zone, []Record{a.rec}); err != nil {
 				rc.recordError(ctx, db, sr.id, a.nodeID, err.Error())
 				continue
@@ -441,6 +462,43 @@ func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Pro
 			auditWrite(ctx, db, rc.logger(), "dns.steering.record_removed", sr.id, a.nodeID, a.rec.Value, sr.domain)
 		}
 	}
+
+	// An IP change or a removed assignment leaves an address outside the
+	// candidate diff. Only retire it once a healthy candidate is live.
+	covered := false
+	for _, c := range candidates {
+		if c.enabled && c.healthy && confirmed[c.ip] {
+			covered = true
+			break
+		}
+	}
+	if !covered {
+		return
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT node_id, record_value, record_id FROM dns_steering_records
+		 WHERE route_id = ? AND dns_provider_id = ? AND record_name = ?`, sr.id, sr.dnsProviderID, sr.domain)
+	if err != nil {
+		rc.logger().Warn("dnssteer: list owned records", "route_id", sr.id, "err", err)
+		return
+	}
+	defer rows.Close()
+	var stale []ownedRecord
+	for rows.Next() {
+		o := ownedRecord{routeID: sr.id, name: sr.domain}
+		if err := rows.Scan(&o.nodeID, &o.value, &o.recordID); err != nil {
+			continue
+		}
+		// An address can move between nodes without changing the DNS record.
+		if !current[o.value] {
+			stale = append(stale, o)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rc.logger().Warn("dnssteer: read owned records", "route_id", sr.id, "err", err)
+		return
+	}
+	rc.cleanupRecords(ctx, db, provider, zone, stale, existing, current)
 }
 
 func auditWrite(ctx context.Context, db *sql.DB, logger *slog.Logger, action string, routeID, nodeID int64, ip, domain string) {

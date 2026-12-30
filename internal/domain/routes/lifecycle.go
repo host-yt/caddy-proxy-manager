@@ -1104,11 +1104,29 @@ func lockCreateOwner(ctx context.Context, tx *sql.Tx, clientID, serviceID int64)
 // Delete removes the route, decrements the node counter, and rebuilds the
 // node config so Caddy stops serving the domain.
 func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
+	return s.deleteRoute(ctx, clientID, routeID, nil)
+}
+
+func (s *Service) deleteRoute(ctx context.Context, clientID, routeID int64, expiredBinding *string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if expiredBinding != nil {
+		// The route may have been renewed or its ID reused since the sweep.
+		var id int64
+		//nolint:gosec // Now and ForUpdate add only fixed dialect expressions.
+		err := tx.QueryRowContext(ctx,
+			"SELECT id FROM routes WHERE id = ? AND route_binding = ? AND expires_at <= "+store.Now()+store.ForUpdate(),
+			routeID, *expiredBinding).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 	allNodes, err := routeNodes(ctx, tx, clientID, routeID)
 	if err != nil {
 		return err
@@ -1329,11 +1347,16 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Service gate: a suspended/terminated service must not have its routes
 	// walked back into a serving status by Reconcile or a late create. Fails
 	// closed - a lookup error holds the route rather than advancing it.
-	if serving, serr := s.serviceServing(ctx, routeID); serr != nil || !serving {
+	serving, err := s.serviceServing(ctx, routeID)
+	if err != nil {
+		s.Logger.Warn("advance: service lookup", "id", routeID, "err", err)
+		return
+	}
+	if !serving {
 		_, _ = s.DB.ExecContext(ctx,
 			`UPDATE routes SET status='disabled', disabled_reason=?, updated_at=NOW()
-			  WHERE id=? AND status <> 'disabled'`, DisabledByServiceSuspend, routeID)
-		s.Logger.Info("route: owning service not active, holding disabled", "id", routeID, "err", serr)
+			  WHERE id=? AND status <> 'disabled'
+			    AND EXISTS (SELECT 1 FROM services WHERE id=routes.service_id AND status <> 'active')`, DisabledByServiceSuspend, routeID)
 		return
 	}
 
@@ -1363,8 +1386,8 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
-		if err == errWAFProbePending {
-			// Keep dns_ok eligible for the queued full push and Reconcile.
+		if err == errWAFProbePending || errors.Is(err, errSnapshotRead) {
+			// Keep dns_ok eligible for the next full push and Reconcile.
 			return
 		}
 		res, uerr := s.DB.ExecContext(ctx,
@@ -1506,29 +1529,32 @@ func cleanRewrite(in CreateInput, pathPrefix string) (string, error) {
 	return up, nil
 }
 
-// DeleteExpired removes ephemeral routes whose expires_at has passed. Leader
-// ticker; each delete goes through Delete so node counters and Caddy follow.
+// DeleteExpired shares the regular deletion path so node counters and Caddy follow.
 func (s *Service) DeleteExpired(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT id FROM routes WHERE expires_at IS NOT NULL AND expires_at <= `+store.Now()+` LIMIT 200`)
+		`SELECT id, route_binding FROM routes WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP LIMIT 200`)
 	if err != nil {
 		s.Logger.Warn("route expiry: list", "err", err)
 		return
 	}
-	var ids []int64
+	type candidate struct {
+		id      int64
+		binding string
+	}
+	var expired []candidate
 	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		var c candidate
+		if rows.Scan(&c.id, &c.binding) == nil {
+			expired = append(expired, c)
 		}
 	}
 	rows.Close()
-	for _, id := range ids {
-		if err := s.Delete(ctx, 0, id); err != nil {
-			s.Logger.Warn("route expiry: delete", "route_id", id, "err", err)
+	for _, c := range expired {
+		if err := s.deleteRoute(ctx, 0, c.id, &c.binding); err != nil {
+			s.Logger.Warn("route expiry: delete", "route_id", c.id, "err", err)
 		}
 	}
 }

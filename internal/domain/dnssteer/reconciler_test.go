@@ -385,6 +385,121 @@ func mustExec(t *testing.T, db *sql.DB, qs ...string) {
 	}
 }
 
+func TestReconcileKeepsLastAddressUntilReplacementConfirmed(t *testing.T) {
+	for _, failure := range []string{"ownership", "provider"} {
+		t.Run(failure, func(t *testing.T) {
+			db := newTestDB(t)
+			mustExec(t, db,
+				`INSERT INTO caddy_nodes (id, public_ip, health_status) VALUES (1,'10.0.0.1','down'), (2,'10.0.0.2','healthy')`,
+				`INSERT INTO dns_providers (id, name, provider, api_token_enc) VALUES (1,'example.com','cloudflare','{"api_token":"tok"}')`,
+				`INSERT INTO routes (id, domain, caddy_node_id, dns_steering_enabled, dns_provider_id) VALUES (1,'app.example.com',1,1,1)`,
+				`INSERT INTO route_node_assignments (route_id, node_id) VALUES (1,2)`)
+			fp := &fakeProvider{records: []Record{
+				{ID: "old", Type: "A", Name: "app.example.com", Value: "10.0.0.1"},
+				{ID: "other", Type: "A", Name: "other.example.com", Value: "10.0.0.3"},
+			}}
+			if failure == "ownership" {
+				mustExec(t, db, `CREATE TRIGGER unavailable BEFORE INSERT ON dns_steering_records
+					BEGIN SELECT RAISE(FAIL, 'unavailable'); END`)
+			} else {
+				fp.appendErr = errors.New("unavailable")
+			}
+			rc := newTestReconciler(db, fp)
+			rc.Reconcile(t.Context())
+			if fp.deleteCalls != 0 || !loadState(t, db, 1)[2].lastError.Valid {
+				t.Fatalf("failed replacement: delete calls=%d, records=%+v", fp.deleteCalls, fp.records)
+			}
+			mustExec(t, db, "DROP TRIGGER IF EXISTS unavailable")
+			fp.appendErr = nil
+			rc.Reconcile(t.Context())
+			if fp.deleteCalls != 1 || len(fp.records) != 2 || fp.records[1].Value != "10.0.0.2" {
+				t.Fatalf("retry: delete calls=%d, records=%+v", fp.deleteCalls, fp.records)
+			}
+		})
+	}
+}
+
+func TestReconcileRetiredAssignmentCannotCoverFailedReplacement(t *testing.T) {
+	db := newTestDB(t)
+	mustExec(t, db,
+		`INSERT INTO caddy_nodes (id, public_ip, health_status) VALUES
+			(1,'10.0.0.1','healthy'), (2,'10.0.0.2','healthy'), (3,'10.0.0.3','healthy')`,
+		`INSERT INTO dns_providers (id, name, provider, api_token_enc) VALUES (1,'example.com','cloudflare','{"api_token":"tok"}')`,
+		`INSERT INTO routes (id, domain, caddy_node_id, dns_steering_enabled, dns_provider_id) VALUES (1,'app.example.com',1,1,1)`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (1,2)`)
+	fp := &fakeProvider{}
+	rc := newTestReconciler(db, fp)
+	rc.Reconcile(t.Context())
+
+	// The anchor goes down as its peer is replaced. Only the anchor is
+	// still assigned among the two addresses already in DNS.
+	setHealth(t, db, 1, true, "down")
+	mustExec(t, db, `DELETE FROM route_node_assignments WHERE route_id=1 AND node_id=2`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (1,3)`)
+	fp.appendErr = errors.New("unavailable")
+	rc.Reconcile(t.Context())
+	state := loadState(t, db, 1)
+	if fp.deleteCalls != 0 || len(fp.records) != 2 || !state[1].present || !state[3].lastError.Valid {
+		t.Fatalf("failed replacement: provider=%+v state=%+v", fp, state)
+	}
+
+	fp.appendErr = nil
+	rc.Reconcile(t.Context())
+	if fp.deleteCalls != 2 || len(fp.records) != 1 || fp.records[0].Value != "10.0.0.3" {
+		t.Fatalf("after recovery: %+v", fp)
+	}
+}
+
+func TestReconcileDefersStaleAddressCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change []string
+		nodeID int64
+		wantIP string
+	}{
+		{"IP change", []string{`UPDATE caddy_nodes SET public_ip='10.0.0.2' WHERE id=1`}, 1, "10.0.0.2"},
+		{"failover", []string{
+			`DELETE FROM route_node_assignments WHERE route_id=1 AND node_id=1`,
+			`UPDATE caddy_nodes SET health_status='healthy' WHERE id=2`,
+		}, 2, "10.0.0.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			mustExec(t, db,
+				`INSERT INTO caddy_nodes (id, public_ip, health_status) VALUES (1,'10.0.0.1','healthy'), (2,'10.0.0.3','down')`,
+				`INSERT INTO dns_providers (id, name, provider, api_token_enc) VALUES (1,'example.com','cloudflare','{"api_token":"tok"}')`,
+				`INSERT INTO routes (id, domain, caddy_node_id, dns_steering_enabled, dns_provider_id) VALUES (1,'app.example.com',2,1,1)`,
+				`INSERT INTO route_node_assignments (route_id, node_id) VALUES (1,1)`)
+			fp := &fakeProvider{}
+			rc := newTestReconciler(db, fp)
+			rc.Reconcile(t.Context())
+			mustExec(t, db, tc.change...)
+			fp.appendErr = errors.New("unavailable")
+			rc.Reconcile(t.Context())
+			if fp.appendCalls != 2 || fp.deleteCalls != 0 || len(fp.records) != 1 || fp.records[0].Value != "10.0.0.1" {
+				t.Fatalf("failed replacement: %+v", fp)
+			}
+			fp.appendErr = nil
+			rc.Reconcile(t.Context())
+			if fp.deleteCalls != 1 || len(fp.records) != 1 || fp.records[0].Value != tc.wantIP {
+				t.Fatalf("after recovery: %+v", fp)
+			}
+			if state := loadState(t, db, 1); !state[tc.nodeID].present || state[tc.nodeID].lastError.Valid {
+				t.Fatalf("replacement state: %+v", state)
+			}
+			// A provider-side update can also satisfy the next change in place.
+			if _, err := db.Exec("UPDATE caddy_nodes SET public_ip='10.0.0.4' WHERE id=?", tc.nodeID); err != nil {
+				t.Fatal(err)
+			}
+			fp.records[0].Value = "10.0.0.4"
+			rc.Reconcile(t.Context())
+			if fp.deleteCalls != 1 || len(fp.records) != 1 {
+				t.Fatalf("deleted replacement with original record ID: %+v", fp)
+			}
+		})
+	}
+}
+
 func TestReconcile_CursorReachesRoutesPastLimit(t *testing.T) {
 	old := routeLimit
 	routeLimit = 2
