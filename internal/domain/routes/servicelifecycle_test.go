@@ -115,6 +115,29 @@ func TestAdvanceRouteHoldsRouteOfSuspendedService(t *testing.T) {
 	}
 }
 
+func TestAdvanceRouteRetriesServiceLookup(t *testing.T) {
+	db := lifecycleDB(t)
+	svc := &Service{DB: db, Logger: slog.Default()}
+	if _, err := db.Exec("ALTER TABLE services RENAME COLUMN status TO unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	svc.advanceRoute(t.Context(), 12)
+	if st, reason := routeState(t, db, 12); st != "pending_dns" || reason != "" {
+		t.Fatalf("after lookup error: %s/%s", st, reason)
+	}
+	if _, err := db.Exec("ALTER TABLE services RENAME COLUMN unavailable TO status"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET domain_verified=0, updated_at=datetime('now','-2 minutes') WHERE id=12"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Reconcile(t.Context())
+	var msg string
+	if err := db.QueryRow("SELECT last_error FROM routes WHERE id=12").Scan(&msg); err != nil || msg != "domain ownership not verified" {
+		t.Fatalf("retry: last_error=%q, err=%v", msg, err)
+	}
+}
+
 func TestSuspendMissingService(t *testing.T) {
 	db := lifecycleDB(t)
 	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}

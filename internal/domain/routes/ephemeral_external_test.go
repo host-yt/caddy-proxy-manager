@@ -196,6 +196,30 @@ func TestCreate_RejectsBadRewrite(t *testing.T) {
 	}
 }
 
+func TestDeleteExpiredRechecksBindingAndExpiry(t *testing.T) {
+	db := lifecycleDB(t)
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	for _, tc := range []struct {
+		name, binding, expiry string
+	}{
+		{"reused", "replacement", "-1 minute"},
+		{"renewed", "", "+1 hour"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := db.Exec(`UPDATE routes SET route_binding=?, expires_at=datetime('now', ?) WHERE id=10`, tc.binding, tc.expiry); err != nil {
+				t.Fatal(err)
+			}
+			original := ""
+			if err := svc.deleteRoute(t.Context(), 0, 10, &original); err != nil {
+				t.Fatal(err)
+			}
+			if st, _ := routeState(t, db, 10); st != "active" {
+				t.Fatalf("route status = %q", st)
+			}
+		})
+	}
+}
+
 func TestDeleteExpired_RemovesAndBuildSkips(t *testing.T) {
 	svc, nodeID := seedConsoleFixture(t)
 	stubScreen(t, func(context.Context, string) error { return nil })

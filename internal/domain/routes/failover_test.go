@@ -48,6 +48,31 @@ func (n *recordingNode) lastLoad() []string {
 	return n.loads[len(n.loads)-1]
 }
 
+func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {
+	db := newPushTestDB(t)
+	healthy := seedCapacityFixture(t, db, 10)
+	for _, q := range []string{
+		"UPDATE node_groups SET mode='failover'",
+		`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, max_routes, is_enabled, health_status, priority, approved_at)
+		 VALUES ('preferred', 'http://127.0.0.1:2', 'preferred.example', 1, 10, 1, 'down', 200, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary, nodes, _, err := nodePlacement(t.Context(), db, 1)
+	if err != nil || primary != healthy || len(nodes) != 1 || nodes[0] != healthy {
+		t.Fatalf("primary=%d nodes=%v err=%v, want only healthy node %d", primary, nodes, err, healthy)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET health_status='unknown' WHERE name='preferred'"); err != nil {
+		t.Fatal(err)
+	}
+	primary, nodes, _, err = nodePlacement(t.Context(), db, 1)
+	if err != nil || primary != healthy || len(nodes) != 2 {
+		t.Fatalf("primary=%d nodes=%v err=%v, want healthy primary with unprobed standby", primary, nodes, err)
+	}
+}
+
 // TestAutoFailover_MovesRoutesOffADownNode is the edge-failover drill: a node
 // that has been down past the grace window must hand its routes to a healthy
 // peer in the same group, and that peer must actually be pushed the config -
@@ -170,6 +195,22 @@ func TestAutoFailover_LeavesTunneledRoutesInPlace(t *testing.T) {
 	}
 	if nodeID != 1 {
 		t.Errorf("tunneled route moved to node %d; its WG interface only exists on node 1", nodeID)
+	}
+
+	exec(`WITH RECURSIVE ids(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM ids WHERE i < ?)
+	      INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status, domain_verified, via_wg_peer_id)
+	      SELECT i, 1, 1, 'tunnel' || i || '.example', 8080, 'active', 1, 1 FROM ids`, failoverBatch)
+	addRoute(t, db, 1, "later.example")
+	exec("UPDATE caddy_nodes SET current_routes=?, max_routes=? WHERE id=1", failoverBatch+1, failoverBatch+1)
+	svc.AutoFailover(ctx)
+	svc.AutoFailover(ctx)
+	if !contains(healthy.lastLoad(), "later.example") {
+		t.Fatal("route after a full batch of tunnel routes did not move")
+	}
+	exec("UPDATE routes SET via_wg_peer_id=NULL WHERE id=1")
+	svc.AutoFailover(ctx)
+	if !contains(healthy.lastLoad(), "tunnel.example") {
+		t.Fatal("sweep did not return to the first route")
 	}
 }
 
