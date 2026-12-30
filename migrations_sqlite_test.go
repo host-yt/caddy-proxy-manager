@@ -113,9 +113,9 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 }
 
-// Version 184 belongs to client AI chat. Nodes already at that version
-// still need the probe cursor before their pending pushes can settle.
-func TestMigrationWAFProbeAfter184(t *testing.T) {
+// Client AI chat (184) and the admin self-plan backfill (185) both precede
+// the WAF probe cursor.
+func TestMigrationWAFProbeAfter185(t *testing.T) {
 	prev := store.Driver()
 	store.SetDriver("sqlite3")
 	t.Cleanup(func() { store.SetDriver(prev) })
@@ -128,13 +128,15 @@ func TestMigrationWAFProbeAfter184(t *testing.T) {
 	}
 	defer db.Close()
 
-	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 184); err != nil {
-		t.Fatal(err)
-	}
 	const probeColumn = `SELECT COUNT(*) FROM pragma_table_info('node_push_pending') WHERE name = 'waf_probe'`
 	var count int
-	if err := db.QueryRowContext(ctx, probeColumn).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("waf_probe must be added after version 184: count=%d, err=%v", count, err)
+	for _, version := range []int64{184, 185} {
+		if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", version); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, probeColumn).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("waf_probe must be added after version %d: count=%d, err=%v", version, count, err)
+		}
 	}
 	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
 		t.Fatal(err)
