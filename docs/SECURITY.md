@@ -72,6 +72,13 @@ portal challenge allows three. Verification requires a successful Redis
 reservation. Success clears the account counter. Recovery codes use four
 groups of four lowercase base32 characters separated by hyphens.
 
+The panel remembers a trusted device for up to 30 days. Migration `00187` adds
+a per-user trust generation. A dedicated HMAC binds trust to that generation,
+the user, the authorization epoch and the expiry. Older cookies require a
+fresh challenge. Enrolling, replacing, disabling or resetting a factor, or
+changing an enrolled SMS number, invalidates device trust and pending panel
+challenges. These changes alone leave sessions and API keys in place.
+
 ### Password reset
 
 A new reset link can be issued through the public form once per minute
@@ -80,6 +87,30 @@ The form gives the same confirmation during the cooldown and for unknown
 addresses. Account lookup, token issuance and mail delivery run in the
 background. If all four workers are busy, the request is skipped before
 token issuance. A failed delivery can be retried after the cooldown.
+
+Changing a login email retires outstanding reset and invitation links.
+The upgrade retires existing links because their destination was never
+recorded. Request a fresh link at the current address. A completed reset
+or staff password replacement removes passkeys and linked providers,
+revokes API keys and ends existing sessions. Add login methods again after
+signing in. If the account's role cannot sign in with a password, the panel
+refuses both operations and keeps existing sign-in methods and reset links
+intact. Client invitations use reset links, so the panel rejects invitations
+in SSO-only mode before creating the account. Use the linked provider or
+passkey, or contact an administrator if you have lost access.
+A matching provider email alone does not guarantee access to an unverified
+local account. Users with the `admin` role can
+expand **Admin password sign-in** on the login page in SSO-only mode.
+
+### Adding login methods
+
+Use the account form to link a provider or the security page to register a
+passkey. Both require the current password. For passwordless or SSO-only
+accounts, submit the form with an empty confirmation field to request a
+single-use email code, then repeat with the code within five minutes.
+This requires SMTP. Redis holds the confirmation and the session-bound
+registration or link state. Direct GET requests with `?link=1` no longer
+start links. The panel emails the account when a method is added.
 
 ### WebAuthn / Passkey
 
@@ -95,7 +126,21 @@ token issuance. A failed delivery can be retried after the cooldown.
 
 ### OAuth2 / OIDC
 
-- Provider-issued tokens validated on callback; account linked by email
+- An existing link takes precedence over the provider email. If a client has
+  no links, the first automatic match by email through OIDC, GitHub or Google
+  retires the previous password, passkeys, reset links, API keys and sessions
+  in the same transaction as the link. To keep existing methods, sign in
+  locally and link the provider explicitly from the account page first.
+- A failed identity write prevents sign-in. Retry the provider flow.
+- Passwordless clients with a linked OIDC identity, including clients created
+  by automatic provisioning, can open **Account → Access portal password**
+  and confirm a password with that identity. Setup requires the original
+  panel session. If the browser omits it on the callback, a same-site page
+  resumes setup with a single-use ticket valid for two minutes. Setup
+  preserves the link and invalidates outstanding reset links. The password
+  also works on the panel when password sign-in is enabled. In SSO-only mode,
+  the portal accepts client passwords only when neither GitHub nor Google
+  is enabled.
 - No OAuth tokens stored long-term
 
 ### API Keys
@@ -160,6 +205,8 @@ the change itself**:
 | Operation | Where |
 |---|---|
 | Role change, deactivate, or admin-set password | user update handler |
+| Login email change | client API, client edit and staff edit |
+| First automatic provider link for a client with no links | provider callback |
 | Admin scope save (`admin_client_scope` / `is_restricted`) | scope editor |
 | Activate / deactivate toggle | user list |
 | Client bulk suspend | client bulk actions |
@@ -169,9 +216,10 @@ the change itself**:
 | Reseller suspend or delete via the API | `PATCH`/`DELETE /api/v1/resellers/{id}` |
 | Promotion that clears confinement (`is_restricted`, `reseller_id`, scope rows) | user update handler |
 
-Redis session purging still runs, but it is an optimisation. The epoch is the
-durable half: if the purge fails or a replica has the session cached, the next
-request still fails the epoch check.
+Redis session purging is an optimisation. First provider login skips the
+session scan and lets stale keys expire. The epoch check rejects old sessions
+on the next request even if a purge fails. Provider notifications and
+per-user Redis cleanup run in the background with separate timeouts.
 
 API keys are epoch-checked too (since 1.4.6, migration `00139`): a key carries
 the owner's epoch from issue time, the lookup joins `users`, and any epoch bump,
@@ -200,6 +248,25 @@ guarantee admin and client sessions get.
 
 ---
 
+## Customer tunnel ownership
+
+The service client must own any customer WireGuard peer used as a destination.
+This applies to all plans and to routes created by administrators. Route creation
+checks the service group and current placements. Each config build checks the
+address that the local node will dial, including cached DNS results. HA tunnels
+use the selected group's local member. Revoked addresses remain allocated until
+the peer row is removed.
+
+An HTTP route with a refused primary or SSO provider returns a terminal 503.
+A refused proxy path stays blocked. The build removes refused pool members
+and checks the primary again if the pool becomes empty. A stream with a refused
+destination enters quarantine. Correct the destination and save the stream
+before resyncing.
+
+For names that remain subject to node-side resolution, the panel can check
+only the answers visible to its own resolver. Use a selected tunnel peer for
+node-local addressing.
+
 ## L4 stream target screening
 
 An L4 stream forwards raw TCP/UDP from a public port to a destination. The
@@ -216,12 +283,12 @@ Built fresh from the database on every screen (no cache):
 |---|---|
 | `caddy_nodes.public_ip`, `wg_ip`, `public_hostname` | exact address / hostname |
 | `caddy_nodes.api_url` | the host part of the URL |
-| `caddy_nodes.tunnel_subnet` | the subnet's network base and the `.1` bridge - the node's own address inside a customer tunnel. Tenant peer addresses in that subnet stay allowed. |
+| `caddy_nodes.tunnel_subnet` | the subnet's network base and the `.1` bridge - the node's own address inside a customer tunnel. Peer addresses are checked separately for ownership. |
 | `settings.wireguard.control_ip` | exact address |
 | `settings.wireguard.subnet` | the **whole** control-plane prefix, because node admin APIs bind their `wg_ip` inside it |
 | any host | port **2019** - this repo publishes Caddy's unauthenticated admin API there |
 
-Ordinary private-network backends and customer tunnel peers are unaffected.
+Ordinary private-network backends and the client's own tunnel peers stay allowed.
 
 ### Fail-closed
 

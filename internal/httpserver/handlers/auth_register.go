@@ -188,7 +188,7 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
-		"INSERT INTO users (email, password_hash, role, is_active, full_name, email_verified) VALUES (?, ?, 'client', 0, ?, 0)",
+		"INSERT INTO users (email, password_hash, password_set, role, is_active, full_name, email_verified) VALUES (?, ?, 1, 'client', 0, ?, 0)",
 		email, hash, email,
 	)
 	if err != nil {

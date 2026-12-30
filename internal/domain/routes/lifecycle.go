@@ -250,9 +250,26 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 		}
 	}
 
-	placement, err := planPlacement(ctx, db, nodeGroupID, ownerClient, in.ViaWGPeerID)
+	placement, err := planCreatePlacement(ctx, db, nodeGroupID, ownerClient, in.ViaWGPeerID)
 	if err != nil {
 		return 0, err
+	}
+
+	// A selected peer is already bound to this client. Its address can
+	// differ on every HA node, so only check independently dialed targets.
+	if in.Kind != "redirect" {
+		target := backendIP
+		if in.External {
+			target = externalHost
+		} else if sameTunnelAddr(backendIP, placement.tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
+			target = ""
+		}
+		if target != "" {
+			err := CheckServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target)
+			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+				return 0, err
+			}
+		}
 	}
 
 	// Insert + increment counter in a transaction.
@@ -270,6 +287,20 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 	// ownership under lock in case the service moved since placement.
 	if err := lockCreateOwner(ctx, tx, ownerClient, in.ServiceID); err != nil {
 		return 0, err
+	}
+	// Without provisioning, screening precedes the transaction. Bind the
+	// write to the service state it checked, including for platform callers.
+	if in.Kind != "redirect" {
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM services
+			WHERE id = ? AND client_id = ? AND node_group_id = ? AND backend_ip = ?`+store.ForUpdate(),
+			in.ServiceID, ownerClient, nodeGroupID, backendIP).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrServiceChanged
+		}
+		if err != nil {
+			return 0, err
+		}
 	}
 	if err := CheckLockedPort(ctx, tx, in.ServiceID, 0, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
@@ -328,7 +359,7 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 	var viaPeer, dnsResolverPeer sql.NullInt64
 	if in.ViaWGPeerID > 0 && kind == "proxy" && !in.External {
 		viaPeer = sql.NullInt64{Int64: in.ViaWGPeerID, Valid: true}
-		if backendIP != "" && backendIP != placement.tunnelPeerIP {
+		if backendIP != "" && !sameTunnelAddr(backendIP, placement.tunnelPeerIP) {
 			backendOverride = sql.NullString{String: backendIP, Valid: true}
 			if !looksLikeIP(backendIP) {
 				dnsResolverPeer = viaPeer
@@ -440,6 +471,81 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 		s.schedulePush(n)
 	}
 	return routeID, nil
+}
+
+// CheckNewHostBackendTx screens a new service before it consumes quota. Only
+// the selected peer's own address can stand for a different IP on each node.
+func CheckNewHostBackendTx(ctx context.Context, tx *sql.Tx, groupID, clientID, peerID int64, host string) error {
+	if peerID > 0 {
+		p, err := planCreatePlacement(ctx, tx, groupID, clientID, peerID)
+		if err != nil {
+			return err
+		}
+		if sameTunnelAddr(host, p.tunnelPeerIP) {
+			return nil
+		}
+	}
+	return CheckServiceBackend(ctx, tx, 0, groupID, clientID, host)
+}
+
+// planCreatePlacement rechecks ownership on every selected node, including
+// fan-out members. Provisioning must use the transaction's connection.
+func planCreatePlacement(ctx context.Context, db placementQueries, groupID, clientID, peerID int64) (routePlacement, error) {
+	p, err := planPlacement(ctx, db, groupID, clientID, peerID)
+	if err != nil || peerID <= 0 {
+		return p, err
+	}
+	if pool, ok := db.(*sql.DB); ok {
+		p.tunnelPeerIP, err = checkTunnelPlacement(ctx, pool, clientID, peerID, p.nodes)
+		return p, err
+	}
+	// A foreign peer with the same group ID cannot supply a missing member.
+	// Include revoked allocations in the conflict check until released.
+	rows, err := db.QueryContext(ctx, `
+		SELECT p_use.node_id, p_use.assigned_ip, other.assigned_ip
+		  FROM customer_wg_peer p_base
+		  JOIN customer_wg_peer p_use ON p_use.client_id = p_base.client_id
+		   AND p_use.status <> 'revoked'
+		   AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
+		  LEFT JOIN customer_wg_peer other ON other.node_id = p_use.node_id
+		   AND other.client_id <> p_use.client_id
+		 WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
+		   AND p_base.assigned_ip = ?`, peerID, clientID, p.tunnelPeerIP)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	covered := make(map[int64]bool, len(p.nodes))
+	for _, id := range p.nodes {
+		covered[id] = false
+	}
+	for rows.Next() {
+		var nodeID int64
+		var local string
+		var other sql.NullString
+		if err := rows.Scan(&nodeID, &local, &other); err != nil {
+			return p, err
+		}
+		if _, placed := covered[nodeID]; !placed {
+			continue
+		}
+		if !tunnelAddr(local).IsValid() {
+			return p, ErrTunnelNotOnNode
+		}
+		if sameTunnelAddr(local, other.String) {
+			return p, ErrForeignTunnel
+		}
+		covered[nodeID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return p, err
+	}
+	for _, ok := range covered {
+		if !ok {
+			return p, ErrTunnelNotOnNode
+		}
+	}
+	return p, nil
 }
 
 // reserveRouteNodes claims capacity and records assignments in the insert

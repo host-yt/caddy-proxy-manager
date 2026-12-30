@@ -21,7 +21,7 @@ var ErrResetTokenInvalid = errors.New("reset token invalid or expired")
 
 // CreateResetTokenIfDue serializes public requests per account even without Redis.
 // A recent link returns an empty token so the response can stay generic.
-func CreateResetTokenIfDue(ctx context.Context, db *sql.DB, userID int64, ip string) (token string, err error) {
+func CreateResetTokenIfDue(ctx context.Context, db *sql.DB, userID int64, email, ip string) (token string, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -32,11 +32,11 @@ func CreateResetTokenIfDue(ctx context.Context, db *sql.DB, userID int64, ip str
 		}
 	}()
 
-	var id int64
-	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = ?"+store.ForUpdate(), userID).Scan(&id); err != nil {
+	current, err := LockEmailTx(ctx, tx, userID)
+	if err != nil || current != email {
 		return "", err
 	}
+	var id int64
 	//nolint:gosec // DateSub uses a fixed one-minute interval. The user ID is bound.
 	err = tx.QueryRowContext(ctx,
 		"SELECT id FROM password_resets WHERE user_id = ? AND created_at > "+store.DateSub(1, "MINUTE")+" LIMIT 1", userID,
@@ -85,25 +85,37 @@ func CreateResetToken(ctx context.Context, db interface {
 }
 
 // ConsumeResetToken verifies the token, marks it used, and returns the user_id.
-func ConsumeResetToken(ctx context.Context, db *sql.DB, plain string) (int64, error) {
-	sum := sha256.Sum256([]byte(plain))
-	hashHex := hex.EncodeToString(sum[:])
+func ConsumeResetToken(ctx context.Context, db *sql.DB, plain string) (uid int64, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, rollbackErr)
+		}
+	}()
+	uid, err = ConsumeResetTokenTx(ctx, tx, plain)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return uid, nil
+}
 
-	var id int64
+// ConsumeResetTokenTx keeps the link and the password change in one transaction.
+func ConsumeResetTokenTx(ctx context.Context, tx *sql.Tx, plain string) (int64, error) {
+	sum := sha256.Sum256([]byte(plain))
+	hashHex := hex.EncodeToString(sum[:])
 	var userID int64
-	// FOR UPDATE row-locks the token so two concurrent requests with the same
-	// token can't both pass the SELECT before either UPDATE commits (strict
-	// single-use).
-	err = tx.QueryRowContext(ctx,
-		`SELECT id, user_id FROM password_resets
-		 WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW() LIMIT 1`+store.ForUpdate(),
+	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
+	err := tx.QueryRowContext(ctx,
+		"SELECT u.id FROM users u JOIN password_resets p ON p.user_id = u.id "+
+			"WHERE p.token_hash = ? AND p.used_at IS NULL AND p.expires_at > NOW() LIMIT 1"+store.ForUpdate(),
 		hashHex,
-	).Scan(&id, &userID)
+	).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrResetTokenInvalid
 	}
@@ -115,10 +127,23 @@ func ConsumeResetToken(ctx context.Context, db *sql.DB, plain string) (int64, er
 	if err := InvalidateResetTokensTx(ctx, tx, userID); err != nil {
 		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
+	return userID, nil
+}
+
+// LockEmailTx serializes address edits with reset link issuance.
+func LockEmailTx(ctx context.Context, tx *sql.Tx, userID int64) (string, error) {
+	var email string
+	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
+	err := tx.QueryRowContext(ctx, "SELECT email FROM users WHERE id = ?"+store.ForUpdate(), userID).Scan(&email)
+	return email, err
+}
+
+// ChangeEmailEpochTx retires both reset and signup links sent to the previous address.
+func ChangeEmailEpochTx(ctx context.Context, tx *sql.Tx, userID int64) (int64, error) {
+	if err := InvalidateResetTokensTx(ctx, tx, userID); err != nil {
 		return 0, err
 	}
-	return userID, nil
+	return BumpEpochTx(ctx, tx, userID)
 }
 
 // InvalidateResetTokensTx retires every unused reset link for userID. Call it

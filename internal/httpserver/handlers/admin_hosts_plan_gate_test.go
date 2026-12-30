@@ -76,14 +76,17 @@ func TestHostsUpdateRejectsStaleScopedMatcher(t *testing.T) {
 	// land while the first request is still validating the rest of the form.
 	changed := false
 	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
-		if !changed && strings.Contains(query, "SELECT r.caddy_node_id, r.service_id, s.backend_ip") {
+		if !changed && strings.Contains(query, "s.backend_ip, r.backend_ip_override") {
 			changed = true
 			return exec(`UPDATE routes SET domain='new.example', domain_verified=1, verify_token='new' WHERE id=7`)
 		}
 		return nil
 	})
 	out := postHostEditScoped(t, db, baseEditForm())
-	if !changed || !strings.Contains(out, "route+changed+during+edit") {
+	if !changed {
+		t.Fatalf("backend read hook did not inject the concurrent edit: %q", out)
+	}
+	if !strings.Contains(out, "route+changed+during+edit") {
 		t.Fatalf("stale save was not rejected: %q", out)
 	}
 	var domain, token, backend string
