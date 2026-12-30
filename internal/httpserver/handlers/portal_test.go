@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,7 @@ func TestPortalSafeBack(t *testing.T) {
 		{"host only", "evil.com/x", "/"},
 		{"javascript scheme", "javascript:alert(1)", "/"},
 		{"relative no slash", "foo/bar", "/"},
+		{"escaped leading slash", "%2Fdashboard", "/"},
 		{"root", "/", "/"},
 		{"deep path", "/a/b/c?x=1&y=2", "/a/b/c?x=1&y=2"},
 		// url.Parse decodes these into "//evil.com" and "/\\evil.com".
@@ -47,15 +49,16 @@ func TestPortalSafeBack(t *testing.T) {
 	}
 }
 
-// The OAuth flow validates the same value three times (start, callback,
-// completion), each pass decoding once more. No pass may emit a path a browser
-// turns into a cross-origin reference.
+// OAuth start, callback and completion must validate the same escaped target.
 func TestPortalSafeBackRepeatedValidation(t *testing.T) {
-	for _, in := range []string{"/%252509/evil.com", "/%2509/evil.com", "/%25252F/evil.com"} {
+	for _, in := range []string{
+		"/%252509/evil.com", "/%2509/evil.com", "/%25252F/evil.com",
+		"/public/100%25", "/public/a%3Fb%23c%2Fd?next=%2Fdocs", "/public/%2525",
+	} {
 		back := in
 		for i := 0; i < 3; i++ {
 			back = portalSafeBack(back, "app.example.com")
-			if strings.ContainsAny(back, "\t\r\n") || strings.HasPrefix(back, "//") {
+			if back != in {
 				t.Fatalf("%q after pass %d = %q", in, i+1, back)
 			}
 		}
@@ -78,6 +81,35 @@ func TestPortalSafeBackTooLong(t *testing.T) {
 	} {
 		if got := portalSafeBack(tc.raw, "h"); got != tc.want {
 			t.Errorf("back beginning %.24q: got %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestRestartPortalVerificationStaysOnOrigin(t *testing.T) {
+	const local = "/public/a%3Fb%2Fc?next=%2Fdocs&tab=2"
+	const repeated = "/public//reports/%2F?tab=2&tab=1"
+	const rootQuery = "/?next=https%3A%2F%2Fother.example&next=%2Fdocs"
+	for _, tc := range []struct{ back, want string }{
+		{local, local},
+		{local + "#fragment", local},
+		{repeated, repeated},
+		{rootQuery, rootQuery},
+		{"/public/100%25?", "/public/100%25"},
+		{"https://other.example/app", "/"},
+		{"//other.example/app", "/"},
+		{"///other.example/app", "/"},
+		{"/%2Fother.example/app", "/"},
+		{"/%5Cother.example/app", "/"},
+		{"/%09/other.example/app", "/"},
+		{"/app?x=1\r\nLocation: //other.example", "/"},
+		{"/bad%ZZ", "/"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "https://app.example/hpg-portal/login", nil)
+		req.Header.Set("X-Forwarded-Host", "other.example")
+		rec := httptest.NewRecorder()
+		restartPortalVerification(rec, req, tc.back)
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != tc.want {
+			t.Errorf("back %q: got %d %q, want 303 %q", tc.back, rec.Code, got, tc.want)
 		}
 	}
 }

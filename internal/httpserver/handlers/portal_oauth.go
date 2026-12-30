@@ -30,6 +30,7 @@ type portalOAuthStatePayload struct {
 	Back     string `json:"back"`
 	Verifier string `json:"verifier"`
 	Host     string `json:"host"`
+	Gate     string `json:"gate,omitempty"`
 	Nonce    string `json:"nonce"`
 }
 
@@ -42,6 +43,7 @@ type portalOAuthHandoff struct {
 	Name     string `json:"n"`
 	Back     string `json:"b"`
 	Host     string `json:"h"`
+	Gate     string `json:"gate,omitempty"`
 	Nonce    string `json:"nonce"`
 	Provider string `json:"p"`
 }
@@ -62,7 +64,13 @@ func (h *PortalHandlers) PortalOAuthStart(w http.ResponseWriter, r *http.Request
 	defer cancel()
 
 	// The handoff later redirects to this host, so it must be one the panel serves.
-	if h.protectedPortalRoute(ctx, host, back) == 0 {
+	gate := r.URL.Query().Get("gate")
+	routes, expired := h.portalLoginRoutes(ctx, host, back, gate)
+	if expired {
+		restartPortalVerification(w, r, back)
+		return
+	}
+	if routes == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -92,7 +100,7 @@ func (h *PortalHandlers) PortalOAuthStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	payload, _ := json.Marshal(portalOAuthStatePayload{Back: back, Verifier: verifier, Host: host, Nonce: nonce})
+	payload, _ := json.Marshal(portalOAuthStatePayload{Back: back, Verifier: verifier, Host: host, Gate: gate, Nonce: nonce})
 	if err := h.RDB.Set(ctx, portalOAuthRedisPrefix+state, payload, portalOAuthStateTTL).Err(); err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
@@ -123,12 +131,36 @@ var portalOAuthErrors = map[string]string{
 // The panel cannot serve the application's login form or issue its CSRF cookie.
 // Recheck the origin from the consumed state before sending the browser back.
 func (h *PortalHandlers) retryPortalOAuth(ctx context.Context, w http.ResponseWriter, r *http.Request, payload portalOAuthStatePayload, reason string) {
-	if h.protectedPortalRoute(ctx, payload.Host, payload.Back) == 0 {
+	routes, expired := h.portalLoginRoutes(ctx, payload.Host, payload.Back, payload.Gate)
+	if expired {
+		h.restartPortalOAuth(ctx, w, r, payload)
+		return
+	}
+	if routes == nil {
 		http.Error(w, "application unavailable", http.StatusForbidden)
 		return
 	}
 	login := portalLoginURL(payload.Back) + "&oauth_error=" + url.QueryEscape(reason)
+	if payload.Gate != "" {
+		login += "&gate=" + url.QueryEscape(payload.Gate)
+	}
 	http.Redirect(w, r, portalHostURL(payload.Host, login, h.Secure), http.StatusSeeOther)
+}
+
+// On the panel origin a relative redirect would go to the wrong host.
+// Check the application's live route before returning for a fresh gate.
+func (h *PortalHandlers) restartPortalOAuth(ctx context.Context, w http.ResponseWriter, r *http.Request, payload portalOAuthStatePayload) {
+	back := portalSafeBack(payload.Back, payload.Host)
+	path, err := url.PathUnescape(portalPathOf(back))
+	if err != nil || h.Portal == nil {
+		http.Error(w, "application unavailable", http.StatusForbidden)
+		return
+	}
+	if id, _, err := h.Portal.RouteForRequest(ctx, payload.Host, path); err != nil || id <= 0 {
+		http.Error(w, "application unavailable", http.StatusForbidden)
+		return
+	}
+	http.Redirect(w, r, portalHostURL(payload.Host, back, h.Secure), http.StatusSeeOther)
 }
 
 // PortalOAuthCallback runs on the panel domain: it verifies state, exchanges
@@ -222,7 +254,12 @@ func (h *PortalHandlers) finishPortalOAuth(ctx context.Context, w http.ResponseW
 		return
 	}
 
-	if !h.portalLoginAllowed(ctx, host, back, userID) {
+	target, expired := h.authorizePortalLogin(ctx, host, back, payload.Gate, userID)
+	if expired {
+		h.restartPortalOAuth(ctx, w, r, payload)
+		return
+	}
+	if target == nil {
 		h.auditPortalLogin(ctx, r, &userID, "portal.oauth.deny", email, host, "not_member")
 		h.retryPortalOAuth(ctx, w, r, payload, "not_member")
 		return
@@ -235,7 +272,7 @@ func (h *PortalHandlers) finishPortalOAuth(ctx context.Context, w http.ResponseW
 	}
 	hf, _ := json.Marshal(portalOAuthHandoff{
 		UserID: userID, Epoch: epoch, Email: email, Name: fullName,
-		Back: back, Host: host, Nonce: payload.Nonce, Provider: provider,
+		Back: back, Host: host, Gate: payload.Gate, Nonce: payload.Nonce, Provider: provider,
 	})
 	if err := h.RDB.Set(ctx, portalOAuthHandoffPrefix+ticket, hf, portalOAuthHandoffTTL).Err(); err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
@@ -243,6 +280,9 @@ func (h *PortalHandlers) finishPortalOAuth(ctx context.Context, w http.ResponseW
 	}
 	// The browser's copy of back is only for retry if the ticket expires.
 	q := url.Values{"ticket": {ticket}, "back": {back}}
+	if payload.Gate != "" {
+		q.Set("gate", payload.Gate)
+	}
 	http.Redirect(w, r, portalHostURL(host, portalOAuthCompletePath, h.Secure)+"?"+q.Encode(), http.StatusSeeOther)
 }
 
@@ -272,8 +312,9 @@ func (h *PortalHandlers) PortalOAuthComplete(w http.ResponseWriter, r *http.Requ
 	raw, err := h.RDB.GetDel(ctx, portalOAuthHandoffPrefix+ticket).Bytes()
 	var hf portalOAuthHandoff
 	if err != nil || json.Unmarshal(raw, &hf) != nil {
+		back, _ := h.portalRetryBack(r)
 		h.renderLogin(w, r, http.StatusForbidden, portalViewData{
-			Error: "Sign-in expired. Please try again.", Back: h.portalRetryBack(r), Host: host,
+			Error: "Sign-in expired. Please try again.", Back: back, Host: host,
 		})
 		return
 	}
@@ -294,30 +335,35 @@ func (h *PortalHandlers) PortalOAuthComplete(w http.ResponseWriter, r *http.Requ
 	needs2FA, err := loginOTPRequired(ctx, db, hf.UserID, hf.Epoch, hf.Email)
 	if err != nil {
 		h.auditPortalLogin(ctx, r, &hf.UserID, "portal.oauth.deny", hf.Email, host, "account_changed")
-		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Your account is disabled.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Your account is disabled.", Back: back, Host: host, Gate: hf.Gate})
 		return
 	}
-	if !h.portalLoginAllowed(ctx, host, back, hf.UserID) {
+	target, expired := h.authorizePortalLogin(ctx, host, back, hf.Gate, hf.UserID)
+	if expired {
+		restartPortalVerification(w, r, back)
+		return
+	}
+	if target == nil {
 		h.auditPortalLogin(ctx, r, &hf.UserID, "portal.oauth.deny", hf.Email, host, "not_member")
 		h.renderLogin(w, r, http.StatusForbidden, portalViewData{
-			Error: "Your account is not authorized for this application.", Back: back, Host: host,
+			Error: "Your account is not authorized for this application.", Back: back, Host: host, Gate: hf.Gate,
 		})
 		return
 	}
 
 	// A provider confirms the primary identity. Local factors still apply.
 	if needs2FA {
-		if h.Auth == nil || h.startPortal2FA(ctx, w, r, hf.UserID, hf.Epoch, hf.Email, hf.Name, back, host, false) != nil {
-			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
+		if h.Auth == nil || h.startPortal2FA(ctx, w, r, hf.UserID, hf.Epoch, hf.Email, hf.Name, back, host, hf.Gate, false) != nil {
+			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host, Gate: hf.Gate})
 			return
 		}
-		redirectPortal2FA(w, r, back, "")
+		redirectPortal2FA(w, r, back, hf.Gate, "")
 		return
 	}
 
-	if err := h.createPortalSession(ctx, w, host, back, hf.UserID, hf.Epoch, hf.Email, hf.Name, false); err != nil {
+	if err := h.createPortalSession(ctx, w, *target, hf.UserID, hf.Epoch, hf.Email, hf.Name, false); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{
-			Error: "Could not create session.", Back: back, Host: host,
+			Error: "Could not create session.", Back: back, Host: host, Gate: hf.Gate,
 		})
 		return
 	}

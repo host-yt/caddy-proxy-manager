@@ -119,7 +119,12 @@ func TestBuildNodeConfigPortalOAuthBeforePublicCatchAll(t *testing.T) {
 // Portal callbacks must reach the panel on every protected name.
 func TestBuildNodeConfigPortalCatchAllUpgrade(t *testing.T) {
 	root := Route{ID: "1",
-		PortalProtect: true, PortalDial: "panel:8080", UpstreamIP: "10.0.0.1", UpstreamPort: 8080}
+		PortalProtect: true, PortalDial: "panel:8080", UpstreamIP: "10.0.0.1", UpstreamPort: 8080,
+		LocationRules: []LocationRule{
+			{Path: "/hpg-portal/login", Action: "block"},
+			{Path: "/hpg-portal/oauth/*", Action: "redirect", RedirectURL: "https://other.test/"},
+		},
+	}
 	legacy := Route{ID: "2", UpstreamIP: "10.0.0.2", UpstreamPort: 8080}
 	for _, tc := range []struct {
 		root, protectedHost, publicHost, prefix string

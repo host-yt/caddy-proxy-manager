@@ -10,6 +10,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 )
 
 var clientPhoneRe = regexp.MustCompile(`^\+[1-9]\d{1,14}$`)
@@ -70,7 +71,7 @@ func (h *ClientHandlers) AccountPage(w http.ResponseWriter, r *http.Request) {
 	d.OIDCEnabled = oidcConfiguredInDB(ctx, db)
 	d.GitHubEnabled = oauthProviderEnabledInDB(ctx, db, "github")
 	d.GoogleEnabled = oauthProviderEnabledInDB(ctx, db, "google")
-	d.PortalPassword = d.OIDCEnabled && canSetPortalPassword(ctx, db, sess)
+	d.PortalPassword = d.OIDCEnabled && canSetPortalPassword(ctx, db, sess, &oauth2x.Service{State: h.State})
 	h.render(w, "account", d)
 }
 

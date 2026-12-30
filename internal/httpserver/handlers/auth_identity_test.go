@@ -1,21 +1,26 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	proxygateway "github.com/host-yt/caddy-proxy-manager"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
@@ -73,6 +78,103 @@ func TestProviderEmailMatch(t *testing.T) {
 	packageExec(t, db, "ALTER TABLE users RENAME COLUMN totp_enabled TO unavailable")
 	if err := save(true); err == nil || countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 1 {
 		t.Fatal("factor lookup failure permitted a new link")
+	}
+}
+
+func TestRecoveryKeepsSSOAdoption(t *testing.T) {
+	h, db := registerTestHandlers(t, "sso-recovery.db")
+	ctx := t.Context()
+	const email = "owner@example.com"
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role, email_verified) VALUES (7, ?, 'original', 'client', 1)", email)
+	ident := providerIdentity{"oidc", "subject", email, "issuer"}
+	if epoch, err := h.saveProviderIdentity(ctx, 7, 0, ident, true, nil); err != nil || epoch != 1 {
+		t.Fatalf("first adoption: epoch %d, %v", epoch, err)
+	}
+	checkRecoveryRelink(t, h, ident, nil)
+}
+
+func TestRecoveryBeforeSSOAdoptionMigration(t *testing.T) {
+	t.Run("retained history", func(t *testing.T) { checkRecoveryUpgrade(t, false) })
+	t.Run("pruned history", func(t *testing.T) { checkRecoveryUpgrade(t, true) })
+}
+
+func checkRecoveryUpgrade(t *testing.T, pruned bool) {
+	t.Helper()
+	prev := store.Driver()
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := store.Open(t.Context(), "sqlite3", filepath.Join(t.TempDir(), "upgrade.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.MigrateUpTo(t.Context(), db, proxygateway.MigrationsFS, "migrations", 191); err != nil {
+		t.Fatal(err)
+	}
+	h := &AuthHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default()}
+	ident := providerIdentity{"oidc", "subject", "owner@example.com", "issuer"}
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role, email_verified) VALUES (7, ?, '', 'client', 1)", ident.email)
+	packageExec(t, db, "INSERT INTO oauth_identities (user_id, provider, subject, issuer) VALUES (7, 'oidc', 'subject', 'issuer')")
+	packageExec(t, db, "INSERT INTO audit_log (user_id, actor_type, action, entity) VALUES (7, 'user', 'oidc.login.success', 'auth')")
+	checkRecoveryRelink(t, h, ident, func(epoch int64) {
+		if pruned {
+			packageExec(t, db, "DELETE FROM audit_log WHERE user_id = 7")
+		}
+		if err := store.MigrateUpTo(t.Context(), db, proxygateway.MigrationsFS, "migrations", 192); err != nil {
+			t.Fatal(err)
+		}
+		if !pruned {
+			return
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/auth/oidc/callback", nil)
+		if _, ok := h.prepareProviderLogin(t.Context(), rec, req, 7, epoch, "client", ident.email, ident, true); ok ||
+			rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "link+this+provider+in+Account") ||
+			countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND sso_adopted IS NULL") != 1 ||
+			countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 {
+			t.Fatal("email match with pruned history must require an explicit account link")
+		}
+		binding, err := auth.SessionBinding(t.Context(), db, 7, epoch, ident.email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess := &auth.Session{UserID: 7, Epoch: epoch, Email: ident.email, Binding: binding}
+		if next, err := h.saveProviderIdentity(t.Context(), 7, epoch, ident, false, sess); err != nil || next != epoch {
+			t.Fatalf("confirmed link: epoch %d, %v", next, err)
+		}
+	})
+}
+
+func checkRecoveryRelink(t *testing.T, h *AuthHandlers, ident providerIdentity, upgrade func(int64)) {
+	t.Helper()
+	ctx, db := t.Context(), h.DB()
+	token, err := auth.CreateResetTokenIfDue(ctx, db, 7, ident.email, "")
+	if err != nil || token == "" {
+		t.Fatalf("reset link: %v", err)
+	}
+	_, epoch, _, err := h.resetPassword(ctx, db, token, "replacement-password")
+	if err != nil || countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 {
+		t.Fatalf("reset must remove links: %v", err)
+	}
+	var replacement string
+	if err := db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id = 7").Scan(&replacement); err != nil || replacement == "" {
+		t.Fatalf("missing replacement password: %v", err)
+	}
+	packageExec(t, db, "INSERT INTO webauthn_credentials (user_id, credential_id, public_key) VALUES (7, 'key', 'public')")
+	packageExec(t, db, "INSERT INTO api_keys (user_id, name, key_prefix, key_hash, auth_epoch) VALUES (7, 'new', '12345678', 'hash', ?)", epoch)
+	if upgrade != nil {
+		upgrade(epoch)
+	}
+	if next, err := h.saveProviderIdentity(ctx, 7, epoch, ident, true, nil); err != nil || next != epoch {
+		t.Fatalf("relink after recovery: epoch %d, %v", next, err)
+	}
+	var current string
+	if err := db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id = 7 AND password_set = 1 AND sso_adopted = 1").Scan(&current); err != nil || current != replacement {
+		t.Fatalf("relink changed the replacement password: %v", err)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM webauthn_credentials") != 1 ||
+		countRows(t, db, "SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL") != 1 ||
+		countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 1 {
+		t.Fatal("relink retired credentials from after recovery")
 	}
 }
 
@@ -185,7 +287,8 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 				}
 				continue
 			}
-			if rec.Code != http.StatusForbidden || session != nil || cookieNamed(rec, "hpg_2fa_pending") != nil {
+			if rec.Code != http.StatusForbidden || session != nil ||
+				cookieNamed(rec, "hpg_2fa_pending") != nil || passkeyLoginCookie(rec) != nil {
 				t.Errorf("%s: expected denial before sign-in, status %d", role, rec.Code)
 			}
 			var reason string
@@ -201,9 +304,37 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, totp_enabled, auth_epoch) VALUES
 		(7, 'client@example.com', 'original', 'client', 1, 3),
 		(8, 'admin@example.com', 'original', 'admin', 1, 3),
-		(9, 'key@example.com', 'original', 'admin', 0, 3)`)
+		(9, 'key@example.com', 'original', 'reseller', 0, 3)`)
 	packageExec(t, db, "INSERT INTO clients (id, user_id, display_name) VALUES (42, 7, 'Client')")
-	packageExec(t, db, "INSERT INTO webauthn_credentials (user_id, credential_id, public_key) VALUES (9, 'key', 'public')")
+	packageExec(t, db, store.UpsertSettingSQL(), "oidc.password_login_disabled", "1", 0)
+	packageExec(t, db, "UPDATE users SET email_verified = 1 WHERE id = 9")
+	wa, err := auth.NewWebAuthn("https://panel.example", "Panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Passkeys = &PasskeyHandlers{DB: h.DB, RDB: rdb, Sessions: h.Sessions, Logger: h.Logger, WA: wa, Auth: h}
+	key, cose := newLegacyKey(t)
+	id := []byte("legacy-key")
+	packageExec(t, db, `INSERT INTO webauthn_credentials (user_id, credential_id, public_key, attestation_type, aaguid, user_present, user_verified)
+		VALUES (9, ?, ?, 'none', zeroblob(16), 1, 1)`, id, cose)
+	finish := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		ticket := passkeyLoginCookie(rec)
+		if rec.Code != http.StatusForbidden || ticket == nil || cookieNamed(rec, "hpg_session") != nil ||
+			cookieNamed(rec, "hpg_2fa_pending") != nil || !strings.Contains(rec.Body.String(), "allowCredentials") {
+			t.Fatalf("expected only an account challenge, status %d", rec.Code)
+		}
+		challenge := strings.TrimPrefix(ticket.Name, "hpg_wa_login_")
+		body := legacyKeyAssertion(t, key, challenge, id, 0x05)
+		req := httptest.NewRequest(http.MethodPost, "https://panel.example/auth/passkey/login/finish", bytes.NewReader(body))
+		req.AddCookie(ticket)
+		done := httptest.NewRecorder()
+		h.Passkeys.LoginFinish(done, req)
+		if done.Code != http.StatusOK || cookieNamed(done, "hpg_session") == nil ||
+			countRows(t, db, "SELECT COUNT(*) FROM webauthn_credentials WHERE last_passwordless_at IS NOT NULL") != 0 {
+			t.Fatalf("legacy key completion: %d %s", done.Code, done.Body.String())
+		}
+	}
 	h.Admin2FARequired = func() (bool, error) { return true, nil }
 
 	for _, tc := range []struct {
@@ -218,9 +349,20 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 		req, rec := jump(tc.email)
 		pending := cookieNamed(rec, "hpg_2fa_pending")
 		if tc.userID == 9 {
-			if rec.Code != http.StatusForbidden || pending != nil || cookieNamed(rec, "hpg_session") != nil ||
-				passkeyLoginCookie(rec) != nil || !strings.Contains(rec.Body.String(), "Sign in with a passkey") {
-				t.Fatalf("expected a passkey prompt, status %d", rec.Code)
+			finish(rec)
+			if countRows(t, db, "SELECT COUNT(*) FROM audit_log WHERE user_id = 9 AND action = 'sso_jump.success'") != 1 {
+				t.Fatal("jump lost its login method")
+			}
+			rec = httptest.NewRecorder()
+			ctx := context.WithValue(t.Context(), oidcLoginKey{}, "settings")
+			ident := providerIdentity{"oidc", "subject", tc.email, "issuer"}
+			if _, ok := h.prepareProviderLogin(ctx, rec, req, 9, 3, "reseller", tc.email, ident, true); ok ||
+				countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 {
+				t.Fatal("email match bypassed the challenge")
+			}
+			finish(rec)
+			if countRows(t, db, "SELECT COUNT(*) FROM settings WHERE `key` = 'oidc.verified_login' AND value = 'settings'") != 1 {
+				t.Fatal("missing OIDC confirmation after passkey login")
 			}
 			continue
 		}

@@ -279,17 +279,20 @@ func (h *PasskeyHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 // ---- login --------------------------------------------------------------
 
 // Keep SessionData named so its JSON methods only handle the WebAuthn
-// session. The password proof must survive the same Redis round trip.
+// session. The first factor must survive the same Redis round trip.
 type passkeyLogin struct {
 	SessionData webauthn.SessionData `json:"session"`
 	AccountID   int64                `json:"account_id,omitempty"`
 	Epoch       int64                `json:"epoch,omitempty"`
 	Generation  int64                `json:"generation,omitempty"`
+	Via         string               `json:"via,omitempty"`
+	Role        string               `json:"role,omitempty"`
+	OIDCLoginID string               `json:"oidc_login_id,omitempty"`
 }
 
 // Older security keys need an allowCredentials list and may return no
 // userHandle. Never issue that list based on an anonymous email lookup.
-func (h *PasskeyHandlers) beginPasswordChallenge(ctx context.Context, db *sql.DB, w http.ResponseWriter, c sessionClaims) (*protocol.CredentialAssertion, error) {
+func (h *PasskeyHandlers) beginAccountChallenge(ctx context.Context, db *sql.DB, w http.ResponseWriter, c sessionClaims, via string) (*protocol.CredentialAssertion, error) {
 	u, err := auth.LoadWAUser(ctx, db, c.UserID)
 	if err != nil {
 		return nil, err
@@ -298,8 +301,10 @@ func (h *PasskeyHandlers) beginPasswordChallenge(ctx context.Context, db *sql.DB
 	if err != nil {
 		return nil, err
 	}
+	loginID, _ := ctx.Value(oidcLoginKey{}).(string)
 	err = h.stashLogin(ctx, w, passkeyLogin{
 		SessionData: *sd, AccountID: c.UserID, Epoch: c.Epoch, Generation: c.Generation,
+		Via: via, Role: c.Role, OIDCLoginID: loginID,
 	})
 	return opts, err
 }
@@ -518,11 +523,16 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	via := "passkey"
 	if login.AccountID != 0 {
-		if claims.Epoch != login.Epoch || claims.Generation != login.Generation {
+		// Jump policy depends on the role, which can change without an epoch bump.
+		if claims.Epoch != login.Epoch || claims.Generation != login.Generation || (login.Via == "sso" && claims.Role != login.Role) {
 			http.Error(w, "Account changed. Please sign in again.", http.StatusUnauthorized)
 			return
 		}
-		via = "password"
+		via = login.Via
+		if via == "" {
+			// Older account-bound tickets were only issued after a password.
+			via = "password"
+		}
 	}
 	role := claims.Role
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(claims)); err != nil {
@@ -530,6 +540,7 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session create failed", http.StatusInternalServerError)
 		return
 	}
+	recordOIDCLogin(ctx, db, h.Logger, via, login.OIDCLoginID)
 	// Only a completed discoverable sign-in proves the credential works alone.
 	// Bind the proof to this enrollment even if the same key is registered again.
 	if login.AccountID == 0 {
@@ -539,8 +550,12 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, _ = db.ExecContext(ctx, `UPDATE users SET last_login_at = NOW() WHERE id = ?`, resolvedUser.ID)
+	action := "login.success"
+	if via == "sso" {
+		action = "sso_jump.success"
+	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
-		UserID: &resolvedUser.ID, Action: "login.success", Entity: "auth", EntityID: resolvedUser.Email,
+		UserID: &resolvedUser.ID, Action: action, Entity: "auth", EntityID: resolvedUser.Email,
 		// uv records what the assertion actually proved, not the credential type.
 		Meta: map[string]any{"role": role, "via": via, "mfa": "passkey", "uv": true},
 	})

@@ -12,13 +12,252 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/portal"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 )
+
+func TestPortalNamedGateSurvivesLogin(t *testing.T) {
+	f := newSMSPortalFixture(t, "named@example.com")
+	f.h.OAuth2X = &oauth2x.Service{DB: f.h.DB}
+	packageExec(t, f.db, "INSERT INTO oauth_providers (provider, enabled, client_id, client_secret, is_encrypted) VALUES ('github', 1, 'test', 'test', 0)")
+	packageExec(t, f.db, "UPDATE routes SET portal_protect = 0 WHERE id = 10")
+	packageExec(t, f.db, "INSERT INTO route_access_grants (route_id, group_id) VALUES (11, 1)")
+	const path = "/public/100%25"
+	const back = path + "?x=1"
+	req := verifyRequest(back)
+	req.Header.Set(caddyapi.PortalRouteHeader, "11")
+	rec := httptest.NewRecorder()
+	f.h.Verify(rec, req)
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || loc.Query().Get("back") != back || loc.Query().Get("gate") == "" {
+		t.Fatalf("missing gate redirect: %s", rec.Header().Get("Location"))
+	}
+	gate := loc.Query().Get("gate")
+	defer f.rdb.Del(t.Context(), portalGatePrefix+gate)
+	rec = httptest.NewRecorder()
+	f.h.LoginPage(rec, httptest.NewRequest(http.MethodGet, "https://app.example"+loc.String(), nil))
+	body := html.UnescapeString(rec.Body.String())
+	if !strings.Contains(body, `name="gate" value="`+gate+`"`) || !strings.Contains(body, `name="back" value="`+back+`"`) {
+		t.Fatal("login form dropped the named route or escaped target")
+	}
+	_, link, _ := strings.Cut(body, `href="/hpg-portal/oauth/github?`)
+	query, _, _ := strings.Cut(link, `"`)
+	if q, err := url.ParseQuery(query); err != nil || q.Get("back") != back || q.Get("gate") != gate {
+		t.Fatal("social link dropped the named route or escaped target")
+	}
+	for _, tc := range []struct{ host, back, gate string }{
+		{"app.example", back, ""}, {"app.example", back, "11"},
+		{"other.example", back, gate}, {"app.example", "/public", gate},
+	} {
+		if target, _ := f.h.authorizePortalLogin(t.Context(), tc.host, tc.back, tc.gate, f.uid); target != nil {
+			t.Fatalf("accepted mismatched gate %+v", tc)
+		}
+	}
+	rec = httptest.NewRecorder()
+	f.h.LoginSubmit(rec, portalPost(portalLoginPath, url.Values{
+		"email": {f.email}, "password": {portalTestPassword}, "back": {back}, "gate": {gate},
+	}))
+	challenge := cookieNamed(rec, portal2FACookie)
+	if challenge == nil {
+		t.Fatalf("missing password challenge: %d", rec.Code)
+	}
+	f.bindSMSCode(t, challenge, nil, time.Minute)
+	rec, ok := f.submitSMSCode(challenge)
+	if !ok || rec.Header().Get("Location") != back {
+		t.Fatalf("named route login: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	session := cookieNamed(rec, portalCookie)
+	defer f.rdb.Del(t.Context(), portalSessPrefix+session.Value)
+	req.AddCookie(session)
+	rec = httptest.NewRecorder()
+	f.h.Verify(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatal("named route did not accept the member")
+	}
+
+	// Sessions outlive login tickets. Logout must issue a new ticket without
+	// the original query and ignore any gate supplied by the browser.
+	if err := f.rdb.Del(t.Context(), portalGatePrefix+gate).Err(); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	f.h.Logout(rec, portalPost("/hpg-portal/logout", url.Values{"gate": {"forged"}}, session))
+	loc, err = url.Parse(rec.Header().Get("Location"))
+	if err != nil || rec.Code != http.StatusSeeOther || loc.Path != portalLoginPath || loc.Query().Get("back") != path {
+		t.Fatalf("logout: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	fresh := loc.Query().Get("gate")
+	if fresh == "" || fresh == gate || fresh == "forged" {
+		t.Fatal("logout did not issue a fresh gate")
+	}
+	defer f.rdb.Del(t.Context(), portalGatePrefix+fresh)
+	if routes, expired := f.h.portalLoginRoutes(t.Context(), "app.example", back, fresh); routes != nil || expired {
+		t.Fatal("logout gate accepted the old query")
+	}
+	payload := portalOAuthStatePayload{Host: "app.example", Back: path, Nonce: "nonce", Gate: fresh}
+	rec = httptest.NewRecorder()
+	f.h.finishPortalOAuth(t.Context(), rec, req, "github", payload, oauth2x.UserInfo{Email: f.email, EmailVerified: true})
+	complete := httptest.NewRequest(http.MethodGet, rec.Header().Get("Location"), nil)
+	// Once redeemed, the handoff supplies the gate even if the browser lost it.
+	complete.URL.RawQuery = url.Values{"ticket": {complete.URL.Query().Get("ticket")}}.Encode()
+	complete.AddCookie(&http.Cookie{Name: portalOAuthStateCookie, Value: payload.Nonce})
+	rec = httptest.NewRecorder()
+	f.h.PortalOAuthComplete(rec, complete)
+	challenge = cookieNamed(rec, portal2FACookie)
+	if challenge == nil || rec.Header().Get("Location") != "/hpg-portal/2fa?back="+url.QueryEscape(path)+"&gate="+fresh {
+		t.Fatalf("missing OAuth challenge or gate: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	f.bindSMSCode(t, challenge, nil, time.Minute)
+	packageExec(t, f.db, "UPDATE routes SET portal_protect = 1 WHERE id = 10")
+	packageExec(t, f.db, "DELETE FROM route_access_grants WHERE route_id = 11")
+	if retry, ok := f.submitSMSCode(challenge); ok || retry.Header().Get("Location") != portalLoginURL(path)+"&gate="+fresh {
+		t.Fatal("revoked named grant must force a retry with the same gate")
+	}
+	packageExec(t, f.db, "UPDATE routes SET status = 'disabled' WHERE id = 11")
+	if routes, expired := f.h.portalLoginRoutes(t.Context(), payload.Host, path, fresh); routes != nil || expired {
+		t.Fatal("stale gate still usable")
+	}
+}
+
+func TestPortalExpiredGateRestartsVerification(t *testing.T) {
+	f := newSMSPortalFixture(t, "gate-expiry@example.com")
+	// Only the named route protects this URL. A retry without a fresh
+	// Verify request cannot reconstruct its authorization requirements.
+	packageExec(t, f.db, "UPDATE routes SET portal_protect = 0 WHERE id = 10")
+	packageExec(t, f.db, "INSERT INTO route_access_grants (route_id, group_id) VALUES (11, 1)")
+	const back = "/public/100%25?x=1&y=2"
+	verify := func() string {
+		t.Helper()
+		req := verifyRequest(back)
+		req.Header.Set(caddyapi.PortalRouteHeader, "11")
+		rec := httptest.NewRecorder()
+		f.h.Verify(rec, req)
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || rec.Code != http.StatusFound || loc.Query().Get("back") != back || loc.Query().Get("gate") == "" {
+			t.Fatalf("gate redirect: %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		return loc.Query().Get("gate")
+	}
+	expire := func(gate string) {
+		t.Helper()
+		if n, err := f.rdb.Del(t.Context(), portalGatePrefix+gate).Result(); err != nil || n != 1 {
+			t.Fatalf("expire gate: deleted %d, %v", n, err)
+		}
+	}
+	login := func(gate string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		f.h.LoginSubmit(rec, portalPost(portalLoginPath, url.Values{
+			"email": {f.email}, "password": {portalTestPassword}, "back": {back}, "gate": {gate},
+		}))
+		return rec
+	}
+	checkRestart := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != back ||
+			cookieNamed(rec, portalCookie) != nil || cookieNamed(rec, portal2FACookie) != nil {
+			t.Fatalf("expected fresh verification, got %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	first := verify()
+	expire(first)
+	checkRestart(login(first))
+	rec := httptest.NewRecorder()
+	f.h.LoginPage(rec, httptest.NewRequest(http.MethodGet, "https://app.example"+portalLoginURL(back)+"&gate="+first, nil))
+	checkRestart(rec)
+	if countRows(t, f.db, "SELECT COUNT(*) FROM audit_log WHERE action = 'portal.access.deny'") != 0 {
+		t.Fatal("ticket expiry was recorded as a membership denial")
+	}
+
+	second := verify()
+	challenge := cookieNamed(login(second), portal2FACookie)
+	if second == first || challenge == nil {
+		t.Fatal("fresh gate did not start MFA")
+	}
+	f.bindSMSCode(t, challenge, nil, time.Minute)
+	expire(second)
+	// The pending challenge supplies the URL even without browser fields.
+	rec, _ = f.submitSMSCode(challenge)
+	checkRestart(rec)
+	// Once the challenge is gone, the form still has the original URL.
+	rec = httptest.NewRecorder()
+	f.h.Portal2FASubmit(rec, portalPost("/hpg-portal/2fa", url.Values{"gate": {second}, "back": {back}}, challenge))
+	checkRestart(rec)
+	rec = httptest.NewRecorder()
+	f.h.Portal2FASubmit(rec, portalPost("/hpg-portal/2fa", url.Values{"gate": {second}, "back": {"//other.example/"}}))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatal("expired gate accepted a cross-origin fallback")
+	}
+
+	fresh := verify()
+	defer f.rdb.Del(t.Context(), portalGatePrefix+fresh)
+	challenge = cookieNamed(login(fresh), portal2FACookie)
+	if challenge == nil {
+		t.Fatal("missing replacement challenge")
+	}
+	f.bindSMSCode(t, challenge, nil, time.Minute)
+	rec, ok := f.submitSMSCode(challenge)
+	if !ok || rec.Header().Get("Location") != back {
+		t.Fatal("member could not complete MFA with a fresh gate")
+	}
+	f.rdb.Del(t.Context(), portalSessPrefix+cookieNamed(rec, portalCookie).Value)
+}
+
+func TestPortalOAuthExpiredGateRechecksOrigin(t *testing.T) {
+	f := newSMSPortalFixture(t, "oauth-expiry@example.com")
+	f.h.Secure = true
+	payload := portalOAuthStatePayload{Host: "app.example", Back: "/public/100%25?x=1", Gate: "expired"}
+	req := httptest.NewRequest(http.MethodGet, "https://panel.example/hpg-portal/oauth/github/callback", nil)
+	rec := httptest.NewRecorder()
+	f.h.retryPortalOAuth(t.Context(), rec, req, payload, "cancelled")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "https://app.example"+payload.Back {
+		t.Fatalf("expired gate: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	packageExec(t, f.db, "UPDATE routes SET status = 'disabled' WHERE id = 10")
+	rec = httptest.NewRecorder()
+	f.h.retryPortalOAuth(t.Context(), rec, req, payload, "cancelled")
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Location") != "" {
+		t.Fatal("expired gate redirected to an unverified origin")
+	}
+}
+
+func TestPortalLogoutRevalidatesNamedRoute(t *testing.T) {
+	f := newSMSPortalFixture(t, "logout@example.com")
+	packageExec(t, f.db, "UPDATE routes SET portal_protect = 0 WHERE id = 10")
+	target := portalGate{Host: "app.example", Back: "/", RouteID: 11}
+	for _, live := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		if err := f.h.createPortalSession(t.Context(), rec, target, f.uid, 0, f.email, "S", false); err != nil {
+			t.Fatal(err)
+		}
+		session := cookieNamed(rec, portalCookie)
+		if !live {
+			packageExec(t, f.db, "UPDATE routes SET status = 'disabled' WHERE id = 11")
+		}
+		rec = httptest.NewRecorder()
+		f.h.Logout(rec, portalPost("/hpg-portal/logout", url.Values{"gate": {"untrusted"}}, session))
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || rec.Code != http.StatusSeeOther || loc.Query().Get("back") != "/" {
+			t.Fatalf("logout: %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		gate := loc.Query().Get("gate")
+		if gate != "" {
+			defer f.rdb.Del(t.Context(), portalGatePrefix+gate)
+		}
+		if routes, _ := f.h.portalLoginRoutes(t.Context(), target.Host, "/", gate); live && routes == nil {
+			t.Fatal("lost the named route for a public root")
+		}
+		if !live && gate != "" {
+			t.Fatal("logout issued a gate for a disabled route")
+		}
+	}
+}
 
 func TestPortalOAuthStartRequiresProtectedRoute(t *testing.T) {
 	db := portalVerifyDB(t)
@@ -32,9 +271,11 @@ func TestPortalOAuthStartRequiresProtectedRoute(t *testing.T) {
 	}{
 		{"/", http.StatusNotFound},
 		{"/team-a", http.StatusServiceUnavailable}, // Redis is unavailable.
+		{"/%74eam-a/100%25", http.StatusServiceUnavailable},
+		{"/%2574eam-a/100%25", http.StatusNotFound},
 	} {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://app.example/hpg-portal/oauth/github?back="+tc.back, nil))
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://app.example/hpg-portal/oauth/github?back="+url.QueryEscape(tc.back), nil))
 		if rec.Code != tc.want || cookieNamed(rec, portalOAuthStateCookie) != nil {
 			t.Errorf("back %q: status %d, want %d without state", tc.back, rec.Code, tc.want)
 		}
@@ -58,7 +299,7 @@ func TestPortalOAuthDeniedCallbackReturnsToApplication(t *testing.T) {
 	db := portalVerifyDB(t)
 	dbf := func() *sql.DB { return db }
 	h := &PortalHandlers{DB: dbf, Portal: portal.New(dbf), OAuth2X: &oauth2x.Service{DB: dbf}, Secure: true, Logger: slog.Default()}
-	if _, err := db.Exec("INSERT INTO oauth_providers (provider, enabled, client_id) VALUES ('github', 1, 'test')"); err != nil {
+	if _, err := db.Exec("INSERT INTO oauth_providers (provider, enabled, client_id, client_secret, is_encrypted) VALUES ('github', 1, 'test', 'test', 0)"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("INSERT INTO users (email, password_hash, role, is_active) VALUES ('denied@example.com', 'x', 'client', 1)"); err != nil {
@@ -128,7 +369,7 @@ func TestPortalOAuthHandoffRetryBack(t *testing.T) {
 	for _, query := range []string{
 		"UPDATE routes SET portal_protect = 0 WHERE id = 10",
 		"INSERT INTO route_access_grants (route_id, group_id) VALUES (11, 1)",
-		"INSERT INTO oauth_providers (provider, enabled, client_id) VALUES ('github', 1, 'test')",
+		"INSERT INTO oauth_providers (provider, enabled, client_id, client_secret, is_encrypted) VALUES ('github', 1, 'test', 'test', 0)",
 	} {
 		if _, err := f.db.Exec(query); err != nil {
 			t.Fatal(err)
