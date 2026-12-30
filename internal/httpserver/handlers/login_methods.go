@@ -90,9 +90,9 @@ func (h *AuthHandlers) preparePortalPassword(ctx context.Context, w http.Respons
 }
 
 const (
-	portalPasswordPath   = "/auth/oidc/portal-password"
-	portalPasswordCookie = "hpg_portal_password"
-	portalPasswordPrefix = "hpg:oidc-portal-password:"
+	portalContinuePath        = "/auth/oidc/portal-password"
+	portalContinueCookieName  = "hpg_portal_password"
+	portalContinueRedisPrefix = "hpg:oidc-portal-password:"
 )
 
 type portalPasswordProof struct {
@@ -115,7 +115,7 @@ func (h *AuthHandlers) portalPasswordCallback(ctx context.Context, w http.Respon
 	// opaque, single-use handle leaves Redis, never the hash or session proof.
 	token := rand.Text()
 	data, err := json.Marshal(proof)
-	if err != nil || h.RDB.Set(ctx, portalPasswordPrefix+token, data, onceCookieTTL*time.Second).Err() != nil {
+	if err != nil || h.RDB.Set(ctx, portalContinueRedisPrefix+token, data, onceCookieTTL*time.Second).Err() != nil {
 		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
 		return
 	}
@@ -127,25 +127,25 @@ var portalPasswordContinueTmpl = template.Must(template.New("portal_password_con
 <a href="{{.}}">Continue setting your access portal password</a></html>`))
 
 func (h *AuthHandlers) renderPortalPasswordContinue(w http.ResponseWriter, r *http.Request, token string) {
-	setOnceCookie(w, r, h.Sessions, portalPasswordCookie, portalPasswordPath, token)
+	setOnceCookie(w, r, h.Sessions, portalContinueCookieName, portalContinuePath, token)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if err := portalPasswordContinueTmpl.Execute(w, portalPasswordPath); err != nil {
+	if err := portalPasswordContinueTmpl.Execute(w, portalContinuePath); err != nil {
 		h.Logger.Error("render portal password continuation", "err", err)
 	}
 }
 
 // PortalPasswordContinue resumes only the password branch of a verified callback.
 func (h *AuthHandlers) PortalPasswordContinue(w http.ResponseWriter, r *http.Request) {
-	token := takeOnceCookie(w, r, h.Sessions, portalPasswordCookie, portalPasswordPath)
+	token := takeOnceCookie(w, r, h.Sessions, portalContinueCookieName, portalContinuePath)
 	if token == "" || h.RDB == nil {
 		http.Error(w, "Password setup unavailable.", http.StatusForbidden)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	data, err := h.RDB.GetDel(ctx, portalPasswordPrefix+token).Bytes()
+	data, err := h.RDB.GetDel(ctx, portalContinueRedisPrefix+token).Bytes()
 	var proof portalPasswordProof
 	if err != nil || json.Unmarshal(data, &proof) != nil {
 		http.Error(w, "Password setup expired. Try again.", http.StatusForbidden)

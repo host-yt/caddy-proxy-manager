@@ -40,16 +40,17 @@ func TestPortalPasswordContinueKeepsTicketInCookie(t *testing.T) {
 	const ticket = "continuation-ticket"
 	h.renderPortalPasswordContinue(rec, req, ticket)
 
-	c := cookieNamed(rec, portalPasswordCookie)
-	if c == nil || c.Value != ticket || c.Path != portalPasswordPath || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode {
+	const continuePath = "/auth/oidc/portal-password"
+	c := cookieNamed(rec, "hpg_portal_password")
+	if c == nil || c.Value != ticket || c.Path != continuePath || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode {
 		t.Fatal("expected a strict, secure ticket cookie scoped to the continuation path")
 	}
 	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatal("expected a non-cacheable continuation page without an HTTP redirect or referrer")
 	}
 	body := rec.Body.String()
-	if strings.Contains(body, ticket) || !strings.Contains(body, `content="0;url=`+portalPasswordPath+`"`) ||
-		!strings.Contains(body, `href="`+portalPasswordPath+`"`) {
+	if strings.Contains(body, ticket) || !strings.Contains(body, `content="0;url=`+continuePath+`"`) ||
+		!strings.Contains(body, `href="`+continuePath+`"`) {
 		t.Fatal("refresh and fallback link must use the continuation path without exposing the ticket")
 	}
 }
