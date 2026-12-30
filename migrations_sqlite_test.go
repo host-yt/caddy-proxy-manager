@@ -3,11 +3,13 @@ package proxygateway_test
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
 
 	proxygateway "github.com/host-yt/caddy-proxy-manager"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -312,5 +314,124 @@ func checkNodeApprovedBackfill(ctx context.Context, t *testing.T, db *sql.DB) {
 		if !ok {
 			t.Errorf("node %d: want %s after backfill", c.id, c.cond)
 		}
+	}
+}
+
+func TestLegacyDomainClaimsSQLite(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := store.Open(t.Context(), "sqlite3", filepath.Join(t.TempDir(), "claims.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	checkLegacyDomainClaims(t, db)
+}
+
+func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 120); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO node_groups (id, name) VALUES (1, 'default')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, is_enabled) VALUES (1, 'edge', 'http://127.0.0.1:1', 1, 1)`,
+		`INSERT INTO plans (id, name, node_group_id) VALUES (1, 'basic', 1)`,
+		`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@x', 'h', 'client'), (2, 'b@x', 'h', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'first'), (2, 2, 'second')`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		 VALUES (1, 1, 'one', '10.0.0.5', 1, 65535, 1, 1), (2, 2, 'two', '10.0.0.6', 1, 65535, 1, 1)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status, ssl_issued_at)
+		 VALUES (1, 1, 1, 'live.example', 8001, 'active', NULL),
+		        (2, 1, 1, 'pending.example', 8002, 'pending_dns', NULL),
+		        (3, 1, 1, 'another.example', 8003, 'pending_dns', NULL),
+		        (4, 1, 1, 'issued.example', 8004, 'pending_dns', CURRENT_TIMESTAMP),
+		        (5, 1, 1, 'disabled.example', 8005, 'disabled', NULL),
+		        (6, 1, 1, 'failed.example', 8006, 'failed', NULL),
+		        (7, 1, 1, 'compiled.example', 8007, 'pending_dns', NULL),
+		        (9, 1, 1, 'http.example', 8009, 'pending_dns', NULL),
+		        (10, 2, 1, 'suspended.example', 8010, 'disabled', NULL),
+		        (11, 2, 1, 'suspended-http.example', 8011, 'disabled', NULL),
+		        (12, 1, 1, 'incremental.example', 8012, 'active', NULL),
+		        (13, 2, 1, 'suspended-incremental.example', 8013, 'active', NULL),
+		        (14, 1, 1, 'pushed-tls.example', 8014, 'pending_dns', NULL),
+		        (15, 1, 1, 'http-to-tls.example', 8015, 'active', NULL),
+		        (16, 2, 1, 'suspended-http-to-tls.example', 8016, 'active', NULL)`,
+		`UPDATE routes SET ssl_enabled=0, last_pushed_at=CURRENT_TIMESTAMP WHERE id IN (9,11)`,
+		`UPDATE routes SET last_pushed_at=CURRENT_TIMESTAMP WHERE id=14`,
+		// v1.2.1 activated HTTP routes after incremental pushes without
+		// stamping last_pushed_at. The API could then enable TLS without
+		// another push before DNS failure or suspension hid the active status.
+		`UPDATE routes SET ssl_enabled=0, force_https=0, dns_checked_at=CURRENT_TIMESTAMP WHERE id IN (12,13,15,16)`,
+		`UPDATE routes SET ssl_enabled=1, force_https=1 WHERE id IN (15,16)`,
+		`UPDATE routes SET status='pending_dns', last_error='DNS mismatch', dns_checked_at=CURRENT_TIMESTAMP WHERE id IN (12,15)`,
+		`UPDATE routes SET status='disabled' WHERE id IN (13,16)`,
+		`UPDATE services SET status='suspended' WHERE id=2`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 181); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE routes SET last_compile_status='ok' WHERE id=7"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO routes
+		(id, service_id, caddy_node_id, domain, upstream_port, status, domain_verified, created_at)
+		VALUES (8, 1, 1, 'platform.example', 8008, 'pending_dns', 1, '2037-01-01 00:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var reset, suspended, tokens, preserved, modern int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
+		 WHERE r.id IN (2,3) AND l.proof_reset=1 AND r.domain_verified=0 AND r.status='pending_dns'
+		   AND LENGTH(r.verify_token)=32 AND r.claim_scope=r.service_id),
+		(SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
+		 WHERE r.id=10 AND l.proof_reset=1 AND r.domain_verified=0 AND r.status='disabled'
+		   AND r.disabled_reason='service_suspended' AND LENGTH(r.verify_token)=32 AND r.claim_scope=r.service_id),
+		(SELECT COUNT(DISTINCT verify_token) FROM routes WHERE id IN (2,3,10)),
+		(SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
+		 WHERE r.id IN (1,4,5,6,7,9,11,14) AND l.proof_reset=0 AND r.domain_verified=1
+		   AND r.verify_token='' AND r.status=l.prior_status),
+		(SELECT COUNT(*) FROM routes WHERE id=8 AND domain_verified=1 AND verify_token='')`).Scan(&reset, &suspended, &tokens, &preserved, &modern); err != nil {
+		t.Fatal(err)
+	}
+	if reset != 2 || suspended != 1 || tokens != 3 || preserved != 8 || modern != 1 {
+		t.Fatalf("reset=%d suspended=%d unique tokens=%d preserved=%d modern=%d", reset, suspended, tokens, preserved, modern)
+	}
+	var incremental int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routes r JOIN route_domain_legacy_claims l ON l.route_id=r.id
+		WHERE l.proof_reset=0 AND r.domain_verified=1 AND r.verify_token='' AND r.claim_scope=0
+		  AND ((r.id IN (12,13) AND r.ssl_enabled=0) OR (r.id IN (15,16) AND r.ssl_enabled=1))
+		  AND r.dns_checked_at IS NOT NULL AND r.ssl_issued_at IS NULL AND r.last_pushed_at IS NULL AND r.last_compile_status=''
+		  AND r.status=l.prior_status AND ((r.id IN (12,15) AND r.status='pending_dns' AND r.last_error='DNS mismatch')
+		    OR (r.id IN (13,16) AND r.status='disabled' AND r.disabled_reason='service_suspended'))`).Scan(&incremental); err != nil || incremental != 4 {
+		t.Fatalf("incrementally pushed HTTP routes retained for review=%d, err=%v", incremental, err)
+	}
+	svc := routes.Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000}
+	if err := svc.ResumeService(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	var resumed int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routes WHERE disabled_reason IS NULL
+		AND ((id=10 AND domain_verified=0 AND status='pending_dns' AND LENGTH(verify_token)=32)
+		  OR (id IN (11,13,16) AND domain_verified=1 AND status='active'))`).Scan(&resumed); err != nil || resumed != 4 {
+		t.Fatalf("resume preserved verification decisions on %d routes, err=%v", resumed, err)
+	}
+	if _, err := svc.Create(ctx, 2, routes.CreateInput{
+		ServiceID: 2, Domain: "pending.example", UpstreamPort: 9000, Disabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var claims int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM routes WHERE domain='pending.example' AND domain_verified=0").Scan(&claims); err != nil || claims != 2 {
+		t.Fatalf("pending claims=%d err=%v", claims, err)
 	}
 }

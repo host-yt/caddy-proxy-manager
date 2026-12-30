@@ -69,6 +69,9 @@
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-domain">Domain (primary)</label>
         <input id="f-domain" name="domain" value="{{.Domain}}" required class="r-input w-full font-mono">
         {{with index .FieldErrors "domain"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+        {{if and (not .DomainVerified) .VerifyToken (not .FieldErrors)}}
+        <p class="t-caption text-muted mt-2">Publish <code>{{.VerifyToken}}</code> as a TXT record at <code>_hpg-verify.{{.Domain}}</code>, then choose Retry on the hosts list.</p>
+        {{end}}
       </div>
       <div>
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-aliases">Additional domains (aliases, comma-separated)</label>

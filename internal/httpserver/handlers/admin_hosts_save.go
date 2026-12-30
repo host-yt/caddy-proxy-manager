@@ -19,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // HostsUpdate handles POST /admin/hosts/{id}/edit.
@@ -675,11 +676,10 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Aliases count: they are emitted into the same Caddy host matcher, so an
 	// alias-only edit is a hostname claim exactly like a domain change.
 	mctx, mcancel := context.WithTimeout(r.Context(), 5*time.Second)
-	var oldDomain, oldPath, oldAliases, oldAliasesVerified string
+	var oldDomain, oldPath, oldAliases string
 	if merr := h.DB().QueryRowContext(mctx,
-		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,''),
-		        COALESCE(aliases_verified,'') FROM routes WHERE id = ?`, id,
-	).Scan(&oldDomain, &oldPath, &oldAliases, &oldAliasesVerified); merr != nil {
+		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,'') FROM routes WHERE id = ?`, id,
+	).Scan(&oldDomain, &oldPath, &oldAliases); merr != nil {
 		mcancel()
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "route not found")
 		return
@@ -1021,34 +1021,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	case kind == "proxy" && backendIP != "":
 		newOverride = sql.NullString{String: backendIP, Valid: true}
 	}
-	if _, err := h.DB().ExecContext(ctx,
-		"UPDATE routes SET backend_ip_override = ? WHERE id = ?", newOverride, id); err != nil {
-		h.Logger.Warn("host update: route backend_ip_override", "route_id", id, "err", err)
-		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "backend IP update failed")
-		return
-	}
-	// Audit on EFFECTIVE-backend change. Prev = prior override if set else
-	// service backend. New = new override if set else service backend.
-	// This catches override clears (override→null falls back to service)
-	// and audits stale-override drops on kind=redirect, which the simple
-	// `backendIP != currentBackendIP` gate would silently miss.
-	prevEffective := currentBackendIP
-	if prevOverride.Valid && prevOverride.String != "" {
-		prevEffective = prevOverride.String
-	}
-	newEffective := currentBackendIP
-	if newOverride.Valid && newOverride.String != "" {
-		newEffective = newOverride.String
-	}
-	if prevEffective != newEffective {
-		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
-			UserID: actorUserID(sess), Action: "admin.route.backend_ip.change", Entity: "route",
-			EntityID: itoa64(id),
-			Meta:     map[string]any{"old": prevEffective, "new": newEffective},
-		})
-	}
-	_ = serviceID
-
 	var tagVal sql.NullString
 	if tag != "" {
 		tagVal = sql.NullString{String: tag, Valid: true}
@@ -1130,32 +1102,8 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		cfVal = sql.NullString{String: cfJSON, Valid: true}
 	}
 
-	// A matcher change re-arms ownership proof for every non-platform caller:
-	// otherwise a scoped admin re-points a verified route at a victim hostname
-	// and the next resync serves it. Reset rides the same tx as the edit so no
-	// resync window ever sees the new domain still flagged verified.
-	resetVerification := h.verificationResetRequired(ctx, sess, matcherChanged)
-	// Aliases carry their own proof. Only a full platform admin is trusted to
-	// name a hostname outright; for anyone else a newly added alias stays
-	// unproven, so it is neither emitted nor eligible for a certificate.
-	aliasesVerified := aliases
-	if h.verificationResetRequired(ctx, sess, true) {
-		aliasesVerified = keepProvenHosts(oldAliasesVerified, aliases)
-	}
-	var aliasesVerifiedVal sql.NullString
-	if aliasesVerified != "" {
-		aliasesVerifiedVal = sql.NullString{String: aliasesVerified, Valid: true}
-	}
-	var verifyToken string
-	if resetVerification {
-		t, terr := routes.NewVerifyToken()
-		if terr != nil {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
-			return
-		}
-		verifyToken = t
-	}
-
+	// Scope resolution may query the DB. Do it before taking the writer connection.
+	needsProof := h.verificationResetRequired(ctx, sess, true)
 	tx, txErr := h.DB().BeginTx(ctx, nil)
 	if txErr != nil {
 		h.Logger.Warn("host update: begin tx", "id", id, "err", txErr)
@@ -1180,14 +1128,27 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// Re-check the hostname claims INSIDE the tx: the pre-checks above race a
 	// concurrent save that could land the same domain or alias in between.
+	aliasHosts := splitHostCSV(aliases)
 	if matcherChanged {
-		if clash, cerr := domainCollision(ctx, tx, domain, id); cerr != nil {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "domain collision check failed")
-			return
-		} else if clash {
-			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "domain", "domain "+domain+" is already used by another route")
+		if err := routes.CheckRouteClaim(ctx, tx, ownerClientID, id, domain, pathPrefix, aliasHosts...); err != nil {
+			redirectWithFlash(w, r, editPath, "", "domain collision check failed")
 			return
 		}
+	} else if err := routes.LockClaimHosts(ctx, tx, aliasHosts...); err != nil {
+		redirectWithFlash(w, r, editPath, "", "aliases: collision check failed")
+		return
+	}
+
+	// Reject a stale matcher before applying any part of this save. The lock
+	// also keeps alias proofs current through either UPDATE branch below.
+	var liveDomain, livePath, liveAliases, liveVerified string
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
+		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,''), COALESCE(aliases_verified,'')
+		   FROM routes WHERE id=? AND service_id=?`+store.ForUpdate(), id, serviceID,
+	).Scan(&liveDomain, &livePath, &liveAliases, &liveVerified); err != nil ||
+		liveDomain != oldDomain || livePath != oldPath || liveAliases != oldAliases {
+		redirectWithFlash(w, r, editPath, "", "route changed during edit, reload and retry")
+		return
 	}
 	if aliases != "" {
 		clash, cerr := aliasCollision(ctx, tx, aliases, id)
@@ -1196,9 +1157,43 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if clash != "" {
+			_ = tx.Rollback() // Rendering the form needs the SQLite connection.
 			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "aliases", "alias "+clash+" is already used by another route")
 			return
 		}
+	}
+
+	// A matcher change re-arms ownership proof for every non-platform caller:
+	// otherwise a scoped admin re-points a verified route at a victim hostname
+	// and the next resync serves it. Reset rides the same tx as the edit so no
+	// resync window ever sees the new domain still flagged verified.
+	resetVerification := matcherChanged && needsProof
+	// Aliases carry their own proof. Only a full platform admin is trusted to
+	// name a hostname outright; for anyone else a newly added alias stays
+	// unproven, so it is neither emitted nor eligible for a certificate.
+	aliasesVerified := aliases
+	if needsProof {
+		aliasesVerified = keepProvenHosts(liveVerified, aliases)
+	}
+	var aliasesVerifiedVal sql.NullString
+	if aliasesVerified != "" {
+		aliasesVerifiedVal = sql.NullString{String: aliasesVerified, Valid: true}
+	}
+	var verifyToken string
+	if resetVerification {
+		t, terr := routes.NewVerifyToken()
+		if terr != nil {
+			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
+			return
+		}
+		verifyToken = t
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE routes SET backend_ip_override = ? WHERE id = ?", newOverride, id); err != nil {
+		h.Logger.Warn("host update: route backend_ip_override", "route_id", id, "err", err)
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "backend IP update failed")
+		return
 	}
 
 	// Two UPDATE branches: when 'keep current password' is ticked we
@@ -1362,7 +1357,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			id)
 	}
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "another route already owns this domain+path")
 			return
 		}
@@ -1406,6 +1401,26 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("host update: commit", "id", id, "err", cerr)
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 		return
+	}
+	// Audit on EFFECTIVE-backend change. Prev = prior override if set else
+	// service backend. New = new override if set else service backend.
+	// This catches override clears (override→null falls back to service)
+	// and audits stale-override drops on kind=redirect, which the simple
+	// `backendIP != currentBackendIP` gate would silently miss.
+	prevEffective := currentBackendIP
+	if prevOverride.Valid && prevOverride.String != "" {
+		prevEffective = prevOverride.String
+	}
+	newEffective := currentBackendIP
+	if newOverride.Valid && newOverride.String != "" {
+		newEffective = newOverride.String
+	}
+	if prevEffective != newEffective {
+		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+			UserID: actorUserID(sess), Action: "admin.route.backend_ip.change", Entity: "route",
+			EntityID: itoa64(id),
+			Meta:     map[string]any{"old": prevEffective, "new": newEffective},
+		})
 	}
 	// Permissive SSO is a deliberate, named exception: record who chose it,
 	// because the gate then covers only document loads.
