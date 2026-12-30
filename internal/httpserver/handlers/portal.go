@@ -562,8 +562,9 @@ func redirectPortal2FA(w http.ResponseWriter, r *http.Request, back, gate, metho
 // Only Caddy can re-establish which named route guards the original URL.
 // The browser's fallback is a redirect destination, never a grant.
 func restartPortalVerification(w http.ResponseWriter, r *http.Request, back string) {
-	// Keep Location relative to the browser's origin, independent of forwarded headers.
-	http.Redirect(w, r, portalSafeBack(back, ""), http.StatusSeeOther)
+	// Send only the validated path and query, independent of forwarded headers.
+	target := portalBackURL(back)
+	http.Redirect(w, r, target.RequestURI(), http.StatusSeeOther)
 }
 
 func (h *PortalHandlers) portalRetryBack(r *http.Request) (string, bool) {
@@ -1249,6 +1250,13 @@ func portalHostURL(host, path string, secure bool) string {
 // scheme, host, backslash, or protocol-relative form is rejected to "/". This
 // is the load-bearing security check for the login handshake.
 func portalSafeBack(raw, host string) string {
+	target := portalBackURL(raw)
+	return target.RequestURI()
+}
+
+// Build a fresh URL containing only the fields needed for an origin-form request.
+func portalBackURL(raw string) url.URL {
+	root := url.URL{Path: "/"}
 	raw = strings.TrimSpace(raw)
 	if len(raw) > portalMaxBackLen {
 		// A long query must not turn a protected path into a public root.
@@ -1256,39 +1264,40 @@ func portalSafeBack(raw, host string) string {
 		raw = portalPathOf(raw)
 	}
 	if raw == "" || len(raw) > portalMaxBackLen {
-		return "/"
+		return root
 	}
 	// Reject protocol-relative ("//evil") and backslash tricks outright.
 	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.Contains(raw, "\\") {
-		return "/"
+		return root
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "/"
+		return root
 	}
 	// Must be a path-only reference: no scheme, no host (same-origin only).
 	if u.IsAbs() || u.Host != "" || u.Scheme != "" {
-		return "/"
+		return root
 	}
 	// u.Path is decoded: "/%2F/evil.com" becomes "//evil.com", which browsers
 	// follow cross-origin, so re-check the decoded form.
 	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
-		return "/"
+		return root
 	}
 	// Browsers can drop tab/CR/LF from a Location. Reject decoded controls.
 	if strings.ContainsFunc(u.Path, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
-		return "/"
+		return root
 	}
 	// Every login stage validates the same escaped path. Decoding it here
 	// would turn %25 into a bare percent and %3F into a query delimiter.
-	out := u.EscapedPath()
-	if len(out) > portalMaxBackLen {
-		return "/"
+	pathLen := len(u.EscapedPath())
+	if pathLen > portalMaxBackLen {
+		return root
 	}
-	if u.RawQuery != "" && len(out)+1+len(u.RawQuery) <= portalMaxBackLen {
-		out += "?" + u.RawQuery
+	target := url.URL{Path: u.Path, RawPath: u.RawPath}
+	if pathLen+1+len(u.RawQuery) <= portalMaxBackLen {
+		target.RawQuery = u.RawQuery
 	}
-	return out
+	return target
 }
 
 // The portal has no OIDC flow, so disabling passwords requires a usable alternative.
