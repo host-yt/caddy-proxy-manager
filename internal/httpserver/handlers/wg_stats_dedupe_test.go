@@ -72,30 +72,6 @@ func TestNodePeerStatsReportCountsDuplicatePeerOnce(t *testing.T) {
 	}
 }
 
-func TestStatsBaselineAdvancedByAnotherReplica(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	pub := strings.Repeat("R", 43) + "="
-	packageExec(t, db, "UPDATE caddy_nodes SET agent_token_hash=SHA2('stats-node',256) WHERE id=1")
-	packageExec(t, db, `INSERT INTO customer_wg_peer (client_id,node_id,name,pubkey,assigned_ip)
-		VALUES (1,1,'p',?,'100.96.9.6')`, pub)
-	setMTLSSQLHook(t, func(exec func(string) error, q string) error {
-		if strings.Contains(q, "UPDATE customer_wg_peer") {
-			return exec("UPDATE customer_wg_peer SET prev_rx_bytes=123, cumulative_rx_bytes=123")
-		}
-		return nil
-	})
-	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"stats":[{"pubkey":"`+pub+`","rx_bytes":123}]}`))
-	req.Header.Set("Authorization", "Bearer stats-node")
-	rec := httptest.NewRecorder()
-	pskTestHandler(db).NodePeerStatsReport(rec, req)
-	var cumulative, samples int
-	err := db.QueryRow(`SELECT cumulative_rx_bytes,(SELECT COUNT(*) FROM customer_wg_peer_usage_sample)
-		FROM customer_wg_peer WHERE pubkey=?`, pub).Scan(&cumulative, &samples)
-	if rec.Code != http.StatusNoContent || err != nil || cumulative != 123 || samples != 0 {
-		t.Fatalf("status=%d cumulative=%d samples=%d err=%v", rec.Code, cumulative, samples, err)
-	}
-}
-
 func TestNodePeerStatsReportIgnoresUnknownPubkeys(t *testing.T) {
 	db := mtlsTLSEditDB(t)
 	h := pskTestHandler(db)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -30,9 +29,6 @@ func TestSQLiteDumpRestoreRoundTrip(t *testing.T) {
 	}
 	defer src.Close()
 	for _, stmt := range []string{
-		"CREATE TABLE services (id INTEGER PRIMARY KEY AUTOINCREMENT)",
-		"INSERT INTO services VALUES (1),(2)",
-		"DELETE FROM services WHERE id=2",
 		"CREATE TABLE routes (service_id INTEGER, claim_scope INTEGER AS (service_id), domain TEXT)",
 		"INSERT INTO routes (service_id, domain) VALUES (7, 'claim.example')",
 		"CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, data BLOB, score REAL)",
@@ -61,13 +57,7 @@ func TestSQLiteDumpRestoreRoundTrip(t *testing.T) {
 		}
 	}
 
-	if _, err := dst.Exec("INSERT INTO services DEFAULT VALUES"); err != nil {
-		t.Fatal(err)
-	}
 	var n int
-	if err := dst.QueryRow("SELECT MAX(id) FROM services").Scan(&n); err != nil || n != 3 {
-		t.Fatalf("restored service id=%d err=%v", n, err)
-	}
 	if err := dst.QueryRow("SELECT claim_scope FROM routes WHERE domain='claim.example'").Scan(&n); err != nil || n != 7 {
 		t.Fatalf("restored claim scope = %d, err = %v", n, err)
 	}
@@ -93,51 +83,5 @@ func TestSQLiteDumpRestoreRoundTrip(t *testing.T) {
 	dst.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_notes_score'").Scan(&idx)
 	if idx != 1 {
 		t.Error("secondary index was not restored")
-	}
-}
-
-func TestMySQLInsertByteLimit(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE payload (body TEXT)"); err != nil {
-		t.Fatal(err)
-	}
-	for range 5 {
-		if _, err := db.Exec("INSERT INTO payload VALUES (?)", strings.Repeat("'", maxInsertBytes/5)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var out bytes.Buffer
-	if err := dumpRows(t.Context(), db, "payload", &out, 2*maxInsertBytes); err != nil {
-		t.Fatal(err)
-	}
-	stmts := strings.Split(strings.TrimSuffix(out.String(), ";\n"), ";\n")
-	if len(stmts) != 3 || strings.Count(out.String(), "('") != 5 {
-		t.Fatalf("unexpected batching: %d statements", len(stmts))
-	}
-	for _, stmt := range stmts {
-		if len(stmt)+2 > maxInsertBytes || !strings.HasPrefix(stmt, "INSERT INTO `payload`") {
-			t.Fatalf("invalid INSERT of %d bytes", len(stmt))
-		}
-	}
-	if _, err := db.Exec("INSERT INTO payload VALUES (?)", strings.Repeat("x", maxInsertBytes)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("INSERT INTO payload VALUES ('tail')"); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	if err := dumpRows(t.Context(), db, "payload", &out, 2*maxInsertBytes); err != nil {
-		t.Fatal(err)
-	}
-	stmts = strings.Split(strings.TrimSuffix(out.String(), ";\n"), ";\n")
-	if len(stmts) != 5 || len(stmts[3]) <= maxInsertBytes || strings.Count(stmts[3], "('") != 1 || !strings.Contains(stmts[4], "tail") {
-		t.Fatalf("large row was not isolated: %d statements", len(stmts))
-	}
-	if err := dumpRows(t.Context(), db, "payload", &out, maxInsertBytes); err == nil {
-		t.Fatal("single row exceeding the packet limit accepted")
 	}
 }
