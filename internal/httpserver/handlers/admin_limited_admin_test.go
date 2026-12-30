@@ -32,7 +32,7 @@ func openLimitedAdminDB(t *testing.T) *sql.DB {
 		   reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, auth_epoch INTEGER DEFAULT 0)`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, display_name TEXT, external_ref TEXT,
-		   tag TEXT, category TEXT, custom_fields TEXT, reseller_id INTEGER)`,
+		   tag TEXT, category TEXT, custom_fields TEXT, reseller_id INTEGER, ai_chat_enabled INTEGER NOT NULL DEFAULT 1)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT, reseller_id INTEGER)`,
 		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
 		`INSERT INTO resellers (id, status) VALUES (7, 'active'), (9, 'active')`,

@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
@@ -29,6 +32,7 @@ type tunnelRow struct {
 	ClientEmail     string
 	NodeID          int64
 	NodeName        string
+	ClientNodeCount int
 	AssignedIP      string
 	Endpoint        string // peer's observed IP:port (from wg dump), "" if none
 	Status          string
@@ -91,9 +95,10 @@ func formatBytes(n int64) string {
 
 type tunnelsData struct {
 	baseAdminData
-	Tunnels []tunnelRow
-	Clients []clientOption
-	Nodes   []nodeOption
+	Tunnels     []tunnelRow
+	Clients     []clientOption
+	Nodes       []nodeOption
+	TunnelLimit int
 	// NewTunnel carries data for the just-created wizard step (when set,
 	// template surfaces the install-command panel).
 	NewTunnel *newTunnelView
@@ -139,6 +144,9 @@ func (h *AdminHandlers) TunnelsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	settings := h.loadSettingsRaw(ctx, db, []string{wgpeer.TunnelLimitSetting})
+	d.TunnelLimit = wgpeer.TunnelLimit(settings[wgpeer.TunnelLimitSetting])
+	// Count all reserved addresses, including peers outside the 500-row list.
 	rows, err := db.QueryContext(ctx,
 		`SELECT p.id, p.name, p.client_id, u.email, p.node_id, n.name,
 		        p.assigned_ip, COALESCE(p.endpoint,''), p.status,
@@ -148,8 +156,11 @@ func (h *AdminHandlers) TunnelsList(w http.ResponseWriter, r *http.Request) {
 		        COALESCE(p.last_handshake_epoch,0),
 		        DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i'),
 		        COALESCE(p.peer_group_id,''),
-		        p.last_rotated_at, p.last_key_rotation_at
+		        p.last_rotated_at, p.last_key_rotation_at, totals.peer_count
 		 FROM customer_wg_peer p
+		 JOIN (SELECT client_id, node_id, COUNT(*) AS peer_count
+		       FROM customer_wg_peer GROUP BY client_id, node_id) totals
+		   ON totals.client_id = p.client_id AND totals.node_id = p.node_id
 		 JOIN clients c ON c.id = p.client_id
 		 JOIN users u   ON u.id = c.user_id
 		 JOIN caddy_nodes n ON n.id = p.node_id
@@ -163,7 +174,7 @@ func (h *AdminHandlers) TunnelsList(w http.ResponseWriter, r *http.Request) {
 				&t.NodeID, &t.NodeName, &t.AssignedIP, &t.Endpoint, &t.Status,
 				&t.LastHandshake, &rx, &tx, &cumRx, &cumTx, &epoch,
 				&t.CreatedAt, &t.PeerGroupID,
-				&t.LastRotatedAt, &t.LastKeyRotation); err == nil {
+				&t.LastRotatedAt, &t.LastKeyRotation, &t.ClientNodeCount); err == nil {
 				if !allClients && !allowedClients[t.ClientID] {
 					continue
 				}
@@ -187,7 +198,7 @@ func (h *AdminHandlers) TunnelsList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.Clients = filterClientOptions(loadClientOptions(ctx, db), allowedClients, allClients)
-	d.Nodes = loadTunnelNodeOptions(ctx, db)
+	d.Nodes = h.loadTunnelNodeOptions(ctx, db, sess, allClients)
 
 	if tok := strings.TrimSpace(takeOnceCookie(w, r, h.Sessions, "hpg_new_tunnel", "/admin/tunnels")); tok != "" {
 		d.NewTunnel = h.lookupNewTunnel(ctx, db, r, tok)
@@ -205,7 +216,15 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "WG service not wired")
 		return
 	}
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		redirectWithFlash(w, r, "/admin/tunnels", "", "invalid form")
+		return
+	}
+	sess := middleware.SessionFromContext(r.Context())
+	if sess == nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	rawClient := strings.TrimSpace(r.FormValue("client_id"))
 	name := strings.TrimSpace(r.FormValue("name"))
 	var clientID int64
@@ -213,11 +232,6 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		// Admin self-tunnel: bind tunnel to admin's own clients row,
 		// creating that row on first use. Lets the operator dogfood
 		// the WG flow without registering a separate customer account.
-		sess := middleware.SessionFromContext(r.Context())
-		if sess == nil {
-			redirectWithFlash(w, r, "/admin/tunnels", "", "no session")
-			return
-		}
 		id, err := ensureSelfClient(r.Context(), h.DB(), sess.UserID, sess.Email)
 		if err != nil {
 			redirectWithFlash(w, r, "/admin/tunnels", "", "self-client setup failed: "+sanitizeErr(err))
@@ -225,35 +239,84 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		clientID = id
 	} else {
-		clientID, _ = strconv.ParseInt(rawClient, 10, 64)
+		id, err := strconv.ParseInt(rawClient, 10, 64)
+		if err == nil {
+			clientID = id
+		}
 	}
-	if clientID == 0 {
+	if clientID <= 0 {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "client is required")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	sess := middleware.SessionFromContext(r.Context())
-	if !h.scopeCheckClient(ctx, sess, clientID) {
+	clients, all, ok := h.adminClientScope(ctx, sess)
+	if !ok || (!all && !clients[clientID]) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
+	}
+	unavailable := wgpeer.ErrNodeUnavailable.Error()
+	nodeQuery := `SELECT n.node_group_id FROM clients c
+		JOIN caddy_nodes n ON n.id = ?
+		WHERE c.id = ? AND n.tunnel_enabled = 1`
+	// Validate every submitted node before creation, then recheck placement
+	// against the locked node groups in the allocation transaction.
+	var grants map[int64]bool
+	var check wgpeer.PlacementCheck
+	if !all {
+		if sess.ResellerID > 0 {
+			var err error
+			grants, err = h.placementGrants(ctx, sess)
+			if err != nil || len(grants) == 0 {
+				redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+				return
+			}
+			check = func(tx *sql.Tx, groupID int64) error {
+				granted, err := resellerGrantsNodeGroup(ctx, tx, sess.ResellerID, groupID)
+				if err != nil || !granted {
+					return wgpeer.ErrNodeUnavailable
+				}
+				return nil
+			}
+		} else {
+			nodeQuery += ` AND EXISTS (SELECT 1 FROM services s
+				WHERE s.client_id = c.id AND s.status = 'active' AND s.node_group_id = n.node_group_id)`
+			check = clientTunnelPlacement(ctx, clientID)
+		}
+	}
+
+	nodeAllowed := func(nodeID int64) bool {
+		db := h.DB()
+		if db == nil {
+			return false
+		}
+		var groupID int64
+		err := db.QueryRowContext(ctx, nodeQuery, nodeID, clientID).Scan(&groupID)
+		return err == nil && (grants == nil || grants[groupID])
 	}
 
 	// HA path: 2+ nodes, single keypair, one bootstrap token.
 	if r.FormValue("ha") == "1" {
 		var nodeIDs []int64
 		for _, s := range r.Form["node_ids"] {
-			if n, _ := strconv.ParseInt(s, 10, 64); n > 0 {
-				nodeIDs = append(nodeIDs, n)
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil || n <= 0 || !nodeAllowed(n) {
+				redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+				return
 			}
+			nodeIDs = append(nodeIDs, n)
 		}
 		if len(nodeIDs) < 2 {
 			redirectWithFlash(w, r, "/admin/tunnels", "", "HA needs at least 2 tunnel-enabled nodes selected")
 			return
 		}
 		_, peers, token, err := h.WGPeers.CreateHA(ctx, wgpeer.CreateHAInput{
-			ClientID: clientID, NodeIDs: nodeIDs, Name: name,
+			ClientID: clientID, NodeIDs: nodeIDs, Name: name, CheckPlacement: check,
 		})
+		if errors.Is(err, wgpeer.ErrNodeUnavailable) {
+			redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+			return
+		}
 		if err != nil {
 			redirectWithFlash(w, r, "/admin/tunnels", "", "HA create failed: "+sanitizeErr(err))
 			return
@@ -268,28 +331,23 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nodeID, _ := strconv.ParseInt(r.FormValue("node_id"), 10, 64)
-	if nodeID == 0 {
+	rawNode := r.FormValue("node_id")
+	if rawNode == "" {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "node is required (single-node mode)")
 		return
 	}
-	// Defense in depth: ensure client + node both exist + are valid
-	// before we burn a token. Prevents enumeration through Create error
-	// messages and stops orphan rows from constraint races.
-	if db := h.DB(); db != nil {
-		var ok int
-		_ = db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM clients c
-			 JOIN caddy_nodes n ON n.id = ?
-			 WHERE c.id = ? AND n.tunnel_enabled = 1`, nodeID, clientID).Scan(&ok)
-		if ok == 0 {
-			redirectWithFlash(w, r, "/admin/tunnels", "", "client or tunnel-enabled node not found")
-			return
-		}
+	nodeID, err := strconv.ParseInt(rawNode, 10, 64)
+	if len(r.Form["node_id"]) != 1 || err != nil || nodeID <= 0 || !nodeAllowed(nodeID) {
+		redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+		return
 	}
 	peer, token, err := h.WGPeers.Create(ctx, wgpeer.CreateInput{
-		ClientID: clientID, NodeID: nodeID, Name: name,
+		ClientID: clientID, NodeID: nodeID, Name: name, CheckPlacement: check,
 	})
+	if errors.Is(err, wgpeer.ErrNodeUnavailable) {
+		redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+		return
+	}
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
@@ -361,7 +419,9 @@ func (h *AdminHandlers) TunnelsDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Hard delete only after revoke so node agents can observe the removal intent.
-	if _, err := db.ExecContext(ctx, `DELETE FROM customer_wg_peer WHERE id = ?`, id); err != nil {
+	if _, err := deleteWithTunnelResync(ctx, db, h.Routes, id,
+		`SELECT node_id, assigned_ip FROM customer_wg_peer WHERE id=?`,
+		`DELETE FROM customer_wg_peer WHERE id=?`); err != nil {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "delete failed: "+sanitizeErr(err))
 		return
 	}
@@ -370,6 +430,65 @@ func (h *AdminHandlers) TunnelsDelete(w http.ResponseWriter, r *http.Request) {
 		EntityID: itoa64(id),
 	})
 	redirectWithFlash(w, r, "/admin/tunnels", "Tunnel hard-deleted", "")
+}
+
+// Lock the parent rows too, so no peer can join a cascade after enumeration.
+const userTunnelPeers = `SELECT p.node_id, p.assigned_ip FROM users u
+	LEFT JOIN clients c ON c.user_id=u.id
+	LEFT JOIN customer_wg_peer p ON p.client_id=c.id WHERE u.id=?`
+
+// deleteWithTunnelResync covers direct deletes and user -> client -> peer
+// cascades. A push may fail or be delayed, so reserve the addresses until
+// the node has loaded a config built after this transaction.
+func deleteWithTunnelResync(ctx context.Context, db *sql.DB, svc *routes.Service, id int64, peers, deletion string) (sql.Result, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	rows, err := tx.QueryContext(ctx, peers+store.ForUpdate(), id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ips := make(map[int64][]string)
+	for rows.Next() {
+		var node sql.NullInt64
+		var ip sql.NullString
+		if err := rows.Scan(&node, &ip); err != nil {
+			return nil, err
+		}
+		if node.Valid {
+			ips[node.Int64] = append(ips[node.Int64], ip.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ips) > 0 && svc == nil {
+		return nil, errors.New("cannot resync tunnel nodes without the route service")
+	}
+	res, err := tx.ExecContext(ctx, deletion, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return res, err
+	}
+	// Match the push marker lock order for concurrent multi-node deletions.
+	nodes := slices.Sorted(maps.Keys(ips))
+	for _, nodeID := range nodes {
+		if err := svc.HoldTunnelIPs(ctx, tx, nodeID, ips[nodeID]); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	for _, nodeID := range nodes {
+		svc.SchedulePush(nodeID)
+	}
+	return res, nil
 }
 
 // TunnelsRotate handles POST /admin/tunnels/{id}/rotate.
@@ -971,10 +1090,31 @@ func loadClientOptions(ctx context.Context, db *sql.DB) []clientOption {
 	return out
 }
 
-func loadTunnelNodeOptions(ctx context.Context, db *sql.DB) []nodeOption {
-	// Only nodes with tunnel_enabled=1 are valid targets.
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, name FROM caddy_nodes WHERE tunnel_enabled = 1 ORDER BY name LIMIT 100`)
+func (h *AdminHandlers) loadTunnelNodeOptions(ctx context.Context, db *sql.DB, sess *auth.Session, all bool) []nodeOption {
+	if sess == nil || sess.Role == "reseller" && sess.ResellerID == 0 {
+		return nil
+	}
+	query := `SELECT n.id, n.name FROM caddy_nodes n WHERE n.tunnel_enabled = 1`
+	var args []any
+	if !all {
+		if sess.ResellerID > 0 {
+			grants, err := h.placementGrants(ctx, sess)
+			if err != nil || len(grants) == 0 {
+				return nil
+			}
+			query += " AND n.node_group_id IN (" + placeholders(len(grants)) + ")"
+			for id := range grants {
+				args = append(args, id)
+			}
+		} else {
+			// The picker covers all assigned clients. Creation checks the selected one.
+			query += ` AND EXISTS (SELECT 1 FROM services s
+				JOIN admin_client_scope a ON a.client_id = s.client_id
+				WHERE a.admin_user_id = ? AND s.status = 'active' AND s.node_group_id = n.node_group_id)`
+			args = append(args, sess.UserID)
+		}
+	}
+	rows, err := db.QueryContext(ctx, query+" ORDER BY n.name LIMIT 100", args...)
 	if err != nil {
 		return nil
 	}

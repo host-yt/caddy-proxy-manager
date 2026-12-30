@@ -343,6 +343,15 @@ func ValidPresharedKey(s string) bool {
 // host an IP or a DNS name, port 1-65535. It reaches every node's wg0.conf
 // and the join script, so nothing else (spaces, quotes, newlines) gets through.
 func ValidateEndpoint(ep string) error {
+	return validateEndpoint(ep, false)
+}
+
+// ValidateCustomerEndpoint also accepts underscores in legacy tunnel hostnames.
+func ValidateCustomerEndpoint(ep string) error {
+	return validateEndpoint(ep, true)
+}
+
+func validateEndpoint(ep string, allowUnderscore bool) error {
 	host, port, err := net.SplitHostPort(ep)
 	if err != nil {
 		return errors.New("endpoint must be host:port")
@@ -361,6 +370,9 @@ func ValidateEndpoint(ep string) error {
 			return errors.New("endpoint host must be an IP or a DNS name")
 		}
 		for _, c := range label {
+			if allowUnderscore && c == '_' {
+				continue
+			}
 			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
 				return errors.New("endpoint host must be an IP or a DNS name")
 			}
