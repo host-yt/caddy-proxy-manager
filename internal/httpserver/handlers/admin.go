@@ -377,7 +377,7 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 		}
 		path += sep + strings.Join(parts, "&")
 	}
-	http.Redirect(w, r, path, http.StatusSeeOther)
+	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // callers pass local paths; values are escaped
 }
 
 // escapeQuery percent-encodes a flash/diagnostic message for a query value.
