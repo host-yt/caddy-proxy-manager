@@ -36,21 +36,22 @@ type httpDrop struct {
 // re-emitted. A deny set that cannot be loaded fails the whole push closed.
 func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []caddyapi.Route, ids, clientIDs []int64, owners *tunnelOwners) ([]caddyapi.Route, []int64, []httpDrop, bool, error) {
 	if len(built) == 0 {
-		s.savePinRound(nodeID, nil)
+		s.pinMu.Lock()
+		delete(s.pinTried, nodeID)
+		s.pinMu.Unlock()
 		return built, ids, nil, false, nil
 	}
 	infra, err := streamguard.LoadInfraTargets(ctx, s.DB)
 	if err != nil {
 		return nil, nil, nil, false, fmt.Errorf("http target screening unavailable: %w", err)
 	}
-	dnsCtx, cancel := context.WithTimeout(ctx, buildDNSBudget)
+	dnsCtx, cancel := context.WithTimeoutCause(ctx, buildDNSBudget, errPinBudget)
 	defer cancel()
 	if owners.active() && owners.enabled {
 		owners.origins = s.DB
 	}
-	lookup := newBuildLookup()
-	pin, unfinished := s.pinner(dnsCtx, nodeID, infra, built, clientIDs, owners, lookup)
-	outRoutes, outIDs, drops, err := screenHTTPRoutes(ctx, dnsCtx, infra, built, ids, clientIDs, pin, lookup, owners)
+	pin, ownership, unfinished := s.pinner(dnsCtx, nodeID, infra, built, clientIDs, owners, newBuildLookup())
+	outRoutes, outIDs, drops, err := screenHTTPRoutes(ctx, ctx, infra, built, ids, clientIDs, pin, ownership, owners)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -149,21 +150,30 @@ func newBuildLookup() hostLookup {
 }
 
 type pinTarget struct {
-	host string
-	port int
+	host      string
+	port      int
+	ownership bool
 }
 
-// A turn records the DNS outcome, independently of the address cache.
-// Failures wait for the round to finish. Successful names can refresh.
-type pinRound map[pinTarget]error
+// Node-side names have no pin. Keep raw answers across publications so each
+// build can check them against current ownership, even on a short refresh.
+type pinTurn struct {
+	lastErr error
+	addrs   []netip.Addr
+	refresh bool
+}
+
+type pinRound struct {
+	turns map[pinTarget]pinTurn
+}
 
 type pinLookup struct {
 	pinTarget
+	pinTurn
 	pools   []int // routes waiting for this member or SSO provider
 	started bool
 	tried   bool
 	skipped bool
-	lastErr error
 	entry   pinEntry
 	err     error
 }
@@ -202,28 +212,47 @@ func activePool(r caddyapi.Route) bool {
 	return !r.External && len(r.Upstreams) > 0
 }
 
+func dynamicResolver(r caddyapi.Route) string {
+	if !nodeResolves(r) || net.ParseIP(r.UpstreamIP) != nil {
+		return ""
+	}
+	if r.BackendResolver != "" {
+		return r.BackendResolver
+	}
+	if r.DNSResolverIP != "" {
+		return r.DNSResolverIP
+	}
+	return r.DNSResolverViaWGPeerIP
+}
+
+func ownershipTarget(host string) pinTarget {
+	return pinTarget{host: strings.ToLower(strings.TrimSpace(host)), ownership: true}
+}
+
 // Only the lookups run concurrently. Emission keeps the original route order.
-func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.InfraTargets, built []caddyapi.Route, clientIDs []int64, owners *tunnelOwners, lookup hostLookup) (pinFunc, bool) {
+func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.InfraTargets, built []caddyapi.Route, clientIDs []int64, owners *tunnelOwners, lookup hostLookup) (pinFunc, hostLookup, bool) {
 	s.pinMu.Lock()
-	tried := s.pinTried[nodeID]
+	if s.pinTried == nil {
+		s.pinTried = make(map[int64]*pinRound)
+	}
+	previous := s.pinTried[nodeID]
+	if previous == nil {
+		previous = &pinRound{}
+		s.pinTried[nodeID] = previous
+	}
 	s.pinMu.Unlock()
 
 	results := make(map[pinTarget]*pinLookup)
 	var pending, refresh pinQueue
 	waiting := make([]int, len(built))
-	add := func(i int, host string, port int, dependency bool) {
-		host = strings.TrimSpace(host)
-		if host == "" || nodeResolvesHost(built[i], host) || net.ParseIP(host) != nil {
+	enqueue := func(i int, key pinTarget, dependency bool) {
+		if key.ownership && (!owners.active() || tunnelAddr(key.host).IsValid()) {
 			return
 		}
-		if owners.reserved(tunnelAddr(host)) {
-			return
-		}
-		key := pinTarget{host, port}
 		job := results[key]
 		if job == nil {
-			lastErr, done := tried[key]
-			job = &pinLookup{pinTarget: key, tried: done, lastErr: lastErr}
+			turn, done := previous.turns[key]
+			job = &pinLookup{pinTarget: key, tried: done, pinTurn: turn}
 			results[key] = job
 		}
 		if dependency {
@@ -240,27 +269,49 @@ func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.I
 			pending.add(clientIDs[i], job)
 		}
 	}
+	add := func(i int, host string, port int, dependency bool) {
+		host = strings.TrimSpace(host)
+		if host == "" || net.ParseIP(host) != nil || owners.reserved(tunnelAddr(host)) {
+			return
+		}
+		if nodeResolvesHost(built[i], host) {
+			if screenEmitted(infra, host, port) == nil {
+				enqueue(i, ownershipTarget(host), dependency)
+			}
+			return
+		}
+		enqueue(i, pinTarget{host: host, port: port}, dependency)
+	}
 	pin := func(host string, port int) (pinEntry, error) {
-		if job := results[pinTarget{host, port}]; job != nil && job.started {
+		if job := results[pinTarget{host: host, port: port}]; job != nil && job.started {
 			return job.entry, job.err
 		}
 		return pinEntry{}, streamguard.ErrUnresolved
 	}
+	ownership := func(_ context.Context, host string) ([]netip.Addr, error) {
+		job := results[ownershipTarget(host)]
+		if job == nil || !job.tried {
+			return nil, errPinBudget
+		}
+		return job.addrs, job.lastErr
+	}
 	fallback := func(i int) {
 		r := built[i]
-		// A node-side fallback never needs a panel pin. Its ownership
-		// check runs with the other node-resolved names during emission.
-		if !nodeResolves(r) && needsPrimary(ctx, infra, r, pin, lookup, owners, clientIDs[i]) {
+		if needsPrimary(ctx, infra, r, pin, ownership, owners, clientIDs[i]) {
 			add(i, r.UpstreamIP, r.UpstreamPort, false)
 		}
 	}
 	for i, r := range built {
-		pool := r.Kind != "redirect" && activePool(r)
+		resolver := dynamicResolver(r)
+		pool := r.Kind != "redirect" && resolver == "" && activePool(r)
 		if host, port, ok := caddyapi.SSODialTarget(r); ok {
 			add(i, host, port, pool)
 		}
 		if r.Kind == "redirect" {
 			continue
+		}
+		if resolver != "" {
+			enqueue(i, ownershipTarget(resolver), false)
 		}
 		if !pool {
 			add(i, r.UpstreamIP, r.UpstreamPort, false)
@@ -287,39 +338,32 @@ func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.I
 			}
 		}
 	})
-	return pin, ctx.Err() == nil && s.savePinRound(nodeID, results)
+	return pin, ownership, (ctx.Err() == nil || errors.Is(context.Cause(ctx), errPinBudget)) && s.savePinRound(nodeID, previous, results)
 }
 
-// Keep progress only while a lookup still needs a turn. Report that fact
-// for this snapshot even if no lookup managed to finish.
-func (s *Service) savePinRound(nodeID int64, results map[pinTarget]*pinLookup) bool {
-	var completed pinRound
+// An interrupted refresh can use an earlier completed turn. Finish refreshing
+// the skipped names before starting another round, regardless of publication.
+func (s *Service) savePinRound(nodeID int64, previous *pinRound, results map[pinTarget]*pinLookup) bool {
+	var unfinished, refreshing bool
 	for _, job := range results {
-		// Interrupting an optional refresh does not undo a completed
-		// turn. Otherwise a slow successful set can retry forever.
-		if job.skipped && !job.tried {
-			completed = make(pinRound)
-			break
-		}
+		unfinished = unfinished || (job.skipped && !job.tried)
+		refreshing = refreshing || (job.ownership && job.skipped)
 	}
-	if completed != nil {
-		for key, job := range results {
-			if job.tried {
-				completed[key] = job.lastErr
-			}
+	next := &pinRound{turns: make(map[pinTarget]pinTurn)}
+	for key, job := range results {
+		if job.tried && (unfinished || job.ownership) {
+			turn := job.pinTurn
+			turn.refresh = job.ownership && (job.skipped || (!unfinished && !refreshing))
+			next.turns[key] = turn
 		}
 	}
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
-	if len(completed) == 0 {
-		delete(s.pinTried, nodeID)
-	} else {
-		if s.pinTried == nil {
-			s.pinTried = make(map[int64]pinRound)
-		}
-		s.pinTried[nodeID] = completed
+	// A slower drift build must not overwrite a newer round.
+	if s.pinTried[nodeID] == previous {
+		s.pinTried[nodeID] = next
 	}
-	return completed != nil
+	return unfinished
 }
 
 func needsPrimary(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, lookup hostLookup, owners *tunnelOwners, client int64) bool {
@@ -354,7 +398,17 @@ func (s *Service) runPinLookups(phase context.Context, infra *streamguard.InfraT
 		workers.Go(func() {
 			for job := range jobs {
 				c, stop := context.WithTimeout(phase, pinLookupTimeout)
-				job.entry, job.err = s.pinHTTPTarget(c, infra, lookup, job, pinRetry)
+				if job.ownership {
+					if !job.tried || job.refresh {
+						addrs, err := lookup(c, job.host)
+						job.skipped = errors.Is(err, errPinBudget)
+						if !job.skipped {
+							job.addrs, job.lastErr, job.tried = addrs, err, true
+						}
+					}
+				} else {
+					job.entry, job.err = s.pinHTTPTarget(c, infra, lookup, job, pinRetry)
+				}
 				stop()
 				done <- job
 			}
@@ -530,14 +584,8 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			return r, drops
 		}
 		// A dynamic resolver takes precedence over a static pool in Caddy.
-		resolver := r.BackendResolver
-		if resolver == "" {
-			resolver = r.DNSResolverIP
-		}
-		if resolver == "" {
-			resolver = r.DNSResolverViaWGPeerIP
-		}
-		dynamic := nodeResolves(r) && resolver != "" && net.ParseIP(r.UpstreamIP) == nil
+		resolver := dynamicResolver(r)
+		dynamic := resolver != ""
 		var resolverErr error
 		if dynamic {
 			submit(func() { resolverErr = owners.checkHost(dnsCtx, lookup, client, resolver) })

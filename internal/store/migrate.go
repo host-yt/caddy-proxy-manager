@@ -8,6 +8,8 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -185,6 +187,17 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 			return fmt.Errorf("migrate lock timeout: another instance is migrating")
 		}
 		defer func() { _, _ = conn.ExecContext(context.Background(), "DO RELEASE_LOCK('hpg_goose_migrate')") }()
+		// MySQL DDL commits implicitly. A missing grant must fail before
+		// goose changes the schema or drops an existing telemetry trigger.
+		if upTo == 0 || upTo >= 189 {
+			var account, schema, version string
+			if err := conn.QueryRowContext(ctx, "SELECT CURRENT_USER(), DATABASE(), VERSION()").Scan(&account, &schema, &version); err != nil {
+				return fmt.Errorf("identify migration account for TRIGGER preflight: %w", err)
+			}
+			if err := checkTriggerPrivilege(ctx, conn, account, schema, strings.Contains(version, "MariaDB")); err != nil {
+				return err
+			}
+		}
 	}
 
 	if upTo > 0 {
@@ -198,6 +211,203 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 		return fmt.Errorf("goose up: %w", err)
 	}
 	return ensureTelemetryTriggers(ctx, db)
+}
+
+func checkTriggerPrivilege(ctx context.Context, conn *sql.Conn, account, schema string, mariaDB bool) error {
+	missing := fmt.Errorf("migration requires TRIGGER on %s.* for %s to maintain telemetry triggers. Grant it before restarting (docs/INSTALL.md)", schema, account)
+	if !mariaDB {
+		var partialRevokes bool
+		var lowerCaseNames int
+		if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.partial_revokes, @@lower_case_table_names").Scan(&partialRevokes, &lowerCaseNames); err != nil {
+			return fmt.Errorf("check MySQL TRIGGER grant settings: %w", err)
+		}
+		if partialRevokes {
+			// USER_PRIVILEGES still lists a global grant restricted on this
+			// database. SHOW GRANTS includes the effective REVOKE rows too.
+			grants, err := enabledRoleGrants(ctx, conn, false)
+			if err != nil {
+				return fmt.Errorf("check effective MySQL TRIGGER grants: %w", err)
+			}
+			if !allowsTriggerWithPartialRevokes(grants, schema, lowerCaseNames != 0) {
+				return missing
+			}
+			return nil
+		}
+	}
+	// CURRENT_USER identifies the matched grant, including wildcard hosts.
+	at := strings.LastIndexByte(account, '@')
+	if at < 0 {
+		return fmt.Errorf("cannot identify migration account for TRIGGER preflight")
+	}
+	grantee := "'" + account[:at] + "'@'" + account[at+1:] + "'"
+	var allowed, routes, assignments bool
+	err := conn.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES
+		        WHERE GRANTEE = ? AND PRIVILEGE_TYPE = 'TRIGGER')
+		OR EXISTS (SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES
+		           WHERE GRANTEE = ? AND PRIVILEGE_TYPE = 'TRIGGER' AND ? LIKE TABLE_SCHEMA),
+		EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES
+		        WHERE GRANTEE = ? AND PRIVILEGE_TYPE = 'TRIGGER' AND TABLE_SCHEMA = ? AND TABLE_NAME = 'routes'),
+		EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES
+		        WHERE GRANTEE = ? AND PRIVILEGE_TYPE = 'TRIGGER' AND TABLE_SCHEMA = ? AND TABLE_NAME = 'route_node_assignments')`,
+		grantee, grantee, schema, grantee, schema, grantee, schema).Scan(&allowed, &routes, &assignments)
+	if err != nil {
+		return fmt.Errorf("check TRIGGER privilege before migration: %w", err)
+	}
+	if allowed || (routes && assignments) {
+		return nil
+	}
+	grants, err := enabledRoleGrants(ctx, conn, mariaDB)
+	if err != nil {
+		return fmt.Errorf("check enabled roles for TRIGGER before migration: %w", err)
+	}
+	for _, grant := range grants {
+		db, table, ok := triggerGrantScope(grant)
+		if !ok {
+			continue
+		}
+		if table == "*" {
+			if db == "*" {
+				return nil
+			}
+			// Database grants may contain escaped wildcards.
+			if err := conn.QueryRowContext(ctx, "SELECT ? LIKE ?", schema, db).Scan(&allowed); err != nil {
+				return fmt.Errorf("match TRIGGER schema grant: %w", err)
+			}
+			if allowed {
+				return nil
+			}
+		} else if db == schema {
+			routes = routes || table == "routes"
+			assignments = assignments || table == "route_node_assignments"
+			if routes && assignments {
+				return nil
+			}
+		}
+	}
+	return missing
+}
+
+// The privilege views can hide other grantees from a migration account.
+// MariaDB exposes the enabled role hierarchy by name. MySQL expands the
+// active user@host roles into the current account's grants with USING.
+func enabledRoleGrants(ctx context.Context, conn *sql.Conn, mariaDB bool) ([]string, error) {
+	query := "SELECT ROLE_NAME, ROLE_HOST FROM information_schema.ENABLED_ROLES"
+	if mariaDB {
+		query = "SELECT ROLE_NAME, '' FROM information_schema.ENABLED_ROLES WHERE ROLE_NAME IS NOT NULL"
+	}
+	rows, err := conn.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	quote := func(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
+	var roles []string
+	for rows.Next() {
+		var name, host string
+		if err := rows.Scan(&name, &host); err != nil {
+			return nil, err
+		}
+		role := quote(name)
+		if !mariaDB {
+			role += "@" + quote(host)
+		}
+		roles = append(roles, role)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !mariaDB {
+		account := "CURRENT_USER"
+		if len(roles) != 0 {
+			account += " USING " + strings.Join(roles, ", ")
+		}
+		roles = []string{account}
+	}
+	var grants []string
+	readGrants := func(role string) error {
+		//nolint:gosec // SHOW GRANTS requires identifiers, quoted above.
+		rows, err := conn.QueryContext(ctx, "SHOW GRANTS FOR "+role)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var grant string
+			if err := rows.Scan(&grant); err != nil {
+				return err
+			}
+			grants = append(grants, grant)
+		}
+		return rows.Err()
+	}
+	for _, role := range roles {
+		if err := readGrants(role); err != nil {
+			return nil, err
+		}
+	}
+	return grants, nil
+}
+
+// Only object grants can confer TRIGGER. Ignore role memberships and
+// privileges on routines, even when an identifier happens to be TRIGGER.
+const grantIdentifier = "(\\*|`(?:[^`]|``)+`|[a-zA-Z0-9_$]+)"
+
+var objectGrant = regexp.MustCompile("^GRANT ([A-Z_, ]+) ON " + grantIdentifier + "\\." + grantIdentifier + " TO ")
+var objectRevoke = regexp.MustCompile("^REVOKE ([A-Z_, ]+) ON " + grantIdentifier + "\\." + grantIdentifier + " FROM ")
+
+func triggerGrantScope(grant string) (string, string, bool) {
+	return triggerScope(objectGrant.FindStringSubmatch(grant))
+}
+
+func triggerScope(m []string) (string, string, bool) {
+	if m == nil || m[2] == "`*`" || m[3] == "`*`" {
+		return "", "", false
+	}
+	if m[1] != "ALL PRIVILEGES" && !slices.Contains(strings.Split(m[1], ", "), "TRIGGER") {
+		return "", "", false
+	}
+	unquote := func(s string) string {
+		if s[0] == '`' {
+			return strings.ReplaceAll(s[1:len(s)-1], "``", "`")
+		}
+		return s
+	}
+	return unquote(m[2]), unquote(m[3]), true
+}
+
+// With partial_revokes enabled, database names (including _ and %) are
+// literal. A schema restriction removes only the global privilege, leaving
+// independent grants on the two telemetry tables usable.
+func allowsTriggerWithPartialRevokes(grants []string, schema string, foldCase bool) bool {
+	if foldCase {
+		schema = strings.ToLower(schema)
+	}
+	var global, restricted, routes, assignments bool
+	for _, grant := range grants {
+		revoke := strings.HasPrefix(grant, "REVOKE ")
+		pattern := objectGrant
+		if revoke {
+			pattern = objectRevoke
+		}
+		db, table, ok := triggerScope(pattern.FindStringSubmatch(grant))
+		if !ok {
+			continue
+		}
+		if foldCase {
+			db, table = strings.ToLower(db), strings.ToLower(table)
+		}
+		switch {
+		case revoke:
+			restricted = restricted || (db == schema && table == "*")
+		case db == "*" && table == "*":
+			global = true
+		case db == schema:
+			routes = routes || table == "*" || table == "routes"
+			assignments = assignments || table == "*" || table == "route_node_assignments"
+		}
+	}
+	return (global && !restricted) || (routes && assignments)
 }
 
 // Logical restores include tables and the goose version, but omit triggers.

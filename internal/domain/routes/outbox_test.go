@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -198,6 +199,47 @@ func TestOutbox_ExpiredPushBacksOffOnlyItsSnapshot(t *testing.T) {
 	svc.settlePending(t.Context(), id, seq, ctx.Err())
 	if got, _ := readPending(t, db, id); got != next {
 		t.Fatalf("late failure changed newer marker: %+v", got)
+	}
+}
+
+func TestOutbox_NodeSideOwnershipRetry(t *testing.T) {
+	db := newPushTestDB(t)
+	ctx := t.Context()
+	srv, loads := countingNode(t, http.StatusOK)
+	node := seedNodeAndRoute(t, db, srv.URL, "app.example")
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=1, tunnel_subnet='100.96.0.0/16'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET backend_resolve_node_side=1, backend_ip_override='app.internal'"); err != nil {
+		t.Fatal(err)
+	}
+	var route int64
+	if err := db.QueryRow("SELECT id FROM routes WHERE caddy_node_id=?", node).Scan(&route); err != nil {
+		t.Fatal(err)
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) { return nil, errPinBudget }
+	svc := outboxSvc(db)
+	if r, ok, err := svc.buildOneRoute(ctx, node, route); err != nil || !ok || !r.TargetRejected {
+		t.Fatalf("interrupted ownership check: ok=%v rejected=%v err=%v", ok, r.TargetRejected, err)
+	}
+	if _, pending := readPending(t, db, node); !pending {
+		t.Fatal("incremental build lost the ownership retry")
+	}
+	if err := svc.pushNodeConfig(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if marker, pending := readPending(t, db, node); !pending || marker.lastErr.String != errPinBudget.Error() {
+		t.Fatalf("partial load lost the ownership retry: %+v", marker)
+	}
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+	}
+	makeDue(t, db)
+	svc.DrainPendingPushes(ctx)
+	if marker, pending := readPending(t, db, node); pending || loads.Load() != 2 {
+		t.Fatalf("complete load failed to settle retry: %+v loads=%d", marker, loads.Load())
 	}
 }
 

@@ -175,6 +175,17 @@ All variables live in `.env` (copied from `.env.example`). Values in the **Defau
 
 #### MariaDB / MySQL (default)
 
+Before installing or upgrading, make sure the application account has the
+`TRIGGER` privilege on the panel database. The panel checks the grant before
+migrations and installs missing telemetry triggers on every startup, including
+after a restore. Keep the grant in place. If needed, have the database
+administrator run the following command using your database name and the
+existing account's user and host.
+
+```sql
+GRANT TRIGGER ON `hostyt_proxy`.* TO 'hostyt'@'%';
+```
+
 | Variable | Default | Required | Description |
 |---|---|---|---|
 | `DB_HOST` | `mariadb` | no | Hostname or IP of the database server |

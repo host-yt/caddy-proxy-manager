@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,6 +47,7 @@ func (s *Service) HealthProbe(ctx context.Context) {
 
 	sem := make(chan struct{}, healthProbeWorkers)
 	var wg sync.WaitGroup
+	recovered := make(chan int64, len(probes))
 	for _, p := range probes {
 		p := p
 		sem <- struct{}{}
@@ -93,23 +96,115 @@ func (s *Service) HealthProbe(ctx context.Context) {
 			// Auto-resync: node came back online (was down/unknown, now healthy).
 			// Caddy may have lost its config on restart, so re-push from DB.
 			if status == "healthy" && s.markHealthAndChanged(p.id, status) {
-				go func(id int64) {
-					defer recoverBg(s.Logger, "autoResync")
-					pushCtx, c := context.WithTimeout(s.BackgroundCtx(), 30*time.Second)
-					defer c()
-					if err := s.pushNodeConfig(pushCtx, id); err != nil {
-						s.Logger.Warn("auto-resync on recovery failed", "node_id", id, "err", err)
-					} else {
-						s.Logger.Info("auto-resync on recovery ok", "node_id", id)
-					}
-				}(p.id)
+				recovered <- p.id
 			} else {
 				s.markHealth(p.id, status)
 			}
 		}()
 	}
 	wg.Wait()
+	close(recovered)
+	resync := make(map[int64]bool)
+	for id := range recovered {
+		resync[id] = true
+	}
+	if err := s.reconcileStandbys(ctx, resync); err != nil {
+		s.Logger.Warn("health: reconcile standbys", "err", err)
+	}
+	if len(resync) > 0 {
+		go s.pushNodesConcurrent(s.BackgroundCtx(), slices.Collect(maps.Keys(resync)), "auto-resync on recovery")
+	}
 	s.pruneRTTSamples(ctx)
+}
+
+// A recovery edge can be missed during a restart, or precede the commit
+// of a route placed while the secondary was down.
+func (s *Service) reconcileStandbys(ctx context.Context, resync map[int64]bool) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.id FROM node_groups g
+		JOIN caddy_nodes n ON n.node_group_id = g.id
+		JOIN routes r ON r.caddy_node_id = n.id
+		WHERE g.mode = 'failover' AND n.is_enabled = 1 AND r.id > ?
+		  AND NOT EXISTS (SELECT 1 FROM route_node_assignments a WHERE a.route_id = r.id AND a.node_id <> n.id)
+		  AND EXISTS (SELECT 1 FROM caddy_nodes p WHERE p.node_group_id = g.id AND p.id <> n.id
+		      AND p.health_status = 'healthy' AND p.is_enabled = 1 AND p.approved_at IS NOT NULL
+		      AND p.current_routes < p.max_routes)
+		ORDER BY r.id LIMIT ?`, s.standbyCursor.Load(), failoverBatch)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	plans := ResolveFailoverPlacements(ctx, s.DB, ids)
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.standbyCursor.Store(id)
+		plan := plans[id]
+		if plan.Err != nil {
+			continue
+		}
+		dest, err := s.addStandby(ctx, id, plan.Answers)
+		if err != nil && !errors.Is(err, errNoFailoverPeer) && !errors.Is(err, sql.ErrNoRows) {
+			s.Logger.Warn("health: add standby", "route_id", id, "err", err)
+		}
+		if dest != 0 {
+			resync[dest] = true
+		}
+	}
+	if len(ids) < failoverBatch {
+		s.standbyCursor.Store(0)
+	}
+	return nil
+}
+
+func (s *Service) addStandby(ctx context.Context, routeID int64, answers PlacementDNS) (int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackRouteWrite(tx)
+	nodes, err := routeNodes(ctx, tx, 0, routeID)
+	if err != nil || len(nodes) != 1 {
+		return 0, err
+	}
+	// A drain can disable the anchor and snapshot its assignments during
+	// DNS preflight. Lock it before creating either assignment.
+	var groupID int64
+	if err := tx.QueryRowContext(ctx, `SELECT g.id FROM node_groups g
+		JOIN caddy_nodes n ON n.node_group_id = g.id
+		WHERE n.id = ? AND n.is_enabled = 1 AND g.mode = 'failover'`+store.ForUpdate(), nodes[0]).Scan(&groupID); err != nil {
+		return 0, err
+	}
+	dest, claimed, err := failoverDestination(ctx, tx, routeID, nodes[0], groupID, answers, true)
+	if err != nil || !claimed {
+		return 0, err
+	}
+	// A route created without a standby has no assignment rows at all.
+	if _, err := tx.ExecContext(ctx, store.InsertOrIgnore()+
+		" INTO route_node_assignments (route_id, node_id) VALUES (?, ?)", routeID, nodes[0]); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, ?)", routeID, dest); err != nil {
+		return 0, err
+	}
+	if err := s.markPushPending(ctx, tx, dest); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return dest, nil
 }
 
 // markHealthAndChanged records new status and returns true iff this is a

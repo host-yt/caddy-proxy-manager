@@ -35,15 +35,21 @@ func validTunnelHostname(h string) bool {
 }
 
 // buildOneRoute returns the built, emit-ready Route for routeID on nodeID and
-// whether it is eligible to be emitted. It reuses buildRoutesForNode (then
+// whether it is eligible to be emitted. It reuses buildRoutesWithPinStatus (then
 // filters) so the emitted object is byte-identical to a full /load element -
 // which keeps drift hashing consistent. ok=false means the route is in DB but
 // filtered out (not active, revoked tunnel, disallowed external, undecryptable
 // secret) and should therefore be absent on the node.
 func (s *Service) buildOneRoute(ctx context.Context, nodeID, routeID int64) (caddyapi.Route, bool, error) {
-	built, ids, err := s.buildRoutesForNode(ctx, nodeID)
+	built, ids, unfinished, err := s.buildRoutesWithPinStatus(ctx, nodeID)
 	if err != nil {
 		return caddyapi.Route{}, false, err
+	}
+	if unfinished {
+		// An incremental write cannot acknowledge a full snapshot or its DNS retry.
+		if err := s.markPushPending(ctx, s.DB, nodeID); err != nil {
+			return caddyapi.Route{}, false, err
+		}
 	}
 	branding := s.loadErrorBranding(ctx)
 	// Mirror the full /load module gating (probe OR env): the WAF/Geo/RateLimit
@@ -1259,15 +1265,15 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) ([]
 // routeNeedsFullLoad reports whether routeID carries config that lives outside
 // the incremental @id surface, such as a manual certificate or TLS policy.
 func (s *Service) routeNeedsFullLoad(ctx context.Context, routeID int64) bool {
-	var wildcard, clientCert, pqOnly, portalPath, manualCert bool
+	var wildcard, clientCert, pqOnly, portal, manualCert bool
 	if err := s.DB.QueryRowContext(ctx,
 		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0),
-		        COALESCE(portal_protect,0) AND COALESCE(path_prefix,'') NOT IN ('','/'),
+		        COALESCE(portal_protect,0),
 		        EXISTS (SELECT 1 FROM manual_certs mc WHERE mc.route_id = routes.id)
-		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portalPath, &manualCert); err != nil {
+		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portal, &manualCert); err != nil {
 		return err != sql.ErrNoRows
 	}
-	return wildcard || clientCert || pqOnly || portalPath || manualCert
+	return wildcard || clientCert || pqOnly || portal || manualCert
 }
 
 // Compile outcome recorded per route so an operator sees why a host that reads

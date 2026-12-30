@@ -2,11 +2,87 @@ package routes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"testing"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+func TestScopedUpdateLocksClientBeforeServiceMySQL(t *testing.T) {
+	db := openTestDB(t)
+	t.Cleanup(func() { _ = db.Close() })
+	prev := store.Driver()
+	store.SetDriver("mysql")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := context.Background()
+	node, _, cleanup := insertTestNodes(t, db, ctx)
+	t.Cleanup(cleanup)
+	tag := fmt.Sprintf("lock%d.example", time.Now().UnixNano())
+	res, err := db.Exec("INSERT INTO users (email, password_hash, role) VALUES (?, 'x', 'client')", "test@"+tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, _ := res.LastInsertId()
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM users WHERE id=?", user) })
+	res, err = db.Exec("INSERT INTO clients (user_id) VALUES (?)", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _ := res.LastInsertId()
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM clients WHERE id=?", client) })
+	route := insertOrderRoute(t, db, ctx, node, tag, "", "", false)
+	var service int64
+	if err := db.QueryRow("SELECT service_id FROM routes WHERE id=?", route).Scan(&service); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE services SET client_id=? WHERE id=?", client, service); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackRouteWrite(blocker)
+	if _, _, err := LockServicePortRange(ctx, blocker, service); err != nil {
+		t.Fatal(err)
+	}
+	// While the update waits for the service, it must already hold the client.
+	wait, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	done := make(chan error, 1)
+	go func() {
+		_, err := (&Service{DB: db}).UpdateRoute(wait, client, route, UpdateInput{})
+		done <- err
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err == nil {
+			t.Error("update bypassed the service lock")
+		}
+	}()
+	for wait.Err() == nil {
+		probe, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id int64
+		err = probe.QueryRow("SELECT id FROM clients WHERE id=? FOR UPDATE NOWAIT", client).Scan(&id)
+		rollbackRouteWrite(probe)
+		var lockErr *mysql.MySQLError
+		if errors.As(err, &lockErr) && (lockErr.Number == 1205 || lockErr.Number == 3572) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("scoped update waited on the service without locking the client")
+}
 
 func TestAdminVerifyDisabledDraft(t *testing.T) {
 	db := lifecycleDB(t)

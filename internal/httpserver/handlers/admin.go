@@ -1442,17 +1442,11 @@ func (h *AdminHandlers) NodesDrain(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/nodes", "", "node not found")
 		return
 	}
-	// Tunneled routes stay; the disabled flag keeps AutoFailover off this node.
 	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, drainNode)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("drain stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE caddy_nodes SET is_enabled = 0 WHERE id = ?`, id); err != nil {
-		redirectWithFlash(w, r, "/admin/nodes", "", "disable failed: "+sanitizeErr(err))
-		return
-	}
-
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.drain", Entity: "node", EntityID: fmt.Sprintf("%d", id),

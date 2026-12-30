@@ -782,6 +782,8 @@ const maxPushGenerations = 3
 // publisher must run while holding its lock, even during a fleet-wide edit.
 var publishSessions = make(chan struct{}, 2*pushWorkers)
 
+var errPublishBusy = errors.New("publish lock busy")
+
 // lockPublish covers the entire build, including any WAF probes and rollback.
 // SQLite runs in a single process. On MariaDB, all replicas must also take
 // the same session lock before writing a node, including incremental writes.
@@ -817,7 +819,7 @@ func (s *Service) lockPublish(ctx context.Context, nodeID int64) (func(), error)
 	if got != 1 {
 		_ = conn.Close()
 		releaseSlot()
-		return nil, fmt.Errorf("node %d publish lock busy", nodeID)
+		return nil, fmt.Errorf("node %d %w", nodeID, errPublishBusy)
 	}
 	return func() {
 		defer releaseSlot()
@@ -1199,6 +1201,11 @@ func (s *Service) expectedNodeHash(ctx context.Context, nodeID int64) (string, e
 	np, err := s.buildNodePush(ctx, nodeID)
 	if err != nil {
 		return "", err
+	}
+	// Budget placeholders are inconclusive. Comparing them with live routes
+	// could trigger a second partial build and publish those placeholders.
+	if errors.Is(np.pinRetryErr, errPinBudget) {
+		return "", errPinBudget
 	}
 	b, err := json.Marshal(nodeSnapshotManifest(np.cfg))
 	if err != nil {

@@ -357,9 +357,10 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		curSSL, curWS, curForce        int
 		cur                            routePolicy
 	)
-	// Look up only the lock target before the transaction. Take the service
-	// lock first, then merge the patch against the current, locked route.
-	switch err := s.DB.QueryRowContext(ctx, "SELECT service_id FROM routes WHERE id = ?", routeID).Scan(&serviceID); {
+	// Scoped feature checks lock the client. Match creation's client-before-service
+	// order and recheck the preflight ownership under those locks.
+	switch err := s.DB.QueryRowContext(ctx, `SELECT r.service_id, s.client_id FROM routes r
+		JOIN services s ON s.id=r.service_id WHERE r.id=?`, routeID).Scan(&serviceID, &ownerClient); {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, ErrRouteNotFound
 	case err != nil:
@@ -370,7 +371,12 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		return false, err
 	}
 	defer rollbackRouteWrite(tx)
-	if _, _, err := LockServicePortRange(ctx, tx, serviceID); err != nil {
+	in.Scope.Limited = in.Scope.Limited || clientID != 0
+	if in.Scope.Limited || in.Scope.ResellerID != 0 {
+		if err := lockCreateOwner(ctx, tx, ownerClient, serviceID); err != nil {
+			return false, err
+		}
+	} else if _, _, err := LockServicePortRange(ctx, tx, serviceID); err != nil {
 		return false, err
 	}
 	switch err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
@@ -470,7 +476,6 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		return false, nil
 	}
 
-	in.Scope.Limited = in.Scope.Limited || clientID != 0
 	in.Scope.ClientID = ownerClient
 	features, err := LockFeatures(ctx, tx, in.Scope, serviceID, routeID)
 	if err != nil {

@@ -88,6 +88,12 @@ func UnauthenticatedNodeAdminURL(apiURL string) bool {
 		return false
 	}
 	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
 	for _, p := range adminProxyPorts() {
 		if port == p {
 			return false

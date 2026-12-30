@@ -9,7 +9,40 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+func TestAdvanceRouteRetriesContendedPublishMySQL(t *testing.T) {
+	db := openTestDB(t)
+	t.Cleanup(func() { _ = db.Close() })
+	prev := store.Driver()
+	store.SetDriver("mysql")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := context.Background()
+	nodeID, _, cleanup := insertTestNodes(t, db, ctx)
+	t.Cleanup(cleanup)
+	routeID := insertOrderRoute(t, db, ctx, nodeID, "192.0.2.1", "", "", false)
+	if _, err := db.Exec("UPDATE caddy_nodes SET public_ip='192.0.2.1' WHERE id=?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { DropPushMarker(ctx, db, nodeID) })
+	unlock, err := (&Service{DB: db}).lockPublish(ctx, nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	svc := &Service{DB: db, Logger: slog.Default()}
+	svc.advanceRoute(t.Context(), routeID)
+	var status string
+	if err := db.QueryRow("SELECT status FROM routes WHERE id=?", routeID).Scan(&status); err != nil || status != "dns_ok" {
+		t.Fatalf("contended publish left status %q, err=%v", status, err)
+	}
+	var pending bool
+	if err := db.QueryRow("SELECT seq > pushed_seq FROM node_push_pending WHERE node_id=?", nodeID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("pending=%v, err=%v", pending, err)
+	}
+}
 
 func TestAdvanceRouteKeepsPushDetailsOnNode(t *testing.T) {
 	t.Setenv("HPG_ADMIN_PROXY_PORTS", "2021")
