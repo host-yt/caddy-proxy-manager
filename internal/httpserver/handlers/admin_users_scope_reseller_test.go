@@ -68,3 +68,32 @@ func TestUsersScopeUpdateOnlyResetsVisibleAssignments(t *testing.T) {
 		})
 	}
 }
+
+func TestUsersScopeUpdateRejectsPartialFormThroughCSRF(t *testing.T) {
+	db := openLimitedAdminDB(t)
+	router := chi.NewRouter()
+	router.Use(middleware.VerifyCSRF)
+	router.Post("/admin/users/{id}/scope", limitedAdminHandlers(db).UsersScopeUpdate)
+	sess := &auth.Session{UserID: 99, Role: "super_admin", CSRFToken: "good-token"}
+
+	// ParseForm retains the visible client but drops its malformed checked value.
+	const prefix = "csrf_token=good-token&scope_loaded=1&is_restricted=1&visible_client_ids=70&client_ids="
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{
+		{"%ZZ", http.StatusBadRequest},
+		{strings.Repeat("7", 8<<20), http.StatusRequestEntityTooLarge},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/admin/users/1/scope", strings.NewReader(prefix+tc.value))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r.WithContext(middleware.ContextWithSession(r.Context(), sess)))
+		if w.Code != tc.want {
+			t.Errorf("scope form: got %d, want %d", w.Code, tc.want)
+		}
+		if countRows(t, db, "SELECT COUNT(*) FROM admin_client_scope WHERE admin_user_id = 1 AND client_id = 70") != 1 {
+			t.Fatal("invalid form removed the existing assignment")
+		}
+	}
+}

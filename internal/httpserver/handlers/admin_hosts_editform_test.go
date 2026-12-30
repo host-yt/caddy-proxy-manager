@@ -426,3 +426,31 @@ func TestSSOHostNames(t *testing.T) {
 		t.Fatalf("normalized names %q, error %v", got, err)
 	}
 }
+
+func TestBasicAuthAddRequiresSameRouteAtWrite(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := pushQueueHandlers(db)
+	h.Routes = nil
+	replace := false
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if replace && strings.HasPrefix(query, "INSERT INTO route_basic_auth_users") {
+			return exec("UPDATE routes SET route_binding = 'replacement' WHERE id = 7")
+		}
+		return nil
+	})
+	add := func(name string, want int) {
+		t.Helper()
+		rec := packagePost(h.BasicAuthAddUser, &auth.Session{UserID: 1, Role: "super_admin"}, "7",
+			url.Values{"username": {name}, "password": {"test-password"}})
+		if rec.Code != want {
+			t.Fatalf("%s: got HTTP %d, want %d", name, rec.Code, want)
+		}
+	}
+	add("first", http.StatusSeeOther)
+	replace = true
+	add("second", http.StatusNotFound)
+	if countRows(t, db, "SELECT COUNT(*) FROM route_basic_auth_users") != 1 ||
+		countRows(t, db, "SELECT COUNT(*) FROM route_basic_auth_users WHERE username = 'first'") != 1 {
+		t.Fatal("only the write to the original route should succeed")
+	}
+}

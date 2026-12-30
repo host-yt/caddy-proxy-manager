@@ -193,6 +193,58 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 	if rec := postFinish(body, token, jar.Cookies(target)...); rec.Code != http.StatusOK || cookieNamed(rec, "hpg_session") == nil {
 		t.Fatalf("newer tab failed: %d %s", rec.Code, rec.Body.String())
 	}
+	if countRows(t, db, `SELECT COUNT(*) FROM webauthn_credentials
+		WHERE user_id = 7 AND last_used_at IS NOT NULL AND last_passwordless_at IS NULL`) != 1 {
+		t.Fatal("password-assisted security key must record usage without proving passwordless login")
+	}
+}
+
+func TestDiscoverableLoginRecordsOnlySuccessfulCredential(t *testing.T) {
+	rdb := portalTestRedis(t)
+	h, db := registerTestHandlers(t, "passkey-discoverable.db")
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", true, "lax", time.Minute)
+	h.Sessions.SetEpochSource(db)
+	wa, err := auth.NewWebAuthn("https://panel.example", "Panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &PasskeyHandlers{DB: h.DB, RDB: rdb, Sessions: h.Sessions, Logger: h.Logger, WA: wa, Auth: h}
+	key, cose := newLegacyKey(t)
+	id := []byte("resident")
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (7, 'user@example.com', 'x', 'client')")
+	packageExec(t, db, `INSERT INTO webauthn_credentials
+		(id, user_id, credential_id, public_key, attestation_type, aaguid, user_present, user_verified)
+		VALUES (10, 7, ?, ?, 'none', zeroblob(16), 1, 1), (11, 7, ?, ?, 'none', zeroblob(16), 1, 1)`,
+		id, cose, []byte("unused"), cose)
+	for _, flags := range []byte{0x01, 0x01 | 0x04} {
+		begin := httptest.NewRecorder()
+		p.LoginBegin(begin, httptest.NewRequest(http.MethodPost, "/auth/passkey/login/begin", nil))
+		ticket := passkeyLoginCookie(begin)
+		var opts struct {
+			PublicKey struct {
+				Challenge string
+			}
+		}
+		if ticket == nil || json.Unmarshal(begin.Body.Bytes(), &opts) != nil || opts.PublicKey.Challenge == "" {
+			t.Fatal("missing discoverable login challenge")
+		}
+		body := keyAssertion(t, key, opts.PublicKey.Challenge, id, flags, (&auth.WAUser{ID: 7}).WebAuthnID())
+		req := httptest.NewRequest(http.MethodPost, "https://panel.example/auth/passkey/login/finish", bytes.NewReader(body))
+		req.AddCookie(ticket)
+		rec := httptest.NewRecorder()
+		p.LoginFinish(rec, req)
+		proven := countRows(t, db, "SELECT COUNT(*) FROM webauthn_credentials WHERE last_passwordless_at IS NOT NULL")
+		if flags == 0x01 {
+			if rec.Code != http.StatusUnauthorized || proven != 0 {
+				t.Fatalf("touch alone returned %d and marked %d credentials", rec.Code, proven)
+			}
+			continue
+		}
+		if rec.Code != http.StatusOK || cookieNamed(rec, "hpg_session") == nil || proven != 1 ||
+			countRows(t, db, "SELECT COUNT(*) FROM webauthn_credentials WHERE id = 10 AND last_passwordless_at IS NOT NULL") != 1 {
+			t.Fatalf("discoverable login returned %d and marked %d credentials", rec.Code, proven)
+		}
+	}
 }
 
 // Model a non-discoverable ES256 security key.
@@ -217,6 +269,11 @@ func newLegacyKey(t *testing.T) (*ecdsa.PrivateKey, []byte) {
 // Model an authenticator without a counter or a resident user handle.
 func legacyKeyAssertion(t *testing.T, key *ecdsa.PrivateKey, challenge string, id []byte, flags byte) []byte {
 	t.Helper()
+	return keyAssertion(t, key, challenge, id, flags, nil)
+}
+
+func keyAssertion(t *testing.T, key *ecdsa.PrivateKey, challenge string, id []byte, flags byte, userHandle []byte) []byte {
+	t.Helper()
 	// Preserve the browser's clientDataJSON field order in the signed bytes.
 	client, err := json.Marshal(struct {
 		Type        string `json:"type"`
@@ -236,13 +293,17 @@ func legacyKeyAssertion(t *testing.T, key *ecdsa.PrivateKey, challenge string, i
 		t.Fatal(err)
 	}
 	encode := base64.RawURLEncoding.EncodeToString
+	response := map[string]string{
+		"authenticatorData": encode(data),
+		"clientDataJSON":    encode(client),
+		"signature":         encode(sig),
+	}
+	if userHandle != nil {
+		response["userHandle"] = encode(userHandle)
+	}
 	body, err := json.Marshal(map[string]any{
 		"id": encode(id), "rawId": encode(id), "type": "public-key",
-		"response": map[string]any{
-			"authenticatorData": encode(data),
-			"clientDataJSON":    encode(client),
-			"signature":         encode(sig),
-		},
+		"response":               response,
 		"clientExtensionResults": map[string]any{},
 	})
 	if err != nil {
