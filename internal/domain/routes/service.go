@@ -29,6 +29,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
 // recoverBg logs and swallows a panic in a fire-and-forget goroutine.
@@ -279,8 +280,18 @@ func (s *Service) BackgroundCtx() context.Context {
 	return context.Background()
 }
 
+func rollbackRouteWrite(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		slog.Error("route write rollback", "err", err)
+	}
+}
+
 // CreateInput is the user-supplied form for a new mapping.
 type CreateInput struct {
+	Scope reseller.FeatureScope
+	// Policy applied by the API immediately after creation.
+	EnableWAF, EnableRate bool
+
 	ServiceID      int64
 	UpstreamPort   int
 	UpstreamScheme string // http (default) or https

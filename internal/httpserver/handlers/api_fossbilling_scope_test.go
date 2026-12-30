@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,6 +56,53 @@ func withChi(ctx context.Context, rctx *chi.Context) context.Context {
 }
 
 func stringReader(s string) io.Reader { return strings.NewReader(s) }
+
+func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
+	admin, _ := packageHandlers(t)
+	db := admin.DB()
+	packageExec(t, db, "INSERT INTO clients (id,user_id,reseller_id) VALUES (2,2,7)")
+	h := &FOSSBillingHandlers{DB: admin.DB, AdminScope: admin.AdminScope}
+	caller := &middleware.APICaller{UserID: 2, Role: "admin"}
+	provision := func(client int, ref string, want int) int64 {
+		t.Helper()
+		body := fmt.Sprintf(`{"client_id":%d,"name":"subscription","backend_ip":"192.0.2.19",
+			"plan_id":1,"port_start":10000,"port_end":20000,"external_ref":%q}`, client, ref)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/provisioning/service", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		h.ProvisionService(rec, req.WithContext(middleware.ContextWithAPICaller(req.Context(), caller)))
+		if rec.Code != want {
+			t.Fatalf("client %d ref %q: got %d, want %d, body %s", client, ref, rec.Code, want, rec.Body.String())
+		}
+		var result struct {
+			ID int64 `json:"service_id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.ID == 0 {
+			t.Fatalf("service response %s, err=%v", rec.Body.String(), err)
+		}
+		return result.ID
+	}
+
+	first := provision(1, "order-42", http.StatusCreated)
+	if retry := provision(1, "order-42", http.StatusOK); retry != first {
+		t.Fatalf("retry returned service %d, want %d", retry, first)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM services WHERE client_id=1 AND external_reference='order-42'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("subscriptions after retry=%d err=%v", count, err)
+	}
+	if other := provision(2, "order-42", http.StatusCreated); other == first {
+		t.Fatal("reference reused across clients")
+	}
+	unreferenced := provision(1, "", http.StatusCreated)
+	if provision(1, "", http.StatusCreated) == unreferenced {
+		t.Fatal("empty references must create separate subscriptions")
+	}
+	// Older installations may already have more than one matching row.
+	packageExec(t, db, "UPDATE services SET external_reference='order-42' WHERE id=?", unreferenced)
+	if retry := provision(1, "order-42", http.StatusOK); retry != first {
+		t.Fatalf("retry with duplicates returned service %d, want %d", retry, first)
+	}
+}
 
 // TestFOSSBillingDeleteServiceScope: a restricted key may not delete another
 // tenant's service, but may still delete its own.

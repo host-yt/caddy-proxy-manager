@@ -281,34 +281,39 @@ func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64
 // in the supplied node_group on first call. The plan is kind=npm with
 // no caps so admin hosts never trip plan limits.
 func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64, error) {
-	// Plans are keyed by (name, node_group_id). Without the group filter,
-	// the first call wins and subsequent groups silently inherit the wrong
-	// node_group - services then get placed against routes the wrong
-	// caddy node owns and the resync loop fights itself.
-	// Platform-owned rows only: a reseller-authored plan under this name would
-	// otherwise hand its settings (SSL off, ...) to every admin-created host.
-	// Such a row now makes the INSERT below fail (plans.name is unique)
-	// instead of being adopted.
-	var id int64
-	err := db.QueryRowContext(ctx,
-		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? AND reseller_id IS NULL LIMIT 1",
-		internalAdminPlanName, nodeGroupID).Scan(&id)
-	if err == nil {
-		return id, nil
+	// The name is unique across pools. Keep the original name where possible.
+	for _, name := range []string{internalAdminPlanName, internalAdminPlanName + "-" + strconv.FormatInt(nodeGroupID, 10)} {
+		var id int64
+		var stored string
+		lookup := func() error {
+			return db.QueryRowContext(ctx,
+				"SELECT id, name FROM plans WHERE name=? AND node_group_id=? AND reseller_id IS NULL",
+				name, nodeGroupID).Scan(&id, &stored)
+		}
+		if err := lookup(); err == nil {
+			if stored == name {
+				return id, nil
+			}
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		res, err := db.ExecContext(ctx,
+			`INSERT INTO plans (name, kind, max_domains, max_ports, ssl_enabled,
+			   path_routing_enabled, wildcard_enabled, websocket_enabled, external_proxy_enabled, node_group_id)
+			 VALUES (?, 'npm', 1000000, 1000000, 1, 1, 1, 1, 1, ?)`, name, nodeGroupID)
+		if err == nil {
+			return res.LastInsertId()
+		}
+		// A concurrent first use may have won the insert.
+		if lookup() == nil && stored == name {
+			return id, nil
+		}
+		if !strings.Contains(err.Error(), "Duplicate entry") && !strings.Contains(err.Error(), "UNIQUE constraint") {
+			return 0, err
+		}
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
-	}
-	res, err := db.ExecContext(ctx,
-		`INSERT INTO plans (name, kind, max_domains, max_ports, ssl_enabled,
-		   path_routing_enabled, wildcard_enabled, websocket_enabled, node_group_id)
-		 VALUES (?, 'npm', 1000000, 1000000, 1, 1, 1, 1, ?)`,
-		internalAdminPlanName, nodeGroupID)
-	if err != nil {
-		return 0, err
-	}
-	id, _ = res.LastInsertId()
-	return id, nil
+	return 0, errors.New("admin plan name unavailable")
 }
 
 // ensureAdminService finds or creates a services row keyed on

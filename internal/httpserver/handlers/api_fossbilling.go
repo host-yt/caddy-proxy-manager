@@ -20,6 +20,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
 // FOSSBillingHandlers handles provisioning calls from a FOSSBilling instance.
@@ -257,19 +258,48 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	scope, err := featureScopeForKey(ctx, h.DB(), middleware.CallerFromContext(r.Context()), h.fbUnrestricted(ctx, r))
+	if err != nil {
+		fbErr(w, http.StatusForbidden, "scope unresolved")
+		return
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		fbErr(w, http.StatusInternalServerError, "service insert failed")
+		return
+	}
+	defer rollbackTx(tx)
+	if _, err := reseller.LockClientPlan(ctx, tx, in.ClientID, in.PlanID, scope.ResellerID); err != nil {
+		fbErr(w, http.StatusForbidden, "plan outside your scope")
+		return
+	}
+	// The client lock serializes retries. If older requests already created
+	// duplicates, consistently return the first subscription.
+	var extRef sql.NullString
+	if in.ExternalRef != "" {
+		var existingID int64
+		err := tx.QueryRowContext(ctx,
+			"SELECT id FROM services WHERE client_id = ? AND external_reference = ? ORDER BY id LIMIT 1",
+			in.ClientID, in.ExternalRef).Scan(&existingID)
+		switch {
+		case err == nil:
+			fbJSON(w, http.StatusOK, map[string]any{"service_id": existingID})
+			return
+		case !errors.Is(err, sql.ErrNoRows):
+			fbErr(w, http.StatusInternalServerError, "service lookup failed")
+			return
+		}
+		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
+	}
 	var nodeGroupID int64
-	if err := db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT node_group_id FROM plans WHERE id = ?", in.PlanID,
 	).Scan(&nodeGroupID); err != nil {
 		fbErr(w, http.StatusBadRequest, "plan not found")
 		return
 	}
 
-	var extRef sql.NullString
-	if in.ExternalRef != "" {
-		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
-	}
-	res, err := db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end,
 		   plan_id, node_group_id, status, external_reference)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
@@ -279,7 +309,11 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		fbErr(w, http.StatusInternalServerError, "service insert failed")
 		return
 	}
-	svcID, _ := res.LastInsertId()
+	svcID, err := res.LastInsertId()
+	if err != nil || tx.Commit() != nil {
+		fbErr(w, http.StatusInternalServerError, "service insert failed")
+		return
+	}
 
 	uid := apiCallerID(r)
 	audit.Write(ctx, db, nil, r, audit.Entry{
@@ -325,8 +359,14 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	scope, err := featureScopeForKey(ctx, h.DB(), middleware.CallerFromContext(r.Context()), h.fbUnrestricted(ctx, r))
+	if err != nil {
+		fbErr(w, http.StatusForbidden, "scope unresolved")
+		return
+	}
 	// clientID=0 skips ownership check; tenancy was verified above.
 	id, err := h.Routes.Create(ctx, 0, routes.CreateInput{
+		Scope:        scope,
 		ServiceID:    in.ServiceID,
 		UpstreamPort: in.UpstreamPort,
 		Domain:       in.Domain,
@@ -337,6 +377,8 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	})
 	if err != nil {
 		switch {
+		case errors.As(err, &reseller.ErrPlanBounds{}):
+			fbErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, routes.ErrPortOutOfRange):
 			fbErr(w, http.StatusBadRequest, "port out of range")
 		case errors.Is(err, routes.ErrPortInUse):

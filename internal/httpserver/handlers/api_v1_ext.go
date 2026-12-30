@@ -22,6 +22,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
@@ -591,8 +592,13 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// One command validates the full resulting state against the current plan,
 	// so the API can no longer move a route somewhere create would refuse.
+	scope, err := h.apiFeatureScope(ctx, middleware.CallerFromContext(r.Context()))
+	if err != nil {
+		apiErr(w, http.StatusForbidden, "scope unresolved")
+		return
+	}
 	changed, err := h.Routes.UpdateRoute(ctx, 0, id, routes.UpdateInput{
-		UpstreamPort: in.UpstreamPort, PathPrefix: in.PathPrefix,
+		Scope: scope, UpstreamPort: in.UpstreamPort, PathPrefix: in.PathPrefix,
 		SSL: in.SSLEnabled, WebSocket: in.WebSocket, ForceHTTPS: in.ForceHTTPS,
 		UpstreamScheme: in.UpstreamScheme, UpstreamSkipTLSVerify: in.UpstreamSkipTLS, WAFEnabled: in.WAFEnabled, WAFBlocking: in.WAFBlocking,
 		RateEnabled: in.RateLimitEnabled, RateWindow: in.RateLimitWindow,
@@ -620,6 +626,8 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 // plan allows.
 func apiRouteUpdateErr(w http.ResponseWriter, err error) {
 	switch {
+	case errors.As(err, &reseller.ErrPlanBounds{}):
+		apiErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, routes.ErrRouteNotFound):
 		apiErr(w, http.StatusNotFound, "not found")
 	case errors.Is(err, routes.ErrMTLSNeedsTLS):

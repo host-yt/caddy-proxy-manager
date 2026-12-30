@@ -250,7 +250,7 @@ Create a service.
 | `backend_ip` | string (IPv4) | yes | Backend IP of the customer VPS |
 | `allowed_port_start` | integer | yes | First port in allowed range (1-65534) |
 | `allowed_port_end` | integer | yes | Last port in allowed range (2-65535) |
-| `plan_id` | integer | yes | Plan ID; determines node group and domain limits |
+| `plan_id` | integer | yes | Global plan or plan owned by the client's reseller. Determines node group and domain limits. |
 | `external_reference` | string | no | Billing system reference (e.g. `fossbilling-service-99`) |
 
 ```json
@@ -516,7 +516,7 @@ List routes.
 
 Create a route.
 
-**Auth:** Bearer token. Admins can create routes for any service. Clients can only create routes for services they own.
+**Auth:** Bearer token. Admins may create routes for services in their scope. Clients can only create routes for services they own. Reseller-scoped keys and clients of resellers need package grants for enabled features, including the default `ssl`. Missing grants return `403`.
 
 **Request body**
 
@@ -701,9 +701,9 @@ What the fields mean:
 
 Update a route.
 
-**Auth:** Bearer token. Clients may only update routes on services they own.
+**Auth:** Admin bearer token. Reseller-scoped edits that add or expand a feature require its package grant. Existing features may be retained or removed. Missing grants return `403`.
 
-All fields are optional; omit to leave unchanged.
+All fields are optional. Omit a field to leave it unchanged.
 
 **Request body**
 
@@ -1320,7 +1320,7 @@ Create a reseller package.
 | `max_domains_total` | integer | no | `0` = unlimited |
 | `rate_limit_rpm_cap` | integer | no | `0` = uncapped |
 | `node_group_ids` | array of integer | no | Node pools this package may place services on |
-| `features` | array of string | no | Grantable set: `ssl`, `wildcard`, `websocket`, `path`, `external`, `waf`, `geo`, `l4`, `cache`, `rate_limit`, `dns01`, `weighted_lb` |
+| `features` | array of string | no | Grantable set: `ssl`, `wildcard`, `websocket`, `path`, `external`, `waf`, `geo`, `l4`, `cache`, `rate_limit`, `dns01`, `weighted_lb`, `egress` |
 
 ```json
 {

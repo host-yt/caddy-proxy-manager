@@ -17,6 +17,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/customfields"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -501,17 +502,18 @@ func (h *AdminHandlers) ClientChangePlan(w http.ResponseWriter, r *http.Request)
 	}
 	// Repointing every service of the client reallocates capacity - the owning
 	// reseller's package must still fit.
-	var rid int64
-	if h.Quota != nil {
-		rid, _ = h.Quota.ResellerOfClient(ctx, id)
-	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients/"+strconv.FormatInt(id, 10), "", "update failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if rid != 0 {
+	defer rollbackTx(tx)
+	rid, err := reseller.LockClientPlan(ctx, tx, id, newPlanID, sess.ResellerID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/clients/"+strconv.FormatInt(id, 10), "", "forbidden: plan outside your scope")
+		return
+	}
+	if rid != 0 && h.Quota != nil {
 		if qerr := h.Quota.CanChangeClientPlan(ctx, tx, rid, id, newPlanID); qerr != nil {
 			h.Logger.Warn("client plan quota check failed", "err", qerr)
 			redirectWithFlash(w, r, "/admin/clients/"+strconv.FormatInt(id, 10), "", "plan exceeds the reseller package quota")

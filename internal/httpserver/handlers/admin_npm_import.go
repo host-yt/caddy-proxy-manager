@@ -13,6 +13,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
 // npmBackup is the shape we parse from an NPM "Full Backup" JSON export.
@@ -291,14 +292,15 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		}
 	}
 
-	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, planID, nodeGroupID, dryRun)
-	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, planID, nodeGroupID, dryRun)
+	scope := reseller.FeatureScope{Limited: sess.Restricted, ResellerID: sess.ResellerID}
+	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, planID, nodeGroupID, dryRun, scope)
+	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, planID, nodeGroupID, dryRun, scope)
 	return result
 }
 
 // importProxyHosts imports (or, in a dry run, plans) every enabled proxy host.
 func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool) {
+	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
 		if ctx.Err() != nil {
@@ -365,6 +367,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				continue
 			}
 			in := routes.CreateInput{
+				Scope:          scope,
 				ServiceID:      serviceID,
 				Domain:         domain,
 				UpstreamScheme: scheme,
@@ -389,7 +392,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 
 // importRedirects carries NPM redirection hosts over as redirect routes.
 func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmRedirectHost, clientID, planID, nodeGroupID int64, dryRun bool) {
+	hosts []npmRedirectHost, clientID, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "redirect"
 	for _, rh := range hosts {
 		if ctx.Err() != nil {
@@ -458,6 +461,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				continue
 			}
 			in := routes.CreateInput{
+				Scope:        scope,
 				ServiceID:    serviceID,
 				Domain:       domain,
 				Kind:         "redirect",

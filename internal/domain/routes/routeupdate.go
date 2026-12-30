@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -87,7 +88,10 @@ func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64,
 		var used int
 		if err := s.DB.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM routes WHERE service_id = ? AND upstream_port = ? AND id <> ?",
-			serviceID, st.UpstreamPort, routeID).Scan(&used); err == nil && used > 0 {
+			serviceID, st.UpstreamPort, routeID).Scan(&used); err != nil {
+			return fmt.Errorf("port collision check: %w", err)
+		}
+		if used > 0 {
 			return ErrPortInUse
 		}
 	}
@@ -182,6 +186,8 @@ func ScreenTenantText(v string) error {
 
 // UpdateInput is a partial route change: a nil field is left as it is.
 type UpdateInput struct {
+	Scope reseller.FeatureScope
+
 	UpstreamPort *int
 	PathPrefix   *string
 	SSL          *bool
@@ -400,8 +406,14 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackRouteWrite(tx)
 	if err := CheckLockedPort(ctx, tx, serviceID, next); err != nil {
+		return false, err
+	}
+	in.Scope.Limited = in.Scope.Limited || clientID != 0
+	in.Scope.ClientID = ownerClient
+	features, err := LockFeatures(ctx, tx, in.Scope, serviceID, routeID)
+	if err != nil {
 		return false, err
 	}
 	res, err := tx.ExecContext(ctx,
@@ -430,6 +442,9 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		// Row exists, guard did not fire: another writer already stored this
 		// exact state. Still a no-op success.
 		return false, nil
+	}
+	if err := features.Check(ctx, tx, routeID); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("route update: %w", err)

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ErrNotFound is returned when a reseller row does not exist.
@@ -344,20 +346,56 @@ func (s *Store) ResellerIDForUser(ctx context.Context, userID int64) (id int64, 
 
 // AssignClient sets (or clears, when resellerID is nil) the owning reseller of a
 // client. Clearing returns the client to platform-direct ownership.
-func (s *Store) AssignClient(ctx context.Context, clientID int64, resellerID *int64) error {
+func (s *Store) AssignClient(ctx context.Context, clientID int64, resellerID *int64) (retErr error) {
 	db := s.db()
 	if db == nil {
 		return errors.New("reseller: no db")
 	}
-	res, err := db.ExecContext(ctx,
-		`UPDATE clients SET reseller_id = ? WHERE id = ?`, resellerID, clientID)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			retErr = errors.Join(retErr, err)
+		}
+	}()
+	// Take the client lock before inspecting subscriptions, as on attachment.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE clients SET reseller_id = ? WHERE id = ?`, resellerID, clientID); err != nil {
 		return fmt.Errorf("reseller: assign client: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	var incompatible int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM services s JOIN plans p ON p.id=s.plan_id
+		 WHERE s.client_id=c.id AND p.reseller_id IS NOT NULL
+		   AND (c.reseller_id IS NULL OR c.reseller_id<>p.reseller_id))
+		 FROM clients c WHERE c.id=?`, clientID).Scan(&incompatible); errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
+	} else if err != nil {
+		return err
 	}
-	return nil
+	if incompatible != 0 {
+		return ErrForeignPlan
+	}
+	return tx.Commit()
+}
+
+// ErrForeignPlan prevents a service from depending on a different reseller.
+var ErrForeignPlan = errors.New("change services to a global plan before transferring this client")
+
+// LockClientPlan serializes service attachment with changes to client ownership.
+func LockClientPlan(ctx context.Context, tx *sql.Tx, clientID, planID, actorReseller int64) (int64, error) {
+	var owner, planOwner sql.NullInt64
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT c.reseller_id, p.reseller_id FROM clients c JOIN plans p ON p.id=?
+		 WHERE c.id=?`+store.ForUpdate(), planID, clientID).Scan(&owner, &planOwner); err != nil {
+		return 0, err
+	}
+	if (planOwner.Valid && planOwner != owner) || (actorReseller != 0 && actorReseller != owner.Int64) {
+		return 0, ErrForeignPlan
+	}
+	return owner.Int64, nil
 }
 
 // AssignAdmin sets (or clears, when resellerID is nil) a user's owning reseller,
