@@ -76,7 +76,8 @@ type portalSession struct {
 	Username string `json:"n"` // full_name, used for X-Forwarded-User
 	// Epoch is users.auth_epoch at mint time; every verification re-reads it,
 	// so disabling or re-scoping an account kills the portal session too.
-	Epoch int64 `json:"ep"`
+	Epoch   int64  `json:"ep"`
+	Binding string `json:"binding,omitempty"`
 	// Ver rejects pre-epoch sessions rather than trusting a zero epoch.
 	Ver       int       `json:"v,omitempty"`
 	CreatedAt time.Time `json:"c"`
@@ -161,10 +162,10 @@ func (h *PortalHandlers) loadPortalSession(ctx context.Context, r *http.Request)
 	}
 	// The account behind the cookie is re-checked on every use: a "remember"
 	// session otherwise outlives a disabled account by up to 30 days.
-	if h.Portal == nil {
+	if h.Portal == nil || h.DB == nil {
 		return nil
 	}
-	ok, err := h.Portal.IdentityStillValid(ctx, s.UserID, s.Epoch)
+	ok, err := auth.SessionValid(ctx, h.DB(), s.UserID, s.Epoch, s.Binding)
 	if err != nil {
 		// Indeterminate (DB blip): deny, but do not destroy a session that may
 		// still be valid once the database recovers.
@@ -871,6 +872,10 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 	if epoch != proofEpoch {
 		return errPortalProofStale
 	}
+	binding, err := auth.SessionBinding(ctx, h.DB(), userID, proofEpoch, email)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	ttl := h.ttl()
 	if rememberMe {
@@ -878,7 +883,7 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 	}
 	s := portalSession{
 		UserID: userID, Email: email, Username: username,
-		Epoch: proofEpoch, Ver: portalSessionVer,
+		Epoch: proofEpoch, Binding: binding, Ver: portalSessionVer,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
 	b, _ := json.Marshal(s)

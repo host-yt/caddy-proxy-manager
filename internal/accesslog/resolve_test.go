@@ -31,6 +31,7 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 	stmts := []string{
 		`CREATE TABLE routes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			route_binding TEXT NOT NULL DEFAULT '',
 			caddy_node_id INTEGER,
 			domain TEXT NOT NULL,
 			path_prefix TEXT,
@@ -249,6 +250,63 @@ func TestIngest_CrossNodePoisoningRejected(t *testing.T) {
 	}
 	if ownRows != 1 {
 		t.Errorf("node 2 wrote %d rows onto its own route; want 1", ownRows)
+	}
+}
+
+func TestIngest_DropsReusedRouteID(t *testing.T) {
+	db := openResolveTestDB(t)
+	reused := insertRoute(t, db, 1, "old.example", "", "", "active")
+	stable := insertRoute(t, db, 1, "stable.example", "", "", "active")
+	if _, err := db.Exec(`UPDATE routes SET route_binding = printf('%032x', id)`); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := LoadNodeRouteIndex(context.Background(), db, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := idx.Resolve("old.example", "/"); !ok || id != reused {
+		t.Fatalf("old route resolved to %d,%v, want %d,true", id, ok, reused)
+	}
+	// Reuse the ID after resolution but before the batch is written.
+	if _, err := db.Exec(`INSERT OR REPLACE INTO routes (id, caddy_node_id, domain)
+		VALUES (?, 1, 'new.example')`, reused); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &IngestHandler{
+		Store:         New(func() *sql.DB { return db }, 100),
+		Broker:        NewBroker(),
+		Logger:        slog.Default(),
+		ResolveRoutes: func(context.Context, int64) (NodeRouteIndex, error) { return idx, nil },
+		AuthNode:      func(context.Context, string) (int64, bool) { return 1, true },
+	}
+	reusedLive := h.Broker.Subscribe(reused)
+	defer h.Broker.Unsubscribe(reused, reusedLive)
+	stableLive := h.Broker.Subscribe(stable)
+	defer h.Broker.Unsubscribe(stable, stableLive)
+	body := `{"request":{"host":"old.example","uri":"/"}}
+{"request":{"host":"stable.example","uri":"/"}}
+{"request":{"host":"old.example","uri":"/again"}}`
+	req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer x")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	for id, want := range map[int64]int{reused: 0, stable: 1} {
+		var rows, requests int
+		if err := db.QueryRow(`SELECT
+			(SELECT COUNT(*) FROM host_access_log WHERE route_id = ?),
+			(SELECT COALESCE(SUM(requests), 0) FROM log_rollups WHERE route_id = ?)`, id, id).Scan(&rows, &requests); err != nil {
+			t.Fatal(err)
+		}
+		if rows != want || requests != want {
+			t.Errorf("route %d: rows=%d requests=%d, want %d each", id, rows, requests, want)
+		}
+	}
+	if len(reusedLive) != 0 || len(stableLive) != 1 {
+		t.Errorf("live entries: reused=%d stable=%d, want 0 and 1", len(reusedLive), len(stableLive))
 	}
 }
 

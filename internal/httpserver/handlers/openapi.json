@@ -1624,7 +1624,7 @@
         "tags": ["Clients"],
         "summary": "Delete a client",
         "operationId": "clientDelete",
-        "description": "Admin-only. Deletes user + client rows. Fails with 409 if the client has active services.",
+        "description": "Admin-only. Deletes the client login and its services, routes and streams. Revokes sessions, releases node capacity and queues configuration updates. Staff logins must be managed under Users.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1634,7 +1634,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Client has active services", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "409": { "description": "A dependent record prevents deletion", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
