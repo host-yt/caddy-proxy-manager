@@ -87,17 +87,21 @@ func TestPortalSafeBackTooLong(t *testing.T) {
 
 func TestRestartPortalVerificationStaysOnOrigin(t *testing.T) {
 	const local = "/public/a%3Fb%2Fc?next=%2Fdocs&tab=2"
+	const repeated = "/public//reports/%2F?tab=2&tab=1"
 	const rootQuery = "/?next=https%3A%2F%2Fother.example&next=%2Fdocs"
 	for _, tc := range []struct{ back, want string }{
 		{local, local},
 		{local + "#fragment", local},
+		{repeated, repeated},
 		{rootQuery, rootQuery},
 		{"/public/100%25?", "/public/100%25"},
 		{"https://other.example/app", "/"},
 		{"//other.example/app", "/"},
+		{"///other.example/app", "/"},
 		{"/%2Fother.example/app", "/"},
 		{"/%5Cother.example/app", "/"},
 		{"/%09/other.example/app", "/"},
+		{"/app?x=1\r\nLocation: //other.example", "/"},
 		{"/bad%ZZ", "/"},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "https://app.example/hpg-portal/login", nil)
