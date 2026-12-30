@@ -112,7 +112,7 @@ Base roles (`users.role`): `super_admin`, `admin`, `client`, `support`, plus `ap
 
 The `admin` role has an explicit sub-hierarchy (`internal/adminscope/service.go` `resolveMode`):
 
-- **Unrestricted platform admin** - full access.
+- **Unrestricted platform admin** - access across clients, subject to owner and `super_admin` restrictions. Admin search shows only the caller's API keys unless the caller is a `super_admin`.
 - **Reseller-admin** (`users.reseller_id` set) - scoped to its reseller's owned clients/plans only; a default-deny allow-list middleware (`reseller_boundary.go`) gates its panel routes, and its API key cannot touch global infra (`requireGlobalAPIAdmin`).
 - **Client-scoped admin** (`users.is_restricted = 1`) - limited to its `admin_client_scope` assignments. Restriction is an **explicit opt-in flag**, not inferred from assignment-row count: this closes the old footgun where deleting a scoped admin's last client silently escalated it to full access. `is_restricted=1` with zero scope rows now means "sees nothing".
 
@@ -124,7 +124,8 @@ The `admin` role has an explicit sub-hierarchy (`internal/adminscope/service.go`
 - Route groups enforce role at the chi middleware level (`RequireRole` middleware)
 - Client handlers use `client_id` from session context and apply `IN (...)` DB filters; never trust user-supplied IDs for scoping
 - Admin impersonation sets `ImpersonatorUserID` in session; audit log records both IDs
-- `REQUIRE_ADMIN_2FA` flag blocks admin routes until a 2FA factor is enrolled
+- Only a `super_admin` can change admin 2FA enforcement in Settings. `REQUIRE_ADMIN_2FA=1` forces enforcement regardless of the panel setting.
+- Restricted and reseller admins see the public endpoint and health of nodes connected to their visible routes or tunnels on the map. Fleet totals, node load, mesh details and raw push or purge errors require unrestricted scope.
 - **Reseller suspension is fail-closed**: setting `resellers.status='suspended'` makes `resolveMode` return a hard-empty (`denied`) scope - the reseller-admin sees and manages nothing (never falls through to platform-wide access), and its live sessions are revoked on suspend.
 
 ---
@@ -290,6 +291,10 @@ own streams and cannot clear a quarantine without fixing the destination.
 | User passwords | `users` table | Argon2id hash |
 
 `APP_SECRET` must be ≥ 32 characters.
+
+For SFTP and FTP(S) backups, enter the password again when changing the host,
+port, user, host key, transport security or private-network permission. Leave
+the password blank to keep it when editing the path, name or enabled state.
 
 ### Rotating `APP_SECRET`
 
@@ -465,7 +470,12 @@ by /64 and use individual IPv4 addresses.
 | Public POSTs, including second-factor verification | 60 per IP per minute. A live panel ticket exempts OTP delivery. |
 | `/internal/ask` (on-demand TLS) | Per IP on cache misses. Above the limit, only names in the snapshot of eligible primary domains, verified aliases and configured WSS hosts receive a live check. |
 | API key requests | Per key, set on key record (RPM) |
-| AI assistant | Per user, RPM cap |
+| AI assistant | Per IP per minute, plus [one active reply and an optional daily limit per client user](SPEC.md#ai-assistant) |
+
+Exceeding the time-based limits on public POSTs, API key requests or AI
+assistant requests returns HTTP 429 with a `Retry-After` header. Password
+failure limits and the `/internal/ask` limit return HTTP 429 without that
+header.
 
 After 50 failures for one email across IPs in 15 minutes, the portal
 lowers the limit to 3 failures per client IP for that email, including
@@ -474,10 +484,9 @@ before taking a password verification slot. The panel retains its limit
 of 10 and delays attempts only when CAPTCHA is disabled. The email count
 alone never blocks sign-in from another IP.
 
-The public POST limiter returns HTTP 429 with `Retry-After`. Password
-failure counters use a fixed-size digest of the matched address or, for
-unknown accounts, the submitted address. Password throttling remains
-best effort during Redis outages.
+Password failure counters use a fixed-size digest of the matched address
+or, for unknown accounts, the submitted address. Password throttling
+remains best effort during Redis outages.
 
 ---
 

@@ -363,19 +363,21 @@ func (h *AdminHandlers) render(w http.ResponseWriter, page string, data any) {
 }
 
 func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errMsg string) {
-	q := ""
+	var parts []string
 	if flash != "" {
-		q = "?flash=" + escapeQuery(flash)
+		parts = append(parts, "flash="+escapeQuery(flash))
 	}
 	if errMsg != "" {
-		if q == "" {
-			q = "?"
-		} else {
-			q += "&"
-		}
-		q += "err=" + escapeQuery(errMsg)
+		parts = append(parts, "err="+escapeQuery(errMsg))
 	}
-	http.Redirect(w, r, path+q, http.StatusSeeOther)
+	if len(parts) > 0 {
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + strings.Join(parts, "&")
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // callers pass local paths; values are escaped
 }
 
 // escapeQuery percent-encodes a flash/diagnostic message for a query value.
@@ -2242,6 +2244,7 @@ type clientRow struct {
 	Tag              string // grouping label
 	Category         string // billing/segment category
 	CustomFieldsJSON string // raw JSON for edit modal prefill
+	AIChatEnabled    bool
 }
 
 type clientsData struct {
@@ -2338,7 +2341,7 @@ func (h *AdminHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
 	        (SELECT COUNT(*) FROM services s WHERE s.client_id = c.id),
 	        DATE_FORMAT(c.created_at, '%Y-%m-%d'),
 	        COALESCE(c.tag, ''), COALESCE(c.category, ''),
-	        COALESCE(c.custom_fields, '')
+	        COALESCE(c.custom_fields, ''), c.ai_chat_enabled
 	 ` + baseFrom + ` ORDER BY ` + orderCol + ` ` + dir + ` LIMIT ? OFFSET ?`
 	queryArgs := append(args, lp.Size, lp.Offset())
 
@@ -2347,7 +2350,7 @@ func (h *AdminHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var c clientRow
-			if err := rows.Scan(&c.ID, &c.DisplayName, &c.EditDisplayName, &c.Email, &c.ExternalRef, &c.ServiceCount, &c.CreatedAt, &c.Tag, &c.Category, &c.CustomFieldsJSON); err == nil {
+			if err := rows.Scan(&c.ID, &c.DisplayName, &c.EditDisplayName, &c.Email, &c.ExternalRef, &c.ServiceCount, &c.CreatedAt, &c.Tag, &c.Category, &c.CustomFieldsJSON, &c.AIChatEnabled); err == nil {
 				d.Clients = append(d.Clients, c)
 			}
 		}
@@ -2430,8 +2433,8 @@ func clientsQueryJSON(q, sort, dir, tag, category string) string {
 	return string(b)
 }
 
-// ClientsUpdate edits a client's display name, login email, and external
-// ref in place. Password is never touched here. Mirrors ClientsCreate
+// ClientsUpdate edits a client's login email, metadata and AI chat access.
+// Password is never touched here. Mirrors ClientsCreate
 // validation (name/email required).
 func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
@@ -2440,7 +2443,20 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	// Older forms omit the field. Preserve the stored choice in that case.
+	var chat sql.NullBool
+	if values, ok := r.PostForm["ai_chat_enabled"]; ok {
+		value := r.PostForm.Get("ai_chat_enabled")
+		if len(values) != 1 || (value != "0" && value != "1") {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		chat = sql.NullBool{Bool: value == "1", Valid: true}
+	}
 	displayName := strings.TrimSpace(r.FormValue("display_name"))
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 	externalRef := strings.TrimSpace(r.FormValue("external_ref"))
@@ -2466,6 +2482,8 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// LoadDefs needs the pool's only SQLite connection before BeginTx takes it.
+	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
@@ -2514,7 +2532,6 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	if externalRef != "" {
 		extRef = sql.NullString{String: externalRef, Valid: true}
 	}
-	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
 	if cfErr != nil {
 		tx.Rollback() //nolint:errcheck
@@ -2522,11 +2539,12 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE clients SET display_name = ?, external_ref = ?, tag = ?, category = ?, custom_fields = ? WHERE id = ?",
+		`UPDATE clients SET display_name = ?, external_ref = ?, tag = ?, category = ?, custom_fields = ?,
+		 ai_chat_enabled = COALESCE(?, ai_chat_enabled) WHERE id = ?`,
 		displayName, extRef,
 		sql.NullString{String: tag, Valid: tag != ""},
 		sql.NullString{String: category, Valid: category != ""},
-		cfJSON, id); err != nil {
+		cfJSON, chat, id); err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "client update failed")
 		return
 	}

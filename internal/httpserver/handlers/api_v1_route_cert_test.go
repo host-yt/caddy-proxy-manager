@@ -56,9 +56,14 @@ func TestAPIRouteGet_Certificate(t *testing.T) {
 	}
 
 	// Tenants get the generic reason, never the detail with the node address.
+	exec(`UPDATE routes SET status='failed', last_error='POST http://10.66.0.3:2019/load' WHERE id=7`)
 	exec(`UPDATE route_certs SET status='failed', reason='node unreachable',
 	        last_error='dial 10.66.0.3:443: connect: connection refused' WHERE route_id = 7`)
-	if got := string(get()["certificate"]); got != `{"id":"`+fp+`","status":"failed","expires_at":"2027-03-01T02:00:00Z","last_error":"node unreachable"}` {
+	failed := get()
+	if _, ok := failed["last_error"]; ok {
+		t.Fatal("route response exposed the stored push error")
+	}
+	if got := string(failed["certificate"]); got != `{"id":"`+fp+`","status":"failed","expires_at":"2027-03-01T02:00:00Z","last_error":"node unreachable"}` {
 		t.Fatalf("failed: %s", got)
 	}
 

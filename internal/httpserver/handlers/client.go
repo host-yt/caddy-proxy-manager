@@ -71,6 +71,7 @@ type baseAppData struct {
 	Theme             string
 	ImpersonatorEmail string // non-empty when an admin is viewing as this client
 	Brand             Branding
+	ClientChatEnabled bool
 	// Features gates client nav items by install profile (e.g. tunnels, api_tokens).
 	Features deployment.Features
 	// SystemBanner is shown site-wide; empty means no banner.
@@ -100,7 +101,8 @@ func (h *ClientHandlers) base(r *http.Request, title string) baseAppData {
 		if db := h.DB(); db != nil {
 			ctxB, canB := context.WithTimeout(r.Context(), 500*time.Millisecond)
 			var rid sql.NullInt64
-			db.QueryRowContext(ctxB, "SELECT reseller_id FROM clients WHERE user_id=?", sess.UserID).Scan(&rid)
+			_ = db.QueryRowContext(ctxB, "SELECT reseller_id, ai_chat_enabled FROM clients WHERE user_id=?", sess.UserID).
+				Scan(&rid, &d.ClientChatEnabled)
 			canB()
 			if rid.Valid && rid.Int64 > 0 {
 				d.Brand = LoadBrandingFor(r.Context(), db, rid.Int64)
@@ -576,6 +578,13 @@ func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var rr clientRouteRow
 			if err := rows.Scan(&rr.ID, &rr.Domain, &rr.PathPrefix, &rr.UpstreamPort, &rr.ServiceName, &rr.Status, &rr.LastError, &rr.MaintenanceMode, &rr.SvcStatus, &rr.CertDaysLeft, &rr.DomainVerified, &rr.VerifyToken); err == nil {
+				// Older failed rows may still contain the raw node admin URL.
+				switch rr.Status {
+				case "failed":
+					rr.LastError = routes.PushFailedMessage
+				case "disabled":
+					rr.LastError = ""
+				}
 				if rr.SvcStatus == "suspended" {
 					d.HasSuspendedService = true
 				}
