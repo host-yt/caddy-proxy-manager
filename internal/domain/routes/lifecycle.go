@@ -151,7 +151,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 	// Same allocation rules the update paths enforce, from one implementation:
 	// port range, port collision, path routing and the plan feature flags.
-	if err := s.checkRouteState(ctx, in.ServiceID, 0, RouteState{
+	if err := checkRouteState(ctx, s.DB, in.ServiceID, 0, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 		PathPrefix: pathPrefix, SSL: in.SSL, WebSocket: in.WebSocket,
 		RedirectURL: in.RedirectURL,

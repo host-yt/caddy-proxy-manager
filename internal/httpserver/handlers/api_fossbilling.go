@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,7 +21,9 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // FOSSBillingHandlers handles provisioning calls from a FOSSBilling instance.
@@ -205,6 +208,21 @@ func (h *FOSSBillingHandlers) ProvisionClient(w http.ResponseWriter, r *http.Req
 
 // ---- Service ---------------------------------------------------------------
 
+// Compare opaque references byte-for-byte even under MySQL's default collation.
+// Prefer active subscriptions, then resumable ones, breaking ties by oldest ID.
+func fbExistingService(ctx context.Context, tx *sql.Tx, clientID int64, ref string) (int64, error) {
+	var id int64
+	var status string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id, status FROM services WHERE client_id = ? AND HEX(external_reference) = HEX(?)
+		 ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'suspended' THEN 1 ELSE 2 END, id
+		 LIMIT 1`, clientID, ref).Scan(&id, &status)
+	if err == nil && status == "terminated" {
+		return 0, routes.ErrServiceTerminated
+	}
+	return id, err
+}
+
 // ProvisionService creates a service record and assigns a plan to a client.
 // FOSSBilling sends: client_id, name, backend_ip, plan_id, port_start, port_end, [external_ref].
 func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +253,11 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 	}
 	if in.PortStart < 1 || in.PortEnd > 65535 || in.PortStart > in.PortEnd {
 		fbErr(w, http.StatusBadRequest, "port range invalid")
+		return
+	}
+	// Match VARCHAR(128) so permissive MySQL cannot truncate the retry key.
+	if utf8.RuneCountInString(in.ExternalRef) > 128 {
+		fbErr(w, http.StatusBadRequest, "external_ref must be at most 128 characters")
 		return
 	}
 
@@ -269,27 +292,45 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer rollbackTx(tx)
-	if _, err := reseller.LockClientPlan(ctx, tx, in.ClientID, in.PlanID, scope.ResellerID); err != nil {
+	rid, err := reseller.LockClientPlan(ctx, tx, in.ClientID, in.PlanID, scope.ResellerID)
+	if err != nil {
 		fbErr(w, http.StatusForbidden, "plan outside your scope")
 		return
 	}
-	// The client lock serializes retries. If older requests already created
-	// duplicates, consistently return the first subscription.
+	// A retry lookup establishes MySQL's repeatable-read snapshot. Lock the
+	// reseller first so quota counts see other clients' committed creates.
+	// Without a reference, CanCreateService takes this lock before any reads.
+	if rid != 0 && in.ExternalRef != "" {
+		var locked int64
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			"SELECT id FROM resellers WHERE id=?"+store.ForUpdate(), rid).Scan(&locked); err != nil {
+			fbErr(w, http.StatusInternalServerError, "reseller lookup failed")
+			return
+		}
+	}
+	// The client lock serializes retries.
 	var extRef sql.NullString
 	if in.ExternalRef != "" {
-		var existingID int64
-		err := tx.QueryRowContext(ctx,
-			"SELECT id FROM services WHERE client_id = ? AND external_reference = ? ORDER BY id LIMIT 1",
-			in.ClientID, in.ExternalRef).Scan(&existingID)
+		existingID, err := fbExistingService(ctx, tx, in.ClientID, in.ExternalRef)
 		switch {
 		case err == nil:
 			fbJSON(w, http.StatusOK, map[string]any{"service_id": existingID})
+			return
+		case errors.Is(err, routes.ErrServiceTerminated):
+			fbErr(w, http.StatusConflict, "service for this external_ref is terminated")
 			return
 		case !errors.Is(err, sql.ErrNoRows):
 			fbErr(w, http.StatusInternalServerError, "service lookup failed")
 			return
 		}
 		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
+	}
+	if rid != 0 {
+		q := quota.Service{DB: h.DB}
+		if err := q.CanCreateService(ctx, tx, rid, in.PlanID); err != nil {
+			fbErr(w, http.StatusForbidden, "service quota reached or check failed")
+			return
+		}
 	}
 	var nodeGroupID int64
 	if err := tx.QueryRowContext(ctx,

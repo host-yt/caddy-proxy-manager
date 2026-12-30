@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -57,13 +58,10 @@ func withChi(ctx context.Context, rctx *chi.Context) context.Context {
 
 func stringReader(s string) io.Reader { return strings.NewReader(s) }
 
-func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
-	admin, _ := packageHandlers(t)
-	db := admin.DB()
-	packageExec(t, db, "INSERT INTO clients (id,user_id,reseller_id) VALUES (2,2,7)")
+func fbProvisioner(t *testing.T, admin *AdminHandlers, caller *middleware.APICaller) func(int, string, int) int64 {
+	t.Helper()
 	h := &FOSSBillingHandlers{DB: admin.DB, AdminScope: admin.AdminScope}
-	caller := &middleware.APICaller{UserID: 2, Role: "admin"}
-	provision := func(client int, ref string, want int) int64 {
+	return func(client int, ref string, want int) int64 {
 		t.Helper()
 		body := fmt.Sprintf(`{"client_id":%d,"name":"subscription","backend_ip":"192.0.2.19",
 			"plan_id":1,"port_start":10000,"port_end":20000,"external_ref":%q}`, client, ref)
@@ -74,13 +72,33 @@ func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
 			t.Fatalf("client %d ref %q: got %d, want %d, body %s", client, ref, rec.Code, want, rec.Body.String())
 		}
 		var result struct {
-			ID int64 `json:"service_id"`
+			ID    int64  `json:"service_id"`
+			Error string `json:"error"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.ID == 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 			t.Fatalf("service response %s, err=%v", rec.Body.String(), err)
+		}
+		if want >= http.StatusBadRequest {
+			if result.ID != 0 || result.Error == "" {
+				t.Fatalf("unexpected error response %s", rec.Body.String())
+			}
+			if want == http.StatusConflict && !strings.Contains(result.Error, "terminated") {
+				t.Fatalf("expected termination conflict, got %s", rec.Body.String())
+			}
+			return 0
+		}
+		if result.ID == 0 {
+			t.Fatalf("missing service ID in %s", rec.Body.String())
 		}
 		return result.ID
 	}
+}
+
+func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
+	admin, _ := packageHandlers(t)
+	db := admin.DB()
+	packageExec(t, db, "INSERT INTO clients (id,user_id,reseller_id) VALUES (2,2,7)")
+	provision := fbProvisioner(t, admin, &middleware.APICaller{UserID: 2, Role: "admin"})
 
 	first := provision(1, "order-42", http.StatusCreated)
 	if retry := provision(1, "order-42", http.StatusOK); retry != first {
@@ -93,6 +111,10 @@ func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
 	if other := provision(2, "order-42", http.StatusCreated); other == first {
 		t.Fatal("reference reused across clients")
 	}
+	upper := provision(1, "Order-42", http.StatusCreated)
+	if upper == first || provision(1, "Order-42", http.StatusOK) != upper {
+		t.Fatal("case-distinct references must retry independently")
+	}
 	unreferenced := provision(1, "", http.StatusCreated)
 	if provision(1, "", http.StatusCreated) == unreferenced {
 		t.Fatal("empty references must create separate subscriptions")
@@ -101,6 +123,121 @@ func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
 	packageExec(t, db, "UPDATE services SET external_reference='order-42' WHERE id=?", unreferenced)
 	if retry := provision(1, "order-42", http.StatusOK); retry != first {
 		t.Fatalf("retry with duplicates returned service %d, want %d", retry, first)
+	}
+}
+
+func TestFOSSBillingProvisionServiceQuota(t *testing.T) {
+	admin, _ := packageHandlers(t)
+	db := admin.DB()
+	// A platform key still consumes the client's reseller capacity. Client 1
+	// already has one subscription, so client 2 takes the last slot.
+	provision := fbProvisioner(t, admin, &middleware.APICaller{UserID: 1, Role: "super_admin"})
+	packageExec(t, db, "INSERT INTO clients (id,user_id,reseller_id) VALUES (2,2,7)")
+	packageExec(t, db, "UPDATE plans SET max_domains=3 WHERE id=1")
+	packageExec(t, db, "UPDATE reseller_plans SET max_services_total=2, max_domains_total=6 WHERE id=9")
+	// SQLite serializes writers itself. Check the order MySQL needs before
+	// the first services read can fix the transaction's quota snapshot.
+	var firstRead sync.Once
+	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
+		if strings.Contains(query, "FROM resellers") || strings.Contains(query, "FROM services") {
+			firstRead.Do(func() {
+				if !strings.Contains(query, "FROM resellers") {
+					t.Error("read services before locking the reseller")
+				}
+			})
+		}
+		return nil
+	})
+	first := provision(2, "last", http.StatusCreated)
+	if retry := provision(2, "last", http.StatusOK); retry != first {
+		t.Fatalf("retry at quota returned %d, want %d", retry, first)
+	}
+	provision(1, "new", http.StatusForbidden)
+	packageExec(t, db, "UPDATE resellers SET overselling_allowed=1 WHERE id=7")
+	provision(1, "", http.StatusForbidden)
+
+	packageExec(t, db, "UPDATE reseller_plans SET max_services_total=0 WHERE id=9")
+	packageExec(t, db, "UPDATE resellers SET overselling_allowed=0 WHERE id=7")
+	provision(1, "new", http.StatusForbidden)
+	packageExec(t, db, "UPDATE resellers SET overselling_allowed=1 WHERE id=7")
+	provision(1, "new", http.StatusCreated)
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM services").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("subscriptions after quota checks=%d err=%v", count, err)
+	}
+}
+
+func testFBServiceReferences(t *testing.T, admin *AdminHandlers) {
+	t.Helper()
+	db := admin.DB()
+	provision := fbProvisioner(t, admin, &middleware.APICaller{UserID: 1, Role: "super_admin"})
+	ref := strings.Repeat("界", 128)
+	first := provision(1, ref, http.StatusCreated)
+	if retry := provision(1, ref, http.StatusOK); retry != first {
+		t.Fatalf("128-character retry returned %d, want %d", retry, first)
+	}
+	tooLong := ref + "x"
+	provision(1, tooLong, http.StatusBadRequest)
+	provision(1, tooLong, http.StatusBadRequest)
+
+	// Simulate older duplicate subscriptions with different lifecycle states.
+	second := provision(1, "", http.StatusCreated)
+	packageExec(t, db, "UPDATE services SET external_reference=? WHERE id=?", ref, second)
+	packageExec(t, db, "UPDATE services SET status='suspended' WHERE id=?", first)
+	if retry := provision(1, ref, http.StatusOK); retry != second {
+		t.Fatalf("preferred suspended service over active service %d", second)
+	}
+	packageExec(t, db, "UPDATE services SET status='terminated' WHERE id=?", first)
+	if retry := provision(1, ref, http.StatusOK); retry != second {
+		t.Fatalf("preferred terminated service over active service %d", second)
+	}
+	packageExec(t, db, "UPDATE services SET status='suspended' WHERE id=?", second)
+	if retry := provision(1, ref, http.StatusOK); retry != second {
+		t.Fatalf("suspended retry returned %d, want %d", retry, second)
+	}
+	packageExec(t, db, "UPDATE services SET status='terminated' WHERE id=?", second)
+	provision(1, ref, http.StatusConflict)
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM services WHERE client_id=1 AND external_reference IN (?, ?)", ref, tooLong).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("subscriptions after retries=%d, want 2, err=%v", count, err)
+	}
+}
+
+func TestFOSSBillingServiceReferencesSQLite(t *testing.T) {
+	admin, _ := packageHandlers(t)
+	testFBServiceReferences(t, admin)
+}
+
+func TestFOSSBillingExactReferenceMySQL(t *testing.T) {
+	db := openTestDBHandlers(t)
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	packageExec(t, db, "SET SESSION sql_mode=''")
+	packageExec(t, db, "CREATE TEMPORARY TABLE clients (id BIGINT PRIMARY KEY, reseller_id BIGINT)")
+	packageExec(t, db, "INSERT INTO clients VALUES (1,NULL)")
+	packageExec(t, db, "CREATE TEMPORARY TABLE plans (id BIGINT PRIMARY KEY, reseller_id BIGINT, node_group_id BIGINT)")
+	packageExec(t, db, "INSERT INTO plans VALUES (1,NULL,1)")
+	packageExec(t, db, "CREATE TEMPORARY TABLE caddy_nodes (public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)")
+	packageExec(t, db, "CREATE TEMPORARY TABLE settings (`key` VARCHAR(128), value TEXT)")
+	packageExec(t, db, `CREATE TEMPORARY TABLE audit_log (
+		user_id BIGINT, actor_type TEXT, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT
+	)`)
+	packageExec(t, db, `CREATE TEMPORARY TABLE services (
+		id BIGINT AUTO_INCREMENT PRIMARY KEY, client_id BIGINT, external_reference VARCHAR(128),
+		name TEXT, backend_ip TEXT, allowed_port_start INT, allowed_port_end INT, plan_id BIGINT,
+		node_group_id BIGINT, status ENUM('active','suspended','terminated') NOT NULL DEFAULT 'active'
+	) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+	packageExec(t, db, "INSERT INTO services (id,client_id,external_reference) VALUES (1,1,'Order-A'),(2,1,'order-a'),(3,1,'order-a ')")
+	testFBServiceReferences(t, &AdminHandlers{DB: func() *sql.DB { return db }})
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTx(tx)
+	for ref, want := range map[string]int64{"Order-A": 1, "order-a": 2, "order-a ": 3} {
+		if got, err := fbExistingService(context.Background(), tx, 1, ref); err != nil || got != want {
+			t.Errorf("reference %q: got %d, want %d, err=%v", ref, got, want, err)
+		}
 	}
 }
 

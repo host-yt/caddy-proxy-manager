@@ -139,6 +139,38 @@ func TestPackageAPIRoutes(t *testing.T) {
 	write(api.RouteUpdate, `{"path_prefix":"/api-v2"}`, http.StatusOK)
 }
 
+func TestAdminServiceBillingReferenceRoundTrip(t *testing.T) {
+	h, sess := packageHandlers(t)
+	provision := fbProvisioner(t, h, &middleware.APICaller{UserID: 2, Role: "admin"})
+	const ref = "  Order-42\t "
+	id := provision(1, ref, http.StatusCreated)
+	form := url.Values{
+		"name": {"renamed"}, "client_id": {"1"}, "plan_id": {"1"},
+		"backend_ip": {"192.0.2.19"}, "port_start": {"10000"}, "port_end": {"20000"},
+		"external_reference": {ref},
+	}
+	rec := packagePost(h.ServicesUpdate, sess, strconv.FormatInt(id, 10), form)
+	var name string
+	if err := h.DB().QueryRow("SELECT name FROM services WHERE id=?", id).Scan(&name); err != nil || name != "renamed" {
+		t.Fatalf("admin edit: name=%q err=%v response=%s", name, err, rec.Header().Get("Location"))
+	}
+	if retry := provision(1, ref, http.StatusOK); retry != id {
+		t.Fatalf("retry after admin edit returned service %d, want %d", retry, id)
+	}
+
+	// Even an all-space reference is distinct from an empty reference.
+	form.Set("backend_ip", "192.0.2.20")
+	form.Set("external_reference", "  ")
+	rec = packagePost(h.ServicesCreate, sess, "", form)
+	var created int64
+	if err := h.DB().QueryRow("SELECT id FROM services WHERE backend_ip='192.0.2.20'").Scan(&created); err != nil {
+		t.Fatalf("admin create: %v response=%s", err, rec.Header().Get("Location"))
+	}
+	if retry := provision(1, "  ", http.StatusOK); retry != created {
+		t.Fatalf("retry after admin create returned service %d, want %d", retry, created)
+	}
+}
+
 func TestServiceMovePrunesPortalGroups(t *testing.T) {
 	h, sess := packageHandlers(t)
 	db := h.DB()

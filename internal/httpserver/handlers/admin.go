@@ -3037,7 +3037,8 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 	portEnd, _ := strconv.Atoi(r.FormValue("port_end"))
 	name := strings.TrimSpace(r.FormValue("name"))
 	backendIP := strings.TrimSpace(r.FormValue("backend_ip"))
-	externalRef := strings.TrimSpace(r.FormValue("external_reference"))
+	// Whitespace is significant in FOSSBilling retry keys.
+	externalRef := r.FormValue("external_reference")
 	notes := strings.TrimSpace(r.FormValue("notes"))
 	if len(notes) > 10000 {
 		notes = notes[:10000]
@@ -3171,7 +3172,8 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 	portEnd, _ := strconv.Atoi(r.FormValue("port_end"))
 	name := strings.TrimSpace(r.FormValue("name"))
 	backendIP := strings.TrimSpace(r.FormValue("backend_ip"))
-	externalRef := strings.TrimSpace(r.FormValue("external_reference"))
+	// Whitespace is significant in FOSSBilling retry keys.
+	externalRef := r.FormValue("external_reference")
 	notes := strings.TrimSpace(r.FormValue("notes"))
 	if len(notes) > 10000 {
 		notes = notes[:10000]
