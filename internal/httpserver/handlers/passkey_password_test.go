@@ -8,12 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
 
 func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
@@ -48,7 +50,7 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 		VALUES (7, ?, ?, 1, 1), (8, ?, ?, 1, 1)`, id, cose, other, cose)
 
 	wrong := submitPanelPassword(h, email, "wrong")
-	if wrong.Code != http.StatusUnauthorized || cookieNamed(wrong, "hpg_wa_login") != nil ||
+	if wrong.Code != http.StatusUnauthorized || passkeyLoginCookie(wrong) != nil ||
 		strings.Contains(wrong.Body.String(), base64.RawURLEncoding.EncodeToString(id)) {
 		t.Fatal("bad password exposed an account challenge")
 	}
@@ -60,10 +62,13 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 	begin := func() (*http.Cookie, string) {
 		t.Helper()
 		rec := submitPanelPassword(h, email, password)
-		ticket := cookieNamed(rec, "hpg_wa_login")
+		ticket := passkeyLoginCookie(rec)
 		if rec.Code != http.StatusForbidden || ticket == nil || !ticket.HttpOnly || !ticket.Secure ||
 			cookieNamed(rec, "hpg_session") != nil || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("expected only a protected challenge, status %d", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), `id="passkey-restart" href="/auth/login"`) {
+			t.Fatal("account challenge needs a link to restart password sign-in")
 		}
 		_, js, ok := strings.Cut(rec.Body.String(), "Promise.resolve(")
 		if !ok || strings.Contains(js, "/auth/passkey/login/begin") {
@@ -86,47 +91,107 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 		}
 		return ticket, pk.Challenge
 	}
-	finish := func(ticket *http.Cookie, challenge string, credentialID []byte, flags byte) *httptest.ResponseRecorder {
-		t.Helper()
-		body := legacyKeyAssertion(t, key, challenge, credentialID, flags)
-		req := httptest.NewRequest(http.MethodPost, "https://panel.example/auth/passkey/login/finish", bytes.NewReader(body))
-		req.AddCookie(ticket)
+	const finishURL = "https://panel.example/auth/passkey/login/finish"
+	handler := middleware.LoadSession(h.Sessions)(middleware.VerifyCSRF(
+		middleware.RejectCrossSite(http.HandlerFunc(h.Passkeys.LoginFinish))))
+	postFinish := func(body []byte, token string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, finishURL, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if token != "" {
+			req.Header.Set("X-CSRF-Token", token)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
 		rec := httptest.NewRecorder()
-		h.Passkeys.LoginFinish(rec, req)
+		handler.ServeHTTP(rec, req)
 		return rec
+	}
+	finish := func(challenge string, credentialID []byte, flags byte, tickets ...*http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		return postFinish(legacyKeyAssertion(t, key, challenge, credentialID, flags), "", tickets...)
 	}
 	const present, verified = 0x01, 0x04
 	ticket, challenge := begin()
-	if rec := finish(ticket, challenge, other, present|verified); rec.Code != http.StatusUnauthorized {
+	if rec := finish(challenge, other, present|verified, ticket); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("another account's key: %d", rec.Code)
 	}
+	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusBadRequest {
+		t.Fatalf("reused rejected challenge: %d", rec.Code)
+	}
 	ticket, challenge = begin()
-	if rec := finish(ticket, challenge, id, present); rec.Code != http.StatusUnauthorized {
+	if rec := finish(challenge, id, present, ticket); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no user verification: %d", rec.Code)
 	}
 	ticket, challenge = begin()
 	packageExec(t, db, "UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = 7")
-	if rec := finish(ticket, challenge, id, present|verified); rec.Code != http.StatusUnauthorized {
+	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("stale password: %d", rec.Code)
 	}
 	ticket, challenge = begin()
 	packageExec(t, db, "UPDATE users SET trust_generation = trust_generation + 1 WHERE id = 7")
-	if rec := finish(ticket, challenge, id, present|verified); rec.Code != http.StatusUnauthorized {
+	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("changed factors: %d", rec.Code)
 	}
 	ticket, challenge = begin()
-	rec := finish(ticket, challenge, id, present|verified)
+	newer, nextChallenge := begin()
+	if ticket.Name == newer.Name || ticket.Value == newer.Value {
+		t.Fatal("overlapping logins must have independent ticket cookies")
+	}
+	if rec := finish(challenge, id, present|verified, newer); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing older cookie: %d", rec.Code)
+	}
+	swapped := &http.Cookie{Name: ticket.Name, Value: newer.Value}
+	if rec := finish(challenge, id, present|verified, swapped); rec.Code != http.StatusBadRequest {
+		t.Fatalf("mismatched ticket: %d", rec.Code)
+	}
+	// Browsers send both cookies. The older tab must select its own ticket,
+	// regardless of cookie order, and leave the newer one usable.
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := httptest.NewRequest(http.MethodPost, finishURL, nil).URL
+	jar.SetCookies(target, []*http.Cookie{newer, ticket})
+	rec := finish(challenge, id, present|verified, jar.Cookies(target)...)
 	session := cookieNamed(rec, "hpg_session")
 	if rec.Code != http.StatusOK || session == nil {
 		t.Fatalf("legacy key: %d %s", rec.Code, rec.Body.String())
+	}
+	res := rec.Result()
+	defer res.Body.Close()
+	jar.SetCookies(target, res.Cookies())
+	cleared := false
+	for _, c := range res.Cookies() {
+		if c.Name == newer.Name {
+			t.Fatal("older tab modified the newer cookie")
+		}
+		if c.Name == ticket.Name && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("finished ticket cookie was not cleared")
 	}
 	req := httptest.NewRequest(http.MethodGet, "https://panel.example/admin", nil)
 	req.AddCookie(session)
 	if s, err := h.Sessions.Load(t.Context(), req); err != nil || s == nil || s.UserID != 7 {
 		t.Fatalf("wrong session after passkey login: %v", err)
 	}
-	if rec := finish(ticket, challenge, id, present|verified); rec.Code != http.StatusBadRequest {
+	if rec := finish(challenge, id, present|verified, newer, ticket); rec.Code != http.StatusBadRequest {
 		t.Fatalf("reused challenge: %d", rec.Code)
+	}
+	// The newer tab now sends the first tab's session alongside its own
+	// ticket. Only the CSRF rejection permits retrying the same assertion.
+	body := legacyKeyAssertion(t, key, nextChallenge, id, present|verified)
+	blocked := postFinish(body, "", jar.Cookies(target)...)
+	token := blocked.Header().Get("X-CSRF-Token")
+	if blocked.Code != http.StatusForbidden || token == "" || blocked.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("expected CSRF rejection before ticket consumption, got %d", blocked.Code)
+	}
+	if rec := postFinish(body, token, jar.Cookies(target)...); rec.Code != http.StatusOK || cookieNamed(rec, "hpg_session") == nil {
+		t.Fatalf("newer tab failed: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

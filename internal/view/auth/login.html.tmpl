@@ -85,7 +85,10 @@
         {{if .PasskeyRequest}}Continue with your passkey or security key{{else}}Sign in with a passkey{{end}}
       </span>
     </button>
-    <p id="passkey-err" class="t-caption mb-3 hidden" style="color:rgb(var(--danger))"></p>
+    <p id="passkey-err" role="alert" class="t-caption mb-3 hidden" style="color:rgb(var(--danger))"></p>
+    {{if .PasskeyRequest}}
+    <a id="passkey-restart" href="/auth/login" class="t-small underline" hidden>Restart password sign-in</a>
+    {{end}}
     {{end}}
 
     {{if .OIDCEnabled}}
@@ -159,6 +162,7 @@
 (function(){
   var btn = document.getElementById('passkey-login-btn');
   var err = document.getElementById('passkey-err');
+  var restart = document.getElementById('passkey-restart');
   if (!btn || !window.PublicKeyCredential) { if (btn) btn.style.display='none'; return; }
   function showErr(m){ if (err) { err.textContent=m; err.classList.remove('hidden'); } }
   function b64uToBuf(s){
@@ -194,30 +198,51 @@
       clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
     };
   }
+  function postPasskey(url, body){
+    var headers = body ? {'Content-Type':'application/json'} : {};
+    var request = {method:'POST', mode:'same-origin', credentials:'same-origin', headers:headers, body:body};
+    return fetch(url, request).then(function(r){
+      // Only the CSRF middleware can confirm the ticket hasn't been consumed.
+      var token = r.status === 403 && r.headers.get('X-CSRF-Token');
+      if (!token) return r;
+      headers['X-CSRF-Token'] = token;
+      return fetch(url, request);
+    });
+  }
   btn.addEventListener('click', function(){
+    if (btn.disabled) return;
+    btn.disabled = true;
+    var submitted = false;
     err && err.classList.add('hidden');
     {{if .PasskeyRequest}}
     Promise.resolve({{.PasskeyRequest}})
     {{else}}
-    fetch('/auth/passkey/login/begin', { method: 'POST', credentials: 'same-origin' })
+    postPasskey('/auth/passkey/login/begin')
       .then(function(r){ if (!r.ok) throw new Error('begin failed'); return r.json(); })
     {{end}}
       .then(function(opts){
         return navigator.credentials.get({ publicKey: reviveOpts(opts) });
       })
       .then(function(cred){
-        return fetch('/auth/passkey/login/finish', {
-          method:'POST', credentials:'same-origin',
-          headers:{'Content-Type':'application/json'},
-          body: JSON.stringify(encodeAssertion(cred))
-        });
+        var body = JSON.stringify(encodeAssertion(cred));
+        submitted = true;
+        return postPasskey('/auth/passkey/login/finish', body);
       })
       .then(function(r){
         if (!r.ok) return r.text().then(function(t){ throw new Error(t || 'verification failed'); });
         return r.json();
       })
       .then(function(j){ window.location.href = j.redirect || '/'; })
-      .catch(function(e){ showErr('Passkey login failed: ' + (e.message || e)); });
+      .catch(function(e){
+        showErr('Passkey login failed: ' + (e.message || e));
+        // A submitted password challenge is single-use, even if the response was lost.
+        if (restart && submitted) {
+          restart.hidden = false;
+          restart.focus();
+        } else {
+          btn.disabled = false;
+        }
+      });
   });
 })();
 </script>

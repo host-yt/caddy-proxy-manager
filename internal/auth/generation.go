@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// ClusterGeneration ties the fleet fence to the session schema: a replica on
-// a different generation treats Restricted/Epoch differently and must not
-// share traffic with this one.
-const ClusterGeneration = sessionSchemaVer
+// ClusterGeneration must advance whenever replicas cannot safely share traffic,
+// including incompatible session schema changes. Generation 3 uses per-challenge
+// passkey tickets that generation 2 cannot finish. Both use session schema 2.
+const ClusterGeneration = 3
 
 const (
 	fleetKeyPrefix      = "hpg:fleet:"
@@ -104,10 +104,8 @@ func (b *fleetBeacon) isFenced() bool {
 
 // StartGenerationHeartbeat announces this replica's generation in shared
 // state (TTL key, self-expiring on crash) so FleetGenerationReady can order
-// the fleet - the fence future rolling upgrades need but this release's old
-// binary predates. localReady must report this process's own serving
-// prerequisites (DB, Redis, install state and a self-probed HTTP listener);
-// nil means "always ready".
+// the fleet during rolling upgrades. localReady checks this process's DB,
+// Redis, install state and self-probed HTTP listener. Nil means "always ready".
 func (m *Manager) StartGenerationHeartbeat(ctx context.Context, logger *slog.Logger, localReady func(context.Context) error) {
 	m.startFleetBeacon(ctx, logger, ClusterGeneration, localReady)
 }

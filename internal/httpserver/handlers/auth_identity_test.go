@@ -121,7 +121,7 @@ func TestAdminProviderRequiresPasskeyBeforeLinking(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/auth/"+provider+"/callback", nil)
 		if _, ok := h.prepareProviderLogin(t.Context(), rec, req, 7, 0, "admin", email, ident, true); ok ||
-			rec.Code != http.StatusForbidden || cookieNamed(rec, "hpg_wa_login") != nil ||
+			rec.Code != http.StatusForbidden || passkeyLoginCookie(rec) != nil ||
 			countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 {
 			t.Fatalf("%s: expected a passkey prompt without linking", provider)
 		}
@@ -186,7 +186,7 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 		pending := cookieNamed(rec, "hpg_2fa_pending")
 		if tc.userID == 9 {
 			if rec.Code != http.StatusForbidden || pending != nil || cookieNamed(rec, "hpg_session") != nil ||
-				cookieNamed(rec, "hpg_wa_login") != nil || !strings.Contains(rec.Body.String(), "Sign in with a passkey") {
+				passkeyLoginCookie(rec) != nil || !strings.Contains(rec.Body.String(), "Sign in with a passkey") {
 				t.Fatalf("expected a passkey prompt, status %d", rec.Code)
 			}
 			continue
@@ -265,7 +265,7 @@ func TestAdminPasswordRequiresPasskey(t *testing.T) {
 	}
 	h.Passkeys = &PasskeyHandlers{WA: wa, Logger: h.Logger, Sessions: &auth.Manager{}}
 	if rec := submitPanelPassword(h, email, password); rec.Code != http.StatusForbidden ||
-		cookieNamed(rec, "hpg_wa_login") != nil || cookieNamed(rec, "hpg_session") != nil ||
+		passkeyLoginCookie(rec) != nil || cookieNamed(rec, "hpg_session") != nil ||
 		strings.Contains(rec.Body.String(), "Promise.resolve(") {
 		t.Fatal("missing challenge store must stop sign-in")
 	}

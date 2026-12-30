@@ -13,6 +13,17 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 )
 
+func passkeyLoginCookie(rec *httptest.ResponseRecorder) *http.Cookie {
+	res := rec.Result()
+	defer res.Body.Close()
+	for _, c := range res.Cookies() {
+		if strings.HasPrefix(c.Name, "hpg_wa_login") && c.Value != "" {
+			return c
+		}
+	}
+	return nil
+}
+
 // LoginFinish is anonymous (no CSRF-middleware body cap), so it must bound
 // the body itself.
 func TestPasskeyLoginFinishBodyLimit(t *testing.T) {
@@ -35,7 +46,7 @@ func TestPasskeyLoginFinishBodyLimit(t *testing.T) {
 	} {
 		begin := httptest.NewRecorder()
 		h.LoginBegin(begin, httptest.NewRequest(http.MethodPost, "/auth/passkey/login/begin", nil))
-		ticket := cookieNamed(begin, "hpg_wa_login")
+		ticket := passkeyLoginCookie(begin)
 		if ticket == nil {
 			t.Fatalf("begin: %d, no ticket", begin.Code)
 		}
@@ -67,5 +78,28 @@ func TestPasskeyConsumeSingleUse(t *testing.T) {
 	}
 	if err := h.consume(ctx, "wa:test:"+ticket, &sd); err == nil {
 		t.Fatal("second consume must fail")
+	}
+}
+
+func TestLegacyLoginTicketMatchesChallenge(t *testing.T) {
+	h := &PasskeyHandlers{RDB: portalTestRedis(t)}
+	ctx := t.Context()
+	sd := webauthn.SessionData{Challenge: "previous"}
+	ticket, err := h.stash(ctx, "wa:login:", &sd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkey/login/finish", nil)
+	req.AddCookie(&http.Cookie{Name: "hpg_wa_login", Value: ticket})
+	if h.legacyLoginTicket(ctx, req, "other") != nil {
+		t.Fatal("unrelated assertion selected the pre-upgrade ticket")
+	}
+	c := h.legacyLoginTicket(ctx, req, sd.Challenge)
+	if c == nil || c.Value != ticket {
+		t.Fatal("matching pre-upgrade ticket unavailable")
+	}
+	var login passkeyLogin
+	if err := h.consume(ctx, "wa:login:"+c.Value, &login); err != nil || login.Challenge != sd.Challenge {
+		t.Fatalf("consume pre-upgrade ticket: %v %q", err, login.Challenge)
 	}
 }

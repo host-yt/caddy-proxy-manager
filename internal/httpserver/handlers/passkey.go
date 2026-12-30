@@ -300,20 +300,42 @@ func (h *PasskeyHandlers) LoginBegin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, opts)
 }
 
+// The WebAuthn challenge is base64url. Use it to select this tab's HttpOnly
+// ticket and bind the Redis lookup to the same challenge before GETDEL.
+func loginTicketNames(challenge string) (cookie, prefix string) {
+	return "hpg_wa_login_" + challenge, "wa:login:" + challenge + ":"
+}
+
 func (h *PasskeyHandlers) stashLogin(ctx context.Context, w http.ResponseWriter, login passkeyLogin) error {
 	if h.Sessions == nil {
 		return errors.New("session store unavailable")
 	}
-	ticket, err := h.stash(ctx, "wa:login:", login)
+	name, prefix := loginTicketNames(login.Challenge)
+	ticket, err := h.stash(ctx, prefix, login)
 	if err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure follows the configured session cookie policy.
-		Name: "hpg_wa_login", Value: ticket, Path: "/", HttpOnly: true,
+		Name: name, Value: ticket, Path: "/", HttpOnly: true,
 		Secure: h.Sessions.CookieSecure(), SameSite: http.SameSiteLaxMode,
 		Expires: time.Now().Add(auth.WebauthnTicketTTL),
 	})
 	return nil
+}
+
+// A pre-upgrade cookie may still be live. Check its challenge without
+// consuming it, since another tab could be finishing a different login.
+func (h *PasskeyHandlers) legacyLoginTicket(ctx context.Context, r *http.Request, challenge string) *http.Cookie {
+	c, err := r.Cookie("hpg_wa_login")
+	if err != nil || c.Value == "" || h.RDB == nil {
+		return nil
+	}
+	b, err := h.RDB.Get(ctx, "wa:login:"+c.Value).Bytes()
+	var login passkeyLogin
+	if err != nil || json.Unmarshal(b, &login) != nil || login.Challenge != challenge {
+		return nil
+	}
+	return c
 }
 
 // maxPasskeyAssertionBytes caps a login assertion (client data, authenticator
@@ -333,20 +355,6 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	c, err := r.Cookie("hpg_wa_login")
-	if err != nil || c.Value == "" {
-		http.Error(w, "no login in progress", http.StatusBadRequest)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
-	var login passkeyLogin
-	if err := h.consume(ctx, "wa:login:"+c.Value, &login); err != nil {
-		http.Error(w, "login expired", http.StatusBadRequest)
-		return
-	}
-	h.Sessions.ClearCookie(w, r, "hpg_wa_login")
-
 	// Anonymous endpoint: without a session the CSRF middleware applies no
 	// body cap, so bound the assertion before the JSON decoder buffers it.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPasskeyAssertionBytes))
@@ -363,6 +371,26 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad payload", http.StatusBadRequest)
 		return
 	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	challenge := parsed.Response.CollectedClientData.Challenge
+	name, prefix := loginTicketNames(challenge)
+	c, err := r.Cookie(name)
+	if err != nil {
+		c = h.legacyLoginTicket(ctx, r, challenge)
+		prefix = "wa:login:"
+	}
+	if c == nil || c.Value == "" {
+		http.Error(w, "no login in progress", http.StatusBadRequest)
+		return
+	}
+	var login passkeyLogin
+	if err := h.consume(ctx, prefix+c.Value, &login); err != nil {
+		http.Error(w, "login expired", http.StatusBadRequest)
+		return
+	}
+	h.Sessions.ClearCookie(w, r, c.Name)
 
 	var (
 		resolvedUser *auth.WAUser
