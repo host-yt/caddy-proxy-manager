@@ -144,7 +144,8 @@ func TestPortalMeshVisitorLimits(t *testing.T) {
 	visitorKey := func(ip string) string {
 		return "hpg:login:fail:" + security.AuthIPKey(ip) + ":" + emailHash
 	}
-	keys := []string{emailKey}
+	keys := make([]string, 1, 7)
+	keys[0] = emailKey
 	for _, ip := range []string{node, a, b} {
 		keys = append(keys, "hpg:rl:unauth-post:"+ip, visitorKey(ip))
 	}
