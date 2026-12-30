@@ -173,7 +173,9 @@ func TestOwnershipRoundSurvivesDriftAndIncrementalBuilds(t *testing.T) {
 	for i := 1; i < total; i++ {
 		addRoute(t, db, id, fmt.Sprintf("slow-%d.example", i))
 	}
-	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=1, tunnel_subnet='100.96.0.0/16'"); err != nil {
+	// A reserved subnet requires ownership checks. Enabling the tunnel
+	// would also force address pinning and replace the node-side names.
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=0, tunnel_subnet='100.96.0.0/16'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE routes SET backend_resolve_node_side=1, backend_ip_override=domain"); err != nil {
@@ -207,8 +209,8 @@ func TestOwnershipRoundSurvivesDriftAndIncrementalBuilds(t *testing.T) {
 		}
 	}
 	budget = pinWorkers
-	if r, ok, err := svc.buildOneRoute(ctx, id, route); err != nil || !ok || r.TargetRejected {
-		t.Fatalf("incremental completion: ok=%v rejected=%v err=%v", ok, r.TargetRejected, err)
+	if r, ok, err := svc.buildOneRoute(ctx, id, route); err != nil || !ok || r.TargetRejected || r.UpstreamIP != "slow-0.example" {
+		t.Fatalf("incremental completion: ok=%v rejected=%v upstream=%q err=%v", ok, r.TargetRejected, r.UpstreamIP, err)
 	}
 	// No more DNS budget. A failed /load must leave the answers available
 	// to the next full build, even after the drift hash was computed.

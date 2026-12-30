@@ -207,7 +207,8 @@ func TestOutbox_NodeSideOwnershipRetry(t *testing.T) {
 	ctx := t.Context()
 	srv, loads := countingNode(t, http.StatusOK)
 	node := seedNodeAndRoute(t, db, srv.URL, "app.example")
-	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=1, tunnel_subnet='100.96.0.0/16'"); err != nil {
+	// Keep the subnet reserved while allowing node-side DNS without forced pinning.
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=0, tunnel_subnet='100.96.0.0/16'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE routes SET backend_resolve_node_side=1, backend_ip_override='app.internal'"); err != nil {
@@ -240,6 +241,17 @@ func TestOutbox_NodeSideOwnershipRetry(t *testing.T) {
 	svc.DrainPendingPushes(ctx)
 	if marker, pending := readPending(t, db, node); pending || loads.Load() != 2 {
 		t.Fatalf("complete load failed to settle retry: %+v loads=%d", marker, loads.Load())
+	}
+
+	// A later refresh into the reserved subnet must still be rejected.
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("100.96.0.5")}, nil
+	}
+	if r, ok, err := svc.buildOneRoute(ctx, node, route); err != nil || !ok || !r.TargetRejected {
+		t.Fatalf("reserved address after retry: ok=%v rejected=%v err=%v", ok, r.TargetRejected, err)
+	}
+	if _, pending := readPending(t, db, node); pending {
+		t.Fatal("completed ownership rejection scheduled a DNS retry")
 	}
 }
 
