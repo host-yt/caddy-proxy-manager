@@ -220,7 +220,13 @@ type HostEditTargets struct {
 // outside the service's current group. A sibling route may be placed elsewhere.
 func (s *Service) CheckHostEditTargets(ctx context.Context, routeID, clientID int64, targets HostEditTargets) error {
 	if targets.PeerID > 0 || len(targets.OtherPeerIDs) > 0 {
-		nodes, err := s.routeNodes(ctx, clientID, routeID)
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		nodes, err := routeNodes(ctx, tx, clientID, routeID)
+		// Release the placement locks and SQLite's connection before querying peers.
+		_ = tx.Rollback()
 		if err != nil {
 			return err
 		}

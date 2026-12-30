@@ -345,6 +345,36 @@ func TestBuildSkipsForeignTunnelBackend(t *testing.T) {
 	}
 }
 
+func TestCheckHostEditTargetsScopesPeersToOwnedRoute(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`INSERT INTO node_groups (id, name) VALUES (2, 'g2')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id)
+		   VALUES (2, 'edge2', 'http://127.0.0.1:2', 2)`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (11, 2)`,
+		`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, status)
+		   VALUES (1, 1, 1, 'primary', '100.96.0.4', 'active')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{DB: db}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	targets := HostEditTargets{OtherPeerIDs: []int64{1}}
+	if err := svc.CheckHostEditTargets(ctx, 10, 1, targets); err != nil {
+		t.Fatalf("sibling placement affected primary-only route: %v", err)
+	}
+	if err := svc.CheckHostEditTargets(ctx, 11, 1, targets); !errors.Is(err, ErrTunnelNotOnNode) {
+		t.Fatalf("missing peer outside the service group: got %v, want ErrTunnelNotOnNode", err)
+	}
+	if err := svc.CheckHostEditTargets(ctx, 10, 2, targets); !errors.Is(err, ErrServiceNotYours) {
+		t.Fatalf("wrong route owner: got %v, want ErrServiceNotYours", err)
+	}
+}
+
 func TestServiceTunnelOwnerCoversPlacementsAndDNS(t *testing.T) {
 	db := lifecycleDB(t)
 	db.SetMaxOpenConns(1)
