@@ -627,6 +627,40 @@ func TestServiceMovePrunesPortalGroups(t *testing.T) {
 	}
 }
 
+func TestServiceMoveResetsTelemetryAtomically(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "INSERT INTO clients (id,user_id,reseller_id) VALUES (2,2,7)")
+	packageExec(t, db, "UPDATE routes SET route_binding='original', telemetry_since='2020-01-01' WHERE id=7")
+	packageExec(t, db, "INSERT INTO host_access_log (route_id,ts) VALUES (7,CURRENT_TIMESTAMP)")
+	packageExec(t, db, "INSERT INTO log_rollups (route_id,bucket_start) VALUES (7,CURRENT_TIMESTAMP)")
+	packageExec(t, db, "INSERT INTO waf_events (route_id,ts) VALUES (7,CURRENT_TIMESTAMP)")
+	packageExec(t, db, "CREATE TRIGGER stop_move BEFORE UPDATE ON waf_events BEGIN SELECT RAISE(ABORT,'stop'); END")
+	move := func(client, retained int) {
+		t.Helper()
+		packagePost(h.ServicesUpdate, sess, "1", url.Values{
+			"name": {"svc"}, "client_id": {"2"}, "plan_id": {"1"},
+			"backend_ip": {"10.9.9.9"}, "port_start": {"10000"}, "port_end": {"20000"},
+		})
+		var owner, original, oldTime, logs, buckets, linked, total int
+		err := db.QueryRow(`SELECT s.client_id, r.route_binding='original', r.telemetry_since='2020-01-01',
+			(SELECT COUNT(*) FROM host_access_log WHERE route_id=7),
+			(SELECT COUNT(*) FROM log_rollups WHERE route_id=7),
+			(SELECT COUNT(*) FROM waf_events WHERE route_id=7), (SELECT COUNT(*) FROM waf_events)
+			FROM services s JOIN routes r ON r.service_id=s.id WHERE r.id=7
+			AND (r.route_binding='original' OR length(r.route_binding)=32)`).
+			Scan(&owner, &original, &oldTime, &logs, &buckets, &linked, &total)
+		if err != nil || owner != client || original != retained || oldTime != retained ||
+			logs != retained || buckets != retained || linked != retained || total != 1 {
+			t.Fatalf("owner=%d original=%d oldTime=%d logs=%d buckets=%d waf=%d/%d err=%v",
+				owner, original, oldTime, logs, buckets, linked, total, err)
+		}
+	}
+	move(1, 1)
+	packageExec(t, db, "DROP TRIGGER stop_move")
+	move(2, 0)
+}
+
 func TestAdminPlanPerPool(t *testing.T) {
 	db := mtlsTLSEditDB(t)
 	packageExec(t, db, "INSERT INTO node_groups (id,name) VALUES (2,'second')")

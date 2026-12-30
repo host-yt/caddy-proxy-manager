@@ -34,6 +34,29 @@ func TestSchedulerIntervalOverflow(t *testing.T) {
 	}
 }
 
+func TestSchedulerResumesDeadline(t *testing.T) {
+	db, _, _ := openMigratedSQLite(t)
+	svc := &Service{DB: func() *sql.DB { return db }, Logger: slog.Default()}
+	for key, value := range map[string]string{"backup.schedule_interval_hours": "24", "backup.encrypt": "0"} {
+		if _, err := db.Exec("INSERT OR REPLACE INTO settings (`key`, value) VALUES (?, ?)", key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() time.Duration { return (&Scheduler{Service: svc}).nextInterval(t.Context()) }
+	if got := start(); got != 24*time.Hour {
+		t.Fatalf("first deadline: %v", got)
+	}
+	if _, err := db.Exec("UPDATE settings SET value='24:1' WHERE `key`='backup.schedule_next_due'"); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	start()
+	var jobs int
+	if err := db.QueryRow("SELECT COUNT(*) FROM backup_jobs WHERE kind='scheduled' AND status='succeeded'").Scan(&jobs); err != nil || jobs != 1 {
+		t.Fatalf("jobs=%d err=%v", jobs, err)
+	}
+}
+
 // Retention must remove the artifact with its row; an undeletable artifact keeps its row for retry.
 func TestPruneOldJobsDeletesArtifacts(t *testing.T) {
 	db, destID, root := openMigratedSQLite(t)
@@ -76,6 +99,30 @@ func TestPruneOldJobsDeletesArtifacts(t *testing.T) {
 	}
 	if len(keys) != 2 || keys[0] != "new.tgz" || keys[1] != "stuck.tgz" {
 		t.Fatalf("remaining job rows = %v, want [new.tgz stuck.tgz]", keys)
+	}
+}
+
+func TestPruneKeepsBackupsAfterFailedReplacement(t *testing.T) {
+	db, destID, root := openMigratedSQLite(t)
+	writeTestArtifact(t, db, destID, root, "good.tgz")
+	if _, err := db.Exec("UPDATE backup_jobs SET created_at='2000-01-01'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO settings (`key`, value) VALUES ('backup.retention_days', '7')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO backup_jobs (destination_id,kind,status)
+		VALUES (?,'scheduled','failed'), (?,'verification','succeeded')`, destID, destID); err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{Service: &Service{DB: func() *sql.DB { return db }, Logger: slog.Default()}}
+	s.pruneOldJobs(t.Context())
+	if _, err := os.Stat(filepath.Join(root, "good.tgz")); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM backup_jobs WHERE artifact_key='good.tgz'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("successful jobs=%d err=%v", n, err)
 	}
 }
 

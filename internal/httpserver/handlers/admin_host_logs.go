@@ -474,12 +474,13 @@ var logStreamRecheck = 10 * time.Second
 // The client receives a "log" event for each new request forwarded by Caddy.
 func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if id == 0 || h.AccessLogBroker == nil {
+	if id == 0 || h.AccessLogBroker == nil || h.DB == nil || h.DB() == nil {
 		http.Error(w, "not available", http.StatusServiceUnavailable)
 		return
 	}
 	sess := middleware.SessionFromContext(r.Context())
-	if sess == nil || h.Sessions == nil || !h.scopeCheckRoute(r.Context(), sess, id) {
+	binding, err := h.routeBinding(r.Context(), id)
+	if err != nil || sess == nil || h.Sessions == nil || !h.scopeCheckRoute(r.Context(), sess, id) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -535,7 +536,7 @@ func (h *AdminHandlers) HostsLogsStream(w http.ResponseWriter, r *http.Request) 
 			fmt.Fprint(w, ": heartbeat\n\n")
 			rc.Flush()
 		case e, ok := <-ch:
-			if !ok || !stillAuthorized() {
+			if !ok || e.Binding != binding || !stillAuthorized() {
 				return
 			}
 			b, err := json.Marshal(map[string]any{

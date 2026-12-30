@@ -48,9 +48,49 @@ func (s *sqliteFS) build() {
 			s.err = fmt.Errorf("sqlite plan: read %s: %w", n, err)
 			return
 		}
-		s.plan[n] = tracker.apply(TransformForSQLite(string(b)))
+		sqlText := TransformForSQLite(string(b))
+		if n == "00189_telemetry_ownership.sql" {
+			sqlText = strings.Replace(sqlText, "-- +goose Down", sqliteServiceIDs+"\n-- +goose Down", 1)
+		}
+		if n == "00190_telemetry_matchers.sql" {
+			// Pre-AUTOINCREMENT deletes can outlive every audit record. Start
+			// allocations at 2^48, still exactly representable by JSON clients.
+			const reserve = "UPDATE sqlite_sequence SET seq=MAX(COALESCE(seq,0),281474976710655) WHERE name='services';\n"
+			sqlText = strings.Replace(sqlText, "-- +goose Down", reserve+"-- +goose Down", 1)
+		}
+		s.plan[n] = tracker.apply(sqlText)
 	}
 }
+
+// SQLite needs a table rebuild to preserve the service ID high-water mark.
+// The migration bracket keeps dependent routes intact during the swap.
+const sqliteServiceIDs = `
+CREATE TABLE services_next (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    name VARCHAR(128) NOT NULL,
+    backend_ip VARCHAR(45) NOT NULL,
+    allowed_port_start INT NOT NULL,
+    allowed_port_end INT NOT NULL,
+    plan_id BIGINT NOT NULL REFERENCES plans(id),
+    node_group_id BIGINT NOT NULL REFERENCES node_groups(id),
+    status TEXT NOT NULL DEFAULT 'active',
+    external_reference VARCHAR(128),
+    notes TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO services_next SELECT * FROM services;
+DROP TABLE services;
+ALTER TABLE services_next RENAME TO services;
+CREATE INDEX idx_svc_client ON services(client_id);
+CREATE INDEX idx_svc_ext ON services(external_reference);
+INSERT INTO sqlite_sequence (name, seq) SELECT 'services', 0
+ WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='services');
+UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+    (SELECT MAX(CAST(entity_id AS INTEGER)) FROM audit_log WHERE entity='service'), 0))
+WHERE name='services';
+`
 
 func (s *sqliteFS) Open(name string) (fs.File, error) {
 	s.once.Do(s.build)
@@ -151,10 +191,88 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 		if _, err := p.UpTo(ctx, upTo); err != nil {
 			return fmt.Errorf("goose up-to %d: %w", upTo, err)
 		}
-		return nil
-	}
-	if _, err := p.Up(ctx); err != nil {
+		if upTo < 189 {
+			return nil
+		}
+	} else if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("goose up: %w", err)
+	}
+	return ensureTelemetryTriggers(ctx, db)
+}
+
+// Logical restores include tables and the goose version, but omit triggers.
+// Ensure these on boot under the migration lock as well as on upgrade. Capture
+// OLD names in the same transaction for every route writer, including bulk edits.
+func ensureTelemetryTriggers(ctx context.Context, db *sql.DB) error {
+	sqlite := Driver() == "sqlite3"
+	const served = `OLD.domain_verified = 1 AND OLD.status IN ('active','dns_ok','pending_ssl','pending_dns')`
+	newServed := strings.ReplaceAll(served, "OLD.", "NEW.")
+	const matcherChanged = `HEX(OLD.path_prefix) <> HEX(NEW.path_prefix)
+		OR (OLD.upstream_external AND OLD.strip_path_prefix) <> (NEW.upstream_external AND NEW.strip_path_prefix)
+		OR OLD.caddy_node_id <> NEW.caddy_node_id`
+	changed := served + " AND (NOT (" + newServed + ") OR " + matcherChanged + `
+		OR OLD.domain <> NEW.domain OR COALESCE(OLD.aliases_verified,'') <> COALESCE(NEW.aliases_verified,''))`
+
+	// Compare normalized sets, including the primary, so reordered aliases and
+	// names that switch between primary and alias retain their original cutoff.
+	names := func(src string) string {
+		aliases := fmt.Sprintf(`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(%saliases_verified,''),';',','),' ',','),CHAR(9),','),CHAR(10),','),CHAR(13),',')`, src)
+		if sqlite {
+			return "json_each('[' || replace(json_quote(" + src + "domain || ',' || " + aliases + `), ',', '","') || ']')`
+		}
+		return "JSON_TABLE(CONCAT('[', REPLACE(JSON_QUOTE(CONCAT(" + src + "domain, ',', " + aliases + `)), ',', '","'), ']'),
+			'$[*]' COLUMNS(hostname TEXT PATH '$'))`
+	}
+	host := func(list string) string {
+		if sqlite {
+			return "lower(rtrim(" + list + ".value,'.'))"
+		}
+		return "LOWER(TRIM(TRAILING '.' FROM " + list + ".hostname))"
+	}
+	cutoffs := func(src, from, where string) string {
+		length := "CHAR_LENGTH"
+		upsert := " ON DUPLICATE KEY UPDATE released_at=GREATEST(released_at,CURRENT_TIMESTAMP);"
+		if sqlite {
+			length = "length"
+			upsert = " ON CONFLICT(host,path_prefix,segment_only) DO UPDATE SET released_at=max(released_at,excluded.released_at);"
+		}
+		return "INSERT INTO telemetry_host_cutoffs (host, path_prefix, segment_only, released_at) " +
+			"SELECT " + host("names_list") + ", " + src + "path_prefix, (" + src + "upstream_external AND " + src + "strip_path_prefix), CURRENT_TIMESTAMP" +
+			" FROM " + from + names(src) + " AS names_list WHERE " + length + "(" + host("names_list") + ") BETWEEN 1 AND 255" + where + upsert
+	}
+	// A path or placement change affects every name. Otherwise record only
+	// removed and newly acquired hosts, each under its own path matcher.
+	different := func(other string) string {
+		return matcherChanged + " OR NOT EXISTS (SELECT 1 FROM " + names(other) + " AS kept WHERE " +
+			host("kept") + " = " + host("names_list") + ")"
+	}
+	update := cutoffs("OLD.", "", " AND (NOT ("+newServed+") OR "+different("NEW.")+")") +
+		cutoffs("NEW.", "", " AND "+newServed+" AND ("+different("OLD.")+")")
+	peer := cutoffs("r.", "routes r, ", " AND r.id=OLD.route_id AND "+strings.ReplaceAll(served, "OLD.", "r."))
+	trigger := func(name, event, condition, body string) string {
+		stmt := "CREATE TRIGGER IF NOT EXISTS telemetry_" + name + " " + event
+		if sqlite {
+			return stmt + " WHEN " + condition + " BEGIN " + body + " END"
+		}
+		return stmt + " FOR EACH ROW BEGIN IF " + condition + " THEN " + body + " END IF; END"
+	}
+	// Every reactivation starts a new interval, including bulk and manual
+	// enables. SQLite cannot assign NEW, so update only the timestamp there.
+	resume := newServed + " AND NOT (" + served + ")"
+	enable := trigger("route_resume", "BEFORE UPDATE ON routes", resume, "SET NEW.telemetry_since=CURRENT_TIMESTAMP;")
+	if sqlite {
+		enable = trigger("route_resume", "AFTER UPDATE ON routes", resume, "UPDATE routes SET telemetry_since=CURRENT_TIMESTAMP WHERE id=NEW.id;")
+	}
+	for _, stmt := range []string{
+		enable,
+		trigger("route_update", "AFTER UPDATE ON routes", changed, update),
+		trigger("route_delete", "AFTER DELETE ON routes", served, cutoffs("OLD.", "", "")),
+		trigger("peer_update", "AFTER UPDATE ON route_node_assignments", "OLD.node_id <> NEW.node_id", peer),
+		trigger("peer_delete", "AFTER DELETE ON route_node_assignments", "1=1", peer),
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("install telemetry trigger: %w", err)
+		}
 	}
 	return nil
 }

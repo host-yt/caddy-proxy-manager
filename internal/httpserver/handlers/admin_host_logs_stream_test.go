@@ -29,7 +29,7 @@ func TestHostsLogsStreamRevalidatesAccess(t *testing.T) {
 	logStreamRecheck = 0
 	t.Cleanup(func() { logStreamRecheck = prev })
 
-	for _, change := range []string{"logout", "epoch revocation", "route scope removed"} {
+	for _, change := range []string{"logout", "epoch revocation", "route scope removed", "route replaced"} {
 		t.Run(change, func(t *testing.T) {
 			db := openManualCertScopeDB(t)
 			db.SetMaxOpenConns(1)
@@ -42,6 +42,7 @@ func TestHostsLogsStreamRevalidatesAccess(t *testing.T) {
 			sessions := auth.NewSessionManager(rdb, "log_stream_test", false, "lax", time.Minute)
 			sessions.SetEpochSource(db)
 			h := &AdminHandlers{
+				DB:              func() *sql.DB { return db },
 				Logger:          slog.Default(),
 				Sessions:        sessions,
 				AdminScope:      adminscope.New(func() *sql.DB { return db }),
@@ -90,7 +91,10 @@ func TestHostsLogsStreamRevalidatesAccess(t *testing.T) {
 			h.AccessLogBroker.Publish(accesslog.Entry{RouteID: 11, URI: "/visible"})
 			expect("event: log", "data: ", "\n")
 
+			hidden := accesslog.Entry{RouteID: 11, URI: "/hidden"}
 			switch change {
+			case "route replaced":
+				hidden.Binding = "replacement"
 			case "logout":
 				destroy()
 			case "epoch revocation":
@@ -99,7 +103,7 @@ func TestHostsLogsStreamRevalidatesAccess(t *testing.T) {
 			case "route scope removed":
 				exec("DELETE FROM admin_client_scope WHERE admin_user_id = 20")
 			}
-			h.AccessLogBroker.Publish(accesslog.Entry{RouteID: 11, URI: "/hidden"})
+			h.AccessLogBroker.Publish(hidden)
 			if line, err := body.ReadString('\n'); line != "" || !errors.Is(err, io.EOF) {
 				t.Fatalf("revoked stream must end without another event; got %q, err = %v", line, err)
 			}

@@ -1183,7 +1183,7 @@ type peerStat struct {
 // lines to the panel's authenticated /internal/access-log. Caddy can't POST
 // logs itself (stock has no HTTP writer), so the agent bridges file -> panel,
 // authenticating with the node token. Poll-based tail survives log rotation:
-// if the file shrinks (roll) the offset resets to 0. The offset only advances
+// a replacement or truncated file starts at 0. The offset only advances
 // past COMPLETE lines (last '\n'), so a half-written line Caddy is mid-flushing
 // is left unconsumed and re-read once complete - no truncated-JSON data loss.
 func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
@@ -1193,12 +1193,35 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 	// miss it on every retry, so ship ~1 MiB of whole lines at a time.
 	const softBatch = 1 << 20
 	posPath := forwardPosPath(c.StateDir, c.AccessLogPath)
-	var offset int64
-	inited := false
+	var offset, retryEnd int64
+	var previous os.FileInfo
 	warnedMissing := false
 	warnedPos := false
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
+	deliver := func(p *accessPosition) bool {
+		for !postAccessLogBatch(ctx, c, endpoint, p.batch) {
+			log.Warn("access-log forward failed, will retry", "bytes", len(p.batch))
+			select {
+			case <-ctx.Done():
+				return false
+			case <-t.C:
+			}
+		}
+		// Commit against the original identity even if the path has rotated.
+		p.start, p.end, p.batch = p.end, 0, nil
+		if err := p.write(posPath); err != nil && !warnedPos {
+			log.Warn("cannot persist forward offset; a restart will replay the log. "+
+				"Set HPG_AGENT_STATE_DIR to a writable volume", "path", posPath, "err", err)
+			warnedPos = true
+		}
+		return true
+	}
+	// Drain a frozen batch even if the current log hasn't been recreated yet.
+	saved := readAccessPosition(posPath)
+	if len(saved.batch) > 0 && !deliver(&saved) {
+		return
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -1219,15 +1242,14 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 			f.Close()
 			continue
 		}
-		if !inited {
-			inited = true
-			offset = initForwardOffset(posPath, fi.Size(), c.ForwardTailOnly)
+		if previous == nil {
+			offset, retryEnd = saved.offsets(posPath, fi, c.ForwardTailOnly)
 			log.Info("access-log forwarder start", "path", c.AccessLogPath,
 				"start_offset", offset, "size", fi.Size(), "tail_only", c.ForwardTailOnly)
+		} else if !os.SameFile(previous, fi) || fi.Size() < offset {
+			offset, retryEnd = 0, 0
 		}
-		if fi.Size() < offset {
-			offset = 0 // rotated/truncated: re-read from start
-		}
+		previous = fi
 		if fi.Size() == offset {
 			f.Close()
 			continue // nothing new
@@ -1236,11 +1258,16 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 			f.Close()
 			continue
 		}
-		buf, err := io.ReadAll(io.LimitReader(f, maxBatch))
+		limit := int64(maxBatch)
+		if retryEnd > offset && retryEnd <= fi.Size() {
+			limit = min(limit, retryEnd-offset)
+		}
+		buf, err := io.ReadAll(io.LimitReader(f, limit))
 		f.Close()
 		if err != nil || len(buf) == 0 {
 			continue
 		}
+		retryEnd = 0 // Rotation can leave the old boundary inside a new line.
 		// Forward only through the last complete line. A trailing partial line
 		// (Caddy mid-write) stays unconsumed: offset advances by exactly the
 		// bytes we shipped, so the remainder is re-read next tick. A record
@@ -1263,17 +1290,66 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 				batch = batch[:i+1]
 			}
 		}
-		if postAccessLogBatch(ctx, c, endpoint, batch) {
-			offset += int64(len(batch)) // advance only on successful delivery
-			if err := writeForwardPos(posPath, offset); err != nil && !warnedPos {
-				log.Warn("cannot persist forward offset; a restart will replay the log. "+
-					"Set HPG_AGENT_STATE_DIR to a writable volume", "path", posPath, "err", err)
-				warnedPos = true
-			}
-		} else {
-			log.Warn("access-log forward failed, will retry", "bytes", len(batch))
+		// The panel deduplicates by exact body. Freeze the bytes before sending
+		// so a restart can retry even after the original file disappears.
+		end := offset + int64(len(batch))
+		p := accessPosition{identity: accessFileID(fi), start: offset, end: end, batch: batch}
+		if err := p.write(posPath); err != nil && !warnedPos {
+			log.Warn("cannot persist access-log batch; rotation during a restart may lose it", "err", err)
+			warnedPos = true
 		}
+		if !deliver(&p) {
+			return
+		}
+		offset = end
 	}
+}
+
+type accessPosition struct {
+	identity   string
+	start, end int64
+	batch      []byte
+}
+
+func accessFileID(fi os.FileInfo) string {
+	stat := fi.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
+}
+
+// One private atomic replacement covers both the cursor and any pending NDJSON.
+func (p accessPosition) write(path string) error {
+	data := fmt.Appendf(nil, "%s %d %d\n", p.identity, p.start, p.end)
+	if err := os.WriteFile(path+".tmp", append(data, p.batch...), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+func readAccessPosition(path string) accessPosition {
+	raw, err := os.ReadFile(path)
+	header, batch, _ := bytes.Cut(raw, []byte("\n"))
+	var p accessPosition
+	if err != nil || !bytes.ContainsRune(header, ':') {
+		return p
+	}
+	if _, err := fmt.Sscan(string(header), &p.identity, &p.start, &p.end); err != nil || p.start < 0 || p.end < 0 {
+		return accessPosition{}
+	}
+	if len(batch) > 0 && int64(len(batch)) == p.end-p.start {
+		p.batch = batch
+	}
+	return p
+}
+
+func (p accessPosition) offsets(path string, fi os.FileInfo, tailOnly bool) (int64, int64) {
+	if p.identity == "" {
+		// Upgrade from the numeric offset and separate frozen end.
+		return initForwardOffset(path, fi.Size(), tailOnly), readForwardPos(path + ".end")
+	}
+	if p.identity != accessFileID(fi) || p.start > fi.Size() || p.end > fi.Size() {
+		return 0, 0
+	}
+	return p.start, p.end
 }
 
 // readForwardPos reads a persisted tail offset from path; returns -1 when the
@@ -1855,11 +1931,19 @@ func geoShaPrefix(s string) string {
 	return s
 }
 
+var statsReportMu sync.Mutex
+
 // reportStats parses `wg show <iface> dump` and POSTs per-peer stats
 // (handshake epoch, rx/tx bytes, observed endpoint) plus node-level
 // forwarding diagnostics as JSON to /api/node/wg/stats so the panel can show a
 // health badge, traffic, AND "provisioned but never connected" peers.
 func reportStats(ctx context.Context, log *slog.Logger, c config) {
+	// Serialize from sampling through the last chunk. An older sample arriving
+	// after a newer one looks like a counter reset. Coalesce overlapping polls.
+	if !statsReportMu.TryLock() {
+		return
+	}
+	defer statsReportMu.Unlock()
 	out, err := run(ctx, false, "wg", "show", c.Interface, "dump")
 	if err != nil {
 		return
@@ -1909,22 +1993,61 @@ func reportStats(ctx context.Context, log *slog.Logger, c config) {
 		v := wstunnelRunning.Load() && wstunnelIngressOK.Load()
 		hh.WstunnelHealthy = &v
 	}
-	body, err := json.Marshal(map[string]any{"stats": stats, "node": hh})
-	if err != nil {
-		return
+	if err := sendStats(ctx, c, hh, stats); err != nil {
+		log.Warn("stats report", "err", err)
 	}
+}
+
+// Each chunk needs the node capabilities because the receiver refreshes
+// them on every report, including a diagnostics-only one.
+func sendStats(ctx context.Context, c config, hh forwardHealth, stats []peerStat) error {
+	if len(hh.LastSetupError) > 512 {
+		hh.LastSetupError = hh.LastSetupError[:512]
+	}
+	for {
+		n := min(256, len(stats))
+		for {
+			body, err := json.Marshal(map[string]any{"stats": stats[:n], "node": hh})
+			if err != nil {
+				return err
+			}
+			if len(body) <= 64<<10 {
+				if err := postStats(ctx, c, body); err != nil {
+					return err
+				}
+				break
+			}
+			if n <= 1 {
+				return fmt.Errorf("stats record exceeds 64 KiB")
+			}
+			n /= 2
+		}
+		stats = stats[n:]
+		if len(stats) == 0 {
+			return nil
+		}
+	}
+}
+
+func postStats(ctx context.Context, c config, body []byte) error {
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(pctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(pctx, http.MethodPost,
 		c.PanelURL+"/api/node/wg/stats", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Authorization", "Bearer "+c.NodeToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := agentHTTP.Do(req)
 	if err != nil {
-		log.Debug("stats report", "err", err)
-		return
+		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("stats report: %s", resp.Status)
+	}
+	return nil
 }
 
 // superviseWstunnel keeps wstunnel server alive; restarts on crash (5s backoff).

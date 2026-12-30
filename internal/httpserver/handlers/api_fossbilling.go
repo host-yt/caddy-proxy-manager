@@ -224,7 +224,7 @@ func fbExistingService(ctx context.Context, tx *sql.Tx, clientID int64, ref stri
 }
 
 // ProvisionService creates a service record and assigns a plan to a client.
-// FOSSBilling sends: client_id, name, backend_ip, plan_id, port_start, port_end, [external_ref].
+// FOSSBilling sends: client_id, name, backend_ip, plan_id, port_start, port_end, external_ref.
 func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(r) {
 		fbErr(w, http.StatusForbidden, "admin role required")
@@ -256,8 +256,8 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		return
 	}
 	// Match VARCHAR(128) so permissive MySQL cannot truncate the retry key.
-	if utf8.RuneCountInString(in.ExternalRef) > 128 {
-		fbErr(w, http.StatusBadRequest, "external_ref must be at most 128 characters")
+	if strings.TrimSpace(in.ExternalRef) == "" || utf8.RuneCountInString(in.ExternalRef) > 128 {
+		fbErr(w, http.StatusBadRequest, "external_ref must be nonblank and at most 128 characters")
 		return
 	}
 
@@ -299,8 +299,7 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 	}
 	// A retry lookup establishes MySQL's repeatable-read snapshot. Lock the
 	// reseller first so quota counts see other clients' committed creates.
-	// Without a reference, CanCreateService takes this lock before any reads.
-	if rid != 0 && in.ExternalRef != "" {
+	if rid != 0 {
 		var locked int64
 		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 			"SELECT id FROM resellers WHERE id=?"+store.ForUpdate(), rid).Scan(&locked); err != nil {
@@ -309,21 +308,16 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		}
 	}
 	// The client lock serializes retries.
-	var extRef sql.NullString
-	if in.ExternalRef != "" {
-		existingID, err := fbExistingService(ctx, tx, in.ClientID, in.ExternalRef)
+	if existingID, err := fbExistingService(ctx, tx, in.ClientID, in.ExternalRef); !errors.Is(err, sql.ErrNoRows) {
 		switch {
 		case err == nil:
 			fbJSON(w, http.StatusOK, map[string]any{"service_id": existingID})
-			return
 		case errors.Is(err, routes.ErrServiceTerminated):
 			fbErr(w, http.StatusConflict, "service for this external_ref is terminated")
-			return
-		case !errors.Is(err, sql.ErrNoRows):
+		default:
 			fbErr(w, http.StatusInternalServerError, "service lookup failed")
-			return
 		}
-		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
+		return
 	}
 	if rid != 0 {
 		q := quota.Service{DB: h.DB}
@@ -349,7 +343,7 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		   plan_id, node_group_id, status, external_reference)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
 		in.ClientID, in.Name, in.BackendIP, in.PortStart, in.PortEnd,
-		in.PlanID, nodeGroupID, extRef)
+		in.PlanID, nodeGroupID, in.ExternalRef)
 	if err != nil {
 		fbErr(w, http.StatusInternalServerError, "service insert failed")
 		return
@@ -466,6 +460,15 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	fbJSON(w, http.StatusCreated, map[string]any{"route_id": id})
 }
 
+func fbReference(r *http.Request) routes.BillingReference {
+	q := r.URL.Query()
+	id, err := strconv.ParseInt(q.Get("client_id"), 10, 64)
+	if err != nil {
+		return routes.BillingReference{}
+	}
+	return routes.BillingReference{ClientID: id, Ref: q.Get("external_ref")}
+}
+
 // ---- Suspend ---------------------------------------------------------------
 
 // SuspendService sets service status to 'suspended' and stops its routes from
@@ -501,7 +504,7 @@ func (h *FOSSBillingHandlers) SuspendService(w http.ResponseWriter, r *http.Requ
 		fbErr(w, http.StatusServiceUnavailable, "route service not ready")
 		return
 	}
-	switch err := h.Routes.SuspendService(ctx, svcID); {
+	switch err := h.Routes.SuspendBillingService(ctx, svcID, fbReference(r)); {
 	case errors.Is(err, routes.ErrServiceNotFound):
 		fbErr(w, http.StatusNotFound, "service not found")
 		return
@@ -553,7 +556,7 @@ func (h *FOSSBillingHandlers) DeleteService(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// Routes, streams and node pushes all go through the domain delete.
-	if err := h.Routes.DeleteService(ctx, svcID); err != nil {
+	if err := h.Routes.DeleteBillingService(ctx, svcID, fbReference(r)); err != nil {
 		if errors.Is(err, routes.ErrServiceNotFound) {
 			fbErr(w, http.StatusNotFound, "service not found")
 			return

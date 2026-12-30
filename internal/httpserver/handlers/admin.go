@@ -3336,6 +3336,10 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if previousClient != clientID {
+		if err := resetServiceTelemetry(ctx, tx, id); err != nil {
+			redirectWithFlash(w, r, "/admin/services", "", "update failed")
+			return
+		}
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM route_access_grants WHERE route_id IN (SELECT id FROM routes WHERE service_id=?)
 			 AND group_id IN (SELECT id FROM access_groups WHERE client_id<>?)`, id, clientID); err != nil {
@@ -3353,6 +3357,26 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"name": name, "client_id": clientID, "ports": fmt.Sprintf("%d-%d", portStart, portEnd)},
 	})
 	redirectWithFlash(w, r, "/admin/services", "Service updated", "")
+}
+
+// Rotate under the same route locks used by both ingest paths. An earlier
+// writer's records are cleared here and a later writer must match the new owner.
+func resetServiceTelemetry(ctx context.Context, tx *sql.Tx, serviceID int64) error {
+	rotate := `UPDATE routes SET route_binding=REPLACE(UUID(),'-',''), telemetry_since=CURRENT_TIMESTAMP WHERE service_id=?`
+	if store.Driver() == "sqlite3" {
+		rotate = `UPDATE routes SET route_binding=hex(randomblob(16)), telemetry_since=CURRENT_TIMESTAMP WHERE service_id=?`
+	}
+	for _, q := range []string{
+		rotate,
+		"DELETE FROM host_access_log WHERE route_id IN (SELECT id FROM routes WHERE service_id=?)",
+		"DELETE FROM log_rollups WHERE route_id IN (SELECT id FROM routes WHERE service_id=?)",
+		"UPDATE waf_events SET route_id=NULL WHERE route_id IN (SELECT id FROM routes WHERE service_id=?)",
+	} {
+		if _, err := tx.ExecContext(ctx, q, serviceID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (h *AdminHandlers) ServicesDelete(w http.ResponseWriter, r *http.Request) {

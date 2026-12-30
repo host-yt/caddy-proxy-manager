@@ -13,6 +13,8 @@ type routeEntry struct {
 	id      int64
 	prefix  string
 	binding string
+	// Stripped external paths match whole segments.
+	boundary bool
 }
 
 // NodeRouteIndex maps a lowercase hostname (primary domain or a *verified*
@@ -41,7 +43,8 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64, panelHost
 		return idx, nil
 	}
 	rows, err := db.QueryContext(ctx, `
-		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''), r.route_binding
+		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''), r.route_binding,
+		       COALESCE(r.upstream_external,0) <> 0 AND COALESCE(r.strip_path_prefix,0) <> 0
 		  FROM routes r
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
@@ -58,7 +61,7 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64, panelHost
 			domain  string
 			aliases string
 		)
-		if rows.Scan(&ent.id, &domain, &ent.prefix, &aliases, &ent.binding) != nil {
+		if rows.Scan(&ent.id, &domain, &ent.prefix, &aliases, &ent.binding, &ent.boundary) != nil {
 			continue
 		}
 		idx.add(domain, ent)
@@ -125,7 +128,7 @@ func (idx NodeRouteIndex) match(host, path string) (int64, bool) {
 			}
 			continue
 		}
-		if strings.HasPrefix(path, ent.prefix) {
+		if MatchesPath(path, ent.prefix, ent.boundary) {
 			return ent.id, true // longest prefix first (sorted at load)
 		}
 	}
@@ -133,6 +136,14 @@ func (idx NodeRouteIndex) match(host, path string) (int64, bool) {
 		return fallback, true
 	}
 	return 0, false
+}
+
+// MatchesPath follows the proxy's raw prefix and stripped external path rules.
+func MatchesPath(path, prefix string, boundary bool) bool {
+	if p := strings.TrimSuffix(prefix, "/"); boundary && p != "" {
+		return path == p || strings.HasPrefix(path, p+"/")
+	}
+	return prefix == "/" || strings.HasPrefix(path, prefix)
 }
 
 // splitHostList splits the comma/whitespace separated alias column.

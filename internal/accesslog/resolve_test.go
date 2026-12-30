@@ -29,12 +29,14 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 	store.SetDriver("sqlite3")
 	t.Cleanup(func() { store.SetDriver(prev) })
 	stmts := []string{
+		`CREATE TABLE telemetry_host_cutoffs (host TEXT, path_prefix TEXT, segment_only INTEGER, released_at DATETIME NOT NULL)`,
 		`CREATE TABLE routes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			route_binding TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT '2020-01-01 00:00:00', telemetry_since DATETIME,
 			caddy_node_id INTEGER,
 			domain TEXT NOT NULL,
-			path_prefix TEXT,
+			path_prefix TEXT, upstream_external INTEGER, strip_path_prefix INTEGER,
 			aliases_verified TEXT,
 			status TEXT NOT NULL DEFAULT 'active',
 			domain_verified INTEGER NOT NULL DEFAULT 1
@@ -257,7 +259,7 @@ func TestIngest_DropsReusedRouteID(t *testing.T) {
 	db := openResolveTestDB(t)
 	reused := insertRoute(t, db, 1, "old.example", "", "", "active")
 	stable := insertRoute(t, db, 1, "stable.example", "", "", "active")
-	if _, err := db.Exec(`UPDATE routes SET route_binding = printf('%032x', id)`); err != nil {
+	if _, err := db.Exec(`UPDATE routes SET route_binding = printf('%032x', id), telemetry_since='2024-01-01 00:00:00'`); err != nil {
 		t.Fatal(err)
 	}
 	idx, err := LoadNodeRouteIndex(context.Background(), db, 1, "")
@@ -284,9 +286,12 @@ func TestIngest_DropsReusedRouteID(t *testing.T) {
 	defer h.Broker.Unsubscribe(reused, reusedLive)
 	stableLive := h.Broker.Subscribe(stable)
 	defer h.Broker.Unsubscribe(stable, stableLive)
-	body := `{"request":{"host":"old.example","uri":"/"}}
-{"request":{"host":"stable.example","uri":"/"}}
-{"request":{"host":"old.example","uri":"/again"}}`
+	body := `{"ts":1704067201,"request":{"host":"old.example","uri":"/"}}
+{"ts":1577836799,"request":{"host":"stable.example","uri":"/pre-create"}}
+{"ts":1704067199,"request":{"host":"stable.example","uri":"/pre-transfer"}}
+{"ts":1704067200,"request":{"host":"stable.example","uri":"/ambiguous"}}
+{"ts":1704067201,"request":{"host":"stable.example","uri":"/new"}}
+{"ts":1704067201,"request":{"host":"old.example","uri":"/again"}}`
 	req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer x")
 	rec := httptest.NewRecorder()
@@ -305,7 +310,7 @@ func TestIngest_DropsReusedRouteID(t *testing.T) {
 			t.Errorf("route %d: rows=%d requests=%d, want %d each", id, rows, requests, want)
 		}
 	}
-	if len(reusedLive) != 0 || len(stableLive) != 1 {
+	if len(reusedLive) != 0 || len(stableLive) != 1 || (<-stableLive).URI != "/new" {
 		t.Errorf("live entries: reused=%d stable=%d, want 0 and 1", len(reusedLive), len(stableLive))
 	}
 }
@@ -526,7 +531,7 @@ func TestIngestSkipsMalformedHostLine(t *testing.T) {
 		AuthNode: func(context.Context, string) (int64, bool) { return 1, true },
 	}
 	body := `{"request":{"host":"[:80"}}
-{"request":{"host":"own.example:443","uri":"/ok"}}
+{"ts":1700000000,"request":{"host":"own.example:443","uri":"/ok"}}
 {"request":{"host":"[[:x:80"}}`
 	req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer x")

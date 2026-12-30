@@ -23,6 +23,9 @@ type Event struct {
 	ID             int64
 	NodeID         sql.NullInt64
 	RouteID        sql.NullInt64
+	RouteBinding   *string `json:"-"`
+	RouteHost      string  `json:"-"`
+	RoutePath      string  `json:"-"` // before truncating the displayed URI
 	TS             time.Time
 	Severity       string
 	RuleID         string
@@ -152,6 +155,10 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 		return nil, err
 	}
 	defer ins.Close()
+	ownership, err := accesslog.LoadRouteOwnership(ctx, tx, len(events), func(i int) string { return events[i].RouteHost })
+	if err != nil {
+		return nil, err
+	}
 	for i := range events {
 		// legacy[i] is the pre-upgrade key of the same event; it is only read,
 		// never written, so same-second identical requests stay separate.
@@ -172,6 +179,15 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue // already ingested: drop the replay
+		}
+		if e := events[i]; e.RouteBinding != nil {
+			ok, err := ownership.Accept(ctx, tx, e.RouteID.Int64, *e.RouteBinding, e.RouteHost, e.RoutePath, e.TS)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
 		if _, err := ins.ExecContext(ctx, events[i].insertArgs()...); err != nil {
 			return nil, err

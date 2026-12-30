@@ -32,7 +32,7 @@ func hostsR14DB(t *testing.T) *sql.DB {
 	for _, s := range []string{
 		`CREATE TABLE route_claim_locks (bucket INTEGER PRIMARY KEY)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
-		   domain TEXT, aliases TEXT, aliases_verified TEXT, status TEXT,
+		   domain TEXT, aliases TEXT, aliases_verified TEXT, telemetry_since DATETIME, status TEXT,
 		   ssl_enabled INTEGER, domain_verified INTEGER, last_error TEXT, updated_at TEXT)`,
 		`CREATE TABLE route_alias_legacy_claims (route_id INTEGER PRIMARY KEY, aliases TEXT,
 		   status TEXT DEFAULT 'pending', created_at TEXT DEFAULT '2026-07-31 00:00:00',
@@ -156,7 +156,7 @@ func TestLegacyAliasReviewAndApprove(t *testing.T) {
 		t.Fatalf("approve = (%d,%v)", n, err)
 	}
 	var verified, status string
-	if err := db.QueryRow("SELECT COALESCE(aliases_verified,'') FROM routes WHERE id=10").Scan(&verified); err != nil {
+	if err := db.QueryRow("SELECT COALESCE(aliases_verified,'') FROM routes WHERE id=10 AND telemetry_since IS NULL").Scan(&verified); err != nil {
 		t.Fatal(err)
 	}
 	if verified != "legacy.example" {

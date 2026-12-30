@@ -31,34 +31,62 @@ var (
 	ErrServiceNotSuspended = errors.New("service is not suspended")
 )
 
-// servingStatuses are the route statuses that reach (or are about to reach) a
-// node's config. Suspending flips exactly these to 'disabled'.
+// These statuses always suspend. A verified pending_dns route can also still
+// receive traffic while its DNS is being rechecked.
 var servingStatuses = []any{"active", "dns_ok", "pending_ssl"}
 
 // SuspendService stops serving every route of the service and records that the
 // service, not an operator, disabled them. Route rows are never deleted.
 func (s *Service) SuspendService(ctx context.Context, serviceID int64) error {
-	return s.setServiceState(ctx, serviceID, "suspended")
+	return s.setServiceState(ctx, serviceID, "suspended", nil)
+}
+
+// BillingReference identifies a subscription within its original client.
+type BillingReference struct {
+	ClientID int64
+	Ref      string
+}
+
+func (s *Service) SuspendBillingService(ctx context.Context, serviceID int64, ref BillingReference) error {
+	return s.setServiceState(ctx, serviceID, "suspended", &ref)
+}
+
+func checkBillingRef(ctx context.Context, tx *sql.Tx, id int64, ref *BillingReference) error {
+	if ref == nil {
+		return nil
+	}
+	// IDs can be reused and references are only unique within one client.
+	if ref.ClientID <= 0 || ref.Ref == "" {
+		return ErrServiceNotFound
+	}
+	var current string
+	err := tx.QueryRowContext(ctx,
+		"SELECT COALESCE(external_reference,'') FROM services WHERE id=? AND client_id=?"+store.ForUpdate(),
+		id, ref.ClientID).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && current != ref.Ref) {
+		return ErrServiceNotFound
+	}
+	return err
 }
 
 // ResumeService puts a suspended service back to active and re-enables only the
 // routes SuspendService disabled - a route an operator disabled by hand stays
 // disabled.
 func (s *Service) ResumeService(ctx context.Context, serviceID int64) error {
-	return s.setServiceState(ctx, serviceID, "active")
+	return s.setServiceState(ctx, serviceID, "active", nil)
 }
 
 // TerminateService is the terminal form of suspend: routes stop serving and
 // resume can never bring them back, but their definitions survive so an
 // operator can still inspect or export them.
 func (s *Service) TerminateService(ctx context.Context, serviceID int64) error {
-	return s.setServiceState(ctx, serviceID, "terminated")
+	return s.setServiceState(ctx, serviceID, "terminated", nil)
 }
 
 // setServiceState is the whole contract: one transaction for the service row
 // and its routes, one computation of every affected node, one push per node
 // after commit.
-func (s *Service) setServiceState(ctx context.Context, serviceID int64, target string) error {
+func (s *Service) setServiceState(ctx context.Context, serviceID int64, target string, ref *BillingReference) error {
 	if s == nil || s.DB == nil {
 		return errors.New("route service not ready")
 	}
@@ -76,6 +104,9 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	if err := checkBillingRef(ctx, tx, serviceID, ref); err != nil {
+		return err
+	}
 	var cur string
 	// Locked: a concurrent terminate must not be overwritten by a resume or
 	// suspend that read the old status.
@@ -97,8 +128,8 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 	}
 
 	if target == "active" {
-		// Only what the suspend disabled. disabled_reason is the difference
-		// between "billing turned this off" and "the operator turned it off".
+		// Only what the suspend disabled. The route trigger advances
+		// telemetry_since when a verified route becomes eligible again.
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE routes SET status = CASE WHEN domain_verified = 1 THEN 'active' ELSE 'pending_dns' END,
 			                   disabled_reason = NULL, updated_at = NOW()
@@ -114,7 +145,7 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 		args := append([]any{reason, serviceID}, servingStatuses...)
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE routes SET status = 'disabled', disabled_reason = ?, updated_at = NOW()
-			  WHERE service_id = ? AND status IN (?, ?, ?)`, args...); err != nil {
+			  WHERE service_id = ? AND (status IN (?, ?, ?) OR (status = 'pending_dns' AND domain_verified = 1))`, args...); err != nil {
 			return fmt.Errorf("route disable: %w", err)
 		}
 	}
@@ -137,6 +168,14 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 // the same transaction. Every service delete (panel, bulk, REST, FOSSBilling)
 // calls this; a bare DELETE FROM services would leave listeners deployed.
 func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
+	return s.deleteService(ctx, serviceID, nil)
+}
+
+func (s *Service) DeleteBillingService(ctx context.Context, serviceID int64, ref BillingReference) error {
+	return s.deleteService(ctx, serviceID, &ref)
+}
+
+func (s *Service) deleteService(ctx context.Context, serviceID int64, ref *BillingReference) error {
 	if s == nil || s.DB == nil {
 		return errors.New("route service not ready")
 	}
@@ -146,6 +185,9 @@ func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	deleted := serviceDeletions{routes: make(map[int64][]int64)}
+	if err := checkBillingRef(ctx, tx, serviceID, ref); err != nil {
+		return err
+	}
 	if err := deleteServiceTx(ctx, tx, serviceID, &deleted); err != nil {
 		return err
 	}

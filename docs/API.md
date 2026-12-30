@@ -366,7 +366,15 @@ Setting `status` drives the service lifecycle, not a bare column write:
 
 `PUT /api/v1/provisioning/service/{id}/suspend` (the FOSSBilling integration)
 suspends through this same lifecycle, so both entry points behave
-identically.
+identically. For FOSSBilling suspend and `DELETE /api/v1/provisioning/service/{id}`,
+send both original values as query parameters, e.g. `?client_id=12&external_ref=order-42`.
+Missing or mismatched values return `404` for an in-scope service.
+
+`POST /api/v1/provisioning/service` requires a nonblank `external_ref` of up to
+128 characters. Keep it unique within the client and preserve case and spaces.
+For an older subscription without a reference, verify the client and service
+against billing records, then use the admin PATCH above to set `external_reference`
+on that service before retrying hooks. Reprovisioning can create a duplicate.
 
 **Response `200`**
 

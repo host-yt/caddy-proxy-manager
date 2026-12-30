@@ -771,7 +771,7 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		return token, recordName, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
+		`UPDATE routes SET domain_verified = 1, telemetry_since = NOW(), last_error = NULL, updated_at = NOW()
 		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = ?
 		    AND verify_token = ? AND domain_verified = 0`,
 		routeID, domain, pathPrefix.String, token)
@@ -1104,11 +1104,27 @@ func lockCreateOwner(ctx context.Context, tx *sql.Tx, clientID, serviceID int64)
 // Delete removes the route, decrements the node counter, and rebuilds the
 // node config so Caddy stops serving the domain.
 func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
+	return s.deleteRoute(ctx, clientID, routeID, nil)
+}
+
+func (s *Service) deleteRoute(ctx context.Context, clientID, routeID int64, expiredBinding *string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if expiredBinding != nil {
+		var one int
+		err := tx.QueryRowContext(ctx,
+			"SELECT 1 FROM routes WHERE id=? AND route_binding=? AND expires_at <= "+store.Now()+store.ForUpdate(),
+			routeID, *expiredBinding).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 	allNodes, err := routeNodes(ctx, tx, clientID, routeID)
 	if err != nil {
 		return err
@@ -1507,28 +1523,32 @@ func cleanRewrite(in CreateInput, pathPrefix string) (string, error) {
 }
 
 // DeleteExpired removes ephemeral routes whose expires_at has passed. Leader
-// ticker; each delete goes through Delete so node counters and Caddy follow.
+// ticker. Sharing the deletion transaction keeps counters and pushes consistent.
 func (s *Service) DeleteExpired(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT id FROM routes WHERE expires_at IS NOT NULL AND expires_at <= `+store.Now()+` LIMIT 200`)
+		`SELECT id, route_binding FROM routes WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP LIMIT 200`)
 	if err != nil {
 		s.Logger.Warn("route expiry: list", "err", err)
 		return
 	}
-	var ids []int64
+	type candidate struct {
+		id      int64
+		binding string
+	}
+	var due []candidate
 	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		var c candidate
+		if rows.Scan(&c.id, &c.binding) == nil {
+			due = append(due, c)
 		}
 	}
 	rows.Close()
-	for _, id := range ids {
-		if err := s.Delete(ctx, 0, id); err != nil {
-			s.Logger.Warn("route expiry: delete", "route_id", id, "err", err)
+	for _, c := range due {
+		if err := s.deleteRoute(ctx, 0, c.id, &c.binding); err != nil {
+			s.Logger.Warn("route expiry: delete", "route_id", c.id, "err", err)
 		}
 	}
 }

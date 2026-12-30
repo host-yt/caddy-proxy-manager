@@ -134,7 +134,8 @@ func TestVerifyAliasesRefusesForeignAndRemovedAliases(t *testing.T) {
 		   VALUES (2, 2, 'other', '10.0.0.8', 10000, 20000, 1, 1, 'active')`,
 		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, upstream_scheme, status, kind, domain_verified)
 		   VALUES (20, 2, 1, 'taken.example', 10001, 'http', 'active', 'proxy', 1)`,
-		`UPDATE routes SET aliases = 'taken.example,mine.example', verify_token = 'tok' WHERE id = 10`,
+		`UPDATE routes SET aliases = 'taken.example,mine.example', verify_token = 'tok',
+		   telemetry_since = '2020-01-01' WHERE id = 10`,
 	} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatalf("exec %q: %v", s, err)
@@ -156,6 +157,13 @@ func TestVerifyAliasesRefusesForeignAndRemovedAliases(t *testing.T) {
 	svc.verifyAliases(ctx, 10, "taken.example,mine.example", "tok")
 	if got := verifiedOf(); got != "mine.example" {
 		t.Errorf("aliases_verified = %q, want mine.example (taken.example is another tenant's)", got)
+	}
+	var changed int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM telemetry_host_cutoffs
+		WHERE host='mine.example' AND path_prefix='' AND segment_only=0
+		  AND NOT EXISTS (SELECT 1 FROM telemetry_host_cutoffs WHERE host='serving.example')
+		  AND EXISTS (SELECT 1 FROM routes WHERE id=10 AND telemetry_since='2020-01-01')`).Scan(&changed); err != nil || changed != 1 {
+		t.Fatalf("expected only the verified alias to start a new interval, got %d err=%v", changed, err)
 	}
 
 	// The owner drops mine.example while a stale sweep of the old list runs.

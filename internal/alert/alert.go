@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/sms"
 	"github.com/host-yt/caddy-proxy-manager/internal/webhook"
@@ -36,6 +37,7 @@ type Alert struct {
 
 // NodeResyncer is the narrow interface the failover logic needs from routes.Service.
 type NodeResyncer interface {
+	FailoverActiveRoute(ctx context.Context, routeID, fromNode, groupID int64, plan routes.FailoverPlacement) (int64, error)
 	Resync(ctx context.Context, nodeID int64) error
 }
 

@@ -223,6 +223,21 @@ func TestDeleteExpired_RemovesAndBuildSkips(t *testing.T) {
 	if len(ids) != 1 || ids[0] != live {
 		t.Fatalf("expired route emitted: ids=%v", ids)
 	}
+	var binding string
+	if err := svc.DB.QueryRow("SELECT route_binding FROM routes WHERE id=?", live).Scan(&binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.deleteRoute(ctx, 0, live, &binding); err != nil {
+		t.Fatal(err)
+	}
+	stale := "retired"
+	if err := svc.deleteRoute(ctx, 0, old, &stale); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	if err := svc.DB.QueryRow("SELECT COUNT(*) FROM routes WHERE id IN (?,?)", live, old).Scan(&before); err != nil || before != 2 {
+		t.Fatalf("stale expiry changed routes: count=%d err=%v", before, err)
+	}
 	svc.DeleteExpired(ctx)
 	var n int
 	_ = svc.DB.QueryRow(`SELECT COUNT(*) FROM routes WHERE id = ?`, old).Scan(&n)
