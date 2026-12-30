@@ -108,6 +108,9 @@ func TestPasswordLoginPolicyInTransaction(t *testing.T) {
 	if allowed, err := passwordLoginAllowed(ctx, tx, "admin"); err != nil || !allowed {
 		t.Fatalf("admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
 	}
+	if allowed, err := passwordLoginAllowed(ctx, tx, "super_admin"); err != nil || !allowed {
+		t.Fatalf("super_admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
+	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +142,23 @@ func TestPortalPasswordRequiresOriginalSession(t *testing.T) {
 	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 0 AND password_hash = ''") != 1 {
 		t.Fatal("rejected session changed the password")
 	}
+	token, err := auth.CreateResetToken(t.Context(), db, 42, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageExec(t, db, "CREATE TRIGGER hold_reset BEFORE UPDATE ON password_resets BEGIN SELECT RAISE(ABORT, 'busy'); END")
+	if err := set("session-a", "session-a", "binding-a"); err == nil {
+		t.Fatal("password setup succeeded without invalidating the reset link")
+	}
+	packageExec(t, db, "DROP TRIGGER hold_reset")
 	if err := set("session-a", "session-a", "binding-a"); err != nil {
 		t.Fatalf("original session rejected: %v", err)
+	}
+	if _, err := auth.ConsumeResetToken(t.Context(), db, token); !errors.Is(err, auth.ErrResetTokenInvalid) {
+		t.Fatalf("reset link after password setup: %v", err)
+	}
+	if err := set("session-a", "session-a", "binding-a"); err == nil {
+		t.Fatal("portal setup overwrote an existing password")
 	}
 	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 1 AND password_hash = 'fixture-hash'") != 1 {
 		t.Fatal("original session failed to set the password")

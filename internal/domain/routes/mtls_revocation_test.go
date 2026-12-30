@@ -65,3 +65,38 @@ func TestMTLSRevocationReachesRouteAndNodes(t *testing.T) {
 		t.Fatalf("MTLSCANodes = %v, %v; want [%d]", nodes, err, nodeID)
 	}
 }
+
+func TestDeletedCAStaysDetachedAfterIDReuse(t *testing.T) {
+	db := newPushTestDB(t)
+	ctx := t.Context()
+	nodeID := seedNodeAndRoute(t, db, "http://127.0.0.1:1", "secure.example")
+	ms := &mtls.Service{
+		DB:      func() *sql.DB { return db },
+		Encrypt: func(s string) (string, error) { return s, nil },
+	}
+	old, err := ms.CreateCA(ctx, mtls.CreateCAInput{Name: "original"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET ssl_enabled = 1, require_client_cert = 1, mtls_ca_id = ?", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.DeleteCA(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.DeleteCA(ctx, old); err != nil {
+		t.Fatalf("repeat delete: %v", err)
+	}
+	if id, err := ms.CreateCA(ctx, mtls.CreateCAInput{Name: "replacement"}); err != nil || id != old {
+		t.Fatalf("replacement CA = %d, %v, want %d", id, err, old)
+	}
+	var rid int64
+	if err := db.QueryRow("SELECT id FROM routes WHERE require_client_cert = 1 AND mtls_ca_id IS NULL").Scan(&rid); err != nil {
+		t.Fatal(err)
+	}
+	r := findBuilt(t, newMTLSCreateSvc(t, db), ctx, nodeID, rid)
+	if !r.MTLSDenyOnMisconfig || r.MTLSCACertPEM != "" {
+		t.Fatal("expected a denied route without a trust anchor")
+	}
+	assertBackendUnreachable(t, r)
+}
