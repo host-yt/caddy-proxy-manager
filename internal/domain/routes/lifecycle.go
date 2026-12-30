@@ -771,7 +771,7 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		return token, recordName, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
+		`UPDATE routes SET domain_verified = 1, telemetry_since = NOW(), last_error = NULL, updated_at = NOW()
 		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = ?
 		    AND verify_token = ? AND domain_verified = 0`,
 		routeID, domain, pathPrefix.String, token)
@@ -1529,7 +1529,8 @@ func cleanRewrite(in CreateInput, pathPrefix string) (string, error) {
 	return up, nil
 }
 
-// DeleteExpired shares the regular deletion path so node counters and Caddy follow.
+// DeleteExpired runs on the leader ticker and removes expired ephemeral routes.
+// It uses the regular deletion path to keep node counters and Caddy pushes consistent.
 func (s *Service) DeleteExpired(ctx context.Context) {
 	if s.DB == nil {
 		return

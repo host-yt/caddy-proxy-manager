@@ -143,7 +143,7 @@ func chiURLParamHosts(r *http.Request, key string) string { return chi.URLParam(
 // and ownership proof. Cloning must also respect the super_admin gate on
 // custom_config and waf_directives.
 var cloneSkipColumns = map[string]bool{
-	"id": true, "created_at": true, "updated_at": true, "route_binding": true,
+	"id": true, "created_at": true, "updated_at": true, "route_binding": true, "telemetry_since": true,
 	"disabled_reason": true, "expires_at": true,
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
 	"custom_config": true, "waf_directives": true,

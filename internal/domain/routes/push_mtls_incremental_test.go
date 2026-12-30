@@ -58,7 +58,7 @@ func TestManualCertActivationLoadsLinkedCertificate(t *testing.T) {
 }
 
 func TestManualCertReadFailureStopsPublication(t *testing.T) {
-	for _, failure := range []string{"query", "scan", "iteration", "decrypt"} {
+	for _, failure := range []string{"query", "scan", "iteration", "iteration_last", "decrypt"} {
 		t.Run(failure, func(t *testing.T) {
 			db := newPushTestDB(t)
 			srv, loads := countingNode(t, http.StatusOK)
@@ -83,8 +83,10 @@ func TestManualCertReadFailureStopsPublication(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			var decryptions int
 			svc := &Service{DB: db, Logger: slog.Default(), DecryptSecret: func(enc string) (string, error) {
-				if failure == "iteration" {
+				decryptions++
+				if failure == "iteration" || (failure == "iteration_last" && enc == "second") {
 					cancel()
 				}
 				if failure == "decrypt" && enc == "second" {
@@ -95,6 +97,12 @@ func TestManualCertReadFailureStopsPublication(t *testing.T) {
 			err := svc.pushNodeConfig(ctx, node)
 			if !errors.Is(err, errSnapshotRead) || !strings.Contains(err.Error(), "manual certs") || loads.Load() != 0 {
 				t.Fatalf("err=%v, loads=%d", err, loads.Load())
+			}
+			if failure == "iteration" && decryptions != 1 {
+				t.Fatalf("decrypted %d keys, want only the first", decryptions)
+			}
+			if (failure == "iteration" || failure == "iteration_last") && !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected snapshot error to wrap context cancellation, got %v", err)
 			}
 		})
 	}

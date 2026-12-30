@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -33,8 +34,7 @@ type queryer interface {
 // of inserts doesn't matter.
 //
 // Pure-Go implementation: no mysqldump shellout (the distroless runtime
-// image has no shell). Trade-off: slightly larger output than
-// mysqldump --opt because we don't use extended-INSERT batching.
+// image has no shell). Batch small rows and let large ones stand alone.
 //
 // Skips: goose's internal version table is included (so a restore stays
 // consistent with the schema).
@@ -65,6 +65,10 @@ func DumpDatabase(ctx context.Context, db *sql.DB, w io.Writer) error {
 }
 
 func dumpMySQL(ctx context.Context, conn *sql.Conn, w io.Writer) (err error) {
+	var packetLimit int
+	if err := conn.QueryRowContext(ctx, "SELECT @@SESSION.max_allowed_packet").Scan(&packetLimit); err != nil {
+		return fmt.Errorf("dump: read max_allowed_packet: %w", err)
+	}
 	if _, serr := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); serr != nil {
 		return fmt.Errorf("dump: set isolation: %w", serr)
 	}
@@ -113,7 +117,7 @@ SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';
 			return werr
 		}
 		// Data.
-		if rerr := dumpRows(ctx, conn, t, bw); rerr != nil {
+		if rerr := dumpRows(ctx, conn, t, bw, packetLimit); rerr != nil {
 			return fmt.Errorf("dump rows %s: %w", t, rerr)
 		}
 		if _, werr := bw.WriteString("\n"); werr != nil {
@@ -201,7 +205,9 @@ func dumpBuffers(table string, cols []string, types []*sql.ColumnType) ([]string
 	return cols[:n], types, row[:n], ptrs
 }
 
-func dumpRows(ctx context.Context, db queryer, table string, w io.Writer) error {
+const maxInsertBytes = 1 << 20 // target for multi-row statements
+
+func dumpRows(ctx context.Context, db queryer, table string, w io.Writer, packetLimit int) error {
 	if !validIdentifier(table) {
 		return fmt.Errorf("invalid table name: %q", table)
 	}
@@ -226,26 +232,40 @@ func dumpRows(ctx context.Context, db queryer, table string, w io.Writer) error 
 	cols, colTypes, row, ptrs := dumpBuffers(table, cols, colTypes)
 	colList := "`" + strings.Join(cols, "`, `") + "`"
 
-	first := true
+	header := fmt.Sprintf("INSERT INTO `%s` (%s) VALUES\n", table, colList)
+	var encoded bytes.Buffer
+	size := 0
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return err
 		}
-		if first {
-			if _, err := fmt.Fprintf(w, "INSERT INTO `%s` (%s) VALUES\n", table, colList); err != nil {
-				return err
-			}
-			first = false
-		} else {
-			if _, err := io.WriteString(w, ",\n"); err != nil {
-				return err
-			}
+		encoded.Reset()
+		if err := writeRow(&encoded, row, colTypes); err != nil {
+			return err
 		}
-		if err := writeRow(w, row, colTypes); err != nil {
+		// Account for escaping, the separator and the statement terminator.
+		if len(header)+encoded.Len()+2 > packetLimit {
+			return fmt.Errorf("encoded row in %s exceeds max_allowed_packet (%d bytes)", table, packetLimit)
+		}
+		if size > 0 && size+2+encoded.Len()+2 > min(maxInsertBytes, packetLimit) {
+			if _, err := io.WriteString(w, ";\n"); err != nil {
+				return err
+			}
+			size = 0
+		}
+		prefix := ",\n"
+		if size == 0 {
+			prefix = header
+		}
+		if _, err := io.WriteString(w, prefix); err != nil {
+			return err
+		}
+		size += len(prefix) + encoded.Len()
+		if _, err := encoded.WriteTo(w); err != nil {
 			return err
 		}
 	}
-	if !first {
+	if size > 0 {
 		if _, err := io.WriteString(w, ";\n"); err != nil {
 			return err
 		}

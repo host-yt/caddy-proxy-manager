@@ -380,7 +380,7 @@ func TestServiceWritesCheckTunnelOwner(t *testing.T) {
 	} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(
 			`{"client_id":1,"name":"new","backend_ip":"100.96.0.8","plan_id":2,
-			  "port_start":10000,"port_end":20000,"allowed_port_start":10000,"allowed_port_end":20000}`))
+			  "port_start":10000,"port_end":20000,"allowed_port_start":10000,"allowed_port_end":20000,"external_ref":"order"}`))
 		ctx := middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"})
 		rec := httptest.NewRecorder()
 		handler(rec, req.WithContext(ctx))

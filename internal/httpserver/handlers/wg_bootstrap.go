@@ -786,7 +786,8 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 			hsEpoch = s.LastHandshake
 			hsTime = time.Unix(s.LastHandshake, 0).UTC()
 		}
-		if _, err := db.ExecContext(ctx,
+		// Only the replica that advances this baseline may record the sample.
+		res, err := db.ExecContext(ctx,
 			`UPDATE customer_wg_peer
 			    SET last_handshake_epoch = COALESCE(?, last_handshake_epoch),
 			        last_handshake_at    = COALESCE(?, last_handshake_at),
@@ -797,11 +798,17 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 			        prev_rx_bytes        = ?,
 			        prev_tx_bytes        = ?,
 			        endpoint             = ?
-			  WHERE id = ? AND node_id = ? AND pubkey = ?`,
+			  WHERE id = ? AND node_id = ? AND pubkey = ?
+			    AND prev_rx_bytes = ? AND prev_tx_bytes = ?`,
 			hsEpoch, hsTime, s.RxBytes, s.TxBytes,
-			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, pr.id, nodeID, s.Pubkey); err != nil {
+			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, pr.id, nodeID, s.Pubkey, pr.prevRx, pr.prevTx)
+		if err != nil {
 			h.Logger.Error("wg stats: peer counter update failed",
 				"node_id", nodeID, "err", err)
+			http.Error(w, "peer counters unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			continue
 		}
 		if now.After(last) {

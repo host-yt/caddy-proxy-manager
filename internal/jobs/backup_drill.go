@@ -178,6 +178,7 @@ func (j *BackupDrillJob) runDrill(ctx context.Context) (int, error) {
 		`SELECT id, destination_id, artifact_key, COALESCE(sha256, ''), size_bytes, encrypted
 		 FROM backup_jobs
 		 WHERE status = 'succeeded' AND kind <> 'verification' AND artifact_key <> ''
+		   AND destination_id IN (SELECT id FROM backup_destinations WHERE kind = 'local')
 		 ORDER BY id DESC LIMIT 1`,
 	).Scan(&jobID, &destID, &artifactKey, &wantSHA, &wantSize, &encInt)
 	if err != nil {
@@ -478,6 +479,7 @@ func stripLeadingComments(stmt string) string {
 var drillAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^SET (NAMES utf8mb4|FOREIGN_KEY_CHECKS = [01]|UNIQUE_CHECKS = [01]|SQL_MODE = '[A-Z_,]*')$`),
 	regexp.MustCompile(`^PRAGMA foreign_keys=(ON|OFF)$`),
+	regexp.MustCompile(`^DELETE FROM sqlite_sequence WHERE name='services'$`),
 	regexp.MustCompile("^DROP TABLE IF EXISTS `\\w+`$"),
 	regexp.MustCompile("^CREATE TABLE (IF NOT EXISTS )?[`\"]?\\w+[`\"]?\\s*\\("),
 	regexp.MustCompile("^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?[`\"]?\\w+[`\"]? ON [`\"]?\\w+[`\"]?\\s*\\("),

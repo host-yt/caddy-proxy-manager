@@ -87,7 +87,8 @@ func TestFOSSBillingSuspend_KeepsRouteDefinitions(t *testing.T) {
 		DB:     func() *sql.DB { return db },
 		Routes: &routes.Service{DB: db, Logger: discardLoggerWP3(), BgCtx: cancelledCtxWP3()},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/fossbilling/services/1/suspend", nil)
+	packageExec(t, db, "UPDATE services SET external_reference='Order-A' WHERE id=1")
+	req := httptest.NewRequest(http.MethodPost, "/api/fossbilling/services/1/suspend?client_id=1&external_ref=Order-A", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "1")
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)

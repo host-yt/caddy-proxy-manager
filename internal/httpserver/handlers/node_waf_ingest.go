@@ -193,8 +193,11 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		// host/uri (Coraza does not emit a route id). Unattributable events are
 		// stored with NULL route_id. Correct attribution is what makes the
 		// per-route WAF view, scoped-admin visibility, and per-route pruning work.
-		if rid := idx.resolve(item.Host, item.URI); rid > 0 {
-			e.RouteID = sql.NullInt64{Int64: rid, Valid: true}
+		if route := idx.lookup(item.Host, item.URI); route.id > 0 {
+			e.RouteID = sql.NullInt64{Int64: route.id, Valid: true}
+			e.RouteBinding = &route.binding
+			e.RouteHost = accesslog.NormalizeHost(item.Host)
+			e.RoutePath, _, _ = strings.Cut(item.URI, "?")
 		} else {
 			e.RouteID = sql.NullInt64{}
 		}
@@ -320,6 +323,7 @@ type wafRouteEntry struct {
 	// boundary mirrors the proxy matcher for stripped external prefixes:
 	// /tok matches /tok and /tok/..., never /tokX (caddyapi BuildRoute).
 	boundary bool
+	binding  string
 }
 
 // wafRouteIndex maps lowercase domain to its routes, longest path_prefix first,
@@ -349,7 +353,7 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''),
-		       COALESCE(r.upstream_external,0) <> 0 AND COALESCE(r.strip_path_prefix,0) <> 0
+		       COALESCE(r.upstream_external,0) <> 0 AND COALESCE(r.strip_path_prefix,0) <> 0, r.route_binding
 		  FROM routes r
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
@@ -370,7 +374,7 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 	for rows.Next() {
 		var ent wafRouteEntry
 		var dom, aliases string
-		if rows.Scan(&ent.id, &dom, &ent.prefix, &aliases, &ent.boundary) != nil {
+		if rows.Scan(&ent.id, &dom, &ent.prefix, &aliases, &ent.boundary, &ent.binding) != nil {
 			continue
 		}
 		add(dom, ent)
@@ -396,45 +400,42 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 // longest matching path_prefix, fallback to a bare-domain (” or '/') route.
 // Returns 0 when no route matches.
 func (idx wafRouteIndex) resolve(host, uri string) int64 {
+	return idx.lookup(host, uri).id
+}
+
+func (idx wafRouteIndex) lookup(host, uri string) wafRouteEntry {
 	host = accesslog.NormalizeHost(host)
 	if entries, found := idx[host]; host == "" || (found && entries == nil) {
-		return 0
+		return wafRouteEntry{}
 	}
 	path := uri
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		path = path[:i]
 	}
-	if id := idx.match(host, path); id != 0 {
-		return id
+	if ent := idx.match(host, path); ent.id != 0 {
+		return ent
 	}
 	// Caddy falls through to a "*.zone" alias when no exact host route matches.
 	if _, parent, ok := strings.Cut(host, "."); ok {
 		return idx.match("*."+parent, path)
 	}
-	return 0
+	return wafRouteEntry{}
 }
 
-func (idx wafRouteIndex) match(host, path string) int64 {
-	var fallback int64
+func (idx wafRouteIndex) match(host, path string) wafRouteEntry {
+	var fallback wafRouteEntry
 	for _, ent := range idx[host] {
 		if ent.prefix == "" || ent.prefix == "/" {
-			if fallback == 0 {
-				fallback = ent.id
+			if fallback.id == 0 {
+				fallback = ent
 			}
 			continue
 		}
-		if ent.matches(path) {
-			return ent.id // longest prefix first (sorted at load)
+		if accesslog.MatchesPath(path, ent.prefix, ent.boundary) {
+			return ent // longest prefix first (sorted at load)
 		}
 	}
 	return fallback
-}
-
-func (ent wafRouteEntry) matches(path string) bool {
-	if p := strings.TrimSuffix(ent.prefix, "/"); ent.boundary && p != "" {
-		return path == p || strings.HasPrefix(path, p+"/")
-	}
-	return strings.HasPrefix(path, ent.prefix)
 }
 
 // resolveRoute keeps the one-event API (attribution tests exercise it); Ingest

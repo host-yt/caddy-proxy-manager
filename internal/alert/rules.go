@@ -219,10 +219,7 @@ func wgKeyNotFetched(ctx context.Context, db *sql.DB, cfg Config, log *slog.Logg
 	if grace <= 0 {
 		grace = 48
 	}
-	// Fire only when: peer was rotated, the grace window has elapsed, AND a
-	// bootstrap token issued AFTER that rotation is still unconsumed.
-	// Keying off expires_at caused false positives (pre-rotation tokens or
-	// already-consumed rows could satisfy the old join condition).
+	// Rotation and bootstrap issuance can share the same database second.
 	rows, err := db.QueryContext(ctx, `
 		SELECT p.id, p.name
 		  FROM customer_wg_peer p
@@ -232,7 +229,7 @@ func wgKeyNotFetched(ctx context.Context, db *sql.DB, cfg Config, log *slog.Logg
 		   AND EXISTS (
 		         SELECT 1 FROM customer_wg_bootstrap b
 		          WHERE b.peer_id = p.id
-		            AND b.created_at > p.last_rotated_at
+		            AND b.created_at >= p.last_rotated_at
 		            AND b.consumed_at IS NULL
 		       )`,
 		grace)
@@ -378,7 +375,7 @@ func highErrorRate(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 		 WHERE hal.ts >= (`+store.DateSubParam("MINUTE")+`)
 		   AND r.status = 'active'
 		 GROUP BY hal.route_id, r.domain
-		HAVING total >= ? AND (errors / total) >= ?`,
+		HAVING total >= ? AND (1.0 * errors / total) >= ?`,
 		cfg.ErrorRateWindowMinutes, cfg.ErrorRateMinRequests, cfg.ErrorRatePct)
 	if err != nil {
 		return nil
