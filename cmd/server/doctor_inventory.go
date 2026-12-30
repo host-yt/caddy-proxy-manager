@@ -378,7 +378,6 @@ func doctorTunnelTargets(ctx context.Context, db *sql.DB) check {
 		UNION SELECT 'stream', sr.id, sr.caddy_node_id, s.client_id,
 		             COALESCE(NULLIF(sr.backend_ip_override,''),s.backend_ip,'')
 		        FROM stream_routes sr JOIN services s ON s.id = sr.service_id
-		        WHERE NOT EXISTS (SELECT 1 FROM stream_upstreams u WHERE u.stream_route_id = sr.id)
 		UNION SELECT 'stream upstream', sr.id, sr.caddy_node_id, s.client_id, u.address
 		        FROM stream_upstreams u JOIN stream_routes sr ON sr.id = u.stream_route_id
 		        JOIN services s ON s.id = sr.service_id

@@ -35,6 +35,8 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE settings ("key" TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, backend_ip TEXT)`,
+		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, reseller_id INTEGER)`,
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT, reseller_id INTEGER, is_restricted INTEGER)`,
 		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
 		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
 		   protocol TEXT, listen_port INTEGER, upstream_port INTEGER, status TEXT,
@@ -97,6 +99,7 @@ func TestStreamTunnelOwnershipOnSaveAndRecheck(t *testing.T) {
 	}
 	for _, dest := range []streamDestination{
 		{BackendIP: "100.96.0.3", UpstreamPort: 8080},
+		{BackendIP: "::ffff:100.96.0.3", UpstreamPort: 8080},
 		{BackendIP: "100.96.0.4", UpstreamPort: 8080, Upstreams: []upstreamEntry{
 			{Address: "100.96.0.4:80", Weight: 1}, {Address: "[::ffff:100.96.0.3]:80", Weight: 1},
 		}},
@@ -126,15 +129,23 @@ func TestStreamTunnelOwnershipOnSaveAndRecheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantParked()
-	// A pool replaces the foreign primary. Its member belongs to this client
-	// on node 1 even though node 2 allocated the same address to another client.
+	// Saving the pool also screens the stored primary. The member belongs
+	// to this client on node 1 despite the different owner on node 2.
 	safe := testStreamUpdate(streamDestination{BackendIP: "100.96.0.3", UpstreamPort: 8080,
 		Upstreams: []upstreamEntry{{Address: "100.96.0.4:80", Weight: 1}}})
+	safe.Revision = 2 // both failed rechecks updated the quarantine reason
+	if err := saveStreamUpdate(ctx, db, logger, 1, safe); !errors.Is(err, routes.ErrForeignTunnel) {
+		t.Fatalf("pool hid foreign primary: %v", err)
+	}
+	safe.Dest.BackendIP = "::ffff:100.96.0.4"
 	if err := saveStreamUpdate(ctx, db, logger, 1, safe); err != nil {
 		t.Fatal(err)
 	}
 	if q, _ := quarantineState(t, db, 1); q {
 		t.Fatal("safe pool did not clear quarantine")
+	}
+	if err := saveStreamUpdate(ctx, db, logger, 1, safe); err == nil {
+		t.Fatal("stale edit accepted")
 	}
 	if _, err := db.Exec(`UPDATE stream_routes SET quarantined_at = CURRENT_TIMESTAMP WHERE id = 1`); err != nil {
 		t.Fatal(err)
@@ -294,5 +305,59 @@ func TestStreamRecheckPreservesConcurrentEdit(t *testing.T) {
 	}
 	if cleared, reason, err := recheckStreamQuarantine(t.Context(), db, nil, 5); err != nil || !cleared {
 		t.Fatalf("retry: cleared=%v reason=%q err=%v", cleared, reason, err)
+	}
+}
+
+func TestOperatorStreamSaveAndRecheck(t *testing.T) {
+	db := quarantineTestDB(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO users VALUES (9,'super_admin',NULL,0)`,
+		`INSERT INTO clients VALUES (1,9,NULL)`,
+		`INSERT INTO customer_wg_peer VALUES (1,2,'100.96.0.3')`,
+		`UPDATE stream_routes SET backend_ip_override='100.96.0.3', upstream_port=8080`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, reason, err := recheckStreamQuarantine(ctx, db, slog.Default(), 1); err != nil || !ok {
+		t.Fatalf("operator recheck: %q %v", reason, err)
+	}
+	u := testStreamUpdate(streamDestination{BackendIP: "100.96.0.3", UpstreamPort: 8080})
+	u.Revision = 1
+	if err := saveStreamUpdate(ctx, db, slog.Default(), 1, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE clients SET reseller_id=7"); err != nil {
+		t.Fatal(err)
+	}
+	u.Revision++
+	if err := saveStreamUpdate(ctx, db, slog.Default(), 1, u); err == nil || !strings.Contains(err.Error(), "tunnel") {
+		t.Fatalf("reseller-confined edit: %v", err)
+	}
+}
+
+func TestStreamWritesRejectChangedService(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, `INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port,quarantined_at)
+		VALUES (5,1,1,'tcp',15000,10001,CURRENT_TIMESTAMP)`)
+	u := testStreamUpdate(streamDestination{BackendIP: "10.9.9.9", UpstreamPort: 10001})
+	u.ServiceBackendIP, u.ListenPort = "10.9.9.9", 15000
+	packageExec(t, db, "UPDATE services SET backend_ip='10.1.1.1' WHERE id=1")
+	if err := saveStreamUpdate(t.Context(), db, slog.Default(), 5, u); err == nil || !strings.Contains(err.Error(), "stream changed") {
+		t.Fatalf("stale save: %v", err)
+	}
+	setMTLSSQLHook(t, func(exec func(string) error, q string) error {
+		if strings.Contains(q, "UPDATE stream_routes") {
+			return exec("UPDATE services SET backend_ip='10.2.2.2' WHERE id=1")
+		}
+		return nil
+	})
+	if ok, _, err := recheckStreamQuarantine(t.Context(), db, slog.Default(), 5); ok || err == nil {
+		t.Fatalf("stale recheck: %v", err)
+	}
+	if parked, _ := quarantineState(t, db, 5); !parked {
+		t.Fatal("stale write released quarantine")
 	}
 }

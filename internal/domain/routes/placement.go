@@ -30,17 +30,17 @@ func planPlacement(ctx context.Context, db placementQueries, groupID, clientID, 
 	if err != nil {
 		return p, fmt.Errorf("node placement: %w", err)
 	}
-	// A tunnel must belong to the client and cover the selected primary,
+	// A tunnel must be authorized for the client and cover the primary,
 	// directly or through its peer group.
 	if peerID > 0 {
 		if err := db.QueryRowContext(ctx,
 			`SELECT COALESCE(p_base.assigned_ip,'') FROM customer_wg_peer p_base
-			  WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
+			  WHERE p_base.id = ? AND (p_base.client_id = ? OR ? IN (`+OperatorClientsSQL+`)) AND p_base.status <> 'revoked'
 			    AND EXISTS (SELECT 1 FROM customer_wg_peer p_use
-			                 WHERE p_use.status <> 'revoked' AND p_use.node_id = ?
+			                 WHERE p_use.status <> 'revoked' AND p_use.node_id = ? AND p_use.client_id = p_base.client_id
 			                   AND (p_use.id = p_base.id OR
 			                        (p_base.peer_group_id IS NOT NULL AND p_use.peer_group_id = p_base.peer_group_id)))`,
-			peerID, clientID, p.primary).Scan(&p.tunnelPeerIP); err != nil {
+			peerID, clientID, clientID, p.primary).Scan(&p.tunnelPeerIP); err != nil {
 			return p, ErrTunnelNotOnNode
 		}
 	}
@@ -49,7 +49,7 @@ func planPlacement(ctx context.Context, db placementQueries, groupID, clientID, 
 
 // PlaceClone assigns a disabled draft like a new route. The source's anchor
 // may be full and its assignments may no longer reflect the group's mode.
-func (s *Service) PlaceClone(ctx context.Context, tx *sql.Tx, routeID int64, answers PlacementDNS) error {
+func (s *Service) PlaceClone(ctx context.Context, tx *sql.Tx, routeID int64, answers *PlacementDNS) error {
 	var groupID, clientID, peerID, anchor int64
 	var domain string
 	if err := tx.QueryRowContext(ctx,

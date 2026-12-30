@@ -45,7 +45,7 @@ func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []c
 	}
 	dnsCtx, cancel := context.WithTimeout(ctx, buildDNSBudget)
 	defer cancel()
-	if owners.active() && owners.enabled {
+	if owners.forcePin() {
 		owners.origins = s.DB
 	}
 	lookup := newBuildLookup()
@@ -80,6 +80,7 @@ type screenMode int
 const (
 	modePin    screenMode = iota // dialed and pinnable: resolve, screen, emit the address
 	modeScreen                   // dialed but not pinnable: resolve and screen, emit the name
+	modePeer                     // only the bound peer can resolve the container name
 )
 
 type pinFunc func(string, int) (pinEntry, error)
@@ -202,6 +203,14 @@ func activePool(r caddyapi.Route) bool {
 	return !r.External && len(r.Upstreams) > 0
 }
 
+func (owners *tunnelOwners) forcePin() bool {
+	return owners.active() && owners.enabled
+}
+
+func peerResolves(r caddyapi.Route) bool {
+	return r.TunnelBound && r.ResolveNodeSide && !r.External
+}
+
 // Only the lookups run concurrently. Emission keeps the original route order.
 func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.InfraTargets, built []caddyapi.Route, clientIDs []int64, owners *tunnelOwners, lookup hostLookup) (pinFunc, bool) {
 	s.pinMu.Lock()
@@ -213,7 +222,7 @@ func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.I
 	waiting := make([]int, len(built))
 	add := func(i int, host string, port int, dependency bool) {
 		host = strings.TrimSpace(host)
-		if host == "" || nodeResolvesHost(built[i], host) || net.ParseIP(host) != nil {
+		if host == "" || (!owners.forcePin() && nodeResolvesHost(built[i], host)) || net.ParseIP(host) != nil {
 			return
 		}
 		if owners.reserved(tunnelAddr(host)) {
@@ -242,15 +251,17 @@ func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.I
 	}
 	pin := func(host string, port int) (pinEntry, error) {
 		if job := results[pinTarget{host, port}]; job != nil && job.started {
+			if job.skipped && job.err != nil {
+				return pinEntry{}, errPinBudget
+			}
 			return job.entry, job.err
 		}
 		return pinEntry{}, streamguard.ErrUnresolved
 	}
 	fallback := func(i int) {
 		r := built[i]
-		// A node-side fallback never needs a panel pin. Its ownership
-		// check runs with the other node-resolved names during emission.
-		if !nodeResolves(r) && needsPrimary(ctx, infra, r, pin, lookup, owners, clientIDs[i]) {
+		if !peerResolves(r) && (!nodeResolves(r) || owners.forcePin()) &&
+			needsPrimary(ctx, infra, r, pin, lookup, owners, clientIDs[i]) {
 			add(i, r.UpstreamIP, r.UpstreamPort, false)
 		}
 	}
@@ -262,7 +273,7 @@ func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.I
 		if r.Kind == "redirect" {
 			continue
 		}
-		if !pool {
+		if !pool && !peerResolves(r) {
 			add(i, r.UpstreamIP, r.UpstreamPort, false)
 		}
 		for _, u := range r.Upstreams {
@@ -489,6 +500,14 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 	outIDs := make([]int64, len(built))
 	copy(outIDs, ids)
 	dropsByRoute := make([][]httpDrop, len(built))
+	// The DNS deadline must not cancel reads of persisted origin pins.
+	boundedLookup := func(_ context.Context, host string) ([]netip.Addr, error) {
+		addrs, err := lookup(dnsCtx, host)
+		if dnsCtx.Err() != nil {
+			return nil, errPinBudget
+		}
+		return addrs, err
+	}
 	screenRoute := func(i int) (caddyapi.Route, []httpDrop) {
 		r := built[i]
 		var drops []httpDrop
@@ -498,7 +517,7 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			return r, drops
 		}
 		client := clientIDs[i]
-		screen := screenerFor(dnsCtx, infra, r, pin, lookup, owners, client)
+		screen := screenerFor(ctx, infra, r, pin, boundedLookup, owners, client)
 		var pending sync.WaitGroup
 		submit := func(job func()) {
 			pending.Add(1)
@@ -529,27 +548,13 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			r.SSOResolver = ssoResolver
 			return r, drops
 		}
-		// A dynamic resolver takes precedence over a static pool in Caddy.
-		resolver := r.BackendResolver
-		if resolver == "" {
-			resolver = r.DNSResolverIP
+		poolActive := activePool(r)
+		primaryMode := modePin
+		if peerResolves(r) {
+			primaryMode = modePeer
 		}
-		if resolver == "" {
-			resolver = r.DNSResolverViaWGPeerIP
-		}
-		dynamic := nodeResolves(r) && resolver != "" && net.ParseIP(r.UpstreamIP) == nil
-		var resolverErr error
-		if dynamic {
-			submit(func() { resolverErr = owners.checkHost(dnsCtx, lookup, client, resolver) })
-		}
-		poolActive := !dynamic && activePool(r)
-		// A static pool only needs the primary if every member is refused.
-		primary := result{addr: strings.TrimSpace(r.UpstreamIP)}
+		var primary result
 		if !poolActive {
-			primaryMode := modePin
-			if dynamic && nodeResolvesHost(r, r.UpstreamIP) {
-				primaryMode = modeScreen
-			}
 			check(&primary, r.UpstreamIP, r.UpstreamPort, primaryMode)
 		}
 		poolMode := modePin
@@ -572,15 +577,6 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			return reject("sso provider", ssoErr)
 		}
 		r.SSOResolver = ssoResolver
-		if err := firstErrOf(resolverErr, primary.err); err != nil {
-			return reject("primary backend", err)
-		}
-		r.UpstreamIP, r.PinnedSNI = primary.addr, primary.sni
-		// A stored resolver must never override a static pool and dial its
-		// unscreened primary. A panel-pinned address needs no resolver either.
-		if poolActive || (!nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil) {
-			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
-		}
 		ups := r.Upstreams[:0:0]
 		poolSNI := ""
 		for i, u := range r.Upstreams {
@@ -595,23 +591,42 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			}
 			ups = append(ups, u)
 		}
-		if dynamic && net.ParseIP(r.UpstreamIP) != nil {
-			// A pinned dynamic backend must not activate a shadowed pool.
-			ups = nil
-			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
-		}
 		r.Upstreams = ups
-		if poolActive && len(ups) == 0 {
-			// The renderer now falls back to the single dial.
-			check(&primary, r.UpstreamIP, r.UpstreamPort, modePin)
-			pending.Wait()
+		if poolActive && len(ups) > 0 {
+			// A stored resolver would override the screened pool in Caddy.
+			r.PinnedSNI = poolSNI
+			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
+		} else {
+			if poolActive {
+				check(&primary, r.UpstreamIP, r.UpstreamPort, primaryMode)
+				pending.Wait()
+			}
 			if primary.err != nil {
 				return reject("primary backend", primary.err)
 			}
 			r.UpstreamIP, r.PinnedSNI = primary.addr, primary.sni
-		}
-		if poolActive && poolSNI != "" {
-			r.PinnedSNI = poolSNI
+			if net.ParseIP(primary.addr) != nil {
+				r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
+			} else {
+				// A DNS server may be on the management mesh. Only the
+				// tunnel reservation applies to the selected resolver.
+				resolver := r.BackendResolver
+				if resolver == "" {
+					resolver = r.DNSResolverIP
+				}
+				if resolver == "" {
+					resolver = r.DNSResolverViaWGPeerIP
+				}
+				if resolver != "" {
+					a, err := netip.ParseAddr(strings.TrimSpace(resolver))
+					if err != nil {
+						return reject("primary backend", err)
+					}
+					if err := owners.checkAddrs(client, []netip.Addr{a}); err != nil {
+						return reject("primary backend", err)
+					}
+				}
+			}
 		}
 		rules := r.LocationRules[:0:0]
 		for i, lr := range r.LocationRules {
@@ -694,17 +709,18 @@ func originAnswers(ctx context.Context, db *sql.DB, host string, addrs []netip.A
 	if err := json.Unmarshal([]byte(raw), &addrs); err != nil || len(addrs) == 0 {
 		return nil, errors.New("invalid stored origin pin")
 	}
+	for _, a := range addrs {
+		if !a.IsValid() || a.Zone() != "" {
+			return nil, errors.New("invalid stored origin pin")
+		}
+	}
 	return addrs, nil
 }
 
 func preferredAddress(addrs []netip.Addr, ipv6 bool) string {
 	best := ""
 	for _, a := range addrs {
-		addr := a.Unmap().String()
-		same := strings.Contains(best, ":") == a.Unmap().Is6()
-		if best == "" || (same && addr < best) || (!same && a.Unmap().Is6() == ipv6) {
-			best = addr
-		}
+		best = streamguard.PreferredHTTPAddress(best, a.Unmap().String(), ipv6)
 	}
 	return best
 }
@@ -722,54 +738,50 @@ func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyap
 			}
 		}
 		waived := nodeResolvesHost(r, host)
-		if waived || net.ParseIP(host) != nil {
+		if net.ParseIP(host) != nil || mode == modePeer || (waived && !owners.forcePin()) {
 			if err := screenEmitted(infra, host, port); err != nil {
 				return host, "", err
 			}
+			if mode == modePeer && !tunnelAddr(host).IsValid() {
+				return host, "", nil
+			}
 			if waived && owners.active() && !tunnelAddr(host).IsValid() {
-				// A node-only name can fail panel DNS. A shared lookup cut
-				// short by either budget never completed its ownership check.
 				addrs, err := lookup(ctx, host)
 				if ctx.Err() != nil || errors.Is(err, errPinBudget) {
 					return host, "", streamguard.ErrUnresolved
 				}
-				primary := strings.EqualFold(host, r.UpstreamIP)
-				if owners.origins != nil && r.External && primary {
-					addrs, err = originAnswers(ctx, owners.origins, host, addrs)
-					if err != nil {
-						return host, "", err
-					}
-				}
-				if err := owners.checkAddrs(client, addrs); err != nil {
-					return host, "", err
-				}
-				if !owners.enabled || len(addrs) == 0 || (primary && r.TunnelBound && !r.External) {
-					return host, "", nil
-				}
-				for _, a := range addrs {
-					if err := screenEmitted(infra, a.Unmap().String(), port); err != nil {
-						return host, "", err
-					}
-				}
-				// Panel answers screen destinations. An explicit node-side
-				// choice must still use the node's view of the name.
-				if mode == modeScreen || r.ResolveNodeSide {
-					return host, "", nil
-				}
-				return preferredAddress(addrs, r.DNSAddressFamily == "ipv6"), host, nil
+				return host, "", owners.checkAddrs(client, addrs)
 			}
 			return host, "", owners.checkHost(ctx, lookup, client, host)
 		}
 		entry, err := pin(host, port)
-		if err != nil {
+		interrupted := errors.Is(err, errPinBudget)
+		if interrupted {
+			entry = pinEntry{} // never persist or dial a partial answer
+		} else if err != nil && (!waived || !errors.Is(err, streamguard.ErrUnresolved)) {
 			return host, "", err
+		}
+		if waived && owners.origins != nil && r.External && strings.EqualFold(host, r.UpstreamIP) {
+			// Save all answers before checking ownership, even on a cache hit.
+			entry.addrs, err = originAnswers(ctx, owners.origins, host, entry.addrs)
+			if err != nil {
+				return host, "", err
+			}
+			if len(entry.addrs) > 0 {
+				if _, err := entry.screen(ctx, infra, host, port); err != nil {
+					return host, "", err
+				}
+			}
 		}
 		addr := entry.addr
 		if len(entry.addrs) > 0 {
 			err = owners.checkAddrs(client, entry.addrs)
-			if owners.active() && owners.enabled {
-				addr = preferredAddress(entry.addrs, r.DNSAddressFamily == "ipv6")
-			}
+			addr = preferredAddress(entry.addrs, r.DNSAddressFamily == "ipv6")
+		} else if interrupted {
+			// Only a restored, screened address can cover an incomplete lookup.
+			return host, "", streamguard.ErrUnresolved
+		} else if waived && addr == "" {
+			return host, "", screenEmitted(infra, host, port)
 		} else {
 			err = owners.checkHost(ctx, lookup, client, addr)
 		}

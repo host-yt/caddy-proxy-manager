@@ -30,7 +30,7 @@ func hostsScopeDB(t *testing.T) *sql.DB {
 		   sso_via_wg_peer_id INTEGER, dns_resolver_via_wg_peer_id INTEGER, dns_resolver_ip TEXT,
 		   custom_config TEXT, domain_verified INTEGER DEFAULT 0, verify_token TEXT,
 		   ssl_enabled INTEGER DEFAULT 1, updated_at TEXT)`,
-		`CREATE TABLE route_upstreams (route_id INTEGER, host TEXT, enabled INTEGER)`,
+		`CREATE TABLE route_upstreams (route_id INTEGER, host TEXT, port INTEGER, enabled INTEGER)`,
 		`CREATE TABLE route_location_rules (route_id INTEGER, action TEXT, upstream_host TEXT)`,
 		// Client 70 (reseller 7, the restricted admin's tenant) and client 90 (reseller 9).
 		`INSERT INTO services (id, client_id, plan_id, node_group_id) VALUES (1, 70, 7, 1), (2, 90, 9, 2)`,

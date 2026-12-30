@@ -289,7 +289,7 @@ var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 
 // Prefer warm copies in priority order, then siblings with a free slot in
 // load order. Read the full list before checking placement on the same tx.
-func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS, alertDriven bool) (int64, bool, error) {
+func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers *PlacementDNS, alertDriven bool) (int64, bool, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT n.id, a.node_id IS NOT NULL
 		   FROM caddy_nodes n
