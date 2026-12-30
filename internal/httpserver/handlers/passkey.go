@@ -68,14 +68,9 @@ func (h *PasskeyHandlers) RegisterBegin(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "load user failed", http.StatusInternalServerError)
 		return
 	}
-	// UV is required, not preferred: the credential registered here can later
-	// mint a full session on its own, and only UV makes that a second factor.
+	// Use the configured discoverability and user verification requirements.
 	opts, sessionData, err := h.WA.Lib().BeginRegistration(u,
 		webauthn.WithExclusions(currentDescriptors(u)),
-		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
-			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
-			UserVerification: protocol.VerificationRequired,
-		}),
 	)
 	if err != nil {
 		h.Logger.Error("webauthn BeginRegistration", "err", err, "user_id", sess.UserID)
@@ -254,7 +249,33 @@ func (h *PasskeyHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ---- login (discoverable, passwordless) --------------------------------
+// ---- login --------------------------------------------------------------
+
+// Keep SessionData named so its JSON methods only handle the WebAuthn
+// session. The password proof must survive the same Redis round trip.
+type passkeyLogin struct {
+	SessionData webauthn.SessionData `json:"session"`
+	AccountID   int64                `json:"account_id,omitempty"`
+	Epoch       int64                `json:"epoch,omitempty"`
+	Generation  int64                `json:"generation,omitempty"`
+}
+
+// Older security keys need an allowCredentials list and may return no
+// userHandle. Never issue that list based on an anonymous email lookup.
+func (h *PasskeyHandlers) beginPasswordChallenge(ctx context.Context, db *sql.DB, w http.ResponseWriter, c sessionClaims) (*protocol.CredentialAssertion, error) {
+	u, err := auth.LoadWAUser(ctx, db, c.UserID)
+	if err != nil {
+		return nil, err
+	}
+	opts, sd, err := h.WA.Lib().BeginLogin(u)
+	if err != nil {
+		return nil, err
+	}
+	err = h.stashLogin(ctx, w, passkeyLogin{
+		SessionData: *sd, AccountID: c.UserID, Epoch: c.Epoch, Generation: c.Generation,
+	})
+	return opts, err
+}
 
 // LoginBegin produces an assertion request for discoverable-credential
 // login (passwordless). Browser picks the credential; we resolve the user
@@ -272,17 +293,61 @@ func (h *PasskeyHandlers) LoginBegin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "begin failed", http.StatusInternalServerError)
 		return
 	}
-	ticket, err := h.stash(ctx, "wa:login:", sessionData)
-	if err != nil {
+	if err := h.stashLogin(ctx, w, passkeyLogin{SessionData: *sessionData}); err != nil {
 		http.Error(w, "stash failed", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: "hpg_wa_login", Value: ticket, Path: "/", HttpOnly: true,
+	writeJSON(w, http.StatusOK, opts)
+}
+
+// The WebAuthn challenge is base64url. Use it to select this tab's HttpOnly
+// ticket and bind the Redis lookup to the same challenge before GETDEL.
+func loginTicketNames(challenge string) (cookie, prefix string) {
+	return "hpg_wa_login_" + challenge, "wa:login:" + challenge + ":"
+}
+
+func (h *PasskeyHandlers) stashLogin(ctx context.Context, w http.ResponseWriter, login passkeyLogin) error {
+	if h.Sessions == nil {
+		return errors.New("session store unavailable")
+	}
+	name, prefix := loginTicketNames(login.SessionData.Challenge)
+	ticket, err := h.stash(ctx, prefix, login)
+	if err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure follows the configured session cookie policy.
+		Name: name, Value: ticket, Path: "/", HttpOnly: true,
 		Secure: h.Sessions.CookieSecure(), SameSite: http.SameSiteLaxMode,
 		Expires: time.Now().Add(auth.WebauthnTicketTTL),
 	})
-	writeJSON(w, http.StatusOK, opts)
+	return nil
+}
+
+// A pre-upgrade cookie may still be live. Check its challenge without
+// consuming it, since another tab could be finishing a different login.
+func (h *PasskeyHandlers) legacyLoginTicket(ctx context.Context, r *http.Request, challenge string) *http.Cookie {
+	c, err := r.Cookie("hpg_wa_login")
+	if err != nil || c.Value == "" || h.RDB == nil {
+		return nil
+	}
+	b, err := h.RDB.Get(ctx, "wa:login:"+c.Value).Bytes()
+	var sd webauthn.SessionData
+	if err != nil || json.Unmarshal(b, &sd) != nil || sd.Challenge != challenge {
+		return nil
+	}
+	return c
+}
+
+func (h *PasskeyHandlers) consumeLogin(ctx context.Context, prefix string, c *http.Cookie) (passkeyLogin, error) {
+	var login passkeyLogin
+	var err error
+	if c.Name == "hpg_wa_login" {
+		// Generation 2 stored only SessionData and never had a password proof.
+		err = h.consume(ctx, prefix+c.Value, &login.SessionData)
+	} else {
+		err = h.consume(ctx, prefix+c.Value, &login)
+	}
+	return login, err
 }
 
 // maxPasskeyAssertionBytes caps a login assertion (client data, authenticator
@@ -293,7 +358,7 @@ const maxPasskeyAssertionBytes = 64 << 10
 // JSON {"redirect":"/admin"} or {"redirect":"/app"} so the JS knows where
 // to navigate after success.
 func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
-	if h.WA == nil {
+	if h.WA == nil || h.Sessions == nil {
 		http.Error(w, "passkeys not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -302,20 +367,6 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	c, err := r.Cookie("hpg_wa_login")
-	if err != nil || c.Value == "" {
-		http.Error(w, "no login in progress", http.StatusBadRequest)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
-	var sd webauthn.SessionData
-	if err := h.consume(ctx, "wa:login:"+c.Value, &sd); err != nil {
-		http.Error(w, "login expired", http.StatusBadRequest)
-		return
-	}
-	h.Sessions.ClearCookie(w, r, "hpg_wa_login")
-
 	// Anonymous endpoint: without a session the CSRF middleware applies no
 	// body cap, so bound the assertion before the JSON decoder buffers it.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPasskeyAssertionBytes))
@@ -333,15 +384,45 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var resolvedUser *auth.WAUser
-	cred, err := h.WA.Lib().ValidateDiscoverableLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
-		u, err := auth.FindUserByCredentialID(ctx, db, rawID)
-		if err != nil {
-			return nil, err
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	challenge := parsed.Response.CollectedClientData.Challenge
+	name, prefix := loginTicketNames(challenge)
+	c, err := r.Cookie(name)
+	if err != nil {
+		c = h.legacyLoginTicket(ctx, r, challenge)
+		prefix = "wa:login:"
+	}
+	if c == nil || c.Value == "" {
+		http.Error(w, "no login in progress", http.StatusBadRequest)
+		return
+	}
+	login, err := h.consumeLogin(ctx, prefix, c)
+	if err != nil {
+		http.Error(w, "login expired", http.StatusBadRequest)
+		return
+	}
+	h.Sessions.ClearCookie(w, r, c.Name)
+
+	var (
+		resolvedUser *auth.WAUser
+		cred         *webauthn.Credential
+	)
+	if login.AccountID != 0 {
+		resolvedUser, err = auth.LoadWAUser(ctx, db, login.AccountID)
+		if err == nil {
+			cred, err = h.WA.Lib().ValidateLogin(resolvedUser, login.SessionData, parsed)
 		}
-		resolvedUser = u
-		return u, nil
-	}, sd, parsed)
+	} else {
+		cred, err = h.WA.Lib().ValidateDiscoverableLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
+			u, err := auth.FindUserByCredentialID(ctx, db, rawID)
+			if err != nil {
+				return nil, err
+			}
+			resolvedUser = u
+			return u, nil
+		}, login.SessionData, parsed)
+	}
 	if err != nil || resolvedUser == nil {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			Action: "login.fail", Entity: "auth",
@@ -363,7 +444,7 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		})
 		h.Metrics.PasskeyOp("login", "no_uv")
 		h.Metrics.LoginEvent("fail", "passkey", "passkey")
-		http.Error(w, "passkey did not verify the user; sign in with your password and re-register this passkey", http.StatusUnauthorized)
+		http.Error(w, "Passkey did not verify the user. Use another sign-in method and enroll a PIN or biometric passkey. If mandatory 2FA blocks password sign-in, use password reset at /auth/forgot where allowed or contact your administrator.", http.StatusUnauthorized)
 		return
 	}
 	// AUTH-05: a non-advancing counter (or the library's clone warning) means a
@@ -408,6 +489,14 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "account disabled", http.StatusForbidden)
 		return
 	}
+	via := "passkey"
+	if login.AccountID != 0 {
+		if claims.Epoch != login.Epoch || claims.Generation != login.Generation {
+			http.Error(w, "Account changed. Please sign in again.", http.StatusUnauthorized)
+			return
+		}
+		via = "password"
+	}
 	role := claims.Role
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(claims)); err != nil {
 		h.Logger.Error("session create", "err", err)
@@ -418,10 +507,10 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &resolvedUser.ID, Action: "login.success", Entity: "auth", EntityID: resolvedUser.Email,
 		// uv records what the assertion actually proved, not the credential type.
-		Meta: map[string]any{"role": role, "via": "passkey", "mfa": "passkey", "uv": true},
+		Meta: map[string]any{"role": role, "via": via, "mfa": "passkey", "uv": true},
 	})
 	h.Metrics.PasskeyOp("login", "success")
-	h.Metrics.LoginEvent("success", "passkey", "passkey")
+	h.Metrics.LoginEvent("success", via, "passkey")
 	h.Metrics.SessionEvent("create")
 	dest := "/admin"
 	if role == "client" {
@@ -432,7 +521,7 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 
 // ---- helpers ------------------------------------------------------------
 
-func (h *PasskeyHandlers) stash(ctx context.Context, prefix string, sd *webauthn.SessionData) (string, error) {
+func (h *PasskeyHandlers) stash(ctx context.Context, prefix string, sd any) (string, error) {
 	if h.RDB == nil {
 		return "", errors.New("passkey store unavailable")
 	}
@@ -450,7 +539,7 @@ func (h *PasskeyHandlers) stash(ctx context.Context, prefix string, sd *webauthn
 	return ticket, nil
 }
 
-func (h *PasskeyHandlers) consume(ctx context.Context, key string, out *webauthn.SessionData) error {
+func (h *PasskeyHandlers) consume(ctx context.Context, key string, out any) error {
 	if h.RDB == nil {
 		return errors.New("passkey store unavailable")
 	}

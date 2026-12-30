@@ -127,20 +127,31 @@ func nodePlacement(ctx context.Context, db placementQueries, groupID int64) (pri
 	case "failover":
 		var rows *sql.Rows
 		rows, err = db.QueryContext(ctx,
-			`SELECT id FROM caddy_nodes
+			`SELECT id, health_status FROM caddy_nodes
 			 WHERE node_group_id = ? AND is_enabled = 1 AND approved_at IS NOT NULL
 			   AND current_routes < max_routes
-			 ORDER BY priority DESC, (current_routes / GREATEST(max_routes,1)) ASC, id ASC
+			 ORDER BY CASE health_status WHEN 'healthy' THEN 0 WHEN 'down' THEN 2 ELSE 1 END,
+			          priority DESC, (current_routes / GREATEST(max_routes,1)) ASC, id ASC
 			 LIMIT 2`, groupID)
 		if err != nil {
 			return 0, nil, mode, err
 		}
 		defer rows.Close()
+		var healthy bool
 		for rows.Next() {
 			var id int64
-			if scanErr := rows.Scan(&id); scanErr == nil {
-				all = append(all, id)
+			var health string
+			if err := rows.Scan(&id, &health); err != nil {
+				return 0, nil, mode, err
 			}
+			if healthy && health == "down" {
+				continue
+			}
+			healthy = healthy || health == "healthy"
+			all = append(all, id)
+		}
+		if err := rows.Err(); err != nil {
+			return 0, nil, mode, err
 		}
 		if len(all) == 0 {
 			return 0, nil, mode, fmt.Errorf("failover: no nodes with capacity")

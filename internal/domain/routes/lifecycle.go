@@ -1114,10 +1114,12 @@ func (s *Service) deleteRoute(ctx context.Context, clientID, routeID int64, expi
 	}
 	defer func() { _ = tx.Rollback() }()
 	if expiredBinding != nil {
-		var one int
+		// The route may have been renewed or its ID reused since the sweep.
+		var id int64
+		//nolint:gosec // Now and ForUpdate add only fixed dialect expressions.
 		err := tx.QueryRowContext(ctx,
-			"SELECT 1 FROM routes WHERE id=? AND route_binding=? AND expires_at <= "+store.Now()+store.ForUpdate(),
-			routeID, *expiredBinding).Scan(&one)
+			"SELECT id FROM routes WHERE id = ? AND route_binding = ? AND expires_at <= "+store.Now()+store.ForUpdate(),
+			routeID, *expiredBinding).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1345,11 +1347,16 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Service gate: a suspended/terminated service must not have its routes
 	// walked back into a serving status by Reconcile or a late create. Fails
 	// closed - a lookup error holds the route rather than advancing it.
-	if serving, serr := s.serviceServing(ctx, routeID); serr != nil || !serving {
+	serving, err := s.serviceServing(ctx, routeID)
+	if err != nil {
+		s.Logger.Warn("advance: service lookup", "id", routeID, "err", err)
+		return
+	}
+	if !serving {
 		_, _ = s.DB.ExecContext(ctx,
 			`UPDATE routes SET status='disabled', disabled_reason=?, updated_at=NOW()
-			  WHERE id=? AND status <> 'disabled'`, DisabledByServiceSuspend, routeID)
-		s.Logger.Info("route: owning service not active, holding disabled", "id", routeID, "err", serr)
+			  WHERE id=? AND status <> 'disabled'
+			    AND EXISTS (SELECT 1 FROM services WHERE id=routes.service_id AND status <> 'active')`, DisabledByServiceSuspend, routeID)
 		return
 	}
 
@@ -1379,8 +1386,8 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
-		if err == errWAFProbePending {
-			// Keep dns_ok eligible for the queued full push and Reconcile.
+		if err == errWAFProbePending || errors.Is(err, errSnapshotRead) {
+			// Keep dns_ok eligible for the next full push and Reconcile.
 			return
 		}
 		res, uerr := s.DB.ExecContext(ctx,
@@ -1522,8 +1529,8 @@ func cleanRewrite(in CreateInput, pathPrefix string) (string, error) {
 	return up, nil
 }
 
-// DeleteExpired removes ephemeral routes whose expires_at has passed. Leader
-// ticker. Sharing the deletion transaction keeps counters and pushes consistent.
+// DeleteExpired runs on the leader ticker and removes expired ephemeral routes.
+// It uses the regular deletion path to keep node counters and Caddy pushes consistent.
 func (s *Service) DeleteExpired(ctx context.Context) {
 	if s.DB == nil {
 		return
@@ -1538,15 +1545,15 @@ func (s *Service) DeleteExpired(ctx context.Context) {
 		id      int64
 		binding string
 	}
-	var due []candidate
+	var expired []candidate
 	for rows.Next() {
 		var c candidate
 		if rows.Scan(&c.id, &c.binding) == nil {
-			due = append(due, c)
+			expired = append(expired, c)
 		}
 	}
 	rows.Close()
-	for _, c := range due {
+	for _, c := range expired {
 		if err := s.deleteRoute(ctx, 0, c.id, &c.binding); err != nil {
 			s.Logger.Warn("route expiry: delete", "route_id", c.id, "err", err)
 		}

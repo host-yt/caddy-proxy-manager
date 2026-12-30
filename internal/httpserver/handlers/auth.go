@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
@@ -66,11 +67,10 @@ type AuthHandlers struct {
 	// alongside OIDC. nil disables their start/callback routes.
 	OAuth2X *oauth2x.Service
 	SMS     *sms.Sender
-	// PasskeyEnabled controls the "Sign in with passkey" button visibility
-	// on /auth/login. Wired from main.go when the WebAuthn service is
-	// available (App.URL valid).
-	PasskeyEnabled bool
-	AppURL         string
+	// Passkeys is nil when WebAuthn is unavailable.
+	Passkeys         *PasskeyHandlers
+	AppURL           string
+	Admin2FARequired func() (bool, error)
 	// Metrics (nil-safe) - emits login/OTP/session counters.
 	Metrics *obs.Metrics
 	// State is the installstate manager used for AES-GCM encryption of
@@ -176,7 +176,9 @@ type loginViewData struct {
 	GitHubEnabled         bool
 	GoogleEnabled         bool
 	PasswordLoginDisabled bool
+	PasskeyRecovery       bool
 	PasskeyEnabled        bool
+	PasskeyRequest        *protocol.CredentialAssertion
 	CSPNonce              string
 	Lang                  string
 	Brand                 Branding
@@ -308,7 +310,7 @@ func (h *AuthHandlers) renderLogin(w http.ResponseWriter, r *http.Request, statu
 		data.GitHubEnabled = h.OAuth2X.Enabled(ctx, "github")
 		data.GoogleEnabled = h.OAuth2X.Enabled(ctx, "google")
 	}
-	data.PasskeyEnabled = h.PasskeyEnabled
+	data.PasskeyEnabled = h.Passkeys != nil && h.Passkeys.WA != nil
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "login.html.tmpl", data); err != nil {
 		h.Logger.Error("render login", "err", err)
@@ -599,6 +601,9 @@ func (h *AuthHandlers) finalizeLoginAt(ctx context.Context, w http.ResponseWrite
 		h.denyStaleLogin(w, r, auth.ErrUserGone)
 		return
 	}
+	if via == "password" && mfa == "none" && h.requirePasskey(ctx, w, r, c.UserID, c.Role, &c) {
+		return
+	}
 	h.finalizeLoginClaims(ctx, w, r, c, via, mfa)
 }
 
@@ -639,6 +644,70 @@ func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseW
 		dest = "/app"
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// Check the credentials themselves because older accounts can have a stale flag.
+func hasLoginPasskey(ctx context.Context, db rowQuerier, uid int64) (bool, error) {
+	var enrolled bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?)", uid).Scan(&enrolled)
+	return enrolled, err
+}
+
+// Password and jump sign-ins reach this point only after ruling out OTP.
+func (h *AuthHandlers) requirePasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, uid int64, role string, passwordProof *sessionClaims) bool {
+	if !middleware.Admin2FARole(role) || h.Admin2FARequired == nil {
+		return false
+	}
+	required, err := h.Admin2FARequired()
+	if err != nil {
+		http.Error(w, "2FA policy unavailable, retry shortly", http.StatusServiceUnavailable)
+		return true
+	}
+	if !required {
+		return false
+	}
+	db := h.DB()
+	if db == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return true
+	}
+	enrolled, err := hasLoginPasskey(ctx, db, uid)
+	if err != nil {
+		http.Error(w, "2FA status unavailable, retry shortly", http.StatusServiceUnavailable)
+		return true
+	}
+	if enrolled {
+		h.promptPasskey(ctx, w, r, role, passwordProof)
+	}
+	return enrolled
+}
+
+func (h *AuthHandlers) promptPasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, role string, passwordProof *sessionClaims) {
+	db := h.DB()
+	if db == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	allowed, err := passwordLoginAllowed(ctx, db, role)
+	if err != nil {
+		http.Error(w, "Sign-in policy unavailable, retry shortly", http.StatusServiceUnavailable)
+		return
+	}
+	data := loginViewData{
+		Error:           "Sign in with a passkey that verifies your PIN or biometrics. If unavailable, use a linked sign-in or contact your administrator.",
+		PasskeyRecovery: allowed,
+	}
+	if passwordProof != nil && h.Passkeys != nil && h.Passkeys.WA != nil {
+		opts, err := h.Passkeys.beginPasswordChallenge(ctx, db, w, *passwordProof)
+		if err != nil {
+			h.Logger.Error("start passkey challenge", "err", err, "user_id", passwordProof.UserID)
+		} else {
+			data.Error = "Use your passkey or security key and verify with your PIN or biometrics to finish signing in."
+			data.PasskeyRequest = opts
+			w.Header().Set("Cache-Control", "no-store")
+		}
+	}
+	h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, data))
 }
 
 // Email matches and jump links must fail closed if enrollment cannot be read.
@@ -2408,6 +2477,9 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.requirePasskey(ctx, w, r, userID, role, nil) {
+		return
+	}
 	claims, cerr := loadSessionClaims(ctx, db, userID)
 	if cerr == nil && (claims.Epoch != epoch || claims.Role != role) {
 		cerr = auth.ErrUserGone

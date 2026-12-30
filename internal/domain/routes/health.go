@@ -149,6 +149,7 @@ func (s *Service) markHealth(id int64, status string) {
 // Called by a leader-only ticker on a 2-min cadence; designed to be
 // idempotent (no-op when no node is down or no peer has capacity).
 const failoverGraceMinutes = 5
+const failoverBatch = 500
 
 func (s *Service) AutoFailover(ctx context.Context) {
 	if s.DB == nil || !store.AutoFailoverEnabled(ctx, s.DB, s.AutoFailoverEnabled) {
@@ -163,7 +164,8 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		   AND n.health_status = 'down'
 		   AND n.last_seen_at < `+store.DateSubParam("MINUTE")+`
 		   AND r.status IN ('active','dns_ok','pending_ssl')
-		 ORDER BY r.id ASC LIMIT 500`, failoverGraceMinutes)
+		   AND r.id > ?
+		 ORDER BY r.id ASC LIMIT ?`, failoverGraceMinutes, s.failoverCursor.Load(), failoverBatch)
 	if err != nil {
 		s.Logger.Warn("autofailover: list candidates", "err", err)
 		return
@@ -177,14 +179,29 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		clientID   int64
 	}
 	var cands []candidate
+	var lastID int64
+	count := 0
 	for rows.Next() {
+		count++
 		var c candidate
 		if err := rows.Scan(&c.id, &c.domain, &c.fromNodeID, &c.groupID, &c.viaPeerID, &c.clientID); err == nil {
 			cands = append(cands, c)
 		}
+		if c.id > lastID {
+			lastID = c.id
+		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.Logger.Warn("autofailover: read candidates", "err", err)
+		return
+	}
+	// A skipped row still occupies a place in the page.
+	if count < failoverBatch {
+		lastID = 0
+	}
 	if len(cands) == 0 {
+		s.failoverCursor.Store(lastID)
 		return
 	}
 
@@ -202,6 +219,8 @@ func (s *Service) AutoFailover(ctx context.Context) {
 			return
 		default:
 		}
+		// Even a route that cannot move must yield to later IDs next tick.
+		s.failoverCursor.Store(c.id)
 		if c.viaPeerID.Valid {
 			// Tunneled routes can't follow - their wg-tun0 is on the
 			// dead node. Surface via webhook so the operator can act.
@@ -245,6 +264,8 @@ func (s *Service) AutoFailover(ctx context.Context) {
 					"reachable again within a minute. No action required.")
 		}
 	}
+
+	s.failoverCursor.Store(lastID)
 
 	// One push per destination node, not per route - saves N-1 /load calls.
 	// Only nodes with committed moves are pushed; counters were settled in

@@ -24,6 +24,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 // bumpDesiredGen records that nodeID's config changed and returns the new
@@ -496,14 +497,17 @@ type nodePush struct {
 	// route set without a second DB pass (see isolateWAFFailure).
 	settings caddyapi.NodeSettings
 	// The snapshot owns its DNS status even when a drift build overlaps.
-	unfinishedPins bool
-	pendingSeq     int64 // marker read before the build, or its scheduled retry
+	pinRetryErr error
+	pendingSeq  int64 // marker read before the build, or its scheduled retry
 }
 
 // render re-renders this node's config from a modified route set.
 func (np *nodePush) render(built []caddyapi.Route) map[string]any {
 	return caddyapi.BuildNodeConfig(built, np.settings)
 }
+
+// A failed node-wide read says nothing about the route being revalidated.
+var errSnapshotRead = errors.New("node snapshot read failed")
 
 // buildNodePush renders the full Caddy config for a node from DB. Read-only;
 // holds no lock.
@@ -556,7 +560,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		return global
 	}
 	// Fail closed: an unscreened stream set must never reach a node.
-	streams, err := s.buildStreamsForNode(ctx, nodeID)
+	streams, unresolved, err := s.buildStreamsWithPinStatus(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -606,6 +610,10 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		}
 	}
 
+	manualCerts, err := s.buildManualCertsForNode(ctx, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errSnapshotRead, err)
+	}
 	mtlsFailOpen := s.loadMTLSFailOpen(ctx)
 	trustCFIP := s.loadTrustCloudflareIP(ctx)
 	settings := caddyapi.NodeSettings{
@@ -637,9 +645,14 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		ProxyProtocolIn:          proxyProtoIn,
 		ProxyProtocolAllow:       proxyProtoAllow,
 		ProxyProtocolTimeoutMs:   proxyProtoTimeoutMs,
-		ManualCerts:              s.buildManualCertsForNode(ctx, nodeID),
+		ManualCerts:              manualCerts,
 	}
-	np := &nodePush{built: built, routeIDs: routeIDs, apiURL: apiURL, settings: settings, unfinishedPins: unfinished}
+	np := &nodePush{built: built, routeIDs: routeIDs, apiURL: apiURL, settings: settings}
+	if unfinished {
+		np.pinRetryErr = errPinBudget
+	} else if unresolved {
+		np.pinRetryErr = streamguard.ErrUnresolved
+	}
 	np.cfg = np.render(built)
 	return np, nil
 }
@@ -702,8 +715,8 @@ func (s *Service) loadNodeConfig(ctx context.Context, nodeID int64, np *nodePush
 	}
 	pushHash := hashRoutes(np.built)
 	s.recordNodeApply(ctx, nodeID, pushHash, nil)
-	if snapshot.unfinishedPins {
-		snapshot.pendingSeq = s.retainPinRetry(ctx, nodeID, seq)
+	if snapshot.pinRetryErr != nil {
+		snapshot.pendingSeq = s.retainPinRetry(ctx, nodeID, seq, snapshot.pinRetryErr)
 	} else {
 		s.settlePending(ctx, nodeID, seq, nil)
 	}

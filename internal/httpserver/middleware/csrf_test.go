@@ -49,6 +49,38 @@ func TestCSRFRejectsMissingToken(t *testing.T) {
 	}
 }
 
+func TestPasskeyCSRFChallengeScope(t *testing.T) {
+	sess := &auth.Session{UserID: 1, CSRFToken: "current"}
+	h := VerifyCSRF(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("request without a valid token reached the handler")
+	}))
+	const finish = "/auth/passkey/login/finish"
+	for _, tc := range []struct {
+		path, site, token, want string
+	}{
+		{"/auth/passkey/login/begin", "same-origin", "", sess.CSRFToken},
+		{finish, "same-origin", "", sess.CSRFToken},
+		{finish, "same-origin", "wrong", ""},
+		{finish, "cross-site", "", ""},
+		{finish, "same-site", "", ""},
+		{finish, "", "", ""},
+		{"/admin/hosts", "same-origin", "", ""},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		req = req.WithContext(ContextWithSession(req.Context(), sess))
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		req.Header.Set("X-CSRF-Token", tc.token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || rec.Header().Get("X-CSRF-Token") != tc.want {
+			t.Errorf("%s site=%q token=%q: unexpected CSRF response", tc.path, tc.site, tc.token)
+		}
+		if tc.want != "" && rec.Header().Get("Cache-Control") != "no-store" {
+			t.Error("session token response must not be cached")
+		}
+	}
+}
+
 // A GET is a safe method and must pass CSRF untouched even without a token.
 func TestCSRFAllowsSafeMethod(t *testing.T) {
 	h := VerifyCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

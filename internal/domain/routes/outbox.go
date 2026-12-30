@@ -85,10 +85,10 @@ func (s *Service) pendingSeq(ctx context.Context, nodeID int64) int64 {
 	return seq
 }
 
-// retainPinRetry leaves one marker on the normal capped backoff. Boot and
-// drift pushes may have no outstanding request. Advance the sequence only
-// for a marker we create, so the generation loop still detects newer writes.
-func (s *Service) retainPinRetry(ctx context.Context, nodeID, seq int64) int64 {
+// retainPinRetry acknowledges the loaded snapshot (releasing its tunnel IPs)
+// and atomically requests a separate DNS retry. Return only a sequence we
+// own so the generation loop still detects concurrent requests.
+func (s *Service) retainPinRetry(ctx context.Context, nodeID, seq int64, cause error) int64 {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	now := outboxNow()
@@ -100,20 +100,28 @@ func (s *Service) retainPinRetry(ctx context.Context, nodeID, seq int64) int64 {
 			` INTO node_push_pending (node_id, seq, requested_at, next_attempt_at) VALUES (?, 1, ?, ?)`, nodeID, now, due)
 	} else {
 		result, err = s.DB.ExecContext(ctx,
-			`UPDATE node_push_pending SET seq = seq + 1, requested_at = ?, next_attempt_at = ?
-			  WHERE node_id = ? AND seq = ? AND pushed_seq = ?`, now, due, nodeID, seq, seq)
+			`UPDATE node_push_pending SET pushed_seq = ?, seq = seq + 1, waf_probe = NULL,
+			        requested_at = ?, next_attempt_at = ?
+			  WHERE node_id = ? AND seq = ?`, seq, now, due, nodeID, seq)
 	}
 	if err == nil {
 		var changed int64
 		changed, err = result.RowsAffected()
-		if changed == 1 {
-			seq++
+		if err == nil && changed == 1 {
+			s.settlePending(ctx, nodeID, seq+1, cause)
+			return seq + 1
+		}
+		if err == nil && seq != 0 {
+			// A newer request already guarantees a rebuild. Leave its
+			// deadline, backoff and WAF continuation untouched.
+			_, err = s.DB.ExecContext(ctx,
+				`UPDATE node_push_pending SET pushed_seq = ?
+				  WHERE node_id = ? AND seq > ? AND pushed_seq < ?`, seq, nodeID, seq, seq)
 		}
 	}
 	if err != nil && s.Logger != nil {
 		s.Logger.Warn("DNS retry marker not written", "node_id", nodeID, "err", err)
 	}
-	s.settlePending(ctx, nodeID, seq, errPinBudget)
 	return seq
 }
 

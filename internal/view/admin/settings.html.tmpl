@@ -77,7 +77,7 @@
   <section data-settings-pane="security" class="hpg-settings-pane hidden r-card">
     <p class="t-eyebrow mb-1">Admin 2FA enforcement</p>
     <h2 class="t-h3 mb-2">Require two-factor authentication</h2>
-    <p class="t-small mb-4" style="color:rgb(var(--muted))">When on, every <strong>admin</strong> / <strong>super_admin</strong> without an enrolled 2FA method is redirected to setup before reaching the panel. Existing admins get a short grace window so flipping it on never instantly locks anyone out.{{if .Require2FAEnvForced}} <strong style="color:rgb(var(--warning))">Locked on by the REQUIRE_ADMIN_2FA env var.</strong>{{end}}</p>
+    <p class="t-small mb-4" style="color:rgb(var(--muted))">Admins, super admins and resellers without a factor must complete setup after any grace period. Those with only a passkey must use it for local sign-in.{{if .Require2FAEnvForced}} <strong style="color:rgb(var(--warning))">Locked on by the REQUIRE_ADMIN_2FA env var.</strong>{{end}}</p>
     <form method="POST" action="/admin/settings/require-2fa" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="r-toggle">
@@ -709,7 +709,7 @@
           <span></span>
           <strong>SSO-only mode</strong> - disable panel password login for non-admin users
         </label>
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Verify OIDC works before enabling this mode. The access portal does not support OIDC, so this setting blocks non-admin password login there only when GitHub or Google sign-in is available. Admins can always sign in with a password.</p>
+        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Verify OIDC works before enabling this mode. The access portal does not support OIDC, so this setting blocks non-admin password login there only when GitHub or Google sign-in is available. Admins are exempt from SSO-only mode. Mandatory 2FA still applies.</p>
       </div>
       <div class="sm:col-span-2">
         <label class="r-toggle">
