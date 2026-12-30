@@ -1318,7 +1318,8 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// Deleting the user cascades to the clients row. The role guard repeats
 	// the check in the statement so a concurrent promotion cannot slip by.
-	res, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	res, err := deleteWithTunnelResync(ctx, h.DB(), h.Routes, userID, userTunnelPeers,
+		"DELETE FROM users WHERE id = ? AND role = 'client'")
 	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")

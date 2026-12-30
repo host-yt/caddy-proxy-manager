@@ -168,6 +168,31 @@ Module availability is gated by env flags (`CACHE_HANDLER_AVAILABLE`, `LAYER4_AV
 
 The manager maintains its own WireGuard identity (mesh key) for node-to-manager communication. Customer tunnels are a separate WireGuard interface.
 
+Platform admins can place customer tunnels on any tunnel-enabled node. Resellers
+can use only node groups granted by their package. Clients and client-scoped
+admins need an active service for the selected client in the node's group.
+All selected HA nodes must qualify. Existing tunnels keep their placement.
+
+Under **Settings > WireGuard**, a super admin can set the maximum number of
+tunnels per client on each node (`wireguard.max_tunnels_per_client_per_node`).
+The default is 256. Use 0 for unlimited. Each HA peer counts on its own node.
+The admin tunnel list shows each client's count and limit on that node.
+Pending, active and revoked peers all reserve addresses. Clients can revoke
+tunnels. An admin must delete a tunnel to free its quota slot. Lowering the
+limit blocks creation until the count falls below it. Existing tunnels remain
+usable. Deleting a peer queues a full config push to its node. The allocator
+can reuse the address when it wraps, once that node has loaded the new config.
+
+With Redis available, the client portal accepts five creation attempts per
+client per minute. The database limit applies independently of Redis.
+
+The customer endpoint accepts a hostname (including underscores) or IP address,
+with an optional port from 1 to 65535. Use brackets around IPv6 addresses with
+a port. A blank endpoint uses the node's public hostname. An omitted port
+uses the listener port. Correct invalid stored endpoints in node tunnel
+settings before rotating credentials or downloading a configuration that
+includes that node.
+
 Key operations:
 - Key generation: pure Go `golang.org/x/crypto/curve25519`, no shell calls
 - Private keys AES-256-GCM encrypted at rest in `settings` table

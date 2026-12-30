@@ -142,6 +142,9 @@ func TestLegacyRoutePushErrorVisibility(t *testing.T) {
 
 func TestTunnelNodePlacement(t *testing.T) {
 	h := visibilityHandlers(t,
+		`INSERT INTO users (id, email, password_hash, role) VALUES (6, 'other@example.test', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 6, 'other')`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (4, 2)`,
 		`INSERT INTO reseller_plans (id, name) VALUES (5, 'pkg')`,
 		`UPDATE resellers SET reseller_plan_id=5 WHERE id=1`,
 		`INSERT INTO reseller_plan_node_groups (reseller_plan_id, node_group_id) VALUES (5, 1)`,
@@ -153,20 +156,24 @@ func TestTunnelNodePlacement(t *testing.T) {
 			(4, 'off', 'http://127.0.0.1:4', 1, 0)`)
 	// No peer DB: an allowed request reaches the service without allocating keys.
 	h.WGPeers = &wgpeer.Service{}
-	for uid, inside := range map[int64]int{3: 2, 4: 0, 5: 2} {
+	for _, uid := range []int64{3, 4, 5} {
 		page := visibilityRequest(h.TunnelsList, uid, "GET", "/admin/tunnels", "").Body.String()
-		if !strings.Contains(page, `name="node_ids"`) || strings.Count(page, ">inside</option>") != inside ||
+		if !strings.Contains(page, `name="node_ids"`) || strings.Count(page, ">inside</option>") != 2 ||
 			strings.Contains(page, ">outside</option>") != (uid == 3) || strings.Contains(page, ">off</option>") {
 			t.Errorf("user %d: unexpected tunnel node options", uid)
 		}
 	}
-	const denied = "client or tunnel-enabled node not found"
+	denied := wgpeer.ErrNodeUnavailable.Error()
 	for _, tc := range []struct {
 		uid        int64
 		form, want string
 	}{
-		{4, "node_id=1", denied},
-		{4, "ha=1&node_ids=1&node_ids=3", denied},
+		// Client 1 has an active service in group 1 only.
+		{4, "node_id=1", "create failed: wgpeer: no db"},
+		{4, "ha=1&node_ids=1&node_ids=3", "HA create failed: wgpeer: no db"},
+		{4, "node_id=2", denied},
+		{4, "node_id=1&node_id=3", denied},
+		{4, "ha=1&node_ids=1&node_ids=3&node_ids=2", denied},
 		{5, "node_id=2", denied},
 		{5, "node_id=1&node_id=2", denied},
 		{5, "node_id=99", denied},
@@ -182,6 +189,13 @@ func TestTunnelNodePlacement(t *testing.T) {
 		if err != nil || rec.Code != http.StatusSeeOther || loc.Query().Get("err") != tc.want {
 			t.Errorf("user %d, %s: got %d %v (%v), want %q", tc.uid, tc.form, rec.Code, loc, err, tc.want)
 		}
+	}
+
+	// A node shown for client 1 must not be usable for another assigned client.
+	rec := visibilityRequest(h.TunnelsCreate, 4, "POST", "/admin/tunnels", "client_id=2&node_id=1")
+	loc, err := rec.Result().Location()
+	if err != nil || rec.Code != http.StatusSeeOther || loc.Query().Get("err") != denied {
+		t.Errorf("client without service: got %d %v (%v), want %q", rec.Code, loc, err, denied)
 	}
 }
 

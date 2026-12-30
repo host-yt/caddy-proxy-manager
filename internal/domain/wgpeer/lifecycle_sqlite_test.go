@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,5 +176,182 @@ func TestHABootstrapSkipsDisabledSibling(t *testing.T) {
 	}
 	if len(res.HAPeers) != 0 {
 		t.Fatalf("download carries %d legs of a disabled node: %+v", len(res.HAPeers), res.HAPeers)
+	}
+}
+
+func TestRotateAndDownloadWithLegacyUnderscoreEndpoint(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_endpoint='edge_1.example' WHERE id=?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	peer, _, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := svc.RotateKey(ctx, peer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ConsumeBootstrap(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(RenderConfig(res), "Endpoint = edge_1.example:51820\n") {
+		t.Fatal("download lost the legacy endpoint")
+	}
+}
+
+func TestConsumeBootstrapRejectsMalformedEndpoint(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	if _, err := db.Exec(`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, tunnel_enabled,
+		tunnel_subnet, tunnel_endpoint, tunnel_pubkey, tunnel_listen_port)
+		VALUES (2, 'n2', 'http://n2:2019', 1, 1, '100.97.0.0/24', 'n2.example', 'PUB2', 51821)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	_, _, token, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{nodeID, 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{nodeID, 2} {
+		if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_endpoint=? WHERE id=?", "bad.example\nother = value", id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.ConsumeBootstrap(ctx, token); err == nil || errors.Is(err, ErrTokenInvalid) {
+			t.Fatalf("node %d: want config error, got %v", id, err)
+		}
+		var pending int
+		if err := db.QueryRow("SELECT COUNT(*) FROM customer_wg_peer WHERE status='pending'").Scan(&pending); err != nil || pending != 2 {
+			t.Fatalf("pending=%d err=%v", pending, err)
+		}
+		if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_endpoint=? WHERE id=?", "2001:db8::1", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := svc.ConsumeBootstrap(ctx, token)
+	if err != nil || res.NodeEndpoint != "[2001:db8::1]:51820" || len(res.HAPeers) != 1 || res.HAPeers[0].Endpoint != "[2001:db8::1]:51821" {
+		t.Fatalf("retry with repaired endpoints failed: %v", err)
+	}
+}
+
+func TestTunnelLimitPerClientAndNode(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	ctx := t.Context()
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'b@example.com', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 2, 'b')`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, tunnel_enabled, tunnel_subnet)
+		 VALUES (2, 'n2', 'http://n2:2019', 1, 1, '100.97.0.0/24')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLimit := func(value string) {
+		t.Helper()
+		if _, err := db.Exec(store.UpsertSettingSQL(), TunnelLimitSetting, value, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLimit("1")
+	in := CreateInput{ClientID: clientID, NodeID: 2}
+	peer, _, err := svc.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Create(ctx, in); !errors.Is(err, ErrTunnelLimit) {
+		t.Fatalf("pending peer: got %v", err)
+	}
+	if err := svc.Revoke(ctx, peer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.CreateHA(ctx, CreateHAInput{ClientID: clientID, NodeIDs: []int64{nodeID, 2}}); !errors.Is(err, ErrTunnelLimit) {
+		t.Fatalf("revoked HA slot: got %v", err)
+	}
+	other, _, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID})
+	if err != nil || other.AssignedIP != "100.96.0.2" {
+		t.Fatalf("first node after failed HA: ip=%s err=%v", other.AssignedIP, err)
+	}
+	if _, _, err := svc.Create(ctx, CreateInput{ClientID: 2, NodeID: 2}); err != nil {
+		t.Fatalf("second client: %v", err)
+	}
+	setLimit("0")
+	_, token, err := svc.Create(ctx, CreateInput{ClientID: clientID, NodeID: nodeID})
+	if err != nil {
+		t.Fatalf("unlimited: %v", err)
+	}
+	setLimit("1")
+	if _, err := svc.ConsumeBootstrap(ctx, token); err != nil {
+		t.Fatalf("existing peer above limit: %v", err)
+	}
+}
+
+func TestConcurrentTunnelLimit(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	if _, err := db.Exec(store.UpsertSettingSQL(), TunnelLimitSetting, "1", 0); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, _, err := svc.Create(t.Context(), CreateInput{ClientID: clientID, NodeID: nodeID})
+			results <- err
+		}()
+	}
+	a, b := <-results, <-results
+	if a != nil {
+		a, b = b, a
+	}
+	if a != nil || !errors.Is(b, ErrTunnelLimit) {
+		t.Fatalf("want one success and one limit error, got %v, %v", a, b)
+	}
+}
+
+func TestTunnelPoolWrapsAfterDeletion(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	if _, err := db.Exec(`UPDATE caddy_nodes SET tunnel_subnet='100.96.0.0/29' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	in := CreateInput{ClientID: clientID, NodeID: nodeID}
+	for range 5 {
+		if _, _, err := svc.Create(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := svc.Create(t.Context(), in); err == nil {
+		t.Fatal("expected a full subnet")
+	}
+	if _, err := db.Exec(`DELETE FROM customer_wg_peer WHERE assigned_ip='100.96.0.4'`); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := svc.Create(t.Context(), in)
+	if err != nil || p.AssignedIP != "100.96.0.4" {
+		t.Fatalf("reused address=%q err=%v", p.AssignedIP, err)
+	}
+}
+
+func TestTunnelLimitDefaultAndLongOccupiedRange(t *testing.T) {
+	db, svc, clientID, nodeID := sqliteTunnelNode(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_subnet='100.96.0.0/16' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`WITH RECURSIVE offsets(n) AS (
+		SELECT 2 UNION ALL SELECT n+1 FROM offsets WHERE n<2047
+	) INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip)
+	SELECT 1, 1, 'existing', printf('100.96.%d.%d', n/256, n%256)
+	FROM offsets WHERE n%256 BETWEEN 2 AND 254`); err != nil {
+		t.Fatal(err)
+	}
+	in := CreateInput{ClientID: clientID, NodeID: nodeID}
+	if _, _, err := svc.Create(t.Context(), in); !errors.Is(err, ErrTunnelLimit) {
+		t.Fatalf("absent setting: %v", err)
+	}
+	if _, err := db.Exec(store.UpsertSettingSQL(), TunnelLimitSetting, "0", 0); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := svc.Create(t.Context(), in)
+	if err != nil || p.AssignedIP != "100.96.8.2" {
+		t.Fatalf("after occupied range: address=%q err=%v", p.AssignedIP, err)
 	}
 }
