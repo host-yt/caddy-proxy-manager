@@ -22,6 +22,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -571,7 +572,13 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if !h.routeInScope(ctx, w, r, id) {
+	owner, err := h.routeClientID(ctx, id)
+	if err != nil {
+		apiErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !h.apiAllowClient(ctx, middleware.CallerFromContext(r.Context()), owner) {
+		apiErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
 	if !in.skipTLSAllowed(middleware.CallerFromContext(r.Context())) {
@@ -598,7 +605,11 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusForbidden, "scope unresolved")
 		return
 	}
-	changed, err := h.Routes.UpdateRoute(ctx, 0, id, routes.UpdateInput{
+	// Bind a scoped key to the client authorized above through the service lock.
+	if !scope.Limited {
+		owner = 0
+	}
+	changed, err := h.Routes.UpdateRoute(ctx, owner, id, routes.UpdateInput{
 		Scope: scope, UpstreamPort: in.UpstreamPort, PathPrefix: in.PathPrefix,
 		SSL: in.SSLEnabled, WebSocket: in.WebSocket, ForceHTTPS: in.ForceHTTPS,
 		UpstreamScheme: in.UpstreamScheme, UpstreamSkipTLSVerify: in.UpstreamSkipTLS, WAFEnabled: in.WAFEnabled, WAFBlocking: in.WAFBlocking,
@@ -909,7 +920,19 @@ func (h *APIHandlers) PlanUpdate(w http.ResponseWriter, r *http.Request) {
 	args = append(args, id)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	res, err := h.DB().ExecContext(ctx,
+	db := h.DB()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		apiErr(w, http.StatusInternalServerError, "tx begin failed")
+		return
+	}
+	defer rollbackTx(tx)
+	changes, err := quota.LockPlanChanges(ctx, tx, id)
+	if err != nil {
+		apiErr(w, http.StatusInternalServerError, "plan quota check failed")
+		return
+	}
+	res, err := tx.ExecContext(ctx,
 		"UPDATE plans SET "+strings.Join(parts, ", ")+" WHERE id = ?", args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
@@ -923,8 +946,20 @@ func (h *APIHandlers) PlanUpdate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
+	if err := changes.Check(ctx, tx); err != nil {
+		if errors.Is(err, quota.ErrDomainQuota) {
+			apiErr(w, http.StatusForbidden, err.Error())
+		} else {
+			apiErr(w, http.StatusInternalServerError, "plan quota check failed")
+		}
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		apiErr(w, http.StatusInternalServerError, "update failed")
+		return
+	}
 	uid := apiCallerID(r)
-	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, ActorType: audit.ActorAPI, Action: "plan.update", Entity: "plan",
 		EntityID: strconv.FormatInt(id, 10),
 	})
@@ -1108,7 +1143,7 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 	// Reseller aggregate quota: cap the number of clients.
-	if rid, ok := resellerCol.(int64); ok && h.Quota != nil {
+	if rid, ok := resellerCol.(int64); ok {
 		if qerr := h.Quota.CanCreateClient(ctx, tx, rid); qerr != nil {
 			h.Logger.Warn("client quota check failed", "err", qerr)
 			apiErr(w, http.StatusForbidden, "client quota reached or check failed")

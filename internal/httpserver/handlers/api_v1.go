@@ -345,7 +345,7 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusForbidden, "plan outside your scope")
 		return
 	}
-	if rid != 0 && h.Quota != nil {
+	if rid != 0 {
 		if qerr := h.Quota.CanCreateService(ctx, tx, rid, in.PlanID); qerr != nil {
 			h.Logger.Warn("service quota check failed", "err", qerr)
 			apiErr(w, http.StatusForbidden, "service quota reached or check failed")
@@ -362,11 +362,9 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusConflict, "port range overlaps an existing service on this backend IP")
 		return
 	}
-	if callerRID > 0 {
-		if ok, gerr := resellerGrantsNodeGroup(ctx, tx, callerRID, nodeGroupID); gerr != nil || !ok {
-			apiErr(w, http.StatusForbidden, errPlacementNotGranted.Error())
-			return
-		}
+	if scope.Limited && reseller.RequireNodeGroup(ctx, tx, rid, nodeGroupID) != nil {
+		apiErr(w, http.StatusForbidden, errPlacementNotGranted.Error())
+		return
 	}
 	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
 		apiErr(w, http.StatusBadRequest, "backend_ip not allowed")
@@ -817,6 +815,8 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusConflict, "no node available")
 		case errors.Is(err, routes.ErrNodeAtCapacity):
 			apiErr(w, http.StatusConflict, "node reached max_routes while creating; retry")
+		case errors.Is(err, quota.ErrDomainQuota):
+			apiErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, routes.ErrMaxDomains):
 			apiErr(w, http.StatusConflict, "plan domain limit reached")
 		case errors.Is(err, routes.ErrMaxPorts):
@@ -829,7 +829,7 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 	if in.hasPolicy() {
 		// Gating needs the node chosen by Create; undo the route if the node
 		// cannot take the policy so a rejected request leaves nothing behind.
-		if _, uerr := h.Routes.UpdateRoute(ctx, 0, id, routes.UpdateInput{
+		if _, uerr := h.Routes.UpdateRoute(ctx, clientID, id, routes.UpdateInput{
 			Scope:                 scope,
 			UpstreamSkipTLSVerify: in.UpstreamSkipTLS,
 			WAFEnabled:            in.WAFEnabled, WAFBlocking: in.WAFBlocking, RateEnabled: in.RateLimitEnabled,

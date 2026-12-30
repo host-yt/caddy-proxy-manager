@@ -421,7 +421,7 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", errPlacementNotGranted.Error())
 		return
 	}
-	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
+	clientID, err := lookupAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 	if errors.Is(err, errSelfClientOutOfScope) {
 		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
@@ -464,13 +464,26 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackTx(tx)
-	serviceID, err := ensureAdminService(ctx, tx, h.Quota, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID)
+	// A missing self-client owned no tunnels during screening. If an existing
+	// client was replaced, its screened destinations cannot be reused.
+	ownerID, err := ensureAdminClientTx(ctx, tx, sess.UserID, sess.ResellerID)
+	if errors.Is(err, errSelfClientOutOfScope) || (err == nil && clientID != 0 && ownerID != clientID) {
+		redirectWithFlash(w, r, "/admin/streams", "", errSelfClientOutOfScope.Error())
+		return
+	}
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin client")
+		return
+	}
+	scope.ClientID = ownerID
+	serviceID, err := ensureAdminService(ctx, tx, h.Quota, ownerID, form.BackendIP, upstreamPort, planID, nodeGroupID)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
 		return
 	}
 	rid, err := scope.ServiceOwner(ctx, tx, serviceID)
-	if err != nil || reseller.RequireFeatures(ctx, tx, rid, "l4") != nil {
+	if err != nil || reseller.RequireNodeGroup(ctx, tx, rid, nodeGroupID) != nil ||
+		reseller.RequireFeatures(ctx, tx, rid, "l4") != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "stream listeners are outside your package bounds")
 		return
 	}
@@ -1272,7 +1285,10 @@ func (u streamUpdate) checkGrant(ctx context.Context, tx *sql.Tx, id int64) erro
 		}
 		for _, v := range parseCSVList(u.MatchValues) {
 			if !slices.ContainsFunc(old, func(s string) bool {
-				return strings.EqualFold(s, v) || (mode == "rdp" && strings.HasPrefix(v, s))
+				if mode == "rdp" {
+					return strings.HasPrefix(v, strings.ToLower(s))
+				}
+				return streamHostCovers(s, v)
 			}) {
 				wider = true
 			}
@@ -1285,6 +1301,28 @@ func (u streamUpdate) checkGrant(ctx context.Context, tx *sql.Tx, id int64) erro
 		}
 	}
 	return nil
+}
+
+// Both matchers are normalized. A wildcard covers one whole DNS label,
+// never an extra level or a change to the HTTP Host trailing dot.
+func streamHostCovers(old, next string) bool {
+	if strings.EqualFold(old, next) {
+		return true
+	}
+	if !strings.Contains(old, "*") || strings.Contains(next, ":") {
+		return false
+	}
+	for {
+		a, left, more := strings.Cut(old, ".")
+		b, right, another := strings.Cut(next, ".")
+		if more != another || (a != b && (a != "*" || b == "")) {
+			return false
+		}
+		if !more {
+			return true
+		}
+		old, next = left, right
+	}
 }
 
 func coversCIDRs(outer, inner string) bool {

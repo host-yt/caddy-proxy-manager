@@ -37,13 +37,22 @@ func LockedCAValid(ctx context.Context, tx *sql.Tx, id int64, pem string) bool {
 // (best-effort), and pushes the node config to Caddy. Returns the new
 // route id.
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
-	return s.CreateWithService(ctx, clientID, in, nil)
+	return s.create(ctx, clientID, in, nil)
 }
 
-// CreateWithService lets admin self-provisioning resolve or insert the
-// subscription in the route's transaction. With a nil provision function,
-// Create uses the supplied ServiceID and opens the transaction after preflight.
-func (s *Service) CreateWithService(ctx context.Context, clientID int64, in CreateInput, provision func(*sql.Tx) (int64, error)) (int64, error) {
+// ServiceProvisioner resolves or inserts both rows in the route's transaction.
+type ServiceProvisioner func(*sql.Tx) (clientID, serviceID int64, err error)
+
+// CreateWithService provisions an admin's self-client and subscription atomically
+// with the route. A tenant must prove domain ownership even on first use.
+func (s *Service) CreateWithService(ctx context.Context, in CreateInput, provision ServiceProvisioner) (int64, error) {
+	if provision == nil {
+		return 0, ErrServiceNotYours
+	}
+	return s.create(ctx, 0, in, provision)
+}
+
+func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, provision ServiceProvisioner) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
 	if !ValidDomain(domain) {
 		return 0, ErrInvalidDomain
@@ -100,9 +109,12 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 			return 0, err
 		}
 		defer rollbackRouteWrite(tx)
-		in.ServiceID, err = provision(tx)
+		clientID, in.ServiceID, err = provision(tx)
 		if err != nil {
 			return 0, err
+		}
+		if clientID <= 0 {
+			return 0, ErrServiceNotYours
 		}
 		db = tx
 	}
@@ -137,6 +149,9 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 	// 0 clientID means "called from admin/API context" - allow.
 	if clientID != 0 && ownerClient != clientID {
 		return 0, ErrServiceNotYours
+	}
+	if provision != nil && !in.Scope.Limited && in.Scope.ResellerID == 0 {
+		clientID = 0 // Only a platform admin's self-provisioned route is trusted.
 	}
 	// External-HTTPS-upstream setup (admin-only). Validate the FQDN against
 	// the allowlist (primary open-relay defense) and force the route shape:
@@ -316,7 +331,7 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 	if err != nil {
 		return 0, err
 	}
-	if err := in.checkFeatures(ctx, tx, clientID, rid); err != nil {
+	if err := in.checkFeatures(ctx, tx, clientID, rid, nodeGroupID); err != nil {
 		return 0, err
 	}
 	if err := checkClaimAvailable(ctx, tx, ownerClient, 0, domain, pathPrefix); err != nil {

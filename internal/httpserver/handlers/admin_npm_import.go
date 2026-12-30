@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
@@ -259,6 +260,29 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		nodeGroupID int64
 		err         error
 	)
+	tenant, ok := h.selfProvisionScope(ctx, sess)
+	if !ok {
+		result.Errors = append(result.Errors, "your account cannot self-provision hosts")
+		return result
+	}
+	// Pick the first eligible pool, before creating any bookkeeping rows.
+	if tenant {
+		err = db.QueryRowContext(ctx,
+			`SELECT n.node_group_id FROM caddy_nodes n
+			 JOIN reseller_plan_node_groups g ON g.node_group_id=n.node_group_id
+			 JOIN resellers r ON r.reseller_plan_id=g.reseller_plan_id
+			 WHERE r.id=? AND r.status='active' AND n.approved_at IS NOT NULL AND n.is_enabled=1
+			 ORDER BY n.id LIMIT 1`, sess.ResellerID).Scan(&nodeGroupID)
+	} else {
+		err = db.QueryRowContext(ctx,
+			"SELECT node_group_id FROM caddy_nodes WHERE approved_at IS NOT NULL AND is_enabled = 1 ORDER BY id ASC LIMIT 1",
+		).Scan(&nodeGroupID)
+	}
+	if err != nil {
+		h.Logger.Warn("npm import: no available node", "err", err)
+		result.Errors = append(result.Errors, "no available node")
+		return result
+	}
 	// A dry run still needs the node lookup to say whether an import is
 	// possible at all, but must not create the admin client/plan/service rows
 	// a real import would.
@@ -270,7 +294,7 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 			return result
 		}
 	} else {
-		clientID, err = ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
+		_, err = lookupAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin client setup failed", "err", err)
 			msg := "admin client setup failed"
@@ -280,17 +304,6 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 			result.Errors = append(result.Errors, msg)
 			return result
 		}
-	}
-	// Pick the first enabled + approved node to derive a node group for the
-	// admin plan. The route service will re-pick the best node per Create call.
-	if err := db.QueryRowContext(ctx,
-		"SELECT node_group_id FROM caddy_nodes WHERE approved_at IS NOT NULL AND is_enabled = 1 ORDER BY id ASC LIMIT 1",
-	).Scan(&nodeGroupID); err != nil {
-		h.Logger.Warn("npm import: no available node", "err", err)
-		result.Errors = append(result.Errors, "no available node")
-		return result
-	}
-	if !dryRun {
 		planID, err = ensureAdminPlan(ctx, db, nodeGroupID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin plan setup failed", "err", err)
@@ -299,19 +312,15 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		}
 	}
 
-	var ownerScope int64
-	if !dryRun && h.verificationResetRequired(ctx, sess, true) {
-		ownerScope = clientID
-	}
-	scope := reseller.FeatureScope{Limited: sess.Restricted, ResellerID: sess.ResellerID}
-	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, ownerScope, planID, nodeGroupID, dryRun, scope)
-	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, ownerScope, planID, nodeGroupID, dryRun, scope)
+	scope := reseller.FeatureScope{Limited: tenant, ResellerID: sess.ResellerID}
+	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, sess, clientID, planID, nodeGroupID, dryRun, scope)
+	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, sess, planID, nodeGroupID, dryRun, scope)
 	return result
 }
 
 // importProxyHosts imports (or, in a dry run, plans) every enabled proxy host.
 func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmProxyHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
+	hosts []npmProxyHost, sess *auth.Session, clientID, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
 		if ctx.Err() != nil {
@@ -356,19 +365,10 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			heldNote = " (disabled: recreate the access list, then enable)"
 		}
 
-		provision := h.adminServiceProvisioner(ctx, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
+		provision := h.adminServiceProvisioner(ctx, sess, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
 		for _, domain := range ph.DomainNames {
 			if domain == "" {
 				result.add(kind, "(empty)", npmActionSkipped, "empty domain name")
-				continue
-			}
-			if dryRun {
-				if domainAlreadyMapped(ctx, db, domain) {
-					result.add(kind, domain, npmActionSkipped, "domain already mapped in this panel")
-					continue
-				}
-				result.add(kind, domain, npmActionImported,
-					fmt.Sprintf("would proxy to %s://%s:%d%s", scheme, ph.ForwardHost, ph.ForwardPort, heldNote))
 				continue
 			}
 			in := routes.CreateInput{
@@ -383,7 +383,20 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				Tag:            "npm-import",
 				Disabled:       held,
 			}
-			if _, err := h.Routes.CreateWithService(ctx, ownerScope, in, provision); err != nil {
+			if dryRun {
+				if err := reseller.RequireFeatures(ctx, db, scope.ResellerID, in.RequiredFeatures()...); err != nil {
+					result.add(kind, domain, npmActionSkipped, "host features are outside your package bounds")
+					continue
+				}
+				if domainAlreadyMapped(ctx, db, domain) {
+					result.add(kind, domain, npmActionSkipped, "domain already mapped in this panel")
+					continue
+				}
+				result.add(kind, domain, npmActionImported,
+					fmt.Sprintf("would proxy to %s://%s:%d%s", scheme, ph.ForwardHost, ph.ForwardPort, heldNote))
+				continue
+			}
+			if _, err := h.Routes.CreateWithService(ctx, in, provision); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue
@@ -396,7 +409,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 
 // importRedirects carries NPM redirection hosts over as redirect routes.
 func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmRedirectHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
+	hosts []npmRedirectHost, sess *auth.Session, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "redirect"
 	for _, rh := range hosts {
 		if ctx.Err() != nil {
@@ -438,20 +451,12 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 		}
 
 		// Redirects never dial, so key their service on the redirect target.
-		provision := h.adminServiceProvisioner(ctx, clientID, target, 0, planID, nodeGroupID)
+		provision := h.adminServiceProvisioner(ctx, sess, target, 0, planID, nodeGroupID)
 		for _, domain := range rh.DomainNames {
 			if domain == "" {
 				continue
 			}
 			dest := scheme + "://" + target
-			if dryRun {
-				if domainAlreadyMapped(ctx, db, domain) {
-					result.add(kind, domain, npmActionSkipped, "domain already mapped in this panel")
-					continue
-				}
-				result.add(kind, domain, npmActionImported, fmt.Sprintf("would redirect %d to %s", code, dest))
-				continue
-			}
 			in := routes.CreateInput{
 				Scope:        scope,
 				Domain:       domain,
@@ -462,7 +467,19 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				ForceHTTPS:   rh.SSLForced,
 				Tag:          "npm-import",
 			}
-			if _, err := h.Routes.CreateWithService(ctx, ownerScope, in, provision); err != nil {
+			if dryRun {
+				if err := reseller.RequireFeatures(ctx, db, scope.ResellerID, in.RequiredFeatures()...); err != nil {
+					result.add(kind, domain, npmActionSkipped, "host features are outside your package bounds")
+					continue
+				}
+				if domainAlreadyMapped(ctx, db, domain) {
+					result.add(kind, domain, npmActionSkipped, "domain already mapped in this panel")
+					continue
+				}
+				result.add(kind, domain, npmActionImported, fmt.Sprintf("would redirect %d to %s", code, dest))
+				continue
+			}
+			if _, err := h.Routes.CreateWithService(ctx, in, provision); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue

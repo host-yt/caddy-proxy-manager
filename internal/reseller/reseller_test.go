@@ -15,6 +15,9 @@ import (
 // columns on clients/users). Mirrors the MySQL migration shape closely enough.
 func openDB(t *testing.T) func() *sql.DB {
 	t.Helper()
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -208,9 +211,6 @@ func TestDeleteResetsOwnership(t *testing.T) {
 }
 
 func TestValidatePlanBounds(t *testing.T) {
-	prev := store.Driver()
-	store.SetDriver("sqlite3")
-	t.Cleanup(func() { store.SetDriver(prev) })
 	dbf := openDB(t)
 	db := dbf()
 	for _, q := range []string{

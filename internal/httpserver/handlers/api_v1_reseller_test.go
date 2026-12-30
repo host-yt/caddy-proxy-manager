@@ -42,7 +42,7 @@ func openResellerAPIDB(t *testing.T) *sql.DB {
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
 		`CREATE TABLE route_node_assignments (route_id INTEGER, node_id INTEGER)`,
 		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
-		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT)`,
+		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, status TEXT, reseller_plan_id INTEGER, overselling_allowed INTEGER DEFAULT 0)`,
 		`INSERT INTO resellers (id, status) VALUES (7, 'active'), (9, 'active')`,
 		`INSERT INTO users (id, reseller_id) VALUES (1, 7)`,
 		`INSERT INTO clients (id, user_id, reseller_id) VALUES (100, 50, 7), (101, 51, 7), (200, 60, 9)`,
@@ -124,6 +124,20 @@ func TestAPIPlanAccessible(t *testing.T) {
 	if !h.apiPlanAccessible(ctx, super, 9) {
 		t.Error("super_admin must reach any plan")
 	}
+}
+
+// Exercise the client provisioning step in isolation from a resource write.
+func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64) (int64, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackTx(tx)
+	id, err := ensureAdminClientTx(ctx, tx, userID, resellerID)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 // TestEnsureAdminClientStampsReseller covers finding 3: a reseller-admin's

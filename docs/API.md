@@ -617,7 +617,7 @@ web console), served under your own domain:
 |------|---------|
 | 400 | Invalid domain or port outside allowed range; invalid `upstream_url`; host not allowlisted, resolving to a non-public address, or naming control-plane infrastructure / a reserved port; invalid `strip_path_prefix` / `ttl_seconds`; path routing or websocket not in plan |
 | 401 | Auth required |
-| 403 | Service not yours; `upstream_url` sent with a client key; plan has no external upstreams |
+| 403 | Service outside scope, missing feature or pool grant, reseller domain limit reached, client key with `upstream_url`, or external upstreams disabled by plan |
 | 409 | Domain already mapped, no node available, or plan domain limit reached |
 | 429 | Rate limit exceeded |
 | 500 | Internal error |
@@ -1423,21 +1423,13 @@ Delete a reseller package.
 
 ### Reseller quota errors
 
-`POST /api/v1/clients` and `POST /api/v1/services` enforce the caller's reseller package limits (`internal/quota`) when the target client/service belongs to a reseller. Exceeding a limit returns `403` with the standard error envelope:
-
-```json
-{ "error": "reseller quota: client limit reached" }
-```
-
-```json
-{ "error": "reseller quota: service limit reached" }
-```
+Client, service and route creation enforce the target reseller's package quotas, including for platform keys. Exceeding a quota returns `403`. For example, a route that would exceed the aggregate domain limit returns the following response.
 
 ```json
 { "error": "reseller quota: domain limit reached" }
 ```
 
-These are business limits, not authorization failures - they only trigger for resellers that are actually subscribed to a package (a reseller with no package, or a platform-direct client, is never limited). Domain (route) capacity is enforced either as an allocation check at service-create time (sum of attached plans' `max_domains` against the package total) or, when `overselling_allowed` is on, as a real route count at route-create time.
+Every new route counts against the reseller's actual domain total. With `overselling_allowed` off, service creation also checks the sum of allocated plan capacities. Internal `npm` plans consume only actual domains. Platform-direct clients and resellers without a package have no aggregate quotas. Scoped writes still need grants for new placements and features.
 
 ---
 

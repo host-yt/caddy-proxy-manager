@@ -227,33 +227,48 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	rawClient := strings.TrimSpace(r.FormValue("client_id"))
 	name := strings.TrimSpace(r.FormValue("name"))
-	var clientID int64
-	if rawClient == "self" {
-		// Admin self-tunnel: bind tunnel to admin's own clients row,
-		// creating that row on first use. Lets the operator dogfood
-		// the WG flow without registering a separate customer account.
-		id, err := ensureSelfClient(r.Context(), h.DB(), sess.UserID, sess.Email)
-		if err != nil {
-			redirectWithFlash(w, r, "/admin/tunnels", "", "self-client setup failed: "+sanitizeErr(err))
-			return
-		}
-		clientID = id
-	} else {
-		id, err := strconv.ParseInt(rawClient, 10, 64)
-		if err == nil {
-			clientID = id
-		}
-	}
-	if clientID <= 0 {
-		redirectWithFlash(w, r, "/admin/tunnels", "", "client is required")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	clients, all, ok := h.adminClientScope(ctx, sess)
-	if !ok || (!all && !clients[clientID]) {
+	if !ok {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
+	}
+	var clientID int64
+	var resolveClient wgpeer.ClientProvisioner
+	if rawClient == "self" {
+		if !all && (sess.ResellerID <= 0 || !reseller.IsActive(ctx, h.DB(), sess.ResellerID)) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		resolveClient = func(tx *sql.Tx) (int64, error) {
+			if all {
+				return ensureSelfClient(ctx, tx, sess.UserID, sess.Email)
+			}
+			// A new client cannot appear in the preflight scope. Check the
+			// user's current tenant and the client owner under lock instead.
+			const lookup = "SELECT id FROM users WHERE id=? AND reseller_id=?"
+			var uid int64
+			err := tx.QueryRowContext(ctx, lookup+store.ForUpdate(), sess.UserID, sess.ResellerID).Scan(&uid)
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, errSelfClientOutOfScope
+			}
+			if err != nil {
+				return 0, err
+			}
+			return ensureAdminClientTx(ctx, tx, uid, sess.ResellerID)
+		}
+	} else {
+		id, err := strconv.ParseInt(rawClient, 10, 64)
+		if err != nil || id <= 0 {
+			redirectWithFlash(w, r, "/admin/tunnels", "", "client is required")
+			return
+		}
+		if !all && !clients[id] {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		clientID = id
 	}
 	unavailable := wgpeer.ErrNodeUnavailable.Error()
 	nodeQuery := `SELECT n.node_group_id FROM clients c
@@ -272,8 +287,7 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			check = func(tx *sql.Tx, groupID int64) error {
-				granted, err := resellerGrantsNodeGroup(ctx, tx, sess.ResellerID, groupID)
-				if err != nil || !granted {
+				if err := reseller.RequireNodeGroup(ctx, tx, sess.ResellerID, groupID); err != nil {
 					return wgpeer.ErrNodeUnavailable
 				}
 				return nil
@@ -291,7 +305,12 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		var groupID int64
-		err := db.QueryRowContext(ctx, nodeQuery, nodeID, clientID).Scan(&groupID)
+		var err error
+		if resolveClient != nil {
+			err = db.QueryRowContext(ctx, "SELECT node_group_id FROM caddy_nodes WHERE id=? AND tunnel_enabled=1", nodeID).Scan(&groupID)
+		} else {
+			err = db.QueryRowContext(ctx, nodeQuery, nodeID, clientID).Scan(&groupID)
+		}
 		return err == nil && (grants == nil || grants[groupID])
 	}
 
@@ -311,7 +330,7 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, peers, token, err := h.WGPeers.CreateHA(ctx, wgpeer.CreateHAInput{
-			ClientID: clientID, NodeIDs: nodeIDs, Name: name, CheckPlacement: check,
+			ClientID: clientID, ResolveClient: resolveClient, NodeIDs: nodeIDs, Name: name, CheckPlacement: check,
 		})
 		if errors.Is(err, wgpeer.ErrNodeUnavailable) {
 			redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
@@ -324,7 +343,7 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: actorUserID(sess), Action: "admin.tunnel.create.ha", Entity: "wg_peer",
 			EntityID: itoa64(peers[0].ID),
-			Meta:     map[string]any{"client_id": clientID, "node_ids": nodeIDs, "peers": len(peers)},
+			Meta:     map[string]any{"client_id": peers[0].ClientID, "node_ids": nodeIDs, "peers": len(peers)},
 		})
 		setOnceCookie(w, r, h.Sessions, "hpg_new_tunnel", "/admin/tunnels", token)
 		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
@@ -342,7 +361,7 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	peer, token, err := h.WGPeers.Create(ctx, wgpeer.CreateInput{
-		ClientID: clientID, NodeID: nodeID, Name: name, CheckPlacement: check,
+		ClientID: clientID, ResolveClient: resolveClient, NodeID: nodeID, Name: name, CheckPlacement: check,
 	})
 	if errors.Is(err, wgpeer.ErrNodeUnavailable) {
 		redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
@@ -355,7 +374,7 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "admin.tunnel.create", Entity: "wg_peer",
 		EntityID: itoa64(peer.ID),
-		Meta:     map[string]any{"client_id": clientID, "node_id": nodeID, "ip": peer.AssignedIP},
+		Meta:     map[string]any{"client_id": peer.ClientID, "node_id": nodeID, "ip": peer.AssignedIP},
 	})
 	setOnceCookie(w, r, h.Sessions, "hpg_new_tunnel", "/admin/tunnels", token)
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
@@ -1044,30 +1063,32 @@ func (h *AdminHandlers) scopeCheckService(ctx context.Context, sess *auth.Sessio
 // creating it on first call. Admins are stored only in users; they don't
 // auto-get a clients row at signup. WG peers FK to clients.id, so an
 // admin self-tunnel needs one. Idempotent via unique (user_id) constraint.
-func ensureSelfClient(ctx context.Context, db *sql.DB, userID int64, email string) (int64, error) {
-	if db == nil || userID == 0 {
+func ensureSelfClient(ctx context.Context, tx *sql.Tx, userID int64, email string) (int64, error) {
+	if tx == nil || userID == 0 {
 		return 0, errors.New("ensureSelfClient: no db or user")
 	}
 	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	const lookup = "SELECT id FROM clients WHERE user_id = ?"
 	var id int64
-	if err := db.QueryRowContext(qctx, "SELECT id FROM clients WHERE user_id = ?", userID).Scan(&id); err == nil {
+	if err := tx.QueryRowContext(qctx, lookup+store.ForUpdate(), userID).Scan(&id); err == nil {
 		return id, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
 	}
-	res, err := db.ExecContext(qctx,
+	res, err := tx.ExecContext(qctx,
 		"INSERT INTO clients (user_id, display_name) VALUES (?, ?)",
 		userID, email+" (admin self)")
 	if err != nil {
 		// Race: another request inserted between our SELECT and INSERT.
 		// Re-read and return the existing row.
 		var fallback int64
-		if err2 := db.QueryRowContext(qctx, "SELECT id FROM clients WHERE user_id = ?", userID).Scan(&fallback); err2 == nil {
+		if err2 := tx.QueryRowContext(qctx, lookup, userID).Scan(&fallback); err2 == nil {
 			return fallback, nil
 		}
 		return 0, err
 	}
-	newID, _ := res.LastInsertId()
-	return newID, nil
+	return res.LastInsertId()
 }
 
 func loadClientOptions(ctx context.Context, db *sql.DB) []clientOption {

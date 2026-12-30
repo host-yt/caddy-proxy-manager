@@ -102,7 +102,9 @@ A reseller package: the aggregate quota + resource grant tier a reseller subscri
 - Node pool grants (`reseller_plan_node_groups`) - which node groups the reseller's services may be placed on
 - Feature grants (`reseller_plan_features`) - which features (`ssl`, `wildcard`, `websocket`, `path`, `external`, `waf`, `geo`, `l4`, `cache`, `rate_limit`, `dns01`, `weighted_lb`, `egress`) a package includes
 
-Host and stream creation and edits check package grants for reseller admins, scoped admins and clients, including on global service plans. Platform admins are exempt. Existing hosts and streams continue running. Edits may keep or narrow existing features. Adding a hostname, expanding a path or listener match, or changing the listener port requires grants for the expanded use. Wildcard certificates require both `wildcard` and `dns01`. A reseller needs `egress` to enable custom outbound addresses in a service plan. An absent package grants no features.
+Host and stream creation and edits check package grants for reseller admins, scoped admins and clients, including on global service plans. Platform admins are exempt. Existing hosts and streams continue running. Edits may keep or narrow existing features. Adding a hostname, expanding a path or listener match, or changing the listener port requires grants for the expanded use. Wildcard certificates require both `wildcard` and `dns01`. Custom outbound addresses require both the `egress` grant and the service plan entitlement. An absent package grants no features.
+
+A reseller with plan authoring enabled and a package assigned can retain a previously granted pool or feature on an existing plan. Changing pools, adding features or raising the RPM limit requires current grants. New host, clone and listener placements must use a granted pool.
 
 The platform reserves `_admin-self` and numeric pool suffixes for self-provisioning. New internal plans support external origins. A failed host, import or stream creation rolls back any new service.
 
@@ -116,6 +118,8 @@ A business limit, not a security boundary - tenant isolation is a separate conce
 - **Client creation** - rejected once the reseller's client count reaches `max_clients`
 - **Service creation** - rejected once the reseller's service count reaches `max_services_total`. When `overselling_allowed` is off, the new service's plan `max_domains` must also fit the package's remaining `max_domains_total` allocation
 - **Route creation and cloning** - the service route count is checked against the plan's `max_domains` and the reseller's total route count against `max_domains_total`
+
+Self-provisioned clients count like any other client. Client and service transfers check the destination's totals. Changes to a reseller's service plans and subscriptions check increases in allocated capacity when overselling is off. Lowering a quota leaves existing resources running, and edits may keep or reduce usage even above the new limit.
 
 A reseller without a package and a platform-direct client (`reseller_id IS NULL`) have no aggregate quotas.
 

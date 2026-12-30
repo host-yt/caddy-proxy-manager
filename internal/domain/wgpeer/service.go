@@ -68,9 +68,14 @@ type Peer struct {
 // Platform admins can place peers in any group and leave it nil.
 type PlacementCheck func(tx *sql.Tx, groupID int64) error
 
+// ClientProvisioner resolves or creates a self-client in the peer transaction
+// after all nodes are locked. Other callers supply ClientID directly.
+type ClientProvisioner func(tx *sql.Tx) (int64, error)
+
 // CreateInput is what the UI/API hands to Create.
 type CreateInput struct {
 	ClientID       int64
+	ResolveClient  ClientProvisioner
 	NodeID         int64
 	Name           string
 	CheckPlacement PlacementCheck
@@ -83,6 +88,7 @@ type CreateInput struct {
 // whichever node has a live handshake.
 type CreateHAInput struct {
 	ClientID       int64
+	ResolveClient  ClientProvisioner
 	NodeIDs        []int64
 	Name           string
 	CheckPlacement PlacementCheck
@@ -125,7 +131,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Peer, string, err
 		return Peer{}, "", err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	ips, err := reserveIPs(ctx, tx, in.ClientID, []int64{in.NodeID}, in.CheckPlacement)
+	ips, err := reserveIPs(ctx, tx, &in.ClientID, []int64{in.NodeID}, in.CheckPlacement, in.ResolveClient)
 	if err != nil {
 		return Peer{}, "", err
 	}
@@ -223,7 +229,7 @@ func (s *Service) CreateHA(ctx context.Context, in CreateHAInput) (string, []Pee
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	ips, err := reserveIPs(ctx, tx, in.ClientID, nodeIDs, in.CheckPlacement)
+	ips, err := reserveIPs(ctx, tx, &in.ClientID, nodeIDs, in.CheckPlacement, in.ResolveClient)
 	if err != nil {
 		return "", nil, "", err
 	}
@@ -892,7 +898,7 @@ func TunnelLimit(raw string) int {
 // Lock every node in ID order before the first consistent read. InnoDB's
 // repeatable-read snapshot must include any creator we waited for, even on
 // the last HA node. Keep the requested order for the primary peer.
-func reserveIPs(ctx context.Context, tx *sql.Tx, clientID int64, nodeIDs []int64, check PlacementCheck) (map[int64]string, error) {
+func reserveIPs(ctx context.Context, tx *sql.Tx, clientID *int64, nodeIDs []int64, check PlacementCheck, provision ClientProvisioner) (map[int64]string, error) {
 	ids := slices.Clone(nodeIDs)
 	slices.Sort(ids)
 	type pool struct {
@@ -922,6 +928,15 @@ func reserveIPs(ctx context.Context, tx *sql.Tx, clientID int64, nodeIDs []int64
 		}
 	}
 
+	// Provision once for the whole group, before checking per-client limits.
+	if provision != nil {
+		id, err := provision(tx)
+		if err != nil {
+			return nil, fmt.Errorf("self-client setup failed: %w", err)
+		}
+		*clientID = id
+	}
+
 	var raw string
 	err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = ?", TunnelLimitSetting).Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -935,7 +950,7 @@ func reserveIPs(ctx context.Context, tx *sql.Tx, clientID int64, nodeIDs []int64
 			var count int
 			if err := tx.QueryRowContext(ctx,
 				`SELECT COUNT(*) FROM customer_wg_peer WHERE node_id=? AND client_id=?`,
-				id, clientID).Scan(&count); err != nil {
+				id, *clientID).Scan(&count); err != nil {
 				return nil, err
 			}
 			if count >= limit {

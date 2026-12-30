@@ -525,7 +525,7 @@ func (h *AdminHandlers) ClientChangePlan(w http.ResponseWriter, r *http.Request)
 		redirectWithFlash(w, r, "/admin/clients/"+strconv.FormatInt(id, 10), "", "forbidden: plan outside your scope")
 		return
 	}
-	if rid != 0 && h.Quota != nil {
+	if rid != 0 {
 		if qerr := h.Quota.CanChangeClientPlan(ctx, tx, rid, id, newPlanID); qerr != nil {
 			h.Logger.Warn("client plan quota check failed", "err", qerr)
 			redirectWithFlash(w, r, "/admin/clients/"+strconv.FormatInt(id, 10), "", "plan exceeds the reseller package quota")

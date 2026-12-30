@@ -26,13 +26,14 @@ func openDB(t *testing.T) *Service {
 		`CREATE TABLE reseller_plans (id INTEGER PRIMARY KEY, max_clients INTEGER, max_services_total INTEGER, max_domains_total INTEGER)`,
 		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, reseller_plan_id INTEGER, overselling_allowed INTEGER DEFAULT 0)`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
-		`CREATE TABLE plans (id INTEGER PRIMARY KEY, max_domains INTEGER, kind TEXT)`,
+		`CREATE TABLE plans (id INTEGER PRIMARY KEY, max_domains INTEGER, kind TEXT,
+			name TEXT, node_group_id INTEGER DEFAULT 1, reseller_id INTEGER)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, plan_id INTEGER)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER)`,
 		`INSERT INTO reseller_plans VALUES (1, 2, 3, 5)`,
 		`INSERT INTO resellers (id, reseller_plan_id, overselling_allowed) VALUES (7, 1, 0), (8, NULL, 0)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (100, 7), (101, 7), (300, NULL)`,
-		`INSERT INTO plans (id, max_domains, kind) VALUES (10, 2, ''), (20, 1000000, 'npm')`,
+		`INSERT INTO plans (id, max_domains, kind, name) VALUES (10, 2, '', 'basic'), (20, 1000000, 'npm', '_admin-self')`,
 	} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatalf("exec %q: %v", s, err)
@@ -85,6 +86,149 @@ func TestServiceQuotaCountAndAllocation(t *testing.T) {
 	if err := s.CanCreateService(ctx, db(s), 7, 20); !errors.Is(err, ErrServiceQuota) {
 		t.Fatalf("want ErrServiceQuota, got %v", err)
 	}
+}
+
+func TestNPMAllocation(t *testing.T) {
+	s := openDB(t)
+	ctx := t.Context()
+	if _, err := db(s).Exec(`INSERT INTO plans (id,max_domains,kind,name,node_group_id,reseller_id) VALUES
+		(21,1000000,'npm','_admin-self-2',2,NULL),
+		(22,1000000,'npm','_admin-self-3',3,7),
+		(23,1000000,'npm','_admin-self-4',1,NULL),
+		(24,1000000,'npm','retail',1,NULL),
+		(25,4,'npm','custom',1,7),
+		(26,0,'npm','unlimited',1,7),
+		(27,1000000,'restricted','_admin-self-5',5,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	// Client 101 already consumes four of five domains. The internal hosts
+	// subscription on client 100 counts only toward the service limit.
+	if _, err := db(s).Exec("INSERT INTO services VALUES (1,100,20),(2,101,25)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		plan int64
+		want error
+	}{
+		{20, nil}, {21, nil},
+		{10, ErrDomainQuota}, {22, ErrDomainQuota}, {23, ErrDomainQuota},
+		{24, ErrDomainQuota}, {25, ErrDomainQuota}, {26, ErrDomainQuota}, {27, ErrDomainQuota},
+	} {
+		if err := s.CanCreateService(ctx, db(s), 7, tc.plan); !errors.Is(err, tc.want) {
+			t.Errorf("create with plan %d: got %v, want %v", tc.plan, err, tc.want)
+		}
+		if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, tc.plan); !errors.Is(err, tc.want) {
+			t.Errorf("switch to plan %d: got %v, want %v", tc.plan, err, tc.want)
+		}
+	}
+	if _, err := db(s).Exec("DELETE FROM services WHERE client_id=101"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CanCreateService(ctx, db(s), 7, 25); err != nil {
+		t.Fatalf("ordinary npm plan should fit alongside the internal plan: %v", err)
+	}
+}
+
+func TestChangeClientPlanAllocationOverflow(t *testing.T) {
+	s := openDB(t)
+	ctx := t.Context()
+	if _, err := db(s).Exec("INSERT INTO plans (id,max_domains,kind,name) VALUES (30,?,'restricted','large')",
+		int64(1)<<62); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, 30); err != nil {
+		t.Fatalf("no services to move: %v", err)
+	}
+	if _, err := db(s).Exec("INSERT INTO services VALUES (1,100,10),(2,100,10)"); err != nil {
+		t.Fatal(err)
+	}
+	// The product would wrap to MinInt64 and look like a reduction.
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, 30); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("overflowing replacement: got %v, want ErrDomainQuota", err)
+	}
+}
+
+func TestUnlimitedAllocationAfterDowngrade(t *testing.T) {
+	s := openDB(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		"UPDATE reseller_plans SET max_clients=0, max_domains_total=0 WHERE id=1",
+		`INSERT INTO plans (id,max_domains,kind,name) VALUES
+			(30,0,'restricted','unlimited'), (31,3,'restricted','larger'), (32,1,'restricted','smaller')`,
+		"INSERT INTO services VALUES (1,100,30),(2,101,10),(3,300,10)",
+	} {
+		if _, err := db(s).Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkGrowth := func(want error) {
+		t.Helper()
+		if err := s.CanCreateService(ctx, db(s), 7, 10); !errors.Is(err, want) {
+			t.Errorf("finite service: got %v, want %v", err, want)
+		}
+		if err := s.CanChangeClientPlan(ctx, db(s), 7, 101, 31); !errors.Is(err, want) {
+			t.Errorf("finite upgrade: got %v, want %v", err, want)
+		}
+	}
+	checkGrowth(nil)
+	if _, err := db(s).Exec("UPDATE reseller_plans SET max_domains_total=5 WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	checkGrowth(ErrDomainQuota)
+	if err := s.CanCreateService(ctx, db(s), 7, 20); err != nil {
+		t.Errorf("exempt hosts plan: %v", err)
+	}
+	for _, plan := range []int64{10, 32} {
+		if err := s.CanChangeClientPlan(ctx, db(s), 7, 101, plan); err != nil {
+			t.Errorf("unchanged or reduced allocation on plan %d: %v", plan, err)
+		}
+	}
+	if err := s.CanChangeClientPlan(ctx, db(s), 7, 100, 31); err != nil {
+		t.Errorf("replacing unlimited service: %v", err)
+	}
+	t.Run("edit finite plan", func(t *testing.T) {
+		tx, err := db(s).BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		changes, err := LockPlanChanges(ctx, tx, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			domains int
+			want    error
+		}{{2, nil}, {1, nil}, {3, ErrDomainQuota}} {
+			if _, err := tx.ExecContext(ctx, "UPDATE plans SET max_domains=? WHERE id=10", tc.domains); err != nil {
+				t.Fatal(err)
+			}
+			if err := changes.Check(ctx, tx); !errors.Is(err, tc.want) {
+				t.Errorf("edit to %d domains: got %v, want %v", tc.domains, err, tc.want)
+			}
+		}
+	})
+	t.Run("transfer finite service", func(t *testing.T) {
+		tx, err := db(s).BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		change, err := LockChange(ctx, tx, 7, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE clients SET reseller_id=7 WHERE id=300"); err != nil {
+			t.Fatal(err)
+		}
+		if err := change.Check(ctx, tx); !errors.Is(err, ErrDomainQuota) {
+			t.Errorf("transfer: got %v, want ErrDomainQuota", err)
+		}
+	})
+	if _, err := db(s).Exec("UPDATE resellers SET overselling_allowed=1 WHERE id=7"); err != nil {
+		t.Fatal(err)
+	}
+	checkGrowth(nil)
 }
 
 func TestRouteQuotaOversellAndNPM(t *testing.T) {

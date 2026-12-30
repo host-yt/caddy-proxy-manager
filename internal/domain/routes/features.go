@@ -24,12 +24,15 @@ type featureState struct {
 	locations, upstreams        map[string]bool
 }
 
-func (in CreateInput) checkFeatures(ctx context.Context, tx *sql.Tx, clientID, rid int64) error {
+func (in CreateInput) checkFeatures(ctx context.Context, tx *sql.Tx, clientID, rid, nodeGroupID int64) error {
 	if in.Scope.ResellerID != 0 && in.Scope.ResellerID != rid {
 		return ErrServiceNotYours
 	}
 	if rid == 0 || (clientID == 0 && !in.Scope.Limited && in.Scope.ResellerID == 0) {
 		return nil
+	}
+	if err := reseller.RequireNodeGroup(ctx, tx, rid, nodeGroupID); err != nil {
+		return err
 	}
 	return reseller.RequireFeatures(ctx, tx, rid, in.RequiredFeatures()...)
 }
@@ -62,6 +65,20 @@ func LockFeatures(ctx context.Context, tx *sql.Tx, scope reseller.FeatureScope, 
 
 // CheckClonedFeatures treats the entire copy as new usage.
 func CheckClonedFeatures(ctx context.Context, tx *sql.Tx, routeID, rid int64) error {
+	var groupID int64
+	var egressOK bool
+	if err := tx.QueryRowContext(ctx, `SELECT s.node_group_id,
+		COALESCE(r.outbound_ip_mode,'default') NOT IN ('fixed','random') OR p.allow_egress_ip=1
+		FROM routes r JOIN services s ON s.id=r.service_id JOIN plans p ON p.id=s.plan_id
+		WHERE r.id=?`, routeID).Scan(&groupID, &egressOK); err != nil {
+		return err
+	}
+	if !egressOK {
+		return reseller.ErrPlanBounds{Reason: "plan does not allow custom egress IP"}
+	}
+	if err := reseller.RequireNodeGroup(ctx, tx, rid, groupID); err != nil {
+		return err
+	}
 	return (FeatureEdit{rid: rid}).Check(ctx, tx, routeID)
 }
 
@@ -83,7 +100,7 @@ func readFeatures(ctx context.Context, tx *sql.Tx, id int64) (featureState, erro
 		`SELECT LOWER(domain), LOWER(COALESCE(aliases,'')), COALESCE(path_prefix,''), strip_path_prefix, ssl_enabled, websocket,
 		        wildcard_enabled, LOWER(COALESCE(wildcard_zone,'')), upstream_external,
 		        COALESCE(backend_ip_override,''), upstream_port, waf_enabled, waf_blocking, COALESCE(waf_directives,''),
-		        cache_enabled, cache_public, cache_ttl_secs, COALESCE(geo_mode,'off'),
+		        cache_enabled, cache_public, CASE WHEN cache_ttl_secs>0 THEN cache_ttl_secs ELSE 60 END, COALESCE(geo_mode,'off'),
 		        COALESCE(geo_countries,''), COALESCE(geo_continents,''), rate_enabled,
 		        COALESCE(NULLIF(rate_window,''),'1m'), COALESCE(NULLIF(rate_max_events,0),100),
 		        COALESCE(NULLIF(rate_key,''),'{http.request.remote.host}'), COALESCE(lb_policy,'')='weighted_round_robin',
@@ -94,6 +111,11 @@ func readFeatures(ctx context.Context, tx *sql.Tx, id int64) (featureState, erro
 		&f.countries, &f.continents, &f.rate, &f.window, &f.events, &f.key, &f.weighted, &f.mode, &f.ip)
 	if err != nil {
 		return f, err
+	}
+	// Compare the values the form and emitter actually use on legacy rows.
+	f.rules = strings.TrimSpace(f.rules)
+	if f.mode != "fixed" {
+		f.ip = ""
 	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT 0, path_glob FROM route_location_rules WHERE route_id=?
@@ -119,8 +141,13 @@ func readFeatures(ctx context.Context, tx *sql.Tx, id int64) (featureState, erro
 }
 
 func addedCSV(next, old string) bool {
+	seen := make(map[string]bool)
+	for _, value := range strings.Split(old, ",") {
+		seen[strings.ToUpper(strings.TrimSpace(value))] = true
+	}
 	for _, value := range strings.Split(next, ",") {
-		if value != "" && !strings.Contains(","+old+",", ","+value+",") {
+		value = strings.ToUpper(strings.TrimSpace(value))
+		if value != "" && !seen[value] {
 			return true
 		}
 	}

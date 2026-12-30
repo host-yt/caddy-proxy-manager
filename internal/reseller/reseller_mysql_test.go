@@ -68,7 +68,7 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 		`CREATE TABLE resellers (
 			id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
 			name VARCHAR(120) NOT NULL, slug VARCHAR(64) NOT NULL UNIQUE,
-			status VARCHAR(16) NOT NULL DEFAULT 'active',
+			status VARCHAR(16) NOT NULL DEFAULT 'active', reseller_plan_id BIGINT NULL, overselling_allowed INTEGER DEFAULT 0,
 			brand_name VARCHAR(120) NULL, logo_url VARCHAR(512) NULL,
 			support_email VARCHAR(255) NULL, primary_color VARCHAR(16) NULL
 		) ENGINE=InnoDB`,

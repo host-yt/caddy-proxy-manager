@@ -31,6 +31,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
@@ -1086,13 +1087,9 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackTx(tx)
-	// Re-check the port under the service lock: a concurrent range change may
-	// have narrowed the service since the unlocked read above.
-	if ls, le, lerr := routes.LockServicePortRange(ctx, tx, serviceID); lerr != nil {
-		redirectWithFlash(w, r, editURL, "", "update failed")
-		return
-	} else if newPort < ls || newPort > le {
-		redirectWithFlash(w, r, editURL, "", fmt.Sprintf("port must be in range %d-%d", ls, le))
+	// A range change or clone may have taken this port since preflight.
+	if err := routes.CheckLockedPort(ctx, tx, serviceID, id, routes.RouteState{UpstreamPort: newPort}); err != nil {
+		redirectWithFlash(w, r, editURL, "", mapRouteErr(err))
 		return
 	}
 	features, err := routes.LockFeatures(ctx, tx, reseller.FeatureScope{Limited: true, ClientID: clientID}, serviceID, id)
@@ -1178,6 +1175,8 @@ func mapRouteErr(err error) string {
 		return "The proxy node filled up while we were saving this. Please try again."
 	case errors.Is(err, routes.ErrServiceNotYours):
 		return "Service not found."
+	case errors.Is(err, quota.ErrDomainQuota):
+		return "The reseller domain limit has been reached."
 	case errors.Is(err, routes.ErrMaxDomains):
 		return "Plan domain limit reached. Upgrade or remove an existing mapping."
 	case errors.Is(err, routes.ErrMaxPorts):
