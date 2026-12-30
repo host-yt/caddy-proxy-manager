@@ -124,10 +124,10 @@ func (s *Service) reconcileStandbys(ctx context.Context, resync map[int64]bool) 
 	rows, err := s.DB.QueryContext(ctx, `SELECT r.id FROM node_groups g
 		JOIN caddy_nodes n ON n.node_group_id = g.id
 		JOIN routes r ON r.caddy_node_id = n.id
-		WHERE g.mode = 'failover' AND n.is_enabled = 1 AND r.id > ?
+		WHERE g.mode = 'failover' AND n.is_enabled = 1 AND n.is_draining = 0 AND r.id > ?
 		  AND NOT EXISTS (SELECT 1 FROM route_node_assignments a WHERE a.route_id = r.id AND a.node_id <> n.id)
 		  AND EXISTS (SELECT 1 FROM caddy_nodes p WHERE p.node_group_id = g.id AND p.id <> n.id
-		      AND p.health_status = 'healthy' AND p.is_enabled = 1 AND p.approved_at IS NOT NULL
+		      AND p.health_status = 'healthy' AND p.is_enabled = 1 AND p.is_draining = 0 AND p.approved_at IS NOT NULL
 		      AND p.current_routes < p.max_routes)
 		ORDER BY r.id LIMIT ?`, s.standbyCursor.Load(), failoverBatch)
 	if err != nil {
@@ -179,12 +179,12 @@ func (s *Service) addStandby(ctx context.Context, routeID int64, answers *Placem
 	if err != nil || len(nodes) != 1 {
 		return 0, err
 	}
-	// A drain can disable the anchor and snapshot its assignments during
+	// A drain can snapshot the anchor assignments during
 	// DNS preflight. Lock it before creating either assignment.
 	var groupID int64
 	if err := tx.QueryRowContext(ctx, `SELECT g.id FROM node_groups g
 		JOIN caddy_nodes n ON n.node_group_id = g.id
-		WHERE n.id = ? AND n.is_enabled = 1 AND g.mode = 'failover'`+store.ForUpdate(), nodes[0]).Scan(&groupID); err != nil {
+		WHERE n.id = ? AND n.is_enabled = 1 AND n.is_draining = 0 AND g.mode = 'failover'`+store.ForUpdate(), nodes[0]).Scan(&groupID); err != nil {
 		return 0, err
 	}
 	dest, claimed, err := failoverDestination(ctx, tx, routeID, nodes[0], groupID, answers, true, nil)
@@ -257,7 +257,7 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		 JOIN caddy_nodes n ON n.id = r.caddy_node_id
 		 JOIN services sv ON sv.id = r.service_id
 		 WHERE `+store.NodeLive("n")+`
-		   AND n.health_status = 'down'
+		   AND n.is_draining = 0 AND n.health_status = 'down'
 		   AND n.last_seen_at < `+store.DateSubParam("MINUTE")+`
 		   AND r.status IN ('active','dns_ok','pending_ssl')
 		   AND r.id > ?
@@ -400,6 +400,14 @@ func (reserved FailoverReservations) CanMove(ctx context.Context, db *sql.DB, ro
 	return true, nil
 }
 
+// LockPlacementNode fences a promotion against a drain when an existing
+// assignment means there is no capacity UPDATE to lock the destination.
+func LockPlacementNode(ctx context.Context, tx *sql.Tx, id int64) error {
+	var found int64
+	return tx.QueryRowContext(ctx, `SELECT id FROM caddy_nodes WHERE id = ?
+		AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL`+store.ForUpdate(), id).Scan(&found)
+}
+
 // Prefer warm copies in priority order, then siblings with a free slot in
 // load order. Read all candidates before checking placement on the same connection.
 func failoverDestination(ctx context.Context, db placementQueries, routeID, fromNode, groupID int64, answers *PlacementDNS, alertDriven bool, reserved FailoverReservations) (int64, bool, error) {
@@ -417,7 +425,7 @@ func failoverDestination(ctx context.Context, db placementQueries, routeID, from
 		`SELECT n.id, a.node_id IS NOT NULL, n.max_routes - n.current_routes
 		   FROM caddy_nodes n
 		   LEFT JOIN route_node_assignments a ON a.node_id = n.id AND a.route_id = ?
-		  WHERE n.id <> ? AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
+		  WHERE n.id <> ? AND n.is_enabled = 1 AND n.is_draining = 0 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
 		    AND (? = 0 OR n.node_group_id = ?)
 		    AND (a.node_id IS NOT NULL OR (n.node_group_id = ? AND n.current_routes < n.max_routes))
 		  ORDER BY a.node_id IS NULL,
@@ -453,17 +461,24 @@ func failoverDestination(ctx context.Context, db placementQueries, routeID, from
 		if err != nil {
 			return 0, false, err
 		}
+		tx, live := db.(*sql.Tx)
 		if c.standby {
+			if live {
+				if err := LockPlacementNode(ctx, tx, c.id); errors.Is(err, sql.ErrNoRows) {
+					continue
+				} else if err != nil {
+					return 0, false, err
+				}
+			}
 			return c.id, false, nil
 		}
-		tx, live := db.(*sql.Tx)
 		if !live {
 			return c.id, true, nil
 		}
 		res, err := tx.ExecContext(ctx,
 			`UPDATE caddy_nodes SET current_routes = current_routes + 1
 			  WHERE id = ? AND node_group_id = ? AND current_routes < max_routes
-			    AND is_enabled = 1 AND approved_at IS NOT NULL AND health_status = 'healthy'`, c.id, groupID)
+			    AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL AND health_status = 'healthy'`, c.id, groupID)
 		if err != nil {
 			return 0, false, err
 		}

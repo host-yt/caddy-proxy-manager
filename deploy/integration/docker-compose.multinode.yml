@@ -82,7 +82,7 @@ services:
       dns-fake:
         condition: service_started
     environment:
-      APP_ENV: production
+      APP_ENV: development
       # Fake host: only used to derive the panel self-bootstrap route's
       # hostname (harmless, never actually dialed by the test) and to
       # satisfy config.validate()'s "APP_URL required" check.

@@ -8,6 +8,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -123,11 +124,7 @@ type SMTPConfig struct {
 type SecurityConfig struct {
 	SessionCookieName   string
 	SessionCookieSecure bool
-	// SessionCookieSecureStrict keeps the Secure flag on even for requests
-	// that do not look like HTTPS (no TLS, no X-Forwarded-Proto). Set it once
-	// the panel is only reached over TLS: it removes the first-run downgrade
-	// that a misconfigured proxy would otherwise trigger on every request.
-	// Env: SESSION_COOKIE_SECURE_STRICT.
+	// Production cookies must stay Secure even if a proxy omits the scheme.
 	SessionCookieSecureStrict bool
 	SessionCookieSameSite     string
 	CSRFCookieName            string
@@ -289,6 +286,10 @@ func loadEnv() *Config {
 		},
 	}
 
+	if c.App.Env != "development" {
+		c.Security.SessionCookieSecure = true
+		c.Security.SessionCookieSecureStrict = true
+	}
 	return c
 }
 
@@ -302,6 +303,12 @@ func (c *Config) validate() error {
 	}
 	if c.App.URL == "" {
 		return errors.New("APP_URL is required")
+	}
+	if c.App.Env != "development" {
+		u, err := url.Parse(c.App.URL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return errors.New("APP_URL must be an HTTPS URL in production")
+		}
 	}
 	if c.Install.Installed && c.DB.Driver != "sqlite3" {
 		if c.DB.DSN == "" && (c.DB.User == "" || c.DB.Password == "") {

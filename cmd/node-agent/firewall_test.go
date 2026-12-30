@@ -479,7 +479,10 @@ exit "$NFT_RESULT"
 	if err := os.WriteFile(filepath.Join(dir, "ip"), []byte("#!/bin/sh\necho '[]'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	c := config{Interface: "wg-tun0", TunnelTransport: "auto"}
+	if err := os.WriteFile(filepath.Join(dir, "wg"), []byte("#!/bin/sh\n[ \"$1\" = pubkey ] && /bin/cat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := config{Interface: "wg-tun0", TunnelTransport: "auto", PrivateKey: "invalid"}
 	check := func(want bool) {
 		t.Helper()
 		if err := tunnelPreflight(t.Context(), testLogger(), c); (err == nil) != want {
@@ -487,6 +490,8 @@ exit "$NFT_RESULT"
 		}
 	}
 	t.Setenv("NFT_RESULT", "0")
+	check(false)
+	c.PrivateKey = testPub
 	check(true)
 	t.Setenv("NFT_RESULT", "1")
 	check(false)

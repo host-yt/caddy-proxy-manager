@@ -174,9 +174,13 @@ func (s *Server) routes() {
 
 	r.Use(chimw.RequestID)
 	r.Use(mw.TraceID) // echo request id into X-Request-Id response header
+	trusted := mw.ParseCIDRList(s.deps.Config.App.TrustedProxies)
+	if s.deps.Config.App.Env != "development" {
+		r.Use(mw.PanelHTTPS(trusted))
+	}
 	// Resolve portal visitors before logging and the unauthenticated POST cap.
 	var mesh portalSubnetCache
-	r.Use(mw.TrustedRealIPWithPortal(mw.ParseCIDRList(s.deps.Config.App.TrustedProxies),
+	r.Use(mw.TrustedRealIPWithPortal(trusted,
 		mw.ParseTrustHeaders(s.deps.Config.App.TrustRealIPHeaders), func(r *http.Request, peer string) bool {
 			ip := net.ParseIP(peer)
 			if ip == nil || s.deps.Portal == nil || s.deps.Portal.DB == nil {

@@ -85,6 +85,26 @@ func TestOutbox_CrashThenDrain(t *testing.T) {
 		t.Fatal("fresh marker drained inside the fast-path grace window")
 	}
 	makeDue(t, db)
+	// A migration must defer even a due marker and a stale incremental writer.
+	if _, err := db.Exec("UPDATE caddy_nodes SET is_draining=1 WHERE id=?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	restarted.PushAll(ctx)
+	restarted.ReconcileDrift(ctx)
+	restarted.DrainPendingPushes(ctx)
+	restarted.IncrementalPush = true
+	if err := restarted.pushRouteIncremental(ctx, nodeID, 1, routeUpsert); !errors.Is(err, errPublishBusy) {
+		t.Fatalf("incremental push during migration: %v", err)
+	}
+	if err := restarted.pushNodeConfig(WithMigrationSource(ctx, nodeID+1), nodeID); !errors.Is(err, errPublishBusy) {
+		t.Fatalf("another migration bypassed the source guard: %v", err)
+	}
+	if _, pending := readPending(t, db, nodeID); !pending || loads.Load() != 0 {
+		t.Fatalf("during handoff: pending=%v loads=%d", pending, loads.Load())
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET is_draining=0 WHERE id=?", nodeID); err != nil {
+		t.Fatal(err)
+	}
 	restarted.DrainPendingPushes(ctx)
 	if loads.Load() != 1 {
 		t.Fatalf("loads after drain = %d, want 1", loads.Load())
@@ -94,6 +114,10 @@ func TestOutbox_CrashThenDrain(t *testing.T) {
 		t.Fatal("marker still pending after successful push")
 	}
 
+	restarted.ReconcileDrift(ctx)
+	if loads.Load() != 2 {
+		t.Fatal("drift reconciliation did not resume")
+	}
 	// The row is kept, so seq keeps climbing instead of restarting.
 	restarted.SchedulePush(nodeID)
 	if r, ok := readPending(t, db, nodeID); !ok || r.seq != done.seq+1 {

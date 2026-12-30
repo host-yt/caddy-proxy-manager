@@ -293,7 +293,7 @@ func (s *Service) PushAll(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id FROM caddy_nodes WHERE "+store.NodeLive(""))
+		"SELECT id FROM caddy_nodes WHERE is_draining = 0 AND is_enabled = 1 AND approved_at IS NOT NULL")
 	if err != nil {
 		s.Logger.Warn("boot push: list nodes", "err", err)
 		return
@@ -321,7 +321,7 @@ func (s *Service) ReconcileDrift(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id, api_url FROM caddy_nodes WHERE "+store.NodeLive(""))
+		"SELECT id, api_url FROM caddy_nodes WHERE is_draining = 0 AND is_enabled = 1 AND approved_at IS NOT NULL")
 	if err != nil {
 		return
 	}
@@ -793,33 +793,53 @@ func (s *Service) lockPublish(ctx context.Context, nodeID int64) (func(), error)
 	if s.DB == nil || store.Driver() == "sqlite3" {
 		return local.Unlock, nil
 	}
+	return lockNodeSession(ctx, s.DB, fmt.Sprintf("hpg_publish_%d", nodeID), 5, publishSessions, local.Unlock, fmt.Errorf("node %d %w", nodeID, errPublishBusy))
+}
+
+var migrationSessions = make(chan struct{}, 8)
+var sqliteMigrations sync.Map
+
+// ErrMigrationBusy reports an active drain, decommission or delete.
+var ErrMigrationBusy = errors.New("node migration already in progress")
+
+// LockMigration holds a separate lock across commits, network pushes and deletion.
+func LockMigration(ctx context.Context, db *sql.DB, id int64) (func(), error) {
+	if store.Driver() == "sqlite3" {
+		if _, busy := sqliteMigrations.LoadOrStore(id, struct{}{}); busy {
+			return nil, ErrMigrationBusy
+		}
+		return func() { sqliteMigrations.Delete(id) }, nil
+	}
+	return lockNodeSession(ctx, db, fmt.Sprintf("hpg_migrate_node_%d", id), 0, migrationSessions, func() {}, ErrMigrationBusy)
+}
+
+func lockNodeSession(ctx context.Context, db *sql.DB, name string, wait int, slots chan struct{}, unlock func(), busy error) (func(), error) {
 	select {
-	case publishSessions <- struct{}{}:
+	case slots <- struct{}{}:
 	case <-ctx.Done():
-		local.Unlock()
+		unlock()
 		return nil, ctx.Err()
 	}
 	releaseSlot := func() {
-		<-publishSessions
-		local.Unlock()
+		<-slots
+		unlock()
 	}
-	conn, err := s.DB.Conn(ctx)
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		releaseSlot()
 		return nil, err
 	}
 	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
-	name := fmt.Sprintf("hpg_publish_%d", nodeID)
 	var got int
-	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 5)", name).Scan(&got); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", name, wait).Scan(&got); err != nil {
 		discard()
 		releaseSlot()
-		return nil, fmt.Errorf("acquire node publish lock: %w", err)
+		return nil, fmt.Errorf("acquire node lock: %w", err)
 	}
 	if got != 1 {
 		_ = conn.Close()
 		releaseSlot()
-		return nil, fmt.Errorf("node %d %w", nodeID, errPublishBusy)
+		return nil, busy
 	}
 	return func() {
 		defer releaseSlot()
@@ -832,6 +852,65 @@ func (s *Service) lockPublish(ctx context.Context, nodeID int64) (func(), error)
 		}
 		_ = conn.Close()
 	}, nil
+}
+
+// NodeMigrationState checks the source flag and reservations by other nodes.
+// Background publishes need to wait only during rollback and restoration.
+func NodeMigrationState(ctx context.Context, db rowQuerier, id int64, publishing bool) (draining, held bool, err error) {
+	q := `SELECT is_draining, EXISTS(SELECT 1 FROM caddy_nodes WHERE is_draining=1
+		AND (?=0 OR migration_phase IN ('rollback','restore'))
+		AND JSON_CONTAINS(migration_targets, CAST(? AS CHAR), '$.destinations')) FROM caddy_nodes WHERE id=?`
+	if store.Driver() == "sqlite3" {
+		q = `SELECT is_draining, EXISTS(SELECT 1 FROM caddy_nodes, json_each(migration_targets, '$.destinations') d
+			WHERE is_draining=1 AND (?=0 OR migration_phase IN ('rollback','restore')) AND d.value=?) FROM caddy_nodes WHERE id=?`
+	}
+	err = db.QueryRowContext(ctx, q, publishing, id, id).Scan(&draining, &held)
+	return
+}
+
+type migrationSourceKey struct{}
+
+// WithMigrationSource allows the migration lock holder to sync just its
+// source after destination pushes or rollback.
+func WithMigrationSource(ctx context.Context, nodeID int64) context.Context {
+	return context.WithValue(ctx, migrationSourceKey{}, nodeID)
+}
+
+// WaitForPublish drains writers that passed the guard before the migration phase changed.
+func (s *Service) WaitForPublish(ctx context.Context, ids ...int64) error {
+	if s == nil {
+		return nil
+	}
+	for _, id := range ids {
+		unlock, err := s.lockPublish(ctx, id)
+		if err != nil {
+			return err
+		}
+		unlock()
+	}
+	return nil
+}
+
+// Check under the publish lock, including for timers and sweeps that selected
+// this node before the drain started. Leave pending markers for a later retry.
+func (s *Service) lockRoutePublish(ctx context.Context, nodeID int64) (func(), error) {
+	unlock, err := s.lockPublish(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if s.DB == nil || ctx.Value(migrationSourceKey{}) == nodeID {
+		return unlock, nil
+	}
+	draining, held, err := NodeMigrationState(ctx, s.DB, nodeID, true)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	if draining || held {
+		unlock()
+		return nil, fmt.Errorf("node %d draining: %w", nodeID, errPublishBusy)
+	}
+	return unlock, nil
 }
 
 // pushNodeConfig loads the node's full config, building it UNDER the per-node
@@ -847,7 +926,7 @@ func (s *Service) lockPublish(ctx context.Context, nodeID int64) (func(), error)
 // converges immediately instead of waiting for the next debounce or drift
 // sweep.
 func (s *Service) pushNodeConfig(ctx context.Context, nodeID int64) error {
-	unlock, err := s.lockPublish(ctx, nodeID)
+	unlock, err := s.lockRoutePublish(ctx, nodeID)
 	if err != nil {
 		return err
 	}
@@ -984,7 +1063,7 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 	client := s.NodeClient(ctx, nodeID, apiURL)
 	caddyID := fmt.Sprintf("route_%d", routeID)
 
-	unlock, err := s.lockPublish(ctx, nodeID)
+	unlock, err := s.lockRoutePublish(ctx, nodeID)
 	if err != nil {
 		return err
 	}

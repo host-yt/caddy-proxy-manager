@@ -20,7 +20,8 @@ func hostsScopeDB(t *testing.T) *sql.DB {
 	for _, s := range []string{
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, plan_id INTEGER, node_group_id INTEGER, backend_ip TEXT)`,
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, name TEXT, node_group_id INTEGER,
-		   approved_at TEXT, is_enabled INTEGER DEFAULT 1, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
+		   approved_at TEXT, is_enabled INTEGER DEFAULT 1, is_draining INTEGER DEFAULT 0,
+		   tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE customer_wg_peer (id INTEGER PRIMARY KEY, client_id INTEGER, node_id INTEGER,
 		   assigned_ip TEXT, peer_group_id TEXT, status TEXT)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
@@ -199,6 +200,12 @@ func TestMoveRouteToNodeBoundary(t *testing.T) {
 	h := limitedAdminHandlers(db)
 	ctx := context.Background()
 
+	// Even a platform admin cannot place onto an enabled but draining node.
+	packageExec(t, db, "UPDATE caddy_nodes SET is_draining=1 WHERE id=2")
+	if _, err := h.moveRouteToNode(ctx, platformSess, 10, 2); err == nil || !strings.Contains(err.Error(), "draining") {
+		t.Fatalf("move to draining node: %v", err)
+	}
+	packageExec(t, db, "UPDATE caddy_nodes SET is_draining=0 WHERE id=2")
 	// Foreign group, unapproved and disabled nodes are all refused.
 	for _, dest := range []int64{2, 3, 4, 999} {
 		if _, err := h.moveRouteToNode(ctx, restrictedSess, 10, dest); err == nil {

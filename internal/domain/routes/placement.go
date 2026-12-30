@@ -105,7 +105,7 @@ func nodePlacement(ctx context.Context, db placementQueries, groupID int64) (pri
 		var rows *sql.Rows
 		rows, err = db.QueryContext(ctx,
 			`SELECT id FROM caddy_nodes
-			 WHERE node_group_id = ? AND is_enabled = 1 AND approved_at IS NOT NULL
+			 WHERE node_group_id = ? AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL
 			   AND current_routes < max_routes
 			 ORDER BY id ASC`, groupID)
 		if err != nil {
@@ -128,7 +128,7 @@ func nodePlacement(ctx context.Context, db placementQueries, groupID int64) (pri
 		var rows *sql.Rows
 		rows, err = db.QueryContext(ctx,
 			`SELECT id, health_status FROM caddy_nodes
-			 WHERE node_group_id = ? AND is_enabled = 1 AND approved_at IS NOT NULL
+			 WHERE node_group_id = ? AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL
 			   AND current_routes < max_routes
 			 ORDER BY CASE health_status WHEN 'healthy' THEN 0 WHEN 'down' THEN 2 ELSE 1 END,
 			          priority DESC, (current_routes / GREATEST(max_routes,1)) ASC, id ASC
@@ -162,7 +162,7 @@ func nodePlacement(ctx context.Context, db placementQueries, groupID int64) (pri
 	default: // single
 		err = db.QueryRowContext(ctx,
 			`SELECT id FROM caddy_nodes
-			 WHERE node_group_id = ? AND is_enabled = 1 AND approved_at IS NOT NULL
+			 WHERE node_group_id = ? AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL
 			   AND current_routes < max_routes
 			 ORDER BY (current_routes / GREATEST(max_routes,1)) ASC, priority DESC, id ASC
 			 LIMIT 1`, groupID).Scan(&primary)
@@ -184,7 +184,7 @@ func nodePlacement(ctx context.Context, db placementQueries, groupID int64) (pri
 func claimNodeWithCapacity(ctx context.Context, tx *sql.Tx, groupID, skipID int64) (int64, bool) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id FROM caddy_nodes
-		  WHERE node_group_id = ? AND id <> ? AND is_enabled = 1 AND approved_at IS NOT NULL
+		  WHERE node_group_id = ? AND id <> ? AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL
 		    AND current_routes < max_routes
 		  ORDER BY (current_routes / GREATEST(max_routes,1)) ASC, priority DESC, id ASC
 		  LIMIT 8`, groupID, skipID)
@@ -201,7 +201,7 @@ func claimNodeWithCapacity(ctx context.Context, tx *sql.Tx, groupID, skipID int6
 	rows.Close()
 	for _, id := range candidates {
 		res, err := tx.ExecContext(ctx,
-			"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
+			"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND is_enabled = 1 AND is_draining = 0 AND current_routes < max_routes",
 			id)
 		if err != nil {
 			return 0, false

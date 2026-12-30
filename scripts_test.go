@@ -10,6 +10,27 @@ import (
 	"time"
 )
 
+func TestInstallUpgradeDrainSequence(t *testing.T) {
+	b, err := os.ReadFile("docs/INSTALL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, remaining, _ := strings.Cut(string(b), "## 6. Upgrade")
+	const compose = "docker compose -f deploy/docker-compose.yml --env-file .env "
+	for _, step := range []string{
+		compose + "run --rm --no-deps app doctor",
+		"00189 or 00193", "single-node", "drain access and WAF logs",
+		"HPG_TELEMETRY_DRAINED=1 " + compose + "up -d app",
+		compose + "logs -f app", "\n" + compose + "up -d\n",
+	} {
+		var found bool
+		_, remaining, found = strings.Cut(remaining, step)
+		if !found {
+			t.Fatalf("missing or out-of-order upgrade step %q", step)
+		}
+	}
+}
+
 func TestWorkflowScannerPins(t *testing.T) {
 	pin := regexp.MustCompile(`^aquasec/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$`)
 	var scanner string

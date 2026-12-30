@@ -614,7 +614,7 @@ func (s *Service) reserveRouteNodes(ctx context.Context, tx *sql.Tx, routeID int
 	// the counter past max_routes. The WHERE clause makes the claim atomic:
 	// exactly one of them updates a row, the other is told to retry.
 	claim, err := tx.ExecContext(ctx,
-		"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
+		"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND is_enabled = 1 AND is_draining = 0 AND current_routes < max_routes",
 		nodeID)
 	if err != nil {
 		return nil, fmt.Errorf("node counter bump: %w", err)
@@ -656,7 +656,7 @@ func (s *Service) reserveRouteNodes(ctx context.Context, tx *sql.Tx, routeID int
 				// still lands on the peers that had room, and the assignment is
 				// only recorded for nodes whose slot we actually hold.
 				peerClaim, err := tx.ExecContext(ctx,
-					"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
+					"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND is_enabled = 1 AND is_draining = 0 AND current_routes < max_routes",
 					n)
 				if err != nil {
 					return nil, fmt.Errorf("peer counter bump: %w", err)

@@ -43,6 +43,39 @@ func TestTrustedRealIP_IgnoresClientHeadersByDefault(t *testing.T) {
 	}
 }
 
+func TestPanelHTTPS(t *testing.T) {
+	h := PanelHTTPS(ParseCIDRList([]string{"172.18.0.0/16"}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, tc := range []struct {
+		target, proto string
+		trusted       bool
+		want          int
+	}{
+		{"https://panel.example/auth/login", "", false, 204},
+		{"/auth/2fa", "https", true, 204},
+		{"/auth/2fa", "https", false, 403},
+		{"/auth/login", "", true, 403},
+		{"/admin", "http", true, 403},
+		{"/app/account", "", false, 403},
+		{"/install/", "", false, 204},
+		{"/readyz", "", false, 204},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if tc.trusted {
+			r.RemoteAddr = "172.18.0.5:12345"
+		}
+		if tc.proto != "" {
+			r.Header.Set("X-Forwarded-Proto", tc.proto)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != tc.want {
+			t.Errorf("%+v: got %d", tc, rec.Code)
+		}
+	}
+}
+
 // TestTrustedRealIP_PrefersVerifiedXFFEntry: the right-hand non-trusted XFF
 // hop wins even when a spoofable header is also present.
 func TestTrustedRealIP_PrefersVerifiedXFFEntry(t *testing.T) {

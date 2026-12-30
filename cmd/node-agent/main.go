@@ -558,6 +558,13 @@ func checkTunnel(ctx context.Context, c config, allowMissing bool, previous stri
 			break
 		}
 	}
+	cmd := exec.CommandContext(ctx, "wg", "pubkey")
+	cmd.Stdin = strings.NewReader(c.PrivateKey + "\n")
+	want, err := cmd.Output()
+	key := strings.TrimSpace(string(want))
+	if err != nil || !validPubkey(key) {
+		return fmt.Errorf("cannot derive public key from HPG_WG_PRIVATE_KEY")
+	}
 	if !found {
 		if allowMissing {
 			return nil
@@ -567,13 +574,6 @@ func checkTunnel(ctx context.Context, c config, allowMissing bool, previous stri
 	live, err := run(ctx, false, "wg", "show", c.Interface, "public-key")
 	if err != nil {
 		return fmt.Errorf("cannot verify WireGuard interface %s: %w", c.Interface, err)
-	}
-	cmd := exec.CommandContext(ctx, "wg", "pubkey")
-	cmd.Stdin = strings.NewReader(c.PrivateKey + "\n")
-	want, err := cmd.Output()
-	key := strings.TrimSpace(string(want))
-	if err != nil || !validPubkey(key) {
-		return fmt.Errorf("cannot derive public key from HPG_WG_PRIVATE_KEY")
 	}
 	live = strings.TrimSpace(live)
 	if previous != "" {

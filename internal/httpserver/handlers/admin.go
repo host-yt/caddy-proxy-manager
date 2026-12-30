@@ -64,6 +64,7 @@ type AdminHandlers struct {
 	Sessions   *auth.Manager
 	Templates  *view.AdminTemplates
 	Logger     *slog.Logger
+	AppURL     string                             // validated runtime APP_URL
 	State      *installstate.Manager              // for at-rest crypto on SMTP password
 	Config     *adminConfigRefs                   // pointers the admin can mutate live
 	ResyncNode func(context.Context, int64) error // injected from routes.Service
@@ -363,6 +364,12 @@ func (h *AdminHandlers) render(w http.ResponseWriter, page string, data any) {
 }
 
 func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errMsg string) {
+	u, err := url.Parse(path)
+	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(path, "/") ||
+		strings.HasPrefix(path, "//") || strings.HasPrefix(u.Path, "//") ||
+		strings.Contains(u.Path, "\\") || strings.ContainsFunc(u.Path, unicode.IsControl) {
+		path = "/admin"
+	}
 	var parts []string
 	if flash != "" {
 		parts = append(parts, "flash="+escapeQuery(flash))
@@ -377,7 +384,7 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 		}
 		path += sep + strings.Join(parts, "&")
 	}
-	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // callers pass local paths; values are escaped
+	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // The destination is restricted to local paths above.
 }
 
 // escapeQuery percent-encodes a flash/diagnostic message for a query value.
@@ -1358,15 +1365,16 @@ func (h *AdminHandlers) NodesToggle(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	// Enabling requires approval; disabling is always allowed.
+	// Keep the management peer reachable through migration cleanup.
 	res, err := db.ExecContext(ctx,
-		"UPDATE caddy_nodes SET is_enabled = NOT is_enabled WHERE id = ? AND (is_enabled = 1 OR approved_at IS NOT NULL)", id)
+		`UPDATE caddy_nodes SET is_enabled = NOT is_enabled WHERE id = ?
+		    AND ((is_enabled = 1 AND is_draining = 0) OR (is_enabled = 0 AND approved_at IS NOT NULL))`, id)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", "toggle failed")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		redirectWithFlash(w, r, "/admin/nodes", "", "approve the node first - enabling requires approval")
+		redirectWithFlash(w, r, "/admin/nodes", "", "approve before enabling or finish migration before disabling")
 		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -1385,6 +1393,12 @@ func (h *AdminHandlers) NodesDelete(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	unlock, err := lockNodeDeletion(ctx, db, id)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/nodes", "", sanitizeErr(err))
+		return
+	}
+	defer unlock()
 	if err := clearReplicaNode(ctx, db, h.Routes, id); err != nil {
 		if errors.Is(err, errNodeHasRoutes) {
 			redirectWithFlash(w, r, "/admin/nodes", "", err.Error())
@@ -1482,7 +1496,14 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 	if force {
 		mode = forceDecommissionNode
 	}
-	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, mode)
+	// Hold the migration lock through ClearNode and deletion, including retries.
+	unlock, err := routes.LockMigration(ctx, db, id)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/nodes", "", sanitizeErr(err))
+		return
+	}
+	defer unlock()
+	moved, dests, err := h.migrateNodeRoutesLocked(ctx, db, id, groupID, mode)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("decommission stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
@@ -1742,8 +1763,12 @@ func (h *AdminHandlers) NodesBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		case "disable":
-			if _, derr := db.ExecContext(ctx,
-				"UPDATE caddy_nodes SET is_enabled=0 WHERE id=?", id); derr != nil {
+			res, derr := db.ExecContext(ctx, "UPDATE caddy_nodes SET is_enabled=0 WHERE id=? AND is_draining=0", id)
+			var changed int64
+			if derr == nil {
+				changed, derr = res.RowsAffected()
+			}
+			if derr != nil || changed == 0 {
 				fail++
 				continue
 			}
@@ -2796,7 +2821,7 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		if terr == nil {
 			terr = h.Mailer.Send(ctx, email, "Set your Hostyt Proxy password", "password_reset", map[string]any{
-				"Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": publicBaseURL(r, h.appURL()) + "/auth/reset?token=" + token,
+				"Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": h.invitationURL(r, token),
 				"ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			})
 		}
@@ -2818,14 +2843,12 @@ func randomInvitePassword() string {
 	return hex.EncodeToString(b)
 }
 
-// appURL returns the configured public panel URL without a trailing slash.
-func (h *AdminHandlers) appURL() string {
-	if h.State != nil {
-		if st := h.State.Get(); st.App != nil {
-			return strings.TrimRight(st.App.URL, "/")
-		}
+func (h *AdminHandlers) invitationURL(r *http.Request, token string) string {
+	base := h.AppURL
+	if base == "" {
+		base = appURLFromInstallState(h.State)
 	}
-	return ""
+	return publicBaseURL(r, base) + "/auth/reset?token=" + token
 }
 
 // redirectStaffClient refuses a client action whose login is a staff account.
@@ -4714,7 +4737,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 			PasswordLoginDisabled: kv["oidc.password_login_disabled"] == "1",
 			AllowUnverifiedEmail:  kv["oidc.allow_unverified_email"] == "1",
 		}
-		d.OAuthProviders = h.loadOAuthProviderViews(ctx, db, d.AppURL)
+		d.OAuthProviders = h.loadOAuthProviderViews(ctx, db)
 		d.SMSOTPAvailable = kv["sms_otp_available"] == "1"
 		d.APIDocsPublic = kv["apidocs.public_enabled"] != "0"
 		d.Require2FAEnvForced = h.Enforce2FAEnv

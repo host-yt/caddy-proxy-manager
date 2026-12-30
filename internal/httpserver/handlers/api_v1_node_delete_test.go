@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +15,34 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
+
+func TestNodeDeleteRefusesActiveAndPendingMigrations(t *testing.T) {
+	db := handoffDB(t)
+	packageExec(t, db, "DELETE FROM routes")
+	admin, api := pushQueueHandlers(db), newResellerAPIHandlers(db)
+	check := func(want string) {
+		t.Helper()
+		ctx := middleware.ContextWithAPICaller(t.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"})
+		rec := httptest.NewRecorder()
+		api.NodeDelete(rec, withNodeID(httptest.NewRequestWithContext(ctx, http.MethodDelete, "/", nil), "1"))
+		loc := packagePost(admin.NodesDelete, platformSess, "1", nil).Header().Get("Location")
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), want) || !strings.Contains(loc, want) ||
+			countRows(t, db, "SELECT COUNT(*) FROM caddy_nodes WHERE id=1 AND wg_public_key='source-key'") != 1 {
+			t.Fatalf("API %d %s, admin %q", rec.Code, rec.Body.String(), loc)
+		}
+	}
+	for _, phase := range []string{"planning", "handoff", "rollback", "restore", "cleanup"} {
+		packageExec(t, db, "UPDATE caddy_nodes SET is_draining=1, migration_phase=? WHERE id=1", phase)
+		check("pending")
+	}
+	packageExec(t, db, "UPDATE caddy_nodes SET is_draining=0, migration_phase=NULL WHERE id=1")
+	unlock, err := routes.LockMigration(t.Context(), db, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	check("already")
+}
 
 // Deleting a node that still carries a secondary copy of a route must first
 // empty its Caddy config; if that fails the node stays managed.
