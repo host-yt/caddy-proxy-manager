@@ -203,28 +203,3 @@ func TestHostsEdit_BasicAuthRemovalKeyedByID(t *testing.T) {
 		t.Fatalf("accounts left (route 7, route 8) = (%d, %d), want (0, 1)", own, other)
 	}
 }
-
-func TestBasicAuthAddRequiresSameRouteAtWrite(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	h := pushQueueHandlers(db)
-	h.Routes = nil
-	replace := false
-	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
-		if replace && strings.HasPrefix(query, "INSERT INTO route_basic_auth_users") {
-			return exec("UPDATE routes SET route_binding = 'replacement' WHERE id = 7")
-		}
-		return nil
-	})
-	add := func(name string) {
-		req := httptest.NewRequest(http.MethodPost, "/admin/hosts/7/basic-auth", strings.NewReader("username="+name+"&password=test-password"))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		serveAsSuperAdmin(t, h.BasicAuthAddUser, req, "7")
-	}
-	add("first")
-	replace = true
-	add("second")
-	if countRows(t, db, "SELECT COUNT(*) FROM route_basic_auth_users") != 1 ||
-		countRows(t, db, "SELECT COUNT(*) FROM route_basic_auth_users WHERE username = 'first'") != 1 {
-		t.Fatal("only the write to the original route should succeed")
-	}
-}

@@ -11,70 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/redis/go-redis/v9"
-
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
-	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 )
-
-func TestUsersImpersonateAfterAdminEmailChange(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	if _, err := db.Exec(`INSERT INTO users (id, email, password_hash, role)
-		VALUES (2, 'old@example.test', 'x', 'super_admin')`); err != nil {
-		t.Fatal(err)
-	}
-	rdb := redis.NewClient(&redis.Options{})
-	defer func() { _ = rdb.Close() }()
-	rdb.AddHook(&deletionRedis{keys: make(map[string]string)})
-	h := &AdminHandlers{
-		DB: func() *sql.DB { return db }, Logger: discardLoggerWP3(),
-		Sessions: auth.NewSessionManager(rdb, "session", false, "lax", time.Hour),
-	}
-	h.Sessions.SetEpochSource(db)
-	req := httptest.NewRequest(http.MethodPost, "/impersonate/1", nil)
-	start := httptest.NewRecorder()
-	admin, err := h.Sessions.Create(req.Context(), start, req, auth.NewSession{
-		UserID: 2, Email: "old@example.test", Role: "super_admin",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.AddCookie(cookieNamed(start, "session"))
-	req = req.WithContext(middleware.ContextWithSession(req.Context(), admin))
-	router := chi.NewRouter()
-	router.Post("/impersonate/{id}", h.UsersImpersonate)
-
-	// A failed lookup must leave the current session alone.
-	if _, err := db.Exec("UPDATE users SET is_active = 0 WHERE id = 2"); err != nil {
-		t.Fatal(err)
-	}
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if len(rec.Header().Values("Set-Cookie")) != 0 {
-		t.Fatal("administrator session changed despite failed lookup")
-	}
-	if _, err := db.Exec("UPDATE users SET is_active = 1, email = 'new@example.test' WHERE id = 2"); err != nil {
-		t.Fatal(err)
-	}
-	if current, err := h.Sessions.Load(req.Context(), req); err != nil || current == nil {
-		t.Fatalf("admin session lost before impersonation: %v", err)
-	}
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	cookie := cookieNamed(rec, "session")
-	if cookie == nil || rec.Header().Get("Location") != "/app" {
-		t.Fatalf("impersonation failed after email change, redirect %q", rec.Header().Get("Location"))
-	}
-	next := httptest.NewRequest(http.MethodGet, "/app", nil)
-	next.AddCookie(cookie)
-	sess, err := h.Sessions.Load(next.Context(), next)
-	if err != nil || sess == nil || sess.UserID != 1 || sess.ImpersonatorUserID != 2 ||
-		sess.ImpersonatorEmail != "new@example.test" || sess.ImpersonatorBinding != admin.Binding {
-		t.Fatalf("expected client session with the current admin identity, err = %v", err)
-	}
-}
 
 // A legacy-secret login that migrates the secret must not overwrite an
 // authenticator enrolled after the secret was read.

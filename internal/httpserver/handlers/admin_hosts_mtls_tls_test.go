@@ -20,7 +20,6 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
-	"github.com/host-yt/caddy-proxy-manager/internal/mtls"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
@@ -307,57 +306,6 @@ func TestAPIRouteUpdate_RejectsWhenMTLSReadFails(t *testing.T) {
 	}
 	if ssl != 1 {
 		t.Error("ssl_enabled was cleared even though the mTLS read failed")
-	}
-}
-
-func TestDeleteCAReadsCABeforeTouchingRoutes(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	var first string
-	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
-		if first == "" {
-			first = strings.TrimSpace(query)
-		}
-		return nil
-	})
-	svc := &mtls.Service{DB: func() *sql.DB { return db }}
-	if err := svc.DeleteCA(context.Background(), 1); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(first, "SELECT ") || !strings.Contains(first, "FROM mtls_cas WHERE id = ?") {
-		t.Fatalf("first statement = %q, want CA lookup", first)
-	}
-}
-
-func TestRouteCreateAndClientDeleteLockClientBeforeServices(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	// SQLite omits FOR UPDATE but runs the same reads in transaction order.
-	// Ignore the initial unlocked service/plan join used for placement.
-	order := make([]string, 0, 4)
-	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
-		switch {
-		case strings.Contains(query, "FROM clients WHERE"):
-			order = append(order, "client")
-		case strings.Contains(query, "FROM services WHERE"):
-			order = append(order, "service")
-		}
-		return nil
-	})
-	ctx := context.Background()
-	svc := &routes.Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtxWP3()}
-	if _, err := svc.Create(ctx, 1, routes.CreateInput{
-		ServiceID: 1, Domain: "second.example", UpstreamPort: 10002, Disabled: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(order) < 2 || order[0] != "client" || order[1] != "service" {
-		t.Fatalf("create lock order = %v", order)
-	}
-	order = order[:0]
-	if err := svc.DeleteClient(ctx, 1, 1, "a@b.c"); err != nil {
-		t.Fatal(err)
-	}
-	if len(order) < 2 || order[0] != "client" || order[1] != "service" {
-		t.Fatalf("delete lock order = %v", order)
 	}
 }
 

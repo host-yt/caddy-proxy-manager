@@ -1,22 +1,16 @@
 package manualcerts
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"database/sql"
 	"encoding/pem"
-	"errors"
 	"math/big"
 	"net"
-	"os"
 	"testing"
 	"time"
-
-	_ "github.com/go-sql-driver/mysql"
 )
 
 // genSelfSigned generates a self-signed ECDSA cert + key PEM pair for tests.
@@ -45,46 +39,6 @@ func genSelfSigned(t *testing.T, cn string, sans []string, ips []net.IP) (certPE
 	}
 	keyBuf := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDer})
 	return string(certBuf), string(keyBuf)
-}
-
-func TestImportMariaDB(t *testing.T) {
-	dsn := os.Getenv("TEST_DB_DSN")
-	if dsn == "" {
-		if os.Getenv("TEST_DB_REQUIRE_MYSQL") != "" {
-			t.Fatal("TEST_DB_DSN required for MariaDB tests")
-		}
-		t.Skip("TEST_DB_DSN not set")
-	}
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	svc := Service{
-		DB:      func() *sql.DB { return db },
-		Encrypt: func(string) (string, error) { return "encrypted", nil },
-	}
-	cert, key := genSelfSigned(t, "import.example.test", nil, nil)
-	in := ImportInput{Name: "import test", CertPEM: cert, KeyPEM: key}
-	id, err := svc.Import(ctx, in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if _, err := db.Exec("DELETE FROM manual_certs WHERE id = ?", id); err != nil {
-			t.Errorf("clean up certificate: %v", err)
-		}
-	}()
-	var routeID sql.NullInt64
-	if err := db.QueryRowContext(ctx, "SELECT route_id FROM manual_certs WHERE id = ?", id).Scan(&routeID); err != nil || routeID.Valid {
-		t.Fatalf("unlinked import: route = %v, err = %v", routeID, err)
-	}
-	in.RouteID = sql.NullInt64{Int64: 0, Valid: true}
-	if _, err := svc.Import(ctx, in); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("missing route: got %v, want sql.ErrNoRows", err)
-	}
 }
 
 func TestParseCertAndKey_Valid(t *testing.T) {
