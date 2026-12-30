@@ -34,12 +34,18 @@
       <p class="mt-2 t-caption">Public host mappings and upstream ports.</p>
     </div>
     <div class="r-card">
+      {{if .ScopeLimited}}
+      <p class="t-eyebrow">Tunnels</p>
+      <p class="mt-2 t-display tabular-nums">{{.Counts.ActiveTunnels}}/{{.Counts.Tunnels}}</p>
+      <p class="mt-2 t-caption">Active WireGuard peers in your scope.</p>
+      {{else}}
       <p class="t-eyebrow">Fleet / tunnels</p>
       <div class="mt-2 flex items-end justify-between gap-3">
         <p class="t-display tabular-nums">{{.Counts.HealthyNodes}}/{{.Counts.Nodes}}</p>
         <span class="r-pill {{if eq .Counts.ActiveTunnels .Counts.Tunnels}}r-pill-success{{else}}r-pill-warning{{end}} shrink-0">{{.Counts.ActiveTunnels}} WG</span>
       </div>
       <p class="mt-2 t-caption">Healthy edge nodes and active WireGuard peers.</p>
+      {{end}}
     </div>
   </section>
 
@@ -356,7 +362,7 @@
               <p class="t-eyebrow">Nodes</p>
               <h2 class="mt-1 t-h3 font-semibold">Fleet edge</h2>
             </div>
-            {{if gt .Counts.Nodes .Limits.Nodes}}<span class="r-pill r-pill-warning shrink-0">clipped</span>{{end}}
+            {{if and (not .ScopeLimited) (gt .Counts.Nodes .Limits.Nodes)}}<span class="r-pill r-pill-warning shrink-0">clipped</span>{{end}}
           </div>
         </div>
         <div>
@@ -370,15 +376,18 @@
               <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.HealthStatus}}</span>
             </div>
             <div class="mt-3 grid grid-cols-2 gap-2">
+              {{if not $.ScopeLimited}}
               <div class="rounded-lg px-2.5 py-2" style="background:rgb(var(--surface-2))">
                 <p class="t-caption">route load</p>
                 <p class="font-mono tabular-nums t-small" style="color:rgb(var(--text))">{{.CurrentRoutes}}/{{.MaxRoutes}}</p>
               </div>
+              {{end}}
               <div class="rounded-lg px-2.5 py-2" style="background:rgb(var(--surface-2))">
                 <p class="t-caption">visible here</p>
                 <p class="font-mono tabular-nums t-small" style="color:rgb(var(--text))">{{.RoutesShown}}R / {{.TunnelsShown}}WG</p>
               </div>
             </div>
+            {{if not $.ScopeLimited}}
             {{if .TunnelEnabled}}
             <div class="mt-3 rounded-lg px-3 py-2 t-small" style="background:rgb(var(--success)/.10);color:rgb(var(--success));border:1px solid rgb(var(--success)/.25)">
               <div class="flex min-w-0 items-center justify-between gap-2">
@@ -390,6 +399,7 @@
             </div>
             {{else}}
             <div class="mt-3 rounded-lg px-3 py-2 t-caption" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">WG disabled on this node.</div>
+            {{end}}
             {{end}}
             {{if .Tunnels}}
             <div class="mt-3 space-y-1.5">

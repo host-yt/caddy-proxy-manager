@@ -11,6 +11,7 @@ func TestValidateEndpoint(t *testing.T) {
 		"203.0.113.7:51820":                  true,
 		"[2001:db8::1]:51820":                true,
 		"vpn:1":                              true,
+		"vpn_1.example.com:51820":            false,
 		"vpn.example.com":                    false,
 		"vpn.example.com:0":                  false,
 		"vpn.example.com:65536":              false,

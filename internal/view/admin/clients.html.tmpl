@@ -136,6 +136,7 @@
                 data-extref="{{.ExternalRef}}"
                 data-tag="{{.Tag}}"
                 data-category="{{.Category}}"
+                data-ai-chat="{{if .AIChatEnabled}}1{{else}}0{{end}}"
                 data-cf="{{.CustomFieldsJSON}}">Edit</button>
               <form method="POST" action="/admin/clients/{{.ID}}/delete" class="contents" data-confirm="Delete client {{.DisplayName}} and their user account?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -194,6 +195,13 @@
           <label class="t-eyebrow block mb-1.5">Email (login)</label>
           <input name="email" type="email" required placeholder="ops@acme.com" class="r-input w-full">
         </div>
+        <label id="cli-chat-field" class="hidden">
+          <span class="t-eyebrow block mb-1.5">{{T .Lang "client.ai_chat"}}</span>
+          <select name="ai_chat_enabled" disabled class="r-select w-full cursor-pointer">
+            <option value="1">{{T .Lang "common.enabled"}}</option>
+            <option value="0">{{T .Lang "common.disabled"}}</option>
+          </select>
+        </label>
         <!-- Create-only: password is set on creation, never touched on edit. -->
         <div id="cli-password-field">
           <label class="t-eyebrow block mb-1.5">Initial password</label>
@@ -285,11 +293,15 @@
   function close() { modal.classList.add("hidden"); }
 
   var pwInput = form.elements["password"];
+  var chatField = document.getElementById("cli-chat-field");
+  var chatInput = form.elements["ai_chat_enabled"];
 
   // open modal from both header and empty-state buttons
   function openNewModal() {
     form.reset();
     form.action = "/admin/clients";
+    chatField.classList.add("hidden");
+    chatInput.disabled = true;
     if (title) title.textContent = "New client";
     if (submit) submit.textContent = "Create client";
     if (pwField) pwField.classList.remove("hidden");
@@ -310,6 +322,9 @@
       var d = this.dataset;
       form.reset();
       form.action = "/admin/clients/" + d.id + "/edit";
+      chatField.classList.remove("hidden");
+      chatInput.disabled = false;
+      chatInput.value = d.aiChat;
       if (title) title.textContent = "Edit client";
       if (submit) submit.textContent = "Save changes";
       if (pwField) pwField.classList.add("hidden");

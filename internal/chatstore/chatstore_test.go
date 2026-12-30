@@ -93,6 +93,44 @@ func TestAppendOwnerBoundAndTailLimit(t *testing.T) {
 	}
 }
 
+func TestAppendMessageRefreshesRetentionAtomically(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`CREATE TABLE settings (key TEXT, value TEXT)`,
+		`INSERT INTO settings VALUES ('ai.chat_retention_days', '7')`,
+		`CREATE TABLE ai_chat_sessions (id INTEGER PRIMARY KEY, user_id INTEGER, updated_at DATETIME)`,
+		`INSERT INTO ai_chat_sessions VALUES (1, 10, '2000-01-01'), (2, 10, '2000-01-01'), (3, 20, '2000-01-01')`,
+		`CREATE TABLE ai_chat_messages (id INTEGER PRIMARY KEY, session_id INTEGER, role TEXT, content TEXT CHECK(content <> ''))`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	st := chatstore.New(db)
+	if _, err := st.AppendMessage(ctx, 10, 1, "assistant", "reply"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendMessage(ctx, 10, 2, "user", ""); err == nil {
+		t.Fatal("expected the insert to fail")
+	}
+	if _, err := st.AppendMessage(ctx, 10, 3, "user", "foreign"); !errors.Is(err, chatstore.ErrNotFound) {
+		t.Fatalf("foreign append: %v", err)
+	}
+	if n, err := st.PruneChats(ctx); err != nil || n != 2 {
+		t.Fatalf("pruned %d sessions, want both inactive sessions: %v", n, err)
+	}
+	var id int64
+	if err := db.QueryRow("SELECT id FROM ai_chat_sessions").Scan(&id); err != nil || id != 1 {
+		t.Fatalf("expected only the active thread to remain, got %d: %v", id, err)
+	}
+}
+
 // New must return a non-nil Store even when given a nil DB; the nil DB will
 // only panic when a method is actually called - construction itself is safe.
 func TestNewNotNil(t *testing.T) {
