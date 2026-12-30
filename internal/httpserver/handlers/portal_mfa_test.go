@@ -359,7 +359,16 @@ func TestPortal2FAMissingChallengeBack(t *testing.T) {
 		{"/team-a?next=//other.example&back=/public", "/team-a?next=//other.example&back=/public"},
 		{"/public", "/"},
 		{"//other.example/team-a", "/"},
+		{"/%2Fother.example/team-a", "/"},
 	} {
+		want := portalLoginPath + "?back=" + url.QueryEscape(tc.want)
+		page := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://app.example/hpg-portal/2fa?back="+url.QueryEscape(tc.back), nil)
+		h.Portal2FAPage(page, req)
+		if got := page.Header().Get("Location"); page.Code != http.StatusSeeOther || got != want {
+			t.Errorf("GET /hpg-portal/2fa back %q: got %d %q, want 303 %q", tc.back, page.Code, got, want)
+		}
+
 		for _, path := range []string{"/hpg-portal/2fa", "/hpg-portal/2fa/send"} {
 			rec := httptest.NewRecorder()
 			req := portalPost(path, url.Values{"back": {tc.back}})
@@ -368,7 +377,7 @@ func TestPortal2FAMissingChallengeBack(t *testing.T) {
 			} else {
 				h.Portal2FASubmit(rec, req)
 			}
-			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != portalLoginPath+"?back="+url.QueryEscape(tc.want) {
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
 				t.Errorf("%s back %q: got %d %q", path, tc.back, rec.Code, rec.Header().Get("Location"))
 			}
 		}

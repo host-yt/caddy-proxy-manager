@@ -541,7 +541,9 @@ func (h *PortalHandlers) portalRetryBack(r *http.Request) string {
 }
 
 func redirectPortalLogin(w http.ResponseWriter, r *http.Request, back string) {
-	http.Redirect(w, r, portalLoginURL(back), http.StatusSeeOther)
+	q := url.Values{}
+	q.Set("back", back)
+	http.Redirect(w, r, portalLoginPath+"?"+q.Encode(), http.StatusSeeOther)
 }
 
 // portal2FAView fills the enrolled-factor picker for the challenge, selecting want
