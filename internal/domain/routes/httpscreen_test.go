@@ -966,10 +966,33 @@ func TestScreenHTTPSetPinsPrimaryWhenPoolEmpties(t *testing.T) {
 	}
 }
 
-// A stored resolver would make the renderer emit dynamic_upstreams on the
-// primary name and ignore the pool, so the deny-set-only primary would be
-// dialed unpinned. With a pool the panel picks the addresses: the resolver
-// goes and the screened pool is what gets dialed.
+func TestHTTPPoolScreensReservedPrimaryOnlyOnFallback(t *testing.T) {
+	t.Setenv("REDIS_ADDR", "10.0.0.9:6379")
+	t.Setenv("APP_INTERNAL_HOST", "10.0.0.2")
+	t.Setenv("CADDY_ADMIN_URL", "")
+	svc := &Service{DB: lifecycleDB(t)}
+	built := []caddyapi.Route{
+		{ID: "1", UpstreamIP: "10.0.0.9", UpstreamPort: 6379,
+			Upstreams: []caddyapi.Upstream{{Host: "10.0.0.9", Port: 8080}}},
+		{ID: "2", UpstreamIP: "10.0.0.9", UpstreamPort: 6379,
+			Upstreams: []caddyapi.Upstream{{Host: "127.0.0.1", Port: 2019}}},
+	}
+	out, ids, drops, _, err := svc.screenHTTPTargets(t.Context(), 1, built, []int64{1, 2}, []int64{1, 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, ids = served(t, out, ids)
+	if len(out) != 1 || ids[0] != 1 || len(drops) != 2 ||
+		drops[0].part != "upstream" || drops[1].part != "primary backend" {
+		t.Fatalf("only the empty pool should fall back and be rejected, served=%v drops=%+v", ids, drops)
+	}
+	raw, err := json.Marshal(caddyapi.BuildRoute(out[0]))
+	if err != nil || !strings.Contains(string(raw), `"dial":"10.0.0.9:8080"`) || strings.Contains(string(raw), "10.0.0.9:6379") {
+		t.Fatalf("expected only the safe pool dial, got %s, err=%v", raw, err)
+	}
+}
+
+// A stored resolver must not override a screened pool and dial the unused primary.
 func TestScreenHTTPSetPoolDropsResolverOverride(t *testing.T) {
 	infra := screenTestInfra(t)
 	built := []caddyapi.Route{

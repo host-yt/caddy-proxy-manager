@@ -19,6 +19,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 func l4Admin() string {
@@ -52,6 +54,14 @@ func postLoad(t *testing.T, admin string, cfg map[string]any) (int, string) {
 // reachable - provisioning validates the schema without dialing them.
 func TestLayer4LoadShapes(t *testing.T) {
 	admin := l4Admin()
+	hosts, err := NormalizeStreamMatchValues("http_host", []string{"DB.example", "db.example", "app.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := streamguard.New().ScreenAndPinAddress(t.Context(), "10.0.0.5:+80")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name   string
 		routes []StreamRoute
@@ -60,6 +70,7 @@ func TestLayer4LoadShapes(t *testing.T) {
 		{"udp", []StreamRoute{{ID: 2, Protocol: "udp", ListenPort: 15002, Upstreams: []StreamUpstream{{Address: "127.0.0.1:9"}}}}},
 		{"sni_match", []StreamRoute{{ID: 3, Protocol: "tcp", ListenPort: 15003, MatchMode: "sni", MatchValues: []string{"db.example.com"}, Upstreams: []StreamUpstream{{Address: "127.0.0.1:9"}}}}},
 		{"http_host_match", []StreamRoute{{ID: 4, Protocol: "tcp", ListenPort: 15004, MatchMode: "http_host", MatchValues: []string{"app.example.com"}, Upstreams: []StreamUpstream{{Address: "127.0.0.1:9"}}}}},
+		{"normalized_hosts", []StreamRoute{{ID: 10, Protocol: "tcp", ListenPort: 15010, MatchMode: "http_host", MatchValues: hosts, Upstreams: []StreamUpstream{{Address: addr}}}}},
 		{"lb_multi", []StreamRoute{{ID: 5, Protocol: "tcp", ListenPort: 15005, LBPolicy: "least_conn", Upstreams: []StreamUpstream{{Address: "127.0.0.1:9", Weight: 3}, {Address: "127.0.0.1:10", Weight: 1}}}}},
 		{"proxy_proto_in", []StreamRoute{{ID: 6, Protocol: "tcp", ListenPort: 15006, ProxyProtoIn: "v2", ProxyProtoTrusted: []string{"127.0.0.1/32"}, Upstreams: []StreamUpstream{{Address: "127.0.0.1:9"}}}}},
 		{"proxy_proto_out", []StreamRoute{{ID: 7, Protocol: "tcp", ListenPort: 15007, ProxyProtoOut: "v1", Upstreams: []StreamUpstream{{Address: "127.0.0.1:9"}}}}},

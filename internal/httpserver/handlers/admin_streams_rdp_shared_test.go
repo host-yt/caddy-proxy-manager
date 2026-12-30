@@ -175,3 +175,58 @@ func TestStreamsRDPLoginPrefixClash(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamsRDPDefaultOwner(t *testing.T) {
+	h, owner := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'l4')")
+	packageExec(t, db, "INSERT INTO resellers (id,name,slug,status,reseller_plan_id) VALUES (8,'other','other','active',9)")
+	packageExec(t, db, "INSERT INTO users (id,email,password_hash,role,reseller_id) VALUES (4,'other@example.org','x','admin',8),(5,'root@example.org','x','super_admin',NULL)")
+	other := &auth.Session{UserID: 4, Role: "admin", ResellerID: 8}
+	root := &auth.Session{UserID: 5, Role: "super_admin"}
+	form := url.Values{
+		"protocol": {"tcp"}, "upstream_port": {"3389"}, "backend_ip": {"10.0.0.10"},
+		"node_id": {"1"}, "match_mode": {"rdp"},
+	}
+	post := func(actor *auth.Session, id, port, prefix string, refuse bool) {
+		t.Helper()
+		form.Set("listen_port", port)
+		form.Set("match_values", prefix)
+		handler := h.StreamsCreate
+		if id != "" {
+			handler = h.StreamsUpdate
+		}
+		rec := packagePost(handler, actor, id, form)
+		loc := rec.Header().Get("Location")
+		if loc == "" || strings.Contains(loc, "err=") != refuse ||
+			(refuse && !strings.Contains(loc, "RDP+listener+unavailable")) {
+			t.Fatalf("port %s prefix %q: refuse=%v, got %d %s", port, prefix, refuse, rec.Code, loc)
+		}
+	}
+	post(owner, "", "443", "", false)
+	post(other, "", "443", "a", true)
+	post(other, "", "80", "a", false)
+	var id string
+	if err := db.QueryRow("SELECT id FROM stream_routes WHERE listen_port=80").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	post(other, id, "443", "a", true)
+	post(owner, "", "80", "", true)
+	post(owner, "", "443", "b", false)
+	post(root, "", "443", "c", false)
+	var total, moved int
+	if err := db.QueryRow("SELECT COUNT(*), SUM(listen_port=443 AND match_values='a') FROM stream_routes").Scan(&total, &moved); err != nil || total != 4 || moved != 0 {
+		t.Fatalf("total=%d moved=%d err=%v", total, moved, err)
+	}
+
+	// Repeat the check with the default appearing after the first read.
+	packageExec(t, db, "DELETE FROM stream_routes WHERE listen_port=443")
+	setMTLSSQLHook(t, func(exec func(string) error, q string) error {
+		if q == streamRDPRowSQL {
+			return exec(`INSERT INTO stream_routes (service_id,caddy_node_id,protocol,listen_port,upstream_port,match_mode,share_key)
+				VALUES (1,1,'tcp',443,3389,'rdp','rdp:*')`)
+		}
+		return nil
+	})
+	post(other, id, "443", "a", true)
+}

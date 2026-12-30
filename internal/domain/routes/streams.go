@@ -54,6 +54,9 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 			return nil, fmt.Errorf("stream route scan: %w", err)
 		}
 		clients[r.ID] = client
+		if r.MatchMode == "sni" || r.MatchMode == "http_host" {
+			matchValuesCSV = strings.ReplaceAll(matchValuesCSV, "\n", ",")
+		}
 		r.MatchValues = splitCSV(matchValuesCSV)
 		r.CIDRAllow = splitCSV(cidrAllow)
 		r.CIDRDeny = splitCSV(cidrDeny)
@@ -107,17 +110,22 @@ func screenOwnedStreamSet(ctx context.Context, infra *streamguard.InfraTargets, 
 	// the oldest row keeps the listener instead of a silent last-write-wins.
 	owner := map[string]int64{}
 	for _, r := range in {
-		local := owners.streamTargets(infra, clients[r.ID])
-		primary := infra
-		if len(r.Upstreams) == 0 {
-			primary = local
-		}
-		pinnedIP, perr := primary.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
-		if perr != nil {
-			rejected = append(rejected, streamReject{r, perr})
+		values, err := caddyapi.NormalizeStreamMatchValues(r.MatchMode, r.MatchValues)
+		if err != nil {
+			rejected = append(rejected, streamReject{r, err})
 			continue
 		}
-		r.UpstreamIP = pinnedIP
+		r.MatchValues = values
+		local := owners.streamTargets(infra, clients[r.ID])
+		// A nonempty pool replaces the legacy dial entirely.
+		if len(r.Upstreams) == 0 {
+			pinnedIP, err := local.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
+			if err != nil {
+				rejected = append(rejected, streamReject{r, err})
+				continue
+			}
+			r.UpstreamIP = pinnedIP
+		}
 		var bad error
 		for i, u := range r.Upstreams {
 			pinned, uerr := local.ScreenAndPinAddress(ctx, u.Address)
@@ -168,7 +176,7 @@ func (s *Service) quarantineStream(ctx context.Context, r caddyapi.StreamRoute, 
 		return
 	}
 	if s.Logger != nil {
-		s.Logger.Warn("stream quarantined: unsafe destination", "stream_id", r.ID,
+		s.Logger.Warn("stream quarantined", "stream_id", r.ID,
 			"listen_port", r.ListenPort, "reason", reason)
 	}
 	audit.Write(ctx, s.DB, s.Logger, nil, audit.Entry{

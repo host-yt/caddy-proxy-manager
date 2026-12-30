@@ -2,10 +2,64 @@ package streamguard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/netip"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
+
+func TestInfraPublicAddressesRequireApproval(t *testing.T) {
+	withResolver(t, func(context.Context, string) ([]netip.Addr, error) {
+		return nil, errors.New("unavailable")
+	})
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`CREATE TABLE caddy_nodes (public_ip TEXT, public_hostname TEXT, wg_ip TEXT, api_url TEXT, tunnel_subnet TEXT, approved_at TIMESTAMP)`,
+		`CREATE TABLE settings ("key" TEXT, value TEXT)`,
+		`INSERT INTO caddy_nodes VALUES ('203.0.113.7','edge.example','10.66.0.5','http://agent.example:2021','100.96.0.0/24',NULL)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, approved := range []bool{false, true} {
+		if approved {
+			if _, err := db.Exec("UPDATE caddy_nodes SET approved_at = CURRENT_TIMESTAMP"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		infra, err := LoadInfraTargets(t.Context(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for host, denied := range map[string]bool{
+			"203.0.113.7": approved, "edge.example": approved,
+			"10.66.0.5": true, "agent.example": true, "100.96.0.1": true,
+		} {
+			if infra.Blocked(host) != denied {
+				t.Errorf("approved=%v: Blocked(%q) should be %v", approved, host, denied)
+			}
+		}
+	}
+}
+
+func TestScreenAndPinAddressCanonicalPort(t *testing.T) {
+	got, err := New().ScreenAndPinAddress(t.Context(), "10.0.0.5:+80")
+	if err != nil || got != "10.0.0.5:80" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
 
 func testInfra(t *testing.T) *InfraTargets {
 	t.Helper()

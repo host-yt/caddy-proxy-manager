@@ -25,7 +25,7 @@ func TestHostsTestBackendRefusesInfraTargets(t *testing.T) {
 	for _, s := range []string{
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, backend_ip TEXT)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, backend_ip_override TEXT, upstream_port INTEGER)`,
-		`CREATE TABLE caddy_nodes (public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
+		`CREATE TABLE caddy_nodes (public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, approved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
 		"CREATE TABLE settings (`key` TEXT, value TEXT)",
 		`INSERT INTO caddy_nodes (public_ip) VALUES ('203.0.113.5')`,
 		`INSERT INTO services (id, backend_ip) VALUES (1, '203.0.113.5'), (2, '127.0.0.1')`,

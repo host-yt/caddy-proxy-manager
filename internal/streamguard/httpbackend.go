@@ -2,14 +2,21 @@ package streamguard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 
+	"modernc.org/sqlite"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/config"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ErrUnresolved marks a hostname the panel could not resolve. It is a hard
@@ -99,29 +106,62 @@ func (t *InfraTargets) PinHTTPBackendWithLookup(ctx context.Context, host string
 // addEnvInfra denies the control-plane services this process itself talks to.
 // They sit on the same bridge as the data plane, so a tenant route pointed at
 // them would turn Caddy into a proxy for the panel's own dependencies.
-func (t *InfraTargets) addEnvInfra(ctx context.Context) {
+func (t *InfraTargets) addEnvInfra(ctx context.Context, db *sql.DB) {
+	cfg := config.LoadUnvalidated()
+	redisHost, port, err := net.SplitHostPort(strings.TrimSpace(cfg.Redis.Addr))
+	if err != nil {
+		redisHost, port = cfg.Redis.Addr, "6379"
+	}
+	redisPort, err := strconv.Atoi(port)
+	if err != nil {
+		redisPort = 6379
+	}
+	// Keep an explicitly configured panel IP reserved on all ports.
+	t.Add(cfg.App.PanelInternalHost)
+	type service struct {
+		host  string
+		port  int
+		addrs []netip.Addr
+	}
+	services := []service{
+		{cfg.App.PanelInternalHost, cfg.App.PanelInternalPort, nil},
+		{redisHost, redisPort, nil},
+	}
+	// The wizard's live pool can differ from DB_HOST and DB_PORT.
+	if addr, known := store.MySQLAddress(db); known {
+		if host, port, err := net.SplitHostPort(addr); err == nil {
+			dbPort, _ := strconv.Atoi(port)
+			services = append(services, service{host, dbPort, nil})
+		}
+	} else if _, embedded := db.Driver().(*sqlite.Driver); !embedded {
+		// Plain sql.Open pools have no endpoint metadata.
+		services = append(services, service{cfg.DB.Host, cfg.DB.Port, nil})
+	}
+	// A slow or absent service must not consume the other lookups' budget.
+	var wg sync.WaitGroup
+	for i := range services {
+		s := &services[i]
+		host := strings.TrimSpace(s.host)
+		if a, err := netip.ParseAddr(host); err == nil {
+			s.addrs = []netip.Addr{a}
+			continue
+		}
+		t.Add(host)
+		wg.Go(func() {
+			if addrs, err := lookupAddrs(ctx, host); err == nil {
+				s.addrs = addrs
+			}
+		})
+	}
 	t.AddAdminURL(ctx, os.Getenv("CADDY_ADMIN_URL"))
-	t.Add(os.Getenv("APP_INTERNAL_HOST"))
-	// DB/Redis only by service name: on a single-box install their address can
-	// be a LAN IP that also hosts legitimate customer backends, and denying a
-	// whole host over a database port would break them.
-	addNamed(t, os.Getenv("DB_HOST"))
-	addNamed(t, hostOnly(os.Getenv("REDIS_ADDR")))
-}
-
-func addNamed(t *InfraTargets, v string) {
-	v = strings.TrimSpace(v)
-	if v == "" || net.ParseIP(v) != nil {
-		return
+	wg.Wait()
+	for _, s := range services {
+		port := s.port
+		if port <= 0 || port > 65535 {
+			continue
+		}
+		for _, a := range s.addrs {
+			t.addrPorts[netip.AddrPortFrom(a.Unmap(), uint16(port))] = struct{}{}
+		}
 	}
-	t.Add(v)
-}
-
-// hostOnly strips an optional :port.
-func hostOnly(addr string) string {
-	addr = strings.TrimSpace(addr)
-	if h, _, err := net.SplitHostPort(addr); err == nil {
-		return h
-	}
-	return addr
 }

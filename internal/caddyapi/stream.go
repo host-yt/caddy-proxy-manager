@@ -1,6 +1,7 @@
 package caddyapi
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -58,6 +59,19 @@ type StreamRoute struct {
 	ProxyProtoOut     string   // upstream-level proxy-protocol: "none"|"v1"|"v2"
 	CIDRAllow         []string // CIDRs that are explicitly permitted
 	CIDRDeny          []string // CIDRs that are explicitly blocked (checked first)
+}
+
+// NormalizeStreamMatchValues keeps equivalent stored hosts together. An empty
+// host list would turn the listener into a catch-all.
+func NormalizeStreamMatchValues(mode string, values []string) ([]string, error) {
+	if mode != "sni" && mode != "http_host" {
+		return values, nil
+	}
+	hosts, ok := normalizeHostMatchers(values, mode == "http_host")
+	if !ok || len(hosts) == 0 {
+		return nil, fmt.Errorf("%s requires valid host matchers", mode)
+	}
+	return hosts, nil
 }
 
 // buildLayer4App turns a list of stream routes into the `apps.layer4`

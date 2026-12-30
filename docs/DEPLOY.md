@@ -94,7 +94,11 @@ normal sites unchanged.
   One stream per node and port may have no prefix; it takes every other login
   and clients that send none. Without such a default, unknown logins are not
   proxied. A prefix must not equal or overlap (`w` vs `ww`) a prefix of any
-  other RDP stream on the proxy; the panel refuses it and suggests a free one.
+  other RDP stream on the proxy.
+- A default stream and prefixed streams on the same node and port must belong to the
+  same reseller, or the same client for a client-scoped admin. Only unrestricted
+  platform admins can configure exceptions. Review existing mixed-owner
+  listeners on upgrade. They keep routing until an operator changes them.
 - The login is typed by the client, so prefixes route connections; they are
   not access control. Use the CIDR allow/deny lists to restrict who connects.
 - To check what a client sends, capture on the node:

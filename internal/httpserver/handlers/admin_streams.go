@@ -17,6 +17,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
@@ -178,6 +179,27 @@ func parseCSVList(raw string) []string {
 		}
 	}
 	return out
+}
+
+func parseStreamMatchValues(mode, raw string) ([]string, error) {
+	values := parseCSVList(raw)
+	if mode == "any" {
+		return values, nil
+	}
+	if mode == "rdp" {
+		return rdpLoginPrefixes(values)
+	}
+	hosts, err := caddyapi.NormalizeStreamMatchValues(mode, values)
+	if err != nil {
+		return nil, err
+	}
+	if len(hosts) != len(values) {
+		return nil, errors.New("duplicate host in match_values")
+	}
+	if len(joinCSV(hosts)) > 65535 {
+		return nil, errors.New("match_values exceeds the storage limit")
+	}
+	return hosts, nil
 }
 
 // joinCSV joins a slice for DB storage.
@@ -348,15 +370,9 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
-	matchValues := parseCSVList(form.MatchValues)
-	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
-	if form.MatchMode == "rdp" {
-		if matchValues, err = rdpLoginPrefixes(matchValues); err != nil {
-			redirectWithFlash(w, r, "/admin/streams", "", err.Error())
-			return
-		}
-	} else if form.MatchMode != "any" && len(matchValues) == 0 {
-		redirectWithFlash(w, r, "/admin/streams", "", "match_values required when match_mode is "+form.MatchMode)
+	matchValues, err := parseStreamMatchValues(form.MatchMode, form.MatchValues)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
 	extraUpstreams, upErr := parseUpstreamsRaw(form.UpstreamsRaw)
@@ -370,7 +386,8 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 
 	// Streams bind a port on a shared node under the caller's own client - a
 	// client-scoped admin has no such surface and must not create one.
-	if _, ok := h.selfProvisionScope(ctx, sess); !ok {
+	limited, ok := h.selfProvisionScope(ctx, sess)
+	if !ok {
 		redirectWithFlash(w, r, "/admin/streams", "", "forbidden: your account is scoped to assigned clients")
 		return
 	}
@@ -423,7 +440,8 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin plan")
 		return
 	}
-	if msg := streamPortClash(ctx, db, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); msg != "" {
+	scope := reseller.FeatureScope{Limited: limited, ResellerID: sess.ResellerID, ClientID: clientID}
+	if msg := streamPortClash(ctx, db, scope, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); msg != "" {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
 	}
@@ -435,19 +453,12 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		tagVal = sql.NullString{String: form.Tag, Valid: true}
 	}
-	// Service, listener and upstreams commit together. On MySQL the quota
-	// reads can precede a wait for the listener lock. The clash check must
-	// see any listener committed during that wait.
-	var opts *sql.TxOptions
-	if store.ForUpdate() != "" {
-		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
-	}
 	// Database errors can include submitted values. Keep them out of the redirect URL.
 	createFailed := func(operation string, err error) {
 		h.Logger.Warn(operation, "err", sanitizeErr(err))
 		redirectWithFlash(w, r, "/admin/streams", "", "could not create stream")
 	}
-	tx, err := db.BeginTx(ctx, opts)
+	tx, err := db.BeginTx(ctx, streamTxOptions())
 	if err != nil {
 		createFailed("stream create begin", err)
 		return
@@ -458,13 +469,12 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
 		return
 	}
-	scope := reseller.FeatureScope{ResellerID: sess.ResellerID, ClientID: clientID}
 	rid, err := scope.ServiceOwner(ctx, tx, serviceID)
 	if err != nil || reseller.RequireFeatures(ctx, tx, rid, "l4") != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "stream listeners are outside your package bounds")
 		return
 	}
-	if msg, err := lockedPortClash(ctx, tx, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
+	if msg, err := lockedPortClash(ctx, tx, scope, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
 			createFailed("stream port check", err)
 			return
@@ -666,13 +676,13 @@ func rdpLoginPrefixes(in []string) ([]string, error) {
 // on 80/443 shares the port with other RDP streams told apart by login
 // prefix; everything else needs the port to itself (checked only when
 // portChanged, since a stored stream already owns its port).
-func streamPortClash(ctx context.Context, db streamQuerier, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64, portChanged bool) string {
+func streamPortClash(ctx context.Context, db streamQuerier, scope reseller.FeatureScope, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64, portChanged bool) string {
 	shared := matchMode == "rdp" && (port == 80 || port == 443)
 	if matchMode == "rdp" && !shared && len(prefixes) > 0 {
 		return "login prefixes are only used on the shared ports 80/443"
 	}
 	if shared {
-		return rdpPrefixClash(ctx, db, nodeID, port, prefixes, excludeID)
+		return rdpPrefixClash(ctx, db, scope, nodeID, port, prefixes, excludeID)
 	}
 	if portChanged {
 		return listenPortClash(ctx, db, nodeID, protocol, port, excludeID)
@@ -698,6 +708,14 @@ const (
 	streamRDPRowLockSQL = streamRDPRowSQL + ` FOR UPDATE`
 )
 
+// A listener committed during the lock wait must be visible to the clash check.
+func streamTxOptions() *sql.TxOptions {
+	if store.ForUpdate() != "" {
+		return &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	return nil
+}
+
 // lockedPortClash re-runs streamPortClash inside the write transaction,
 // holding the stream_rdp_lock row. Neither check is backed by a unique key
 // ("both" overlaps tcp and udp; RDP prefixes span every node), so without the
@@ -710,7 +728,7 @@ const (
 // handler's earlier read, which a concurrent edit may have made stale. A
 // stream keeping the port it owns right now, off the shared RDP ports, needs
 // no listener check and skips the global lock.
-func lockedPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
+func lockedPortClash(ctx context.Context, tx *sql.Tx, scope reseller.FeatureScope, nodeID int64, protocol string, port int, matchMode string, prefixes []string, excludeID int64) (string, error) {
 	portQuery, rdpQuery := streamPortSQL, streamRDPRowSQL
 	if store.ForUpdate() != "" {
 		portQuery, rdpQuery = streamPortLockSQL, streamRDPRowLockSQL
@@ -724,28 +742,30 @@ func lockedPortClash(ctx context.Context, tx *sql.Tx, nodeID int64, protocol str
 		portChanged = stored != port
 	}
 	if !portChanged && (matchMode != "rdp" || (port != 80 && port != 443)) {
-		return streamPortClash(ctx, tx, nodeID, protocol, port, matchMode, prefixes, excludeID, false), nil
+		return streamPortClash(ctx, tx, scope, nodeID, protocol, port, matchMode, prefixes, excludeID, false), nil
 	}
 	var one int
 	if err := tx.QueryRowContext(ctx, rdpQuery).Scan(&one); err != nil {
 		return "", err
 	}
-	return streamPortClash(ctx, tx, nodeID, protocol, port, matchMode, prefixes, excludeID, portChanged), nil
+	return streamPortClash(ctx, tx, scope, nodeID, protocol, port, matchMode, prefixes, excludeID, portChanged), nil
 }
 
 // rdpPrefixClash keeps login routing unambiguous. Each node+port has at most
 // one RDP stream without a prefix (the default), and a prefix may not equal
 // or overlap ("w" vs "ww") a prefix used by any RDP stream on any node, so a
 // login always names exactly one stream across the whole proxy.
-func rdpPrefixClash(ctx context.Context, db rowsQuerier, nodeID int64, port int, prefixes []string, excludeID int64) string {
+func rdpPrefixClash(ctx context.Context, db rowsQuerier, scope reseller.FeatureScope, nodeID int64, port int, prefixes []string, excludeID int64) string {
 	type rdpRow struct {
-		id, node int64
+		node     int64
 		port     int
+		foreign  bool
 		prefixes []string
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT id, caddy_node_id, listen_port, COALESCE(match_values,'') FROM stream_routes
-		  WHERE match_mode = 'rdp' AND id <> ?`, excludeID)
+		`SELECT sr.caddy_node_id, sr.listen_port, COALESCE(sr.match_values,''), sv.client_id, COALESCE(c.reseller_id,0)
+		   FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id LEFT JOIN clients c ON c.id = sv.client_id
+		  WHERE sr.match_mode = 'rdp' AND sr.id <> ?`, excludeID)
 	if err != nil {
 		return "could not check existing RDP streams"
 	}
@@ -755,10 +775,16 @@ func rdpPrefixClash(ctx context.Context, db rowsQuerier, nodeID int64, port int,
 	for rows.Next() {
 		var o rdpRow
 		var csv string
-		if err := rows.Scan(&o.id, &o.node, &o.port, &csv); err != nil {
+		var clientID, resellerID int64
+		if err := rows.Scan(&o.node, &o.port, &csv, &clientID, &resellerID); err != nil {
 			return "could not check existing RDP streams"
 		}
-		o.prefixes = parseCSVList(csv)
+		if scope.ResellerID != 0 {
+			o.foreign = scope.ResellerID != resellerID
+		} else if scope.Limited {
+			o.foreign = scope.ClientID != clientID
+		}
+		o.prefixes = parseCSVList(strings.ToLower(csv))
 		taken = append(taken, o.prefixes...)
 		others = append(others, o)
 	}
@@ -766,13 +792,22 @@ func rdpPrefixClash(ctx context.Context, db rowsQuerier, nodeID int64, port int,
 		return "could not check existing RDP streams"
 	}
 	for _, o := range others {
-		if len(prefixes) == 0 && len(o.prefixes) == 0 && o.node == nodeID && o.port == port {
-			return fmt.Sprintf("stream #%d is already the default RDP stream (no login prefix) on port %d; give this one a login prefix", o.id, port)
+		// Check both reservation orders under the listener lock.
+		if o.node == nodeID && o.port == port && (len(prefixes) == 0 || len(o.prefixes) == 0) {
+			if o.foreign {
+				return "RDP listener unavailable on this port"
+			}
+			if len(prefixes) == 0 && len(o.prefixes) == 0 {
+				return "this port already has a default RDP stream"
+			}
 		}
 		for _, q := range o.prefixes {
 			for _, v := range prefixes {
 				if strings.HasPrefix(v, q) || strings.HasPrefix(q, v) {
-					msg := fmt.Sprintf("login prefix %q overlaps %q of stream #%d", v, q, o.id)
+					if o.foreign {
+						return "RDP login prefix unavailable"
+					}
+					msg := fmt.Sprintf("login prefix %q overlaps %q", v, q)
 					if alt := freeLoginPrefix(v, taken); alt != "" {
 						msg += fmt.Sprintf("; try %q", alt)
 					}
@@ -875,15 +910,9 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
 		return
 	}
-	matchValues := parseCSVList(r.FormValue("match_values"))
-	// sni/http_host matchers with no values produce null JSON (Caddy rejects them).
-	if matchMode == "rdp" {
-		if matchValues, err = rdpLoginPrefixes(matchValues); err != nil {
-			redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
-			return
-		}
-	} else if matchMode != "any" && len(matchValues) == 0 {
-		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", "match_values required when match_mode is "+matchMode)
+	matchValues, err := parseStreamMatchValues(matchMode, r.FormValue("match_values"))
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", err.Error())
 		return
 	}
 	extraUpstreams, upErr := parseUpstreamsRaw(strings.TrimSpace(r.FormValue("upstreams_raw")))
@@ -924,12 +953,18 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		listenPort = p
 	}
+	_, all, ok := h.adminClientScope(ctx, sess)
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	scope := reseller.FeatureScope{Limited: !all, ResellerID: sess.ResellerID, ClientID: cur.clientID}
 	// 80/443 is re-checked on every save: switching an RDP stream on a shared
 	// port to another mode must not keep the port.
 	if listenPort != cur.listenPort || listenPort == 80 || listenPort == 443 || matchMode == "rdp" {
 		msg := reservedListenPortMsg(listenPort, matchMode, cur.protocol, ppIn)
 		if msg == "" {
-			msg = streamPortClash(ctx, db, cur.nodeID, cur.protocol, listenPort, matchMode, matchValues, id, listenPort != cur.listenPort)
+			msg = streamPortClash(ctx, db, scope, cur.nodeID, cur.protocol, listenPort, matchMode, matchValues, id, listenPort != cur.listenPort)
 		}
 		if msg != "" {
 			redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", msg)
@@ -937,13 +972,8 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	_, all, ok := h.adminClientScope(ctx, sess)
-	if !ok {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
 	upd := streamUpdate{
-		Scope: reseller.FeatureScope{Limited: !all, ResellerID: sess.ResellerID},
+		Scope: scope,
 
 		MatchMode: matchMode, MatchValues: joinCSV(matchValues), LBPolicy: lbPolicy,
 		ProxyProtoIn: ppIn, ProxyProtoOut: ppOut, ProxyProtoTrusted: joinCSV(ppTrusted),
@@ -1122,6 +1152,9 @@ type streamCurrent struct {
 	clientID         int64
 	protocol         string
 	listenPort       int
+	matchMode        string
+	matchValues      string
+	revision         int64
 	serviceBackendIP string
 	quarantined      bool
 	reason           string
@@ -1181,12 +1214,13 @@ func loadStreamDestination(ctx context.Context, db *sql.DB, id int64) (streamCur
 	var quarantined int
 	err := db.QueryRowContext(ctx,
 		`SELECT sr.caddy_node_id, sv.client_id, sr.protocol, sr.listen_port, sr.upstream_port, sv.backend_ip,
-		        COALESCE(sr.backend_ip_override,''),
+		        COALESCE(sr.backend_ip_override,''), sr.revision, COALESCE(sr.match_mode,'any'), COALESCE(sr.match_values,''),
 		        CASE WHEN sr.quarantined_at IS NOT NULL THEN 1 ELSE 0 END,
 		        COALESCE(sr.quarantine_reason,'')
 		   FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
 		  WHERE sr.id = ?`, id).Scan(
-		&c.nodeID, &c.clientID, &c.protocol, &c.listenPort, &c.dest.UpstreamPort, &c.serviceBackendIP, &override, &quarantined, &c.reason)
+		&c.nodeID, &c.clientID, &c.protocol, &c.listenPort, &c.dest.UpstreamPort, &c.serviceBackendIP, &override,
+		&c.revision, &c.matchMode, &c.matchValues, &quarantined, &c.reason)
 	if err != nil {
 		return c, err
 	}
@@ -1233,6 +1267,9 @@ func (u streamUpdate) checkGrant(ctx context.Context, tx *sql.Tx, id int64) erro
 	wider := mode != "any" && (mode != u.MatchMode || (values != "" && u.MatchValues == ""))
 	if mode != "any" && values != "" {
 		old := parseCSVList(values)
+		if normalized, err := caddyapi.NormalizeStreamMatchValues(mode, old); err == nil {
+			old = normalized
+		}
 		for _, v := range parseCSVList(u.MatchValues) {
 			if !slices.ContainsFunc(old, func(s string) bool {
 				return strings.EqualFold(s, v) || (mode == "rdp" && strings.HasPrefix(v, s))
@@ -1310,7 +1347,7 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 	if override == u.ServiceBackendIP {
 		override = ""
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, streamTxOptions())
 	if err != nil {
 		return fmt.Errorf("begin tx: %s", sanitizeErr(err))
 	}
@@ -1318,7 +1355,7 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 	if err := u.checkGrant(ctx, tx, id); err != nil {
 		return err
 	}
-	if msg, err := lockedPortClash(ctx, tx, u.NodeID, u.Protocol, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
+	if msg, err := lockedPortClash(ctx, tx, u.Scope, u.NodeID, u.Protocol, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
 		return fmt.Errorf("update failed: %s", sanitizeErr(err))
 	} else if msg != "" {
 		return errors.New(msg)
@@ -1362,23 +1399,29 @@ func recheckStreamQuarantine(ctx context.Context, db *sql.DB, logger *slog.Logge
 	if err != nil {
 		return false, "", err
 	}
-	if _, screenErr := screenStreamDestination(ctx, db, infra, logger, cur.nodeID, cur.clientID, cur.dest); screenErr != nil {
-		reason := screenErr.Error()
-		if len(reason) > 255 {
-			reason = reason[:255]
-		}
-		if _, err := db.ExecContext(ctx,
-			`UPDATE stream_routes SET quarantined_at = COALESCE(quarantined_at, `+store.Now()+`),
-			        quarantine_reason = ? WHERE id = ?`, reason, id); err != nil {
-			return false, reason, fmt.Errorf("recheck failed: %s", sanitizeErr(err))
-		}
-		return false, reason, nil
+	_, screenErr := caddyapi.NormalizeStreamMatchValues(cur.matchMode, parseCSVList(cur.matchValues))
+	if screenErr == nil {
+		_, screenErr = screenStreamDestination(ctx, db, infra, logger, cur.nodeID, cur.clientID, cur.dest)
 	}
-	if _, err := db.ExecContext(ctx,
-		"UPDATE stream_routes SET quarantined_at = NULL, quarantine_reason = NULL WHERE id = ?", id); err != nil {
+	var reason sql.NullString
+	if screenErr != nil {
+		reason = sql.NullString{String: screenErr.Error(), Valid: true}
+		if len(reason.String) > 255 {
+			reason.String = reason.String[:255]
+		}
+	}
+	// A concurrent edit or recheck owns the newer verdict.
+	res, err := db.ExecContext(ctx,
+		`UPDATE stream_routes SET revision = revision + 1,
+		        quarantined_at = CASE WHEN ? THEN COALESCE(quarantined_at, CURRENT_TIMESTAMP) ELSE NULL END,
+		        quarantine_reason = ? WHERE id = ? AND revision = ?`, reason.Valid, reason, id, cur.revision)
+	if err != nil {
 		return false, "", fmt.Errorf("recheck failed: %s", sanitizeErr(err))
 	}
-	return true, "", nil
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false, "", errors.New("stream changed, retry the check")
+	}
+	return !reason.Valid, reason.String, nil
 }
 
 // screenStreamUpstreamsWith screens against an already-built deny set and

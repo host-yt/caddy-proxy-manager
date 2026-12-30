@@ -1095,6 +1095,21 @@ func TestSSOPermissiveModeIgnoresSecFetchDest(t *testing.T) {
 	}
 }
 
+func TestBuildRouteReservesForwardedFor(t *testing.T) {
+	s := mustJSON(Route{
+		ID: "1", Hosts: []string{"tenant.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80,
+		Headers: map[string]string{
+			"x-Forwarded-FOR":     "client",
+			"{http.request.host}": "dynamic",
+			"X-Forwarded-Host":    "{http.request.host}",
+		},
+	})
+	if strings.Contains(strings.ToLower(s), "x-forwarded-for") || strings.Contains(s, "dynamic") ||
+		!strings.Contains(s, `"X-Forwarded-Host":["{http.request.host}"]`) {
+		t.Errorf("unexpected upstream headers: %s", s)
+	}
+}
+
 // TestSSOStrictModeGatesAllMethods: strict mode's forward-auth subroute must
 // carry no "match" restriction at all - every method, every path.
 func TestSSOStrictModeGatesAllMethods(t *testing.T) {

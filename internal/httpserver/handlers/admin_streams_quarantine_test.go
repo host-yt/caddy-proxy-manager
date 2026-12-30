@@ -31,7 +31,7 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 	t.Cleanup(func() { store.SetDriver(prev) })
 
 	stmts := []string{
-		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, public_ip TEXT, wg_ip TEXT,
+		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, public_ip TEXT, wg_ip TEXT, approved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE settings ("key" TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, backend_ip TEXT)`,
@@ -259,5 +259,40 @@ func TestRecheckStreamQuarantine(t *testing.T) {
 	}
 	if q, _ := quarantineState(t, db, 1); q {
 		t.Error("quarantine flag still set after a passing re-check")
+	}
+}
+
+func TestStreamRecheckHostMatchers(t *testing.T) {
+	db := quarantineTestDB(t)
+	packageExec(t, db, "UPDATE stream_routes SET upstream_port=8080, match_mode='sni', match_values='bad host'")
+	if cleared, reason, err := recheckStreamQuarantine(t.Context(), db, nil, 1); err != nil || cleared || reason == "" {
+		t.Fatalf("invalid matcher: cleared=%v reason=%q err=%v", cleared, reason, err)
+	}
+	packageExec(t, db, "UPDATE stream_routes SET match_values='DB.example,db.example'")
+	if cleared, reason, err := recheckStreamQuarantine(t.Context(), db, nil, 1); err != nil || !cleared {
+		t.Fatalf("equivalent matchers: cleared=%v reason=%q err=%v", cleared, reason, err)
+	}
+}
+
+func TestStreamRecheckPreservesConcurrentEdit(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, `INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port,match_mode,match_values,quarantined_at)
+		VALUES (5,1,1,'tcp',15000,10001,'http_host','bad host',CURRENT_TIMESTAMP)`)
+	edited := false
+	setMTLSSQLHook(t, func(exec func(string) error, q string) error {
+		if !edited && strings.Contains(q, "UPDATE stream_routes") {
+			edited = true
+			return exec(`UPDATE stream_routes SET match_values='app.example', quarantined_at=NULL, revision=revision+1 WHERE id=5`)
+		}
+		return nil
+	})
+	if cleared, _, err := recheckStreamQuarantine(t.Context(), db, nil, 5); !edited || cleared || err == nil {
+		t.Fatalf("edited=%v cleared=%v err=%v", edited, cleared, err)
+	}
+	if parked, _ := quarantineState(t, db, 5); parked {
+		t.Fatal("stale recheck replaced the edit")
+	}
+	if cleared, reason, err := recheckStreamQuarantine(t.Context(), db, nil, 5); err != nil || !cleared {
+		t.Fatalf("retry: cleared=%v reason=%q err=%v", cleared, reason, err)
 	}
 }
