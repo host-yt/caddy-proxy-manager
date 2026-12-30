@@ -2,14 +2,17 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/aichat"
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 )
 
 // aiProviderView is one provider row in the AI settings UI. Configured is the
@@ -23,8 +26,38 @@ type aiProviderView struct {
 
 // aiView backs the "AI assistant" settings pane.
 type aiView struct {
-	DefaultProvider string
-	Providers       []aiProviderView
+	DefaultProvider  string
+	Providers        []aiProviderView
+	ClientDailyLimit int
+}
+
+const clientChatLimitKey = "ai.client_daily_limit"
+
+func clientChatLimit(ctx context.Context, db *sql.DB) (int, error) {
+	if db == nil {
+		return 0, errors.New("db not ready")
+	}
+	var raw sql.NullString
+	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = ?", clientChatLimitKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return parseClientChatLimit(raw.String)
+}
+
+func parseClientChatLimit(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(raw, 10, 31)
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
 }
 
 // aiKeySetting maps a provider id to its encrypted settings row.
@@ -59,11 +92,12 @@ func (h *AdminHandlers) loadAIView(ctx context.Context) aiView {
 		return v
 	}
 	// Read raw stored values; non-empty ciphertext means "configured".
-	keys := []string{"ai.default_provider"}
+	keys := []string{"ai.default_provider", clientChatLimitKey}
 	for _, p := range aichat.SupportedProviders() {
 		keys = append(keys, aiKeySetting[p], aiModelSetting[p])
 	}
 	raw := h.loadSettingsRaw(ctx, db, keys)
+	v.ClientDailyLimit, _ = parseClientChatLimit(raw[clientChatLimitKey])
 	v.DefaultProvider = raw["ai.default_provider"]
 	for _, p := range aichat.SupportedProviders() {
 		v.Providers = append(v.Providers, aiProviderView{
@@ -88,7 +122,10 @@ func (h *AdminHandlers) SettingsAI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
 		return
 	}
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -98,7 +135,16 @@ func (h *AdminHandlers) SettingsAI(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/settings", "", "unknown AI provider")
 		return
 	}
-	if err := h.saveSettings(ctx, db, map[string]string{"ai.default_provider": provider}, false); err != nil {
+	plain := map[string]string{"ai.default_provider": provider}
+	if values, ok := r.PostForm["client_daily_limit"]; ok {
+		limit, err := parseClientChatLimit(r.PostForm.Get("client_daily_limit"))
+		if err != nil || len(values) != 1 {
+			redirectWithFlash(w, r, "/admin/settings", "", i18n.T(i18n.LangFromRequest(r), "chat.invalid_limit"))
+			return
+		}
+		plain[clientChatLimitKey] = strconv.Itoa(limit)
+	}
+	if err := h.saveSettings(ctx, db, plain, false); err != nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+h.aiProviderErr(err))
 		return
 	}

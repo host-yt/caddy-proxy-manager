@@ -100,12 +100,17 @@
           <div data-kind="sftp ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">host</label><input name="cfg_host" value="{{index $.Form "host"}}" class="r-input w-full"></div>
           <div data-kind="sftp ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">port</label><input name="cfg_port" value="{{index $.Form "port"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="sftp ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">user</label><input name="cfg_user" value="{{index $.Form "user"}}" class="r-input w-full"></div>
-          <div data-kind="sftp ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">password</label><input name="cfg_password" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "password"}}unchanged - leave empty to keep{{end}}"></div>
+          <div data-kind="sftp ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">password</label><input name="cfg_password" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "password"}}Leave empty to keep{{end}}">
+            {{if index $.SecretSet "password"}}<p class="t-caption">Re-enter the password if you change the host, port, user, host key, connection security or private-network access.</p>{{end}}
+          </div>
           <div class="col-span-2" data-kind="sftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">private_key (SFTP, PEM)</label><textarea name="cfg_private_key" rows="3" class="r-input w-full font-mono text-xs" placeholder="{{if index $.SecretSet "private_key"}}unchanged - leave empty to keep{{end}}"></textarea></div>
           <div data-kind="sftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">private_key_pass</label><input name="cfg_private_key_pass" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "private_key_pass"}}unchanged - leave empty to keep{{end}}"></div>
           <div data-kind="sftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">host_key (SFTP, "ssh-ed25519 …")</label><input name="cfg_host_key" value="{{index $.Form "host_key"}}" class="r-input w-full"></div>
           <div data-kind="sftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">insecure_host_key (0/1)</label><input name="cfg_insecure_host_key" value="{{index $.Form "insecure_host_key"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">tls (FTP) explicit|implicit</label><input name="cfg_tls" value="{{index $.Form "tls"}}" class="r-input w-full"></div>
+          {{if eq (index $.Form "insecure_ftp") "1"}}
+          <label data-kind="ftp"><input type="checkbox" name="cfg_insecure_ftp" value="1" checked> Allow plaintext FTP outside production</label>
+          {{end}}
           <div data-kind="ftp"><label class="block t-small mb-1" style="color:rgb(var(--muted))">skip_verify (0/1)</label><input name="cfg_skip_verify" value="{{index $.Form "skip_verify"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="s3"><label class="block t-small mb-1" style="color:rgb(var(--muted))">endpoint (S3)</label><input name="cfg_endpoint" value="{{index $.Form "endpoint"}}" class="r-input w-full"></div>
           <div data-kind="s3"><label class="block t-small mb-1" style="color:rgb(var(--muted))">region (S3)</label><input name="cfg_region" value="{{index $.Form "region"}}" class="r-input w-full"></div>

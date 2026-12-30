@@ -266,16 +266,18 @@
     });
   }
 
-  // ---- Create a session (returns a promise of the new id, or null) ----
+  // ---- Create a session ----
   function createSession(){
     return fetch(BASE + '/sessions', {
       method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-Token':csrf()},
       body: JSON.stringify({title:'', provider:''})
     })
-    .then(function(r){ return r.ok ? r.json() : null; })
-    .then(function(data){ return (data && data.id) ? data.id : null; })
-    .catch(function(){ return null; });
+    .then(function(r){ return r.json(); })
+    .then(function(data){
+      if (data.id) return data.id;
+      throw new Error(data.error || 'Could not start a conversation.');
+    });
   }
 
   // ---- Open an existing session ----
@@ -381,11 +383,13 @@
     if (!activeID){
       setComposer(false);
       createSession().then(function(id){
-        if (!id){ setComposer(true); showErr('Could not start a conversation.'); return; }
         activeID = id;
         showConversation();
         if (titleEl) titleEl.textContent = 'New conversation';
         doSend(content);
+      }).catch(function(e){
+        setComposer(true);
+        showErr(e.message || 'Could not start a conversation.');
       });
       return;
     }
@@ -398,7 +402,7 @@
     setComposer(false);
     streaming = true;
 
-    appendBubble('user', content, false);
+    var userBubble = appendBubble('user', content, false);
     scrollThread();
 
     var aiBubble = appendBubble('assistant', '', true);
@@ -414,7 +418,11 @@
       if (r.status === 409){
         return r.json().then(function(body){ throw {type:'not_configured', msg: body.error || 'AI provider not configured.'}; });
       }
-      if (!r.ok) throw {type:'http', msg:'HTTP ' + r.status};
+      if (!r.ok) {
+        return r.json().catch(function(){ return {}; }).then(function(body){
+          throw {type:'http', msg:body.error || 'HTTP ' + r.status};
+        });
+      }
       return readSSE(r.body, aiBubble, function(chunk){ accText += chunk; });
     })
     .then(function(){
@@ -433,6 +441,10 @@
         return;
       }
       var msg = (e && e.msg) ? e.msg : (e && e.message) ? e.message : 'Streaming error.';
+      if (e && e.type === 'http') {
+        userBubble.parentElement.remove();
+        composer.value = content;
+      }
       showErr(msg);
       if (aiBubble && !accText){ var pa = aiBubble.parentElement; if (pa) pa.remove(); }
       setComposer(true);

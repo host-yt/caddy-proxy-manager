@@ -13,7 +13,7 @@ Comparison of HPG with common alternatives.
 | L4 TCP/UDP streams | yes | no | no | Requires caddy-l4 module |
 | WAF | yes | no | no | Requires WAF Caddy module; per-route toggle |
 | GeoIP analytics | yes | no | no | Country-level; world map view |
-| AI assistant | yes | no | no | Scoped to role; per-user rate limit |
+| AI assistant | yes | no | no | Role-scoped tools, per-client access enabled by default, optional daily limit per user |
 | Analytics dashboard | yes | partial | no | HPG: Prometheus-backed charts + KPI cards |
 | mTLS per route | yes | no | no | Stock Caddy `tls_connection_policies`, no extra module; optional per-path RBAC roles |
 | Post-quantum key exchange | yes | no | no | Hybrid X25519MLKEM768 by default; WireGuard preshared keys on mesh + customer tunnels; optional PQ-only per host |

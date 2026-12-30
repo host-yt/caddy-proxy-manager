@@ -239,6 +239,7 @@
           "display_name": { "type": "string", "example": "Acme Corp" },
           "email": { "type": "string", "format": "email", "example": "admin@acme.com" },
           "external_ref": { "type": "string", "example": "fossbilling-client-99" },
+          "ai_chat_enabled": { "type": "boolean", "default": true },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -1590,7 +1591,7 @@
         "tags": ["Clients"],
         "summary": "Update a client",
         "operationId": "clientUpdate",
-        "description": "Admin-only. Updates display name, email, and/or external_ref. All fields optional.",
+        "description": "Admins can edit clients in their scope. Resellers can edit only their own clients. Omitted fields keep their current values.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1604,7 +1605,8 @@
                 "properties": {
                   "name": { "type": "string" },
                   "email": { "type": "string", "format": "email" },
-                  "external_ref": { "type": "string" }
+                  "external_ref": { "type": "string" },
+                  "ai_chat_enabled": { "type": "boolean", "description": "Allow new AI conversations and messages for this client." }
                 }
               }
             }

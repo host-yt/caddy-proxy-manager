@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -81,8 +82,7 @@ func TestBackupDestinationLAN(t *testing.T) {
 	}
 }
 
-// #148: destinations can be edited; an empty secret keeps the stored one and
-// the edit form never sends secrets to the browser.
+// The edit form never sends secrets to the browser.
 func TestBackupDestinationEdit(t *testing.T) {
 	h, svc := backupEditHandlers(t)
 	ctx := context.Background()
@@ -106,13 +106,30 @@ func TestBackupDestinationEdit(t *testing.T) {
 	if strings.Contains(body, "s3cret-pass") {
 		t.Fatal("stored password leaked into the edit form")
 	}
-	if !strings.Contains(body, "unchanged - leave empty to keep") {
-		t.Error("edit form does not say the password is kept")
+	if !strings.Contains(body, "Re-enter the password") {
+		t.Error("missing password guidance")
 	}
 
-	// Change host + path, leave password empty, disable.
-	f := sftpForm("nas-2", "192.168.0.13", true)
+	for field, value := range map[string]string{
+		"host": "192.168.0.13", "port": "2222", "user": "other",
+		"host_key": strings.TrimSuffix(testHostKey, "Jl") + "Jm", "insecure_host_key": "1",
+	} {
+		f := sftpForm("nas-2", "192.168.0.12", true)
+		f.Set("cfg_"+field, value)
+		f.Del("cfg_password")
+		rec := postBackupForm(h.BackupsUpdateDestination, "/admin/backups/destinations/"+sid, sid, f)
+		loc, err := rec.Result().Location()
+		if err != nil || !strings.Contains(loc.Query().Get("err"), "re-enter the password") {
+			t.Errorf("%s: expected password prompt", field)
+		}
+		if got, err := svc.GetDestination(ctx, id); err != nil || got.Name != "nas" || !got.Enabled {
+			t.Fatalf("%s: changed original destination", field)
+		}
+	}
+
+	f := sftpForm("nas-2", "192.168.0.12", true)
 	f.Set("cfg_password", "")
+	f.Set("cfg_port", "22")
 	f.Set("cfg_path", "/volume2/hpg")
 	rec := postBackupForm(h.BackupsUpdateDestination, "/admin/backups/destinations/"+sid, sid, f)
 	if loc := rec.Header().Get("Location"); strings.Contains(loc, "err=") {
@@ -122,9 +139,16 @@ func TestBackupDestinationEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Name != "nas-2" || got.Enabled || got.Config["host"] != "192.168.0.13" ||
+	if got.Name != "nas-2" || got.Enabled || got.Config["host"] != "192.168.0.12" ||
 		got.Config["path"] != "/volume2/hpg" || got.Config["password"] != "s3cret-pass" {
 		t.Fatalf("after update: name=%q enabled=%v cfg=%v", got.Name, got.Enabled, got.Config)
+	}
+
+	f.Set("cfg_host", "192.168.0.13")
+	f.Set("cfg_password", "replacement")
+	postBackupForm(h.BackupsUpdateDestination, "/admin/backups/destinations/"+sid, sid, f)
+	if got, err := svc.GetDestination(ctx, id); err != nil || got.Config["host"] != "192.168.0.13" || got.Config["password"] != "replacement" {
+		t.Fatal("new host and password were not saved together")
 	}
 
 	// Dropping the LAN opt-in on a private host is refused and changes nothing.
@@ -142,5 +166,33 @@ func TestBackupDestinationEdit(t *testing.T) {
 	rec = postBackupForm(h.BackupsUpdateDestination, "/admin/backups/destinations/999", "999", sftpForm("x", "192.168.0.13", true))
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "err=") {
 		t.Fatalf("missing destination updated: %q", loc)
+	}
+}
+
+func TestFTPPasswordTarget(t *testing.T) {
+	_, svc := backupEditHandlers(t)
+	ctx := context.Background()
+	cfg := map[string]string{"host": "192.168.0.12", "user": "backup", "password": "stored", "tls": "explicit", "allow_private": "1"}
+	id, err := svc.SaveDestination(ctx, backup.Destination{Name: "ftp", Kind: backup.KindFTP, Config: cfg}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(cfg, "password")
+	cfg["port"], cfg["tls"] = "21", " EXPLICIT "
+	for field, value := range map[string]string{
+		"host": "192.168.0.13", "port": "990", "user": "other", "tls": "implicit",
+		"skip_verify": "1", "insecure_ftp": "1", "allow_private": "0",
+	} {
+		change := maps.Clone(cfg)
+		change[field] = value
+		if err := svc.UpdateDestination(ctx, id, "changed", true, change); err == nil || !strings.Contains(err.Error(), "re-enter the password") {
+			t.Errorf("%s: expected password prompt, got %v", field, err)
+		}
+	}
+	if err := svc.UpdateDestination(ctx, id, "renamed", true, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.GetDestination(ctx, id); err != nil || got.Config["password"] != "stored" {
+		t.Fatal("password lost on rename")
 	}
 }

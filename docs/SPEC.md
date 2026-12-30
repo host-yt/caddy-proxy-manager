@@ -204,11 +204,31 @@ than emitted. See [SECURITY.md](SECURITY.md#l4-stream-target-screening).
 
 ## AI Assistant
 
-Floating chat bubble available to both admin and client roles. Backed by an LLM provider configured via env.
+AI chat is enabled by default for existing and new clients. Admins can change **AI chat access**
+under **Clients > Edit** or PATCH `/api/v1/clients/{id}` with `{"ai_chat_enabled": false}`.
+Resellers can edit only their own clients. Disabling chat hides the bubble and blocks new
+conversations and messages (403). Existing transcripts remain available through the client
+session read and delete endpoints. Admin chat is independent of these settings.
 
-Scope isolation via `Scope` type: admin tools operate on all records; client tools filter by `client_id` using `IN` clauses - no cross-tenant data leakage.
+Configure the shared provider and optional daily message limit under **Settings > AI assistant**.
+An unset, blank or zero `ai.client_daily_limit` allows unlimited messages per day (the default).
+A positive value limits each client user separately and resets at midnight UTC.
 
-Rate limiting: per-user RPM cap, Redis-backed. Available tools are dynamically filtered by role and `FEATURE_AI_ASSISTANT` flag.
+Tools follow the caller's client scope. After reading route logs or WAF events, the assistant finishes
+that turn without further tools. Only root-relative panel paths render as clickable links, including
+in saved replies.
+
+Both chat surfaces have a per-IP rate limit. Client users can have one reply in progress across all
+conversations even with no daily limit. Deleting a transcript leaves the Redis daily counter intact.
+Setup failures refund the reservation. Once a provider request starts, the turn counts even if the
+provider returns an error. A busy stream or exhausted allowance returns 429. If Redis or the limit
+is unavailable, client sends return 503.
+
+Client messages are limited to 16 KiB, with up to 40 previous messages totaling at most 64 KiB
+replayed per turn. Each client user can keep 100 conversations with up to 200 messages each,
+including assistant replies. Existing records count toward these limits and remain intact. Start
+a new conversation when a thread lacks space for both messages, or delete an old conversation
+to free a slot.
 
 ---
 

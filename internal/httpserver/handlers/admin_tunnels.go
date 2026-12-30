@@ -187,7 +187,7 @@ func (h *AdminHandlers) TunnelsList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.Clients = filterClientOptions(loadClientOptions(ctx, db), allowedClients, allClients)
-	d.Nodes = loadTunnelNodeOptions(ctx, db)
+	d.Nodes = h.loadTunnelNodeOptions(ctx, db, sess)
 
 	if tok := strings.TrimSpace(takeOnceCookie(w, r, h.Sessions, "hpg_new_tunnel", "/admin/tunnels")); tok != "" {
 		d.NewTunnel = h.lookupNewTunnel(ctx, db, r, tok)
@@ -239,13 +239,30 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const unavailable = "client or tunnel-enabled node not found"
+	nodeAllowed := func(nodeID int64) bool {
+		db := h.DB()
+		if db == nil {
+			return false
+		}
+		var groupID int64
+		err := db.QueryRowContext(ctx,
+			`SELECT n.node_group_id FROM clients c
+			 JOIN caddy_nodes n ON n.id = ?
+			 WHERE c.id = ? AND n.tunnel_enabled = 1`, nodeID, clientID).Scan(&groupID)
+		return err == nil && h.checkPlacement(ctx, sess, groupID) == nil
+	}
+
 	// HA path: 2+ nodes, single keypair, one bootstrap token.
 	if r.FormValue("ha") == "1" {
 		var nodeIDs []int64
 		for _, s := range r.Form["node_ids"] {
-			if n, _ := strconv.ParseInt(s, 10, 64); n > 0 {
-				nodeIDs = append(nodeIDs, n)
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil || n <= 0 || !nodeAllowed(n) {
+				redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+				return
 			}
+			nodeIDs = append(nodeIDs, n)
 		}
 		if len(nodeIDs) < 2 {
 			redirectWithFlash(w, r, "/admin/tunnels", "", "HA needs at least 2 tunnel-enabled nodes selected")
@@ -268,24 +285,15 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nodeID, _ := strconv.ParseInt(r.FormValue("node_id"), 10, 64)
-	if nodeID == 0 {
+	rawNode := r.FormValue("node_id")
+	if rawNode == "" {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "node is required (single-node mode)")
 		return
 	}
-	// Defense in depth: ensure client + node both exist + are valid
-	// before we burn a token. Prevents enumeration through Create error
-	// messages and stops orphan rows from constraint races.
-	if db := h.DB(); db != nil {
-		var ok int
-		_ = db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM clients c
-			 JOIN caddy_nodes n ON n.id = ?
-			 WHERE c.id = ? AND n.tunnel_enabled = 1`, nodeID, clientID).Scan(&ok)
-		if ok == 0 {
-			redirectWithFlash(w, r, "/admin/tunnels", "", "client or tunnel-enabled node not found")
-			return
-		}
+	nodeID, err := strconv.ParseInt(rawNode, 10, 64)
+	if len(r.Form["node_id"]) != 1 || err != nil || nodeID <= 0 || !nodeAllowed(nodeID) {
+		redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+		return
 	}
 	peer, token, err := h.WGPeers.Create(ctx, wgpeer.CreateInput{
 		ClientID: clientID, NodeID: nodeID, Name: name,
@@ -971,10 +979,20 @@ func loadClientOptions(ctx context.Context, db *sql.DB) []clientOption {
 	return out
 }
 
-func loadTunnelNodeOptions(ctx context.Context, db *sql.DB) []nodeOption {
-	// Only nodes with tunnel_enabled=1 are valid targets.
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, name FROM caddy_nodes WHERE tunnel_enabled = 1 ORDER BY name LIMIT 100`)
+func (h *AdminHandlers) loadTunnelNodeOptions(ctx context.Context, db *sql.DB, sess *auth.Session) []nodeOption {
+	granted, err := h.placementGrants(ctx, sess)
+	if err != nil || (granted != nil && len(granted) == 0) {
+		return nil
+	}
+	query := "SELECT id, name FROM caddy_nodes WHERE tunnel_enabled = 1"
+	var args []any
+	if granted != nil {
+		query += " AND node_group_id IN (" + placeholders(len(granted)) + ")"
+		for id := range granted {
+			args = append(args, id)
+		}
+	}
+	rows, err := db.QueryContext(ctx, query+" ORDER BY name LIMIT 100", args...)
 	if err != nil {
 		return nil
 	}
