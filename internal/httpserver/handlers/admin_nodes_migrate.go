@@ -211,12 +211,13 @@ func (h *AdminHandlers) migrateNodeRoutesLocked(ctx context.Context, db *sql.DB,
 		if err := json.Unmarshal([]byte(replayTargets.String), &pending); err != nil || len(pending.Destinations) == 0 {
 			return 0, nil, errors.New("missing or invalid node migration targets")
 		}
-		if phase == "restore" {
+		switch phase {
+		case "restore":
 			if err := h.restoreNode(ctx, db, src, pending.Destinations); err != nil {
 				return 0, nil, err
 			}
 			pending = nodeHandoff{}
-		} else if phase == "rollback" {
+		case "rollback":
 			// A crash before the reverse commit left memberships on the peers.
 			if _, err := db.ExecContext(ctx, "UPDATE caddy_nodes SET migration_phase='handoff' WHERE id=?", src); err != nil {
 				return 0, nil, err
