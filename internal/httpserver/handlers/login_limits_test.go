@@ -337,6 +337,7 @@ func TestPublicAuthFormLimit(t *testing.T) {
 		"/auth/forgot":         h.ForgotSubmit,
 		"/auth/reset":          h.ResetSubmit,
 		"/auth/register":       h.RegisterSubmit,
+		"/auth/verify":         h.VerifyEmailSubmit,
 		"/auth/2fa":            h.TOTPVerify,
 		"/auth/2fa/send":       h.TwoFASend,
 		"/auth/sms-otp":        h.SMSOTPVerify,

@@ -256,6 +256,20 @@ func TestPortalOAuthCompleteBindsHostAndBrowser(t *testing.T) {
 		})
 	}
 
+	ticket := issue("/")
+	packageExec(t, db, "UPDATE users SET email = 'changed@example.com' WHERE id = ?", uid)
+	if rec := complete("app.example", ticket, "browser-nonce"); rec.Code != http.StatusForbidden ||
+		cookieNamed(rec, portalCookie) != nil || cookieNamed(rec, portal2FACookie) != nil {
+		t.Fatal("handoff survived a change of mailbox")
+	}
+	packageExec(t, db, "UPDATE users SET email = 'o@example.com', totp_enabled = 1 WHERE id = ?", uid)
+	h.Auth = &AuthHandlers{DB: dbf, RDB: rdb, Logger: h.Logger}
+	if rec := complete("app.example", issue("/"), "browser-nonce"); rec.Code != http.StatusSeeOther ||
+		rec.Header().Get("Location") != "/hpg-portal/2fa" || cookieNamed(rec, portal2FACookie) == nil || cookieNamed(rec, portalCookie) != nil {
+		t.Fatalf("expected only a TOTP challenge, status %d", rec.Code)
+	}
+	packageExec(t, db, "UPDATE users SET totp_enabled = 0 WHERE id = ?", uid)
+
 	for _, tc := range []struct {
 		name, change string
 	}{

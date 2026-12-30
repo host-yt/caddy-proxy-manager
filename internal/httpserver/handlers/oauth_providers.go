@@ -252,7 +252,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		if full == "" {
 			full = email
 		}
-		uid, ierr := provisionSSOUser(ctx, db, email, role, full, false, provider, info.Subject, info.Email, issuer)
+		uid, ierr := provisionSSOUser(ctx, db, email, role, full, info.EmailVerified, provider, info.Subject, info.Email, issuer)
 		if ierr != nil {
 			clearCookie()
 			h.Logger.Error("oauth2 auto-provision", "provider", provider, "err", ierr)
@@ -285,25 +285,12 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ident := providerIdentity{provider, info.Subject, info.Email, issuer}
-	proofEpoch, saveErr := h.saveProviderIdentity(ctx, userID, proofEpoch, ident, linkedUID == 0, nil)
-	if saveErr != nil {
-		if errors.Is(saveErr, ErrIdentityOwnedByOther) {
-			clearCookie()
-			audit.Write(ctx, db, h.Logger, r, audit.Entry{
-				UserID: &userID, Action: "oauth.login.denied", Entity: "auth", EntityID: maskEmail(email),
-				Meta: map[string]any{"reason": "identity_owned_by_other", "provider": provider},
-			})
-			http.Redirect(w, r, "/auth/login?flash=This+account+belongs+to+another+user", http.StatusSeeOther)
-			return
-		}
-		h.Logger.Warn("oauth2 login: save identity", "provider", provider, "err", saveErr, "user_id", userID)
-		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+	clearCookie()
+	proofEpoch, ok := h.prepareProviderLogin(ctx, w, r, userID, proofEpoch, role, email, ident, linkedUID == 0)
+	if !ok {
 		return
 	}
 
-	clearCookie()
-	// Provider already authenticated the user; like OIDC/passkey we do not
-	// double-prompt for the local TOTP factor.
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &userID, Action: "oauth.login.success", Entity: "auth", EntityID: email,
 		Meta: map[string]any{"provider": provider, "role": role},

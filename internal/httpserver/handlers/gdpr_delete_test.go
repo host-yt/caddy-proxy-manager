@@ -26,7 +26,7 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 	tables := map[string]string{
 		"users": `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, role TEXT, password_hash TEXT,
 			password_set INTEGER, full_name TEXT, totp_secret TEXT, totp_secret_enc TEXT, totp_enabled INTEGER,
-			is_active INTEGER, auth_epoch INTEGER DEFAULT 0, phone_e164 TEXT, email_verified INTEGER,
+			is_active INTEGER, auth_epoch INTEGER DEFAULT 0, phone_e164 TEXT, email_verified INTEGER, signup_pending INTEGER DEFAULT 0,
 			has_passkey INTEGER, totp_pending_secret TEXT, totp_pending_exp TEXT, totp_pending_attempts INTEGER,
 			sms_otp_enabled INTEGER, sms_otp_pending_hash TEXT, sms_otp_pending_exp TEXT,
 			email_otp_enabled INTEGER, email_otp_pending_hash TEXT, email_otp_pending_exp TEXT)`,
@@ -100,11 +100,14 @@ func TestGDPRDeleteRollsBackOnCleanupFailure(t *testing.T) {
 
 func TestGDPRDeleteSucceeds(t *testing.T) {
 	db := openGDPRDeleteDB(t, "")
+	packageExec(t, db, "UPDATE users SET is_active = 0, signup_pending = 1 WHERE id = 5")
 	if code := runGDPRDelete(t, db); code != http.StatusSeeOther && code != http.StatusFound {
 		t.Fatalf("want redirect, got %d", code)
 	}
 	var email string
-	_ = db.QueryRow(`SELECT email FROM users WHERE id = 5`).Scan(&email)
+	if err := db.QueryRow(`SELECT email FROM users WHERE id = 5 AND signup_pending = 0`).Scan(&email); err != nil {
+		t.Fatalf("erased account still pending or missing: %v", err)
+	}
 	if email != "deleted-user-5@hpg.invalid" {
 		t.Fatalf("email not masked: %q", email)
 	}

@@ -136,7 +136,7 @@ Registration requires HTTPS and confirmation by password or a single-use email c
 
 ### OAuth2 / OIDC
 
-Optional OIDC provider (Google, etc.) configured via env. Redirects to `/auth/oidc/callback`. Linked identities take precedence. A first automatic client link by email [retires prior credentials](SECURITY.md#oauth2--oidc). The default role is `client`.
+Optional OIDC provider (Google, etc.) configured via env. Redirects to `/auth/oidc/callback`. Linked identities take precedence. Matching by email requires a verified local address. Enrolled one-time codes require a challenge and explicit linking. A first automatic client link by email [retires prior credentials](SECURITY.md#oauth2--oidc). The default role is `client`.
 
 ### API Key Auth
 

@@ -104,6 +104,9 @@
       Sign in with Google
     </a>
     {{end}}
+    {{if or .PasswordLoginDisabled .OIDCEnabled .GitHubEnabled .GoogleEnabled}}
+    <p class="t-small text-center mt-3"><a href="/auth/forgot?verify=1" class="hover:underline" style="color:rgb(var(--accent))">Verify your email for SSO</a></p>
+    {{end}}
   </div>
 
 </div>

@@ -140,15 +140,21 @@ func LockEmailTx(ctx context.Context, tx *sql.Tx, userID int64) (string, error) 
 
 // ChangeEmailEpochTx retires both reset and signup links sent to the previous address.
 func ChangeEmailEpochTx(ctx context.Context, tx *sql.Tx, userID int64) (int64, error) {
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET email_verified = 0 WHERE id = ?", userID); err != nil {
+		return 0, err
+	}
 	if err := InvalidateResetTokensTx(ctx, tx, userID); err != nil {
 		return 0, err
 	}
 	return BumpEpochTx(ctx, tx, userID)
 }
 
-// InvalidateResetTokensTx retires every unused reset link for userID. Call it
+// InvalidateResetTokensTx retires reset and signup links for userID. Call it
 // in the transaction that replaces the account's password.
 func InvalidateResetTokensTx(ctx context.Context, tx *sql.Tx, userID int64) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM email_verifications WHERE user_id = ?", userID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, "UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL", userID)
 	return err
 }
