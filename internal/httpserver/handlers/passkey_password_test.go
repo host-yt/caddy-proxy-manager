@@ -46,8 +46,10 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 	// COSE OKP key with EdDSA, Ed25519 and a 32-byte public coordinate.
 	cose := append([]byte{0xa4, 1, 1, 3, 0x27, 0x20, 6, 0x21, 0x58, 32}, pub...)
 	id, other := []byte("legacy-key"), []byte("other-key")
-	packageExec(t, db, `INSERT INTO webauthn_credentials (user_id, credential_id, public_key, user_present, user_verified)
-		VALUES (7, ?, ?, 1, 1), (8, ?, ?, 1, 1)`, id, cose, other, cose)
+	// With no attestation, registration still supplies a 16-byte zero AAGUID.
+	packageExec(t, db, `INSERT INTO webauthn_credentials
+		(user_id, credential_id, public_key, attestation_type, aaguid, user_present, user_verified)
+		VALUES (7, ?, ?, 'none', zeroblob(16), 1, 1), (8, ?, ?, 'none', zeroblob(16), 1, 1)`, id, cose, other, cose)
 
 	wrong := submitPanelPassword(h, email, "wrong")
 	if wrong.Code != http.StatusUnauthorized || passkeyLoginCookie(wrong) != nil ||
@@ -126,13 +128,15 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 	}
 	ticket, challenge = begin()
 	packageExec(t, db, "UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = 7")
-	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("stale password: %d", rec.Code)
+	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusUnauthorized ||
+		!strings.Contains(rec.Body.String(), "Account changed") || cookieNamed(rec, "hpg_session") != nil {
+		t.Fatalf("stale password: %d %s", rec.Code, rec.Body.String())
 	}
 	ticket, challenge = begin()
 	packageExec(t, db, "UPDATE users SET trust_generation = trust_generation + 1 WHERE id = 7")
-	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("changed factors: %d", rec.Code)
+	if rec := finish(challenge, id, present|verified, ticket); rec.Code != http.StatusUnauthorized ||
+		!strings.Contains(rec.Body.String(), "Account changed") || cookieNamed(rec, "hpg_session") != nil {
+		t.Fatalf("changed factors: %d %s", rec.Code, rec.Body.String())
 	}
 	ticket, challenge = begin()
 	newer, nextChallenge := begin()
@@ -198,9 +202,13 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 // Model an authenticator without a counter or a resident user handle.
 func legacyKeyAssertion(t *testing.T, key ed25519.PrivateKey, challenge string, id []byte, flags byte) []byte {
 	t.Helper()
-	client, err := json.Marshal(map[string]string{
-		"type": "webauthn.get", "challenge": challenge, "origin": "https://panel.example",
-	})
+	// Preserve the browser's clientDataJSON field order in the signed bytes.
+	client, err := json.Marshal(struct {
+		Type        string `json:"type"`
+		Challenge   string `json:"challenge"`
+		Origin      string `json:"origin"`
+		CrossOrigin bool   `json:"crossOrigin"`
+	}{"webauthn.get", challenge, "https://panel.example", false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +223,7 @@ func legacyKeyAssertion(t *testing.T, key ed25519.PrivateKey, challenge string, 
 			"authenticatorData": encode(data), "clientDataJSON": encode(client),
 			"signature": encode(sig), "userHandle": nil,
 		},
+		"clientExtensionResults": map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
