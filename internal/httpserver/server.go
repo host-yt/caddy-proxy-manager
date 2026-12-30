@@ -3,12 +3,14 @@ package httpserver
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -93,6 +95,39 @@ func nodeInternalCIDRs(trustedProxies []string) []*net.IPNet {
 	return mw.ParseCIDRList(cidrs)
 }
 
+// Cache only the subnet so off-mesh peers can't force a node lookup and
+// disabling or revoking a relay takes effect on its next request.
+type portalSubnetCache struct {
+	mu    sync.Mutex
+	db    *sql.DB
+	mesh  *net.IPNet
+	until time.Time
+}
+
+func (c *portalSubnetCache) contains(db *sql.DB, ip net.IP) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if db != c.db || !time.Now().Before(c.until) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		var subnet string
+		err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = 'wireguard.subnet'").Scan(&subnet)
+		c.db, c.mesh = db, nil
+		c.until = time.Now().Add(5 * time.Second)
+		if err != nil && err != sql.ErrNoRows {
+			return false
+		}
+		subnet = strings.TrimSpace(subnet)
+		if subnet == "" {
+			subnet = "10.66.0.0/24" // wireguard.ControlPlane default
+		} else if net.ParseIP(subnet) != nil {
+			subnet += "/24" // same as the WireGuard config renderer
+		}
+		_, c.mesh, _ = net.ParseCIDR(subnet)
+	}
+	return c.mesh != nil && c.mesh.Contains(ip)
+}
+
 // aiChatRatePerMin is the per-IP/min cap for AI chat + client bubble endpoints,
 // from RATE_LIMIT_ASK_PER_MIN (default 120 when unset/invalid).
 func (s *Server) aiChatRatePerMin() int {
@@ -136,12 +171,25 @@ func (s *Server) routes() {
 
 	r.Use(chimw.RequestID)
 	r.Use(mw.TraceID) // echo request id into X-Request-Id response header
-	// TrustedRealIP replaces chi's blind RealIP - only honors XFF / X-Real-IP
-	// / True-Client-IP when the immediate peer is in APP_TRUSTED_PROXIES.
-	// Empty list = headers ignored, RemoteAddr stays as the raw peer. XFF's
-	// verified entry is always preferred; True-Client-IP/X-Real-IP need an
-	// explicit per-header opt-in (APP_TRUST_REALIP_HEADERS, HPG-SEC-005).
-	r.Use(mw.TrustedRealIP(mw.ParseCIDRList(s.deps.Config.App.TrustedProxies), mw.ParseTrustHeaders(s.deps.Config.App.TrustRealIPHeaders)))
+	// Resolve portal visitors before logging and the unauthenticated POST cap.
+	var mesh portalSubnetCache
+	r.Use(mw.TrustedRealIPWithPortal(mw.ParseCIDRList(s.deps.Config.App.TrustedProxies),
+		mw.ParseTrustHeaders(s.deps.Config.App.TrustRealIPHeaders), func(r *http.Request, peer string) bool {
+			ip := net.ParseIP(peer)
+			if ip == nil || s.deps.Portal == nil || s.deps.Portal.DB == nil {
+				return false
+			}
+			db := s.deps.Portal.DB()
+			if db == nil || !mesh.contains(db, ip) {
+				return false
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+			defer cancel()
+			var id int64
+			return db.QueryRowContext(ctx,
+				"SELECT id FROM caddy_nodes WHERE wg_ip = ? AND approved_at IS NOT NULL AND is_enabled = 1",
+				ip.String()).Scan(&id) == nil
+		}))
 	r.Use(mw.CloudflareIP(s.deps.TrustCFIP))
 	r.Use(chimw.Recoverer)
 	r.Use(mw.SecurityHeaders)

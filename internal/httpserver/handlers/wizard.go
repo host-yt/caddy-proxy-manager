@@ -626,7 +626,8 @@ func (w *Wizard) AdminSubmit(rw http.ResponseWriter, r *http.Request) {
 		http.NotFound(rw, r)
 		return
 	}
-	if w.DB() == nil {
+	db := w.DB()
+	if db == nil {
 		w.redirectTo(rw, r, installstate.StepDB)
 		return
 	}
@@ -650,20 +651,19 @@ func (w *Wizard) AdminSubmit(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash, err := auth.HashPassword(password)
-	if err != nil {
-		w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "Internal error hashing password."))
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	res, err := w.DB().ExecContext(ctx,
-		"INSERT INTO users (email, password_hash, password_set, role, full_name, is_active) VALUES (?, ?, 1, 'super_admin', ?, 1)",
-		form.Email, hash, form.FullName,
-	)
+	admin, err := installAdmin(ctx, db, form, password)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if errors.Is(err, errAdminInactive) {
+			w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "The existing super admin account is inactive. Reactivate that account before continuing installation."))
+			return
+		}
+		if errors.Is(err, errAdminExists) {
+			w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "A super admin already exists. Retry with the original email and password."))
+			return
+		}
+		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed: users.email") {
 			w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "Email already exists."))
 			return
 		}
@@ -671,13 +671,66 @@ func (w *Wizard) AdminSubmit(rw http.ResponseWriter, r *http.Request) {
 		w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "DB insert failed: "+sanitizeErr(err)))
 		return
 	}
-	id, _ := res.LastInsertId()
-
-	s := w.State.Get()
-	s.Admin = &installstate.AdminState{UserID: id, Email: form.Email, FullName: form.FullName}
-	s.CurrentStep = installstate.StepApp
-	_ = w.State.Save(&s)
+	if err := w.State.Update(func(s *installstate.State) error {
+		if !s.Installed {
+			s.Admin = admin
+			s.CurrentStep = installstate.StepApp
+		}
+		return nil
+	}); err != nil {
+		w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "Save failed. Retry with the same email and password."))
+		return
+	}
 	w.redirectTo(rw, r, installstate.StepApp)
+}
+
+var (
+	errAdminExists   = errors.New("super admin already exists")
+	errAdminInactive = errors.New("super admin is inactive")
+)
+
+func installAdmin(ctx context.Context, db *sql.DB, form adminForm, password string) (*installstate.AdminState, error) {
+	// Serialize the empty-role check with the first insert, even across panels.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var admin installstate.AdminState
+	var hash string
+	var active bool
+	err = tx.QueryRowContext(ctx,
+		"SELECT id, email, COALESCE(full_name,''), password_hash, is_active FROM users WHERE role = 'super_admin' ORDER BY is_active DESC, id LIMIT 1",
+	).Scan(&admin.UserID, &admin.Email, &admin.FullName, &hash, &active)
+	if err == nil {
+		if !active {
+			return nil, errAdminInactive
+		}
+		// The insert may have committed before the state file could be saved.
+		if admin.Email != form.Email || auth.VerifyPassword(hash, password) != nil {
+			return nil, errAdminExists
+		}
+		return &admin, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	hash, err = auth.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	res, err := tx.ExecContext(ctx,
+		"INSERT INTO users (email, password_hash, password_set, role, full_name, is_active) VALUES (?, ?, 1, 'super_admin', ?, 1)",
+		form.Email, hash, form.FullName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	return &installstate.AdminState{UserID: id, Email: form.Email, FullName: form.FullName}, tx.Commit()
 }
 
 // --- POST /install/app ----------------------------------------------------

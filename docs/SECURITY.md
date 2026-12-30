@@ -410,7 +410,7 @@ Redis sliding-window implementation (`internal/httpserver/middleware/ratelimit.g
 | Scope | Limit |
 |-------|-------|
 | Login attempts | Per IP, configurable, default strict |
-| `/internal/ask` (on-demand TLS) | Per IP |
+| `/internal/ask` (on-demand TLS) | Per IP on cache misses. Above the limit, only names in the snapshot of eligible primary domains, verified aliases and configured WSS hosts receive a live check. |
 | Unauthenticated POST (global) | Per IP |
 | API key requests | Per key, set on key record (RPM) |
 | AI assistant | Per user, RPM cap |

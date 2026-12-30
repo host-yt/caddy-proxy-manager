@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
@@ -31,9 +32,15 @@ import (
 // CF-Connecting-IP (see cf_ip.go): a real edge proxy that overwrites one of
 // these before forwarding is opted in by name, nothing is trusted blindly.
 func TrustedRealIP(trustedCIDRs []*net.IPNet, trustHeaders map[string]bool) func(http.Handler) http.Handler {
+	return TrustedRealIPWithPortal(trustedCIDRs, trustHeaders, nil)
+}
+
+// TrustedRealIPWithPortal additionally accepts XFF from approved portal relays.
+func TrustedRealIPWithPortal(trustedCIDRs []*net.IPNet, trustHeaders map[string]bool, relay func(*http.Request, string) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			peer := stripPort(r.RemoteAddr)
+			lines := r.Header.Values("X-Forwarded-For")
 			if !inAnyCIDR(peer, trustedCIDRs) {
 				// Untrusted peer must not dictate the host: portal resolves the
 				// protected host from X-Forwarded-Host. Strip only when a trusted
@@ -41,23 +48,30 @@ func TrustedRealIP(trustedCIDRs []*net.IPNet, trustHeaders map[string]bool) func
 				if len(trustedCIDRs) > 0 {
 					r.Header.Del("X-Forwarded-Host")
 				}
-				next.ServeHTTP(w, r)
-				return
+				if len(lines) == 0 || relay == nil || !strings.HasPrefix(r.URL.Path, "/hpg-portal/") || !relay(r, peer) {
+					next.ServeHTTP(w, r)
+					return
+				}
 			}
-			if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-				// Walk right-to-left: the first hop (from the right) that is
-				// NOT itself a trusted proxy is the verified originator - a
-				// chain of trusted proxies cannot conceal a downstream spoof.
-				parts := strings.Split(xff, ",")
+			if len(lines) > 0 {
+				// An invalid hop ends the verifiable chain.
+				parts := strings.Split(strings.Join(lines, ","), ",")
+				// Only a fully trusted chain from a trusted proxy may fall through
+				// to the opted-in headers; a portal relay never gains them.
+				allTrusted := inAnyCIDR(peer, trustedCIDRs)
 				for i := len(parts) - 1; i >= 0; i-- {
-					cand := strings.TrimSpace(parts[i])
-					if cand == "" || net.ParseIP(cand) == nil {
-						continue
+					cand := forwardedIP(strings.TrimSpace(parts[i]))
+					if cand == "" {
+						allTrusted = false
+						break
 					}
-					if inAnyCIDR(cand, trustedCIDRs) {
-						continue
+					if !inAnyCIDR(cand, trustedCIDRs) {
+						r.RemoteAddr = cand
+						allTrusted = false
+						break
 					}
-					r.RemoteAddr = cand
+				}
+				if !allTrusted {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -77,6 +91,21 @@ func TrustedRealIP(trustedCIDRs []*net.IPNet, trustHeaders map[string]bool) func
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func forwardedIP(hop string) string {
+	ip, err := netip.ParseAddr(hop)
+	if err != nil {
+		ap, err := netip.ParseAddrPort(hop)
+		if err != nil {
+			return ""
+		}
+		ip = ap.Addr()
+	}
+	if ip.Zone() != "" {
+		return ""
+	}
+	return ip.Unmap().String()
 }
 
 // ParseTrustHeaders builds the trustHeaders set TrustedRealIP takes from the
