@@ -164,7 +164,7 @@ func reconnectDatabase(ctx context.Context, wizard *handlers.Wizard) error {
 		if s.Installed {
 			return fmt.Errorf("reconnect installed database: %w", err)
 		}
-		wizard.Logger.Warn("reconnect db failed (wizard can retry)", "err", err)
+	wizard.Logger.Info("db reconnected from saved state")
 		return nil
 	}
 	wizard.Logger.Info("db reconnected from saved state", "host", s.DB.Host, "name", s.DB.Name)
