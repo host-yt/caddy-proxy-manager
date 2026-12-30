@@ -2452,13 +2452,13 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Admin-tier role failsafe: block unless allow_admin_login=1.
-	if role == "super_admin" || role == "admin" || role == "reseller" {
+	// Billing integrations may sign in clients by default.
+	if role != "client" {
 		var allowAdmin string
-		_ = db.QueryRowContext(ctx,
+		err = db.QueryRowContext(ctx,
 			"SELECT value FROM settings WHERE `key` = 'sso_jump.allow_admin_login' LIMIT 1",
 		).Scan(&allowAdmin)
-		if allowAdmin != "1" {
+		if err != nil || allowAdmin != "1" {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &userID, Action: "sso_jump.denied", Entity: "auth", EntityID: email,
 				Meta: map[string]any{"reason": "admin_blocked"},
