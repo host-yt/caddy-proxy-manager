@@ -98,7 +98,15 @@ func TestNPMAllocation(t *testing.T) {
 		(24,1000000,'npm','retail',1,NULL),
 		(25,4,'npm','custom',1,7),
 		(26,0,'npm','unlimited',1,7),
-		(27,1000000,'restricted','_admin-self-5',5,NULL)`); err != nil {
+		(27,1000000,'restricted','_admin-self-5',5,NULL),
+		(28,1000000,'npm','_admin-self-0-2-12',2,NULL),
+		(29,1000000,'npm','_admin-self-0-2-1',2,7),
+		(30,1000000,'npm','_admin-self-0-2-2',1,NULL),
+		(31,1000000,'npm','_admin-self-0-2-0',2,NULL),
+		(32,1000000,'npm','_admin-self-0-2-01',2,NULL),
+		(33,1000000,'npm','_admin-self-0-2-1x',2,NULL),
+		(34,1000000,'npm','_ADMIN-self-0-2-3',2,NULL),
+		(35,1000000,'restricted','_admin-self-0-2-4',2,NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	// Client 101 already consumes four of five domains. The internal hosts
@@ -110,9 +118,11 @@ func TestNPMAllocation(t *testing.T) {
 		plan int64
 		want error
 	}{
-		{20, nil}, {21, nil},
+		{20, nil}, {21, nil}, {28, nil},
 		{10, ErrDomainQuota}, {22, ErrDomainQuota}, {23, ErrDomainQuota},
 		{24, ErrDomainQuota}, {25, ErrDomainQuota}, {26, ErrDomainQuota}, {27, ErrDomainQuota},
+		{29, ErrDomainQuota}, {30, ErrDomainQuota}, {31, ErrDomainQuota}, {32, ErrDomainQuota},
+		{33, ErrDomainQuota}, {34, ErrDomainQuota}, {35, ErrDomainQuota},
 	} {
 		if err := s.CanCreateService(ctx, db(s), 7, tc.plan); !errors.Is(err, tc.want) {
 			t.Errorf("create with plan %d: got %v, want %v", tc.plan, err, tc.want)

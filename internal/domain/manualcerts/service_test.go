@@ -6,11 +6,16 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
+	"os"
 	"testing"
 	"time"
+
+	_ "github.com/go-sql-driver/mysql"
 )
 
 // genSelfSigned generates a self-signed ECDSA cert + key PEM pair for tests.
@@ -39,6 +44,53 @@ func genSelfSigned(t *testing.T, cn string, sans []string, ips []net.IP) (certPE
 	}
 	keyBuf := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDer})
 	return string(certBuf), string(keyBuf)
+}
+
+func TestImportRouteBindingMySQL(t *testing.T) {
+	dsn := os.Getenv("TEST_DB_DSN")
+	if dsn == "" {
+		if os.Getenv("TEST_DB_REQUIRE_MYSQL") != "" {
+			t.Fatal("TEST_DB_DSN is required")
+		}
+		t.Skip("TEST_DB_DSN not set")
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		"CREATE TEMPORARY TABLE cert_fixture LIKE manual_certs",
+		"CREATE TEMPORARY TABLE manual_certs LIKE cert_fixture",
+		"CREATE TEMPORARY TABLE route_fixture LIKE routes",
+		"CREATE TEMPORARY TABLE routes LIKE route_fixture",
+		"INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port) VALUES (1,1,1,'test.example',80)",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := Service{DB: func() *sql.DB { return db }, Encrypt: func(string) (string, error) { return "encrypted", nil }}
+	cert, key := genSelfSigned(t, "test.example", []string{"test.example"}, nil)
+	in := ImportInput{CertPEM: cert, KeyPEM: key, RouteID: sql.NullInt64{Int64: 1, Valid: true}}
+	if id, err := svc.Import(t.Context(), in); err != nil || id == 0 {
+		t.Fatalf("default binding: id=%d err=%v", id, err)
+	}
+	if _, err := db.Exec("UPDATE routes SET route_binding='replacement' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Import(t.Context(), in); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("stale binding: %v", err)
+	}
+	in.RouteID = sql.NullInt64{}
+	if _, err := svc.Import(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	var total, linked int
+	if err := db.QueryRow("SELECT COUNT(*), COUNT(route_id) FROM manual_certs").Scan(&total, &linked); err != nil || total != 2 || linked != 1 {
+		t.Fatalf("total=%d linked=%d err=%v", total, linked, err)
+	}
 }
 
 func TestParseCertAndKey_Valid(t *testing.T) {

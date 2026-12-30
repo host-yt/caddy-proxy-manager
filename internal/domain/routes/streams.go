@@ -210,24 +210,18 @@ func pinStreamTargets(ctx context.Context, infra *streamguard.InfraTargets, in [
 		r.MatchValues = values
 		client := clients[r.ID]
 		local := owners.streamTargets(infra, client)
-		failures[i] = make([]error, len(r.Upstreams)+1)
+		failures[i] = make([]error, max(1, len(r.Upstreams)))
 		if len(r.Upstreams) == 0 {
 			jobs <- func() {
 				r.UpstreamIP, failures[i][0] = local.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
 			}
 			continue
 		}
-		// A pool never dials the stored primary. Only tunnel ownership applies.
-		if owners.active() && r.UpstreamIP != "" {
-			jobs <- func() {
-				failures[i][0] = owners.checkHost(ctx, lookup, client, r.UpstreamIP)
-			}
-		}
 		r.Upstreams = slices.Clone(r.Upstreams)
 		for j := range r.Upstreams {
 			jobs <- func() {
 				u := &r.Upstreams[j]
-				u.Address, failures[i][j+1] = local.ScreenAndPinAddress(ctx, u.Address)
+				u.Address, failures[i][j] = local.ScreenAndPinAddress(ctx, u.Address)
 			}
 		}
 	}

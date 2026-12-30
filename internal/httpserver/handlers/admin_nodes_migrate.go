@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
@@ -393,7 +395,7 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 		return nil
 	}
 	const changed = "routes changed during migration, retry"
-	count := 0
+	releases := make(map[int64]int)
 	for _, m := range moves {
 		// Deletion during a push already released the destination slot.
 		var binding string
@@ -408,7 +410,7 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 			}
 			return errors.New(changed)
 		}
-		count++
+		releases[src]++
 		from, to := src, m.dest
 		if revert {
 			from, to = m.dest, src
@@ -420,11 +422,10 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 				return fmt.Errorf("surviving replica changed: %w", err)
 			}
 		}
-		if !m.shared {
+		if !m.shared && revert {
+			releases[m.dest]++
+		} else if !m.shared {
 			q := "UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND is_enabled = 1 AND current_routes + 1 <= max_routes"
-			if revert {
-				q = "UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?"
-			}
 			if err := exec(fmt.Sprintf("node %d ran out of capacity, retry", m.dest), q, m.dest); err != nil {
 				return err
 			}
@@ -448,12 +449,14 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 			return err
 		}
 	}
-	srcSQL := "UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - ?) WHERE id = ?"
-	if revert {
-		srcSQL = "UPDATE caddy_nodes SET current_routes = current_routes + ? WHERE id = ?"
-	}
-	if _, err := tx.ExecContext(ctx, srcSQL, count, src); err != nil {
-		return err
+	for _, id := range slices.Sorted(maps.Keys(releases)) {
+		q := "UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - ?) WHERE id = ?"
+		if revert && id == src {
+			q = "UPDATE caddy_nodes SET current_routes = current_routes + ? WHERE id = ?"
+		}
+		if _, err := tx.ExecContext(ctx, q, releases[id], id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

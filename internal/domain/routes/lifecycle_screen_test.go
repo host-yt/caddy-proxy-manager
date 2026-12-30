@@ -25,6 +25,40 @@ func TestCreateRefusesUnsafePlaceholders(t *testing.T) {
 	}
 }
 
+func TestCreateScreensBackendPort(t *testing.T) {
+	t.Setenv("REDIS_ADDR", "10.9.9.9:10002")
+	db := newPushTestDB(t)
+	seedCapacityFixture(t, db, 10)
+	svc := newMTLSCreateSvc(t, db)
+	in := CreateInput{ServiceID: 1, Domain: "app.example", UpstreamPort: 10002, Disabled: true}
+	if _, err := svc.Create(t.Context(), 1, in); !errors.Is(err, ErrInvalidRouteField) {
+		t.Fatalf("reserved endpoint: %v", err)
+	}
+	in.UpstreamPort = 10003
+	if _, err := svc.Create(t.Context(), 1, in); err != nil {
+		t.Fatalf("other port: %v", err)
+	}
+}
+
+func TestRoutePortRechecksBackendUnderLock(t *testing.T) {
+	db := seedFanoutRoute(t)
+	check, err := PrepareRoutePort(t.Context(), db, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET backend_ip_override='10.1.1.1' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackRouteWrite(tx)
+	if err := check(tx, 8081); !errors.Is(err, ErrServiceChanged) {
+		t.Fatalf("changed backend: %v", err)
+	}
+}
+
 func TestRoutePrefixReservesPortal(t *testing.T) {
 	svc := quietService(seedFanoutRoute(t))
 	ctx := context.Background()

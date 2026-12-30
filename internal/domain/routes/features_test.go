@@ -19,6 +19,13 @@ func TestPackageFeatureChanges(t *testing.T) {
 			t.Errorf("missing host grant %q", name)
 		}
 	}
+	root := featureState{locations: map[string]bool{"/": true}}
+	child := featureState{locations: map[string]bool{"/app/*": true}}
+	exact := featureState{locations: map[string]bool{"/app": true}}
+	if len(child.added(root)) != 0 || len(exact.added(child)) != 0 ||
+		!slices.Contains(root.added(child), "path") || !slices.Contains(child.added(exact), "path") {
+		t.Fatal("only wider location matches need a new grant")
+	}
 	full.locations = map[string]bool{"/app/*": true}
 	narrow := full
 	narrow.locations = map[string]bool{"/app/team/*": true}

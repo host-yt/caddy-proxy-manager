@@ -139,6 +139,66 @@ func RoutesOutsidePorts(ctx context.Context, tx *sql.Tx, serviceID int64, start,
 	return n, err
 }
 
+func checkBackendPort(ctx context.Context, infra *streamguard.InfraTargets, host string, port int, nodeSide, bound bool, lookup hostLookup) error {
+	if a := tunnelAddr(host); a.IsValid() {
+		host = a.String()
+	} else if bound && nodeSide {
+		lookup = nil // The name belongs to the peer's resolver.
+	}
+	_, err := infra.PinHTTPBackendWithLookup(ctx, host, port, lookup)
+	if streamguard.IsReservedPort(port) || (err != nil && (!nodeSide || !errors.Is(err, streamguard.ErrUnresolved))) {
+		return fmt.Errorf("%w: upstream target is not allowed", ErrInvalidRouteField)
+	}
+	return nil
+}
+
+// PrepareRoutePort keeps DNS outside the transaction while ensuring the
+// checked backend still matches the route when the port is written.
+func PrepareRoutePort(ctx context.Context, db *sql.DB, serviceID, routeID int64) (func(*sql.Tx, int) error, error) {
+	type backend struct {
+		host, peer                          string
+		redirect, external, nodeSide, bound bool
+	}
+	read := func(q rowQuerier, lock string) (backend, error) {
+		var b backend
+		err := q.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			`SELECT COALESCE(NULLIF(r.backend_ip_override,''), p.assigned_ip, s.backend_ip),
+			        COALESCE(p.assigned_ip,''), r.kind='redirect', r.upstream_external,
+			        r.backend_resolve_node_side, r.via_wg_peer_id IS NOT NULL
+			 FROM routes r JOIN services s ON s.id=r.service_id
+			 LEFT JOIN customer_wg_peer p ON p.id=r.via_wg_peer_id
+			 WHERE r.id=? AND s.id=?`+lock, routeID, serviceID).Scan(
+			&b.host, &b.peer, &b.redirect, &b.external, &b.nodeSide, &b.bound)
+		return b, err
+	}
+	b, err := read(db, "")
+	if err != nil {
+		return nil, err
+	}
+	infra, err := streamguard.LoadInfraTargets(ctx, db)
+	if err != nil {
+		return nil, errScreenUnavailable
+	}
+	host := strings.TrimSpace(tunnelBackendDial(b.external, b.nodeSide, b.host, b.peer))
+	lookup := newBuildLookup()
+	if !b.redirect && (!b.bound || !b.nodeSide) && !tunnelAddr(host).IsValid() {
+		_, _ = lookup(ctx, host)
+	}
+	return func(tx *sql.Tx, port int) error {
+		live, err := read(tx, store.ForUpdate())
+		if err != nil {
+			return err
+		}
+		if live != b {
+			return ErrServiceChanged
+		}
+		if b.redirect {
+			return nil
+		}
+		return checkBackendPort(ctx, infra, host, port, b.nodeSide, b.bound, lookup)
+	}, nil
+}
+
 // LockServicePortRange row-locks the service and returns its port range. Route
 // writes and range changes both take it, so neither commits against a stale range.
 func LockServicePortRange(ctx context.Context, tx *sql.Tx, serviceID int64) (start, end int, err error) {
@@ -366,6 +426,17 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	case err != nil:
 		return false, fmt.Errorf("route lookup: %w", err)
 	}
+	var checkPort func(*sql.Tx, int) error
+	if in.UpstreamPort != nil {
+		if clientID != 0 && ownerClient != clientID {
+			return false, ErrServiceNotYours
+		}
+		var err error
+		checkPort, err = PrepareRoutePort(ctx, s.DB, serviceID, routeID)
+		if err != nil {
+			return false, err
+		}
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -446,6 +517,11 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	}
 	if err := validateRouteState(ctx, tx, serviceID, routeID, next); err != nil {
 		return false, err
+	}
+	if checkPort != nil {
+		if err := checkPort(tx, next.UpstreamPort); err != nil {
+			return false, err
+		}
 	}
 	pol, err := s.applyPolicy(ctx, tx, nodeID, external == 1, cur, in)
 	if err != nil {

@@ -791,7 +791,7 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusBadRequest, "upstream host not in external allowlist")
 		case errors.Is(err, routes.ErrExternalHostUnsafe):
 			apiErr(w, http.StatusBadRequest, "upstream host resolves to a non-public address")
-		case errors.Is(err, routes.ErrExternalTargetDenied), errors.Is(err, routes.ErrForeignTunnel):
+		case errors.Is(err, routes.ErrExternalTargetDenied), errors.Is(err, routes.ErrForeignTunnel), errors.Is(err, routes.ErrInvalidRouteField):
 			apiErr(w, http.StatusBadRequest, "upstream target is not allowed")
 		case errors.Is(err, routes.ErrServiceChanged):
 			apiErr(w, http.StatusConflict, routes.ErrServiceChanged.Error())
