@@ -3,11 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	_ "modernc.org/sqlite"
 )
 
@@ -20,13 +21,55 @@ func sqlDriverName(driver string) string {
 	return "mysql"
 }
 
+// Keep the endpoint on the pool itself. A wizard reconnect can replace the
+// pool, and its settings can differ from both the environment and other pools.
+type mysqlPoolDriver struct {
+	driver.Driver
+	addr string
+}
+
+type mysqlConnector struct {
+	driver.Connector
+	poolDriver mysqlPoolDriver
+}
+
+func (c mysqlConnector) Driver() driver.Driver { return c.poolDriver }
+
+// MySQLAddress returns the TCP address used by a pool opened here. A known
+// non-TCP pool has an empty address. The DSN stays private to the connector.
+func MySQLAddress(db *sql.DB) (string, bool) {
+	d, ok := db.Driver().(mysqlPoolDriver)
+	return d.addr, ok
+}
+
+// NewMySQLPool constructs the pool without dialing. Open configures and pings it.
+func NewMySQLPool(dsn string) (*sql.DB, error) {
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	d := mysqlPoolDriver{Driver: connector.Driver()}
+	switch cfg.Net {
+	case "tcp", "tcp4", "tcp6":
+		d.addr = cfg.Addr
+	}
+	return sql.OpenDB(mysqlConnector{Connector: connector, poolDriver: d}), nil
+}
+
 // Open opens a DB pool for the given driver with sensible defaults and pings until
 // timeout. Returns the *sql.DB ready to use.
 func Open(ctx context.Context, driver, dsn string, timeout time.Duration) (*sql.DB, error) {
+	var db *sql.DB
+	var err error
 	if driver == "sqlite3" {
-		dsn = withSQLiteForeignKeys(dsn)
+		db, err = sql.Open(sqlDriverName(driver), withSQLiteForeignKeys(dsn))
+	} else {
+		db, err = NewMySQLPool(dsn)
 	}
-	db, err := sql.Open(sqlDriverName(driver), dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sql open: %w", err)
 	}

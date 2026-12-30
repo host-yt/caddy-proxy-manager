@@ -454,6 +454,9 @@ func parseHeaderLines(raw string) (string, error) {
 		return "", nil
 	}
 	for k, v := range out {
+		if !caddyapi.ValidUpstreamHeaderName(k) {
+			return "", fmt.Errorf("custom header %q is invalid or reserved", k)
+		}
 		if err := caddyapi.ScreenTenantTemplate(k + ": " + v); err != nil {
 			return "", fmt.Errorf("custom header %q: %w", k, err)
 		}

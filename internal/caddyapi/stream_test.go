@@ -6,6 +6,32 @@ import (
 	"testing"
 )
 
+func TestStreamRootDotValidation(t *testing.T) {
+	for _, host := range []string{".", "app.example.com..", "app.example.com .", "app..example.com."} {
+		if _, err := NormalizeStreamMatchValues("http_host", []string{host}); err == nil {
+			t.Errorf("accepted invalid HTTP Host matcher %q", host)
+		}
+	}
+	if _, err := NormalizeStreamMatchValues("sni", []string{"app.example.com."}); err == nil {
+		t.Error("accepted a root dot in SNI")
+	}
+}
+
+func TestStreamIPv6MatcherValidation(t *testing.T) {
+	for _, host := range []string{"[2001:db8::1]", "[2001:db8::1]:443", "2001:db8:::1", "fe80::1%eth0", "::1.", "app.example:443"} {
+		if _, err := NormalizeStreamMatchValues("http_host", []string{host}); err == nil {
+			t.Errorf("accepted invalid HTTP Host matcher %q", host)
+		}
+	}
+	literal := []string{"2001:db8::1"}
+	if _, err := NormalizeStreamMatchValues("sni", literal); err == nil {
+		t.Error("accepted IPv6 in SNI")
+	}
+	if _, ok := NormalizeHostMatchers(literal); ok {
+		t.Error("accepted IPv6 in ordinary route matchers")
+	}
+}
+
 func TestStoredStreamRanges(t *testing.T) {
 	r := StreamRoute{ListenPort: 1234, CIDRDeny: []string{"10.0.0.0/08"},
 		ProxyProtoIn: "v2", ProxyProtoTrusted: []string{"192.0.2.0/024"}}

@@ -253,7 +253,9 @@ Paste the command on the new VPS as root (or with sudo). After it completes:
 1. Go back to **Admin -> Caddy nodes**.
 2. Find the new node (status: **pending**, health: **unknown**).
 3. Verify the **fingerprint** (first 16 chars of the node's WG public key)
-   matches what the script printed.
+   matches what the script printed. Check the public IP and hostname before
+   approving, including for bulk approvals. Approval reserves both as node
+   addresses and excludes them from tenant backends.
 4. Click **Approve**.
 
 Until approved, the node receives no route placements and is excluded from the

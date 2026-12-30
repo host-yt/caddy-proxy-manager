@@ -654,7 +654,10 @@ The allow-list applies to:
 - **Redirect URL** (`routes.redirect_url`)
 - The geo-block redirect URL
 - **Upstream host header** and the upstream TLS SNI override
-- Custom response headers - both the header name and its value
+- Custom upstream request header values. Names must be literal header tokens
+  without leading or trailing wildcards. Caddy manages `X-Forwarded-For`.
+  The panel refuses overrides and skips stored overrides or invalid names
+  during publishing. `X-Forwarded-Host` remains available.
 - Each **location rule**'s redirect URL and rewrite target - the UI's own
   placeholder example uses this pattern:
   `https://new.example.com{http.request.uri}`

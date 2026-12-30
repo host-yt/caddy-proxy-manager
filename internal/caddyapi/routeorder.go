@@ -1,6 +1,7 @@
 package caddyapi
 
 import (
+	"net/netip"
 	"sort"
 	"strings"
 
@@ -157,13 +158,36 @@ func NormalizeHost(h string) string {
 // NormalizeHostMatchers validates before folding names so a malformed scope
 // cannot turn into a different, narrower set of matchers.
 func NormalizeHostMatchers(hosts []string) ([]string, bool) {
+	return normalizeHostMatchers(hosts, false)
+}
+
+func normalizeHostMatchers(hosts []string, httpHostStream bool) ([]string, bool) {
 	out := make([]string, 0, len(hosts))
 	seen := make(map[string]bool, len(hosts))
 	for _, host := range hosts {
-		if !ValidHostMatcher(host) {
+		// HTTP Host streams need no overlap comparison. Caddy treats the
+		// root dot as part of the matcher, including during deduplication.
+		var dotted bool
+		if httpHostStream {
+			host, dotted = strings.CutSuffix(strings.TrimSpace(host), ".")
+			if host != strings.TrimSpace(host) {
+				return nil, false // whitespace before the root dot
+			}
+		}
+		if httpHostStream && strings.Contains(host, ":") {
+			// Caddy strips brackets and ports from the request and compares
+			// the literal as text. Keep its spelling apart from case.
+			ip, err := netip.ParseAddr(host)
+			if err != nil || !ip.Is6() || ip.Zone() != "" || dotted {
+				return nil, false
+			}
+		} else if !ValidHostMatcher(host) {
 			return nil, false
 		}
 		h := NormalizeHost(host)
+		if dotted {
+			h += "."
+		}
 		if !seen[h] {
 			seen[h] = true
 			out = append(out, h)

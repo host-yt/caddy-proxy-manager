@@ -282,7 +282,9 @@ Built fresh from the database on every screen (no cache):
 
 | Source | Denied |
 |---|---|
-| `caddy_nodes.public_ip`, `wg_ip`, `public_hostname` | exact address / hostname |
+| `caddy_nodes.public_ip`, `public_hostname` | exact address or hostname after approval, even when disabled |
+| `caddy_nodes.wg_ip` | exact address, including pending nodes |
+| Panel, database and Redis | service names on all ports, resolved addresses on the service port. An explicit panel IP stays reserved on all ports. Database and Redis IP literals reserve only the configured port. |
 | `caddy_nodes.api_url` | the host part of the URL |
 | `caddy_nodes.tunnel_subnet` | the subnet's network base and the `.1` bridge - the node's own address inside a customer tunnel. Peer addresses are checked separately for ownership. |
 | `settings.wireguard.control_ip` | exact address |
@@ -290,6 +292,13 @@ Built fresh from the database on every screen (no cache):
 | any host | port **2019** - this repo publishes Caddy's unauthenticated admin API there |
 
 Ordinary private-network backends and the client's own tunnel peers stay allowed.
+
+HTTP and stream targets share these checks. The panel uses `APP_INTERNAL_HOST`
+and `APP_INTERNAL_PORT` (default `app:8080`) and `REDIS_ADDR` (`redis:6379`).
+The active MySQL connection supplies the database host and port, including
+when the wizard settings differ from `DB_HOST` and `DB_PORT`. SQLite and
+Unix sockets reserve no database port. DNS is best effort. A name stays
+reserved when the lookup fails, and the next screen retries the lookup.
 
 ### Fail-closed
 
@@ -323,11 +332,11 @@ quarantined instead of silently dropped:
 - The panel shows the stream's status as `quarantined` plus the stored
   `quarantine_reason` on the stream list and edit pages.
 - Audit action `stream.quarantined` (entity `stream_route`, meta `reason` and
-  `listen_port`), plus a `stream quarantined: unsafe destination` log line.
+  `listen_port`), plus a `stream quarantined` log line.
 
 ### Release
 
-A quarantine is only ever lifted by a destination that passes the same screen:
+Both release paths check the destination and any SNI or HTTP host matchers.
 
 - **Edit and save.** The stream edit page exposes the destination (`backend_ip`,
   stored per stream in `stream_routes.backend_ip_override` from migration

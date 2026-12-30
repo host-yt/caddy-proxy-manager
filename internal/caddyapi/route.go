@@ -654,6 +654,9 @@ func buildRoute(r Route) map[string]any {
 		// domain). The External Host wins over any user-set "Host".
 		set := map[string]any{}
 		for k, v := range r.Headers {
+			if !ValidUpstreamHeaderName(k) {
+				continue
+			}
 			set[k] = []string{v}
 		}
 		if r.External {
@@ -1661,6 +1664,11 @@ func SSODialTarget(r Route) (host string, port int, ok bool) {
 		h = r.SSOResolver
 	}
 	return h, n, true
+}
+
+// ValidUpstreamHeaderName keeps the forwarded client chain under Caddy's control.
+func ValidUpstreamHeaderName(s string) bool {
+	return ValidHeaderName(s) && !strings.EqualFold(s, "X-Forwarded-For")
 }
 
 // ValidHeaderName requires a field-name token without Caddy delete wildcards.

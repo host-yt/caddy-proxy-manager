@@ -550,7 +550,7 @@
         "tags": ["Node Join"],
         "summary": "Register a Caddy node",
         "operationId": "nodeJoin",
-        "description": "One-shot node registration. The `hpg_join_` token in the body IS the credential — no Bearer API key needed. Returns bootstrap payload consumed by the node-agent install script.",
+        "description": "One-shot node registration. The `hpg_join_` token in the body is the credential. No Bearer API key is needed. Returns the bootstrap payload for the node-agent install script. The public IP and hostname become reserved backend targets only after approval. Management addresses remain reserved while pending.",
         "requestBody": {
           "required": true,
           "content": {
@@ -610,7 +610,7 @@
         "tags": ["Services"],
         "summary": "Create a service",
         "operationId": "serviceCreate",
-        "description": "Admin-only. Links a client to a backend IP and port range. The plan must be global or owned by the client's reseller. An address in a reserved tunnel range must be assigned to this client. `backend_ip` can never be set by the client.",
+        "description": "Admin-only. Links a client to a backend IP and port range. The plan must be global or owned by the client's reseller. An address in a reserved tunnel range must be assigned to this client. `backend_ip` can never be set by the client. Tenant routes cannot dial panel, database or Redis service endpoints, including resolved addresses on the corresponding service ports.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,

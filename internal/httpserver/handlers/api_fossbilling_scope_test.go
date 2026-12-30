@@ -220,7 +220,7 @@ func TestFOSSBillingExactReferenceMySQL(t *testing.T) {
 	packageExec(t, db, "INSERT INTO plans VALUES (1,NULL,1)")
 	packageExec(t, db, `CREATE TEMPORARY TABLE caddy_nodes (
 		id BIGINT PRIMARY KEY, node_group_id BIGINT, public_ip TEXT, wg_ip TEXT,
-		api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0
+		api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0, approved_at DATETIME
 	)`)
 	packageExec(t, db, "CREATE TEMPORARY TABLE customer_wg_peer (node_id BIGINT, assigned_ip TEXT, client_id BIGINT)")
 	packageExec(t, db, "CREATE TEMPORARY TABLE settings (`key` VARCHAR(128), value TEXT)")

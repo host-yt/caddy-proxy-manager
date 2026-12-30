@@ -220,6 +220,11 @@ Requires `caddy-l4` module. Admin defines TCP/UDP stream endpoints:
 
 Emitted as `apps.layer4` routes in the Caddy config. Guarded by `LAYER4_AVAILABLE` flag.
 
+SNI and HTTP host modes require distinct valid host matchers. Names are
+normalized to lowercase ASCII. Publishing combines equivalent stored names
+and quarantines only streams with missing or invalid matchers. Extra upstream
+ports are stored and emitted in decimal without signs or leading zeros.
+
 Match mode `rdp` matches a Remote Desktop Connection Request. On listen port 80
 or 443 it does not bind a listener: it is emitted as a `layer4` listener
 wrapper on the HTTP server (`[proxy_protocol,] layer4, tls`), matched on the
