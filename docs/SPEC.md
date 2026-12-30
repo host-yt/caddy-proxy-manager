@@ -132,7 +132,7 @@ A reseller without a package and a platform-direct client (`reseller_id IS NULL`
 
 ### WebAuthn / Passkey
 
-Registration requires HTTPS and confirmation by password or a single-use email code. See [login methods](SECURITY.md#adding-login-methods).
+Registration requires HTTPS, a discoverable credential with user verification and confirmation by password or a single-use email code. See [login methods](SECURITY.md#adding-login-methods) and [legacy key support](SECURITY.md#webauthn--passkey).
 
 ### OAuth2 / OIDC
 
@@ -148,7 +148,7 @@ JWT-signed URL (`/auth/sso-jump`) for admin-generated single-use login links. 5-
 
 ### Admin 2FA Enforcement
 
-When `REQUIRE_ADMIN_2FA` is set, admins without any enrolled 2FA factor are blocked from `/admin/*` with a grace-period countdown.
+When admin 2FA is required by environment or settings, admins, super_admins and resellers without a factor are directed to enrollment after any grace period. Those with only a passkey must sign in with it to use local authentication.
 
 ---
 

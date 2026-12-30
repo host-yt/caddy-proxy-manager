@@ -41,8 +41,9 @@ func NewWebAuthn(appURL, displayName string) (*WebAuthn, error) {
 		// factor: the library enforces UV only when the requirement is
 		// "required", and every Begin* call defaults to this config value.
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
-			UserVerification: protocol.VerificationRequired,
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: new(true), // Older clients only understand the boolean.
+			UserVerification:   protocol.VerificationRequired,
 		},
 	}
 	w, err := webauthn.New(cfg)
@@ -149,6 +150,21 @@ func LoadCredentialsForUser(ctx context.Context, db *sql.DB, userID int64) ([]we
 			}
 			ts = append(ts, protocol.AuthenticatorTransport(t))
 		}
+		// A CredentialFlags literal leaves the library's raw flags zero.
+		// Rebuild them from enrollment, independently of the new assertion.
+		var flags protocol.AuthenticatorFlags
+		if up {
+			flags |= protocol.FlagUserPresent
+		}
+		if uv {
+			flags |= protocol.FlagUserVerified
+		}
+		if bel {
+			flags |= protocol.FlagBackupEligible
+		}
+		if bst {
+			flags |= protocol.FlagBackupState
+		}
 		c := webauthn.Credential{
 			ID:              credID,
 			PublicKey:       pub,
@@ -158,12 +174,7 @@ func LoadCredentialsForUser(ctx context.Context, db *sql.DB, userID int64) ([]we
 				SignCount: signCount,
 			},
 			Transport: ts,
-			Flags: webauthn.CredentialFlags{
-				UserPresent:    up,
-				UserVerified:   uv,
-				BackupEligible: bel,
-				BackupState:    bst,
-			},
+			Flags:     webauthn.NewCredentialFlags(flags),
 		}
 		out = append(out, c)
 	}

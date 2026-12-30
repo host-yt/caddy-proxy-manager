@@ -14,6 +14,11 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Admin2FARole keeps sign-in and enrollment on the same role policy.
+func Admin2FARole(role string) bool {
+	return role == "admin" || role == "super_admin" || role == "reseller"
+}
+
 // RequireAdmin2FA redirects admin/super_admin users who have no 2FA method
 // enrolled to a setup interstitial. It bypasses itself on enrollment + logout
 // routes (no redirect loop) and during impersonation. graceHours > 0 gives an
@@ -30,8 +35,7 @@ func RequireAdmin2FA(db func() *sql.DB, rdb *redis.Client, enabled func() (bool,
 				return
 			}
 			sess := SessionFromContext(r.Context())
-			if sess == nil || sess.ImpersonatorUserID > 0 ||
-				(sess.Role != "admin" && sess.Role != "super_admin" && sess.Role != "reseller") {
+			if sess == nil || sess.ImpersonatorUserID > 0 || !Admin2FARole(sess.Role) {
 				next.ServeHTTP(w, r)
 				return
 			}
