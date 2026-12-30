@@ -41,7 +41,7 @@ func TestEnsureAdminServicePicksPortRange(t *testing.T) {
 		   (1,'a','10.0.0.1',80,80,1,1,'active'), (1,'b','10.0.0.1',5000,5000,1,1,'active')`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (1, NULL)`,
-		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, node_group_id INTEGER)`,
+		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, node_group_id INTEGER, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
@@ -98,9 +98,9 @@ func TestEnsureAdminServiceEnforcesResellerServiceCap(t *testing.T) {
 		`CREATE TABLE reseller_plans (id INTEGER PRIMARY KEY, max_clients INT, max_services_total INT, max_domains_total INT)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, max_domains INT, kind TEXT, reseller_id INTEGER)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (2, 7)`,
-		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, node_group_id INTEGER)`,
+		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, node_group_id INTEGER, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
-		`INSERT INTO caddy_nodes VALUES (1, 1)`,
+		`INSERT INTO caddy_nodes (id, node_group_id) VALUES (1, 1)`,
 		`INSERT INTO customer_wg_peer VALUES (1, 1, '100.96.0.7')`,
 		`INSERT INTO resellers (id, reseller_plan_id, overselling_allowed) VALUES (7, 1, 0)`,
 		`INSERT INTO reseller_plans (id, max_clients, max_services_total, max_domains_total) VALUES (1, 0, 1, 0)`,
@@ -210,6 +210,13 @@ func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
 	if err := db.QueryRow("SELECT via_wg_peer_id FROM routes WHERE id = 7").Scan(&peerID); err != nil || peerID != 1 {
 		t.Fatalf("peer not saved: %d, err=%v", peerID, err)
 	}
+	form.Set("backend_ip", "100.96.0.5")
+	form.Set("via_wg_peer_id", "2")
+	if loc := postHostEdit(t, db, form); strings.Contains(loc, "err=") {
+		t.Fatalf("HA member on the secondary rejected: %s", loc)
+	}
+	form.Set("via_wg_peer_id", "1")
+	form.Set("backend_ip", "100.96.0.4")
 	if _, err := db.Exec("UPDATE customer_wg_peer SET status = 'revoked' WHERE id = 2"); err != nil {
 		t.Fatal(err)
 	}

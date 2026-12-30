@@ -40,6 +40,13 @@ type InfraTargets struct {
 	// the endpoint's own port. Only that port - the address may be a shared
 	// host (host.docker.internal) that also runs customer backends.
 	addrPorts map[netip.AddrPort]struct{}
+	checkIP   func(netip.Addr) error
+}
+
+// WithAddressCheck adds per-client policy without changing the shared deny set.
+func (t InfraTargets) WithAddressCheck(check func(netip.Addr) error) *InfraTargets {
+	t.checkIP = check
+	return &t
 }
 
 // New returns an empty deny set.
@@ -281,6 +288,11 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 		return "", fmt.Errorf("%s is a managed node or control-plane address", host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
+		if t.checkIP != nil {
+			if err := t.checkIP(netip.MustParseAddr(host)); err != nil {
+				return "", err
+			}
+		}
 		if security.IsDangerousProxyBackend(ip) {
 			return "", fmt.Errorf("address %s is not allowed", host)
 		}
@@ -291,6 +303,11 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 		return "", fmt.Errorf("host %s did not resolve", host)
 	}
 	for _, a := range addrs {
+		if t.checkIP != nil {
+			if err := t.checkIP(a.Unmap()); err != nil {
+				return "", err
+			}
+		}
 		lit := a.Unmap().String()
 		if security.IsDangerousProxyBackend(net.IP(a.Unmap().AsSlice())) {
 			return "", fmt.Errorf("host %s resolves to a blocked address", host)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -79,9 +80,9 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 	}
 
 	// Move each route and write an audit trail.
+	plans := routes.ResolveFailoverPlacements(ctx, db, routeIDs)
 	for _, rid := range routeIDs {
-		if _, err := db.ExecContext(ctx,
-			`UPDATE routes SET caddy_node_id = ? WHERE id = ?`, siblingID, rid); err != nil {
+		if err := moveFailoverRoute(ctx, db, rid, nodeID, siblingID, plans[rid]); err != nil {
 			if e.Logger != nil {
 				e.Logger.Warn("auto_failover: route update failed", "route_id", rid, "err", err)
 			}
@@ -103,6 +104,29 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 	if err := e.RouteSvc.Resync(ctx, siblingID); err != nil && e.Logger != nil {
 		e.Logger.Warn("auto_failover: resync failed", "sibling_id", siblingID, "err", err)
 	}
+}
+
+func moveFailoverRoute(ctx context.Context, db *sql.DB, rid, src, dest int64, plan routes.FailoverPlacement) error {
+	if plan.Err != nil {
+		return plan.Err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := routes.CheckRoutePlacement(ctx, tx, rid, dest, true, plan.Answers); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE routes SET caddy_node_id = ? WHERE id = ? AND caddy_node_id = ? AND status = 'active'`, dest, rid, src)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("route %d changed during failover", rid)
+	}
+	return tx.Commit()
 }
 
 // failoverRoutesSQL selects the dead node's (first placeholder) active routes

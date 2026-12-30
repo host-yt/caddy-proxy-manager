@@ -249,6 +249,9 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	if err != nil {
 		return nil, nil, false, err
 	}
+	// A cold or expired allowlist needs a query. Take one snapshot before
+	// the route iterator holds SQLite's only connection.
+	dbHosts := s.dbAllowlist()
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT r.id, sv.client_id, r.domain, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
 		        COALESCE(r.wildcard_enabled,0), COALESCE(r.wildcard_zone,''), r.path_prefix, r.upstream_port, r.upstream_scheme, r.upstream_skip_tls_verify,
@@ -594,7 +597,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		proxySecret := ""
 		externalWild := false
 		if external {
-			exact, wild := s.externalHostMatch(ip)
+			exact, wild := s.externalHostMatch(ip, dbHosts)
 			// A wildcard-only hit is pinned and re-screened public at emission.
 			externalWild = !exact && wild
 			if !exact && (!wild || !validDomain(strings.ToLower(ip))) {
@@ -668,6 +671,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			// Node-side resolution is the operator's explicit waiver, not
 			// something a tunnel grants: a tunnel name is dialed at the peer.
 			ResolveNodeSide:       resolveNodeSide,
+			TunnelBound:           viaPeerID.Valid,
 			UpstreamPort:          port,
 			BackendResolver:       backendResolver,
 			UpstreamScheme:        scheme,

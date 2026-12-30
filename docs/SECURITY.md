@@ -278,8 +278,9 @@ The service client must own any customer WireGuard peer used as a destination.
 This applies to all plans and to routes created by administrators. Route creation
 checks the service group and current placements. Each config build checks the
 address that the local node will dial, including cached DNS results. HA tunnels
-use the selected group's local member. Revoked addresses remain allocated until
-the peer row is removed.
+use the selected group's local member. Configured subnets stay reserved while disabled.
+Revoked peers count until removed. Review the [tunnel upgrade guidance](ROUTES.md#7-backend-address-pinning)
+before moving routes or deleting nodes.
 
 An HTTP route with a refused primary or SSO provider returns a terminal 503.
 A refused proxy path stays blocked. The build removes refused pool members

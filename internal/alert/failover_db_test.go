@@ -37,7 +37,9 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 		         (2, 1, 1, 'standalone.example', 80, 'active', 1),
 		         (3, 1, 1, 'ha.example', 80, 'active', 2),
 		         (4, 1, 1, 'revoked.example', 80, 'active', 4),
-		         (5, 1, 1, 'foreign.example', 80, 'active', 6)`,
+		         (5, 1, 1, 'foreign.example', 80, 'active', 6),
+		         (13, 1, 1, 'override.example', 80, 'active', NULL)`,
+		`UPDATE routes SET backend_ip_override='100.96.0.5' WHERE id=13`,
 		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status,
 		                    sso_provider_url, sso_via_wg_peer_id, dns_resolver_ip, dns_resolver_via_wg_peer_id, backend_resolve_node_side)
 		  VALUES (6, 1, 1, 'sso-standalone.example', 80, 'active', 'https://idp.internal', 1, NULL, NULL, 0),
@@ -59,7 +61,7 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 	want := map[int][2]int{
 		1: {2, 2}, 7: {2, 2}, 10: {2, 2}, 11: {2, 2},
 		2: {1, 1}, 4: {1, 1}, 5: {1, 1}, 6: {1, 1}, 9: {1, 1},
-		3: {1, 2}, 8: {1, 2}, 12: {1, 2},
+		3: {1, 2}, 8: {1, 2}, 12: {1, 2}, 13: {1, 1},
 	}
 	for tunnel := range 2 {
 		for _, q := range []string{

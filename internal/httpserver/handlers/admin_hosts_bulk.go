@@ -207,6 +207,10 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 	tenantScoped, provOK := h.selfProvisionScope(ctx, sess)
 	platform := provOK && !tenantScoped
 
+	answers, err := routes.ResolveRoutePlacement(ctx, h.DB(), routeID, false)
+	if err != nil {
+		return 0, err
+	}
 	tx, err := h.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -232,6 +236,9 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 	}
 	if !platform && (!srcGroupID.Valid || !destGroupID.Valid || srcGroupID.Int64 != destGroupID.Int64) {
 		return 0, errors.New("destination node is outside the route's placement group")
+	}
+	if err := routes.CheckRoutePlacement(ctx, tx, routeID, destNodeID, true, answers); err != nil {
+		return 0, err
 	}
 	if _, err = tx.ExecContext(ctx,
 		"UPDATE routes SET caddy_node_id=?, updated_at=NOW() WHERE id=?", destNodeID, routeID); err != nil {

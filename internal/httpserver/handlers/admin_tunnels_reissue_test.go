@@ -46,3 +46,27 @@ func TestTunnelsReissueKeepsRotationAge(t *testing.T) {
 		t.Errorf("rotation timestamps moved on reissue: %q %q", a, b)
 	}
 }
+
+func TestTunnelSubnetAndRotationPreserveAllocation(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	h.State = pskTestEnc(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_next_octet=42, tunnel_pubkey='existing'"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/?subnet=broken", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "1")
+	rec := httptest.NewRecorder()
+	h.NodeTunnelEnable(rec, req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "invalid+tunnel+subnet") {
+		t.Fatalf("malformed subnet: %s", loc)
+	}
+	if _, _, _, err := h.applyTunnelEnableFirstTime(context.Background(), 1, 51821, "edge:51821", "100.96.0.0/16", "udp", nil); err != nil {
+		t.Fatal(err)
+	}
+	var next int
+	if err := db.QueryRow("SELECT tunnel_next_octet FROM caddy_nodes WHERE id=1").Scan(&next); err != nil || next != 42 {
+		t.Fatalf("rotation next=%d err=%v", next, err)
+	}
+}

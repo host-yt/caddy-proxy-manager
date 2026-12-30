@@ -78,7 +78,7 @@ func nodeLoad(t *testing.T, db *sql.DB, id int64) (routesOn, counter int) {
 func TestMigrateNodeRoutesSpreadsByCapacity(t *testing.T) {
 	db, gid, src, peers := migrateFixture(t, 4, 1, 3)
 	h := &AdminHandlers{Logger: slog.Default(), ResyncNode: func(context.Context, int64) error { return nil }}
-	moved, dests, err := h.migrateNodeRoutes(context.Background(), db, src, gid, false)
+	moved, dests, err := h.migrateNodeRoutes(context.Background(), db, src, gid, decommissionNode)
 	if err != nil || moved != 4 || len(dests) != 2 {
 		t.Fatalf("moved=%d dests=%v err=%v", moved, dests, err)
 	}
@@ -93,7 +93,7 @@ func TestMigrateNodeRoutesSpreadsByCapacity(t *testing.T) {
 func TestMigrateNodeRoutesRefusesOverfill(t *testing.T) {
 	db, gid, src, _ := migrateFixture(t, 4, 1, 1)
 	h := &AdminHandlers{Logger: slog.Default()}
-	if _, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, false); err == nil {
+	if _, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, decommissionNode); err == nil {
 		t.Fatal("expected capacity error")
 	}
 	if n, c := nodeLoad(t, db, src); n != 4 || c != 4 {
@@ -112,7 +112,7 @@ func TestMigrateNodeRoutesRollsBackOnPushFailure(t *testing.T) {
 		}
 		return nil
 	}}
-	if _, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, false); err == nil {
+	if _, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, decommissionNode); err == nil {
 		t.Fatal("expected push error")
 	}
 	if n, c := nodeLoad(t, db, src); n != 4 || c != 4 {
@@ -224,7 +224,7 @@ func TestMigrateNodeRoutesMovesFanOutAssignments(t *testing.T) {
 	db, gid, src, peers, r1, r2 := fanoutFixture(t)
 	calls := map[int64]int{}
 	h := &AdminHandlers{Logger: slog.Default(), ResyncNode: func(_ context.Context, id int64) error { calls[id]++; return nil }}
-	moved, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, true)
+	moved, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, drainNode)
 	if err != nil || moved != 2 {
 		t.Fatalf("moved=%d err=%v", moved, err)
 	}
@@ -249,7 +249,7 @@ func TestMigrateNodeRoutesRollsBackOnSourcePushFailure(t *testing.T) {
 		}
 		return nil
 	}}
-	if _, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, true); err == nil {
+	if _, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, drainNode); err == nil {
 		t.Fatal("expected push error")
 	}
 	if after := fanoutState(t, db, src, peers, r1, r2); after != before {
@@ -277,7 +277,7 @@ func TestMigrateNodeRoutesDropsRedundantReplica(t *testing.T) {
 	_, p0 := nodeLoad(t, db, peers[0])
 	_, p1 := nodeLoad(t, db, peers[1])
 	h := &AdminHandlers{Logger: slog.Default(), ResyncNode: func(context.Context, int64) error { return nil }}
-	moved, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, true)
+	moved, _, err := h.migrateNodeRoutes(context.Background(), db, src, gid, drainNode)
 	if err != nil || moved != 1 {
 		t.Fatalf("moved=%d err=%v", moved, err)
 	}
@@ -290,5 +290,209 @@ func TestMigrateNodeRoutesDropsRedundantReplica(t *testing.T) {
 	}
 	if _, c1 := nodeLoad(t, db, peers[1]); c1 != p1 {
 		t.Fatalf("p1 counter %d -> %d on a shared handoff", p1, c1)
+	}
+}
+
+func TestDecommissionKeepsBoundRoute(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, is_enabled, approved_at, max_routes)
+		   VALUES (2, 'other', 'http://127.0.0.1:2', 1, 1, CURRENT_TIMESTAMP, 10)`,
+		`INSERT INTO customer_wg_peer (id, node_id, client_id, name, assigned_ip) VALUES (10, 1, 1, 'base', '100.96.0.3')`,
+		`UPDATE routes SET via_wg_peer_id = 10, backend_ip_override = '100.96.0.3' WHERE id = 7`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default()}
+	req := httptest.NewRequest(http.MethodPost, "/?force=1", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "1")
+	rec := httptest.NewRecorder()
+	h.NodesDecommission(rec, req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "rebind+tunnel") {
+		t.Fatalf("expected binding refusal, got %q", loc)
+	}
+	if n, count := nodeLoad(t, db, 1); n != 1 || count != 1 {
+		t.Fatalf("source changed: routes=%d count=%d", n, count)
+	}
+	if _, err := deleteNode(context.Background(), db, 1); !errors.Is(err, errNodeHasRoutes) {
+		t.Fatalf("final binding check = %v", err)
+	}
+}
+
+func partialMigrationDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,health_status,max_routes)
+		 VALUES (2,'edge2','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,'healthy',1)`,
+		`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,kind,status)
+		 VALUES (8,1,1,'movable.example',10002,'proxy','active')`,
+		`UPDATE caddy_nodes SET current_routes=2 WHERE id=1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func TestPartialDecommissionPushFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		force  bool
+		failed int64
+		moved  int
+	}{
+		{"offline source", false, 1, 0},
+		{"forced offline source", true, 1, 1},
+		{"forced failed destination", true, 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := partialMigrationDB(t)
+			if _, err := db.Exec(`INSERT INTO customer_wg_peer (id,node_id,client_id,name,assigned_ip)
+				VALUES (10,1,1,'base','100.96.0.3')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("UPDATE routes SET via_wg_peer_id=10 WHERE id=7"); err != nil {
+				t.Fatal(err)
+			}
+			calls := map[int64]int{}
+			h := &AdminHandlers{DB: func() *sql.DB { return db }, ResyncNode: func(_ context.Context, id int64) error {
+				calls[id]++
+				if id == tc.failed {
+					return errors.New("offline")
+				}
+				return nil
+			}}
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			if tc.force {
+				req.URL.RawQuery = "force=1"
+			}
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "1")
+			rec := httptest.NewRecorder()
+			h.NodesDecommission(rec, req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+			loc, err := url.Parse(rec.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg := loc.Query().Get("err")
+			if !strings.Contains(msg, fmt.Sprintf("moving %d route(s)", tc.moved)) || calls[2] == 0 {
+				t.Fatalf("pushes=%v message=%q", calls, msg)
+			}
+			if tc.moved == 1 && (!strings.Contains(msg, "[7]") || !strings.Contains(msg, "may still serve") || calls[2] != 1) {
+				t.Fatalf("missing binding report or repeated handoff: pushes=%v message=%q", calls, msg)
+			}
+			for id, want := range map[int64]int{1: 2 - tc.moved, 2: tc.moved} {
+				if n, counter := nodeLoad(t, db, id); n != want || counter != want {
+					t.Fatalf("node %d routes=%d counter=%d, want %d", id, n, counter, want)
+				}
+			}
+			var source int64
+			if err := db.QueryRow("SELECT caddy_node_id FROM routes WHERE id=7 AND via_wg_peer_id=10").Scan(&source); err != nil || source != 1 {
+				t.Fatalf("remaining binding on node %d, err=%v", source, err)
+			}
+		})
+	}
+}
+
+func TestMigrationDefersOnlyUnfinishedPreflight(t *testing.T) {
+	db := partialMigrationDB(t)
+	// Inject the per-route deadline returned by ResolveFailoverPlacements
+	// without expiring the request or waiting on a real resolver.
+	timedOut := false
+	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
+		if !timedOut && strings.Contains(query, "r.backend_resolve_node_side") {
+			timedOut = true
+			return context.DeadlineExceeded
+		}
+		return nil
+	})
+	h := &AdminHandlers{}
+	moved, dests, err := h.migrateNodeRoutes(t.Context(), db, 1, 1, drainNode)
+	if moved != 1 || len(dests) != 1 || dests[0] != 2 || !errors.Is(err, errNodeHasRoutes) ||
+		!strings.Contains(err.Error(), "DNS preflight timed out for routes [7]") {
+		t.Fatalf("moved=%d dests=%v err=%v", moved, dests, err)
+	}
+	var node int64
+	if err := db.QueryRow("SELECT caddy_node_id FROM routes WHERE id=8").Scan(&node); err != nil || node != 2 {
+		t.Fatalf("literal route on node %d, err=%v", node, err)
+	}
+	for _, id := range []int64{1, 2} {
+		if n, count := nodeLoad(t, db, id); n != 1 || count != 1 {
+			t.Fatalf("node %d routes=%d counter=%d", id, n, count)
+		}
+	}
+}
+
+func TestMigrationLeavesUnsafeRoutesServing(t *testing.T) {
+	for _, mode := range []nodeMigrationMode{drainNode, decommissionNode} {
+		db := mtlsTLSEditDB(t)
+		for _, q := range []string{
+			`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,health_status,max_routes,tunnel_subnet)
+			 VALUES (2,'edge2','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,'healthy',10,'100.96.0.0/16')`,
+			`UPDATE routes SET backend_ip_override='100.96.0.3' WHERE id=7`,
+			`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,kind,status)
+			 VALUES (8,1,1,'movable.example',10002,'proxy','active')`,
+			`UPDATE caddy_nodes SET current_routes=2 WHERE id=1`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pushed := map[int64]bool{}
+		h := &AdminHandlers{ResyncNode: func(_ context.Context, id int64) error { pushed[id] = true; return nil }}
+		moved, _, err := h.migrateNodeRoutes(context.Background(), db, 1, 1, mode)
+		if moved != 1 || !errors.Is(err, errNodeHasRoutes) || !strings.Contains(err.Error(), "[7]") || !pushed[1] || !pushed[2] {
+			t.Fatalf("mode=%d moved=%d pushed=%v err=%v", mode, moved, pushed, err)
+		}
+		if n, counter := nodeLoad(t, db, 1); n != 1 || counter != 1 {
+			t.Fatalf("source routes=%d counter=%d", n, counter)
+		}
+	}
+}
+
+func TestDecommissionBoundReplicaRequiresSurvivingMember(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,max_routes,current_routes,tunnel_enabled)
+		 VALUES (2,'replica','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,10,1,1),
+		        (3,'free','http://127.0.0.1:3',1,1,CURRENT_TIMESTAMP,10,0,1)`,
+		`UPDATE caddy_nodes SET tunnel_enabled=1 WHERE id=1`,
+		`INSERT INTO customer_wg_peer (id,node_id,client_id,peer_group_id,name,assigned_ip,status)
+		 VALUES (10,1,1,'g','base','100.96.0.3','revoked'),(11,2,1,'g','copy','100.96.0.4','active')`,
+		`UPDATE routes SET via_wg_peer_id=10 WHERE id=7`,
+		`INSERT INTO route_node_assignments (route_id,node_id) VALUES (7,1),(7,2)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandlers{}
+	ctx := context.Background()
+	if moved, _, err := h.migrateNodeRoutes(ctx, db, 2, 1, decommissionNode); moved != 0 || !errors.Is(err, errNodeHasRoutes) {
+		t.Fatalf("removed last usable member: moved=%d err=%v", moved, err)
+	}
+	if _, err := db.Exec("INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES (7,'192.0.2.1',10001,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, _, err := h.migrateNodeRoutes(ctx, db, 2, 1, decommissionNode); moved != 0 || !errors.Is(err, errNodeHasRoutes) {
+		t.Fatalf("pool hid a revoked survivor: moved=%d err=%v", moved, err)
+	}
+	if _, err := db.Exec("UPDATE customer_wg_peer SET status='active' WHERE id=10"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, _, err := h.migrateNodeRoutes(ctx, db, 2, 1, decommissionNode); err != nil || moved != 1 {
+		t.Fatalf("replica moved=%d err=%v", moved, err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM route_node_assignments WHERE route_id=7 AND node_id<>1").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("extra assignments=%d err=%v", n, err)
+	}
+	if n, counter := nodeLoad(t, db, 1); n != 1 || counter != 1 {
+		t.Fatalf("anchor routes=%d counter=%d", n, counter)
 	}
 }

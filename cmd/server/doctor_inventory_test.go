@@ -10,6 +10,9 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 )
 
 // openTestDB opens a real MySQL/MariaDB DB using TEST_DB_DSN, or skips - same
@@ -110,5 +113,41 @@ func TestDoctorStoredRoutesInventory(t *testing.T) {
 	waf := find("routes: stored WAF directives")
 	if waf == nil || waf.status != statusWarn || !strings.Contains(waf.detail, fmt.Sprintf("route #%d", routeID)) {
 		t.Fatalf("expected the WAF directive to be flagged, got %+v", waf)
+	}
+}
+
+func TestDoctorTunnelTargets(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := context.Background()
+	db, err := store.Open(ctx, "sqlite3", sqlitetest.MigratedCopy(t, "doctor.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`PRAGMA foreign_keys=OFF`,
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,tunnel_subnet)
+		 VALUES (1,'edge','http://127.0.0.1:1',1,'100.96.0.0/16')`,
+		`INSERT INTO services (id,client_id,name,backend_ip,allowed_port_start,allowed_port_end,plan_id,node_group_id)
+		 VALUES (1,1,'svc','100.96.0.3',1,65535,1,1)`,
+		`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port)
+		 VALUES (7,1,1,'foreign.example',80),(8,1,1,'pool.example',81)`,
+		`INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES (8,'10.0.0.2',81,1)`,
+		`INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port)
+		 VALUES (9,1,1,'tcp',5000,80)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := doctorTunnelTargets(ctx, db)
+	if c.status != statusWarn || !strings.Contains(c.detail, "route #7") || strings.Contains(c.detail, "route #8") || !strings.Contains(c.detail, "stream #9") {
+		t.Fatalf("inventory=%+v", c)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes WHERE quarantined_at IS NOT NULL").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("doctor changed streams: n=%d err=%v", n, err)
 	}
 }

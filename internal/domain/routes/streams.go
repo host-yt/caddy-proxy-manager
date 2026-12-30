@@ -4,7 +4,6 @@ package routes
 import (
 	"context"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -81,7 +80,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 // screenStreams re-validates every stream destination at emission time and
 // quarantines rows that now point at node or control-plane addresses. A deny
 // set that cannot be loaded fails the whole push closed.
-func (s *Service) screenStreams(ctx context.Context, in []caddyapi.StreamRoute, owners tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, error) {
+func (s *Service) screenStreams(ctx context.Context, in []caddyapi.StreamRoute, owners *tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, error) {
 	infra, err := streamguard.LoadInfraTargets(ctx, s.DB)
 	if err != nil {
 		return nil, fmt.Errorf("stream target screening unavailable: %w", err)
@@ -101,17 +100,19 @@ type streamReject struct {
 
 // screenOwnedStreamSet splits streams into emittable (destinations pinned to a
 // validated literal) and rejected. Pure, so the policy is testable without a DB.
-func screenOwnedStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute, owners tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, []streamReject) {
+func screenOwnedStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute, owners *tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, []streamReject) {
 	out := make([]caddyapi.StreamRoute, 0, len(in))
 	var rejected []streamReject
 	// A "both" row shares tcp/udp listeners with tcp or udp rows on its port;
 	// the oldest row keeps the listener instead of a silent last-write-wins.
 	owner := map[string]int64{}
 	for _, r := range in {
-		pinnedIP, perr := infra.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
-		if perr == nil && len(r.Upstreams) == 0 {
-			perr = owners.check(ctx, clients[r.ID], pinnedIP)
+		local := owners.streamTargets(infra, clients[r.ID])
+		primary := infra
+		if len(r.Upstreams) == 0 {
+			primary = local
 		}
+		pinnedIP, perr := primary.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
 		if perr != nil {
 			rejected = append(rejected, streamReject{r, perr})
 			continue
@@ -119,17 +120,9 @@ func screenOwnedStreamSet(ctx context.Context, infra *streamguard.InfraTargets, 
 		r.UpstreamIP = pinnedIP
 		var bad error
 		for i, u := range r.Upstreams {
-			pinned, uerr := infra.ScreenAndPinAddress(ctx, u.Address)
+			pinned, uerr := local.ScreenAndPinAddress(ctx, u.Address)
 			if uerr != nil {
 				bad = uerr
-				break
-			}
-			host, _, err := net.SplitHostPort(pinned)
-			if err != nil {
-				bad = err
-				break
-			}
-			if bad = owners.check(ctx, clients[r.ID], host); bad != nil {
 				break
 			}
 			r.Upstreams[i].Address = pinned

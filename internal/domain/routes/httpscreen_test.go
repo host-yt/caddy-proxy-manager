@@ -37,7 +37,7 @@ func screenPinnedHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route
 // Exercise ownership screening independently of the node's retry schedule.
 func screenOwnedHTTPSet(ctx context.Context, infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64,
 	resolve func(context.Context, *streamguard.InfraTargets, hostLookup, *pinLookup, time.Duration) (pinEntry, error),
-	owners tunnelOwners, clients map[int64]int64,
+	owners *tunnelOwners, clients map[int64]int64,
 ) ([]caddyapi.Route, []int64, []httpDrop, error) {
 	dnsCtx, cancel := context.WithTimeout(ctx, buildDNSBudget)
 	defer cancel()
@@ -391,7 +391,7 @@ func TestHTTPPinBudgetCannotWaiveSharedOwnershipLookup(t *testing.T) {
 			t.Fatalf("interrupted pin: %v", err)
 		}
 		r := caddyapi.Route{ResolveNodeSide: true, UpstreamIP: "shared.example", UpstreamPort: 80}
-		owners := tunnelOwners{netip.MustParseAddr("100.96.0.7"): 10}
+		owners := &tunnelOwners{peers: map[netip.Addr]int64{netip.MustParseAddr("100.96.0.7"): 10}}
 		screen := screenerFor(ctx, infra, r, nil, lookup, owners, 20)
 		if _, _, err := screen(r.UpstreamIP, r.UpstreamPort, modePin); !errors.Is(err, streamguard.ErrUnresolved) {
 			t.Fatalf("node-side name reused an interrupted ownership check: %v", err)
@@ -406,13 +406,13 @@ func TestHTTPPinFallbackChecksEachClientDuringRetry(t *testing.T) {
 		infra := screenTestInfra(t)
 		infra.Add("blocked.example")
 		peer := netip.MustParseAddr("100.96.0.7")
-		owners := tunnelOwners{peer: 10}
+		owners := &tunnelOwners{peers: map[netip.Addr]int64{peer: 10}}
 		clients := []int64{10, 20, 20}
 		pool := []caddyapi.Upstream{{Host: "shared.example", Port: 443}, {Host: "blocked.example", Port: 443}}
 		built := []caddyapi.Route{
 			{UpstreamIP: "unused.example", UpstreamPort: 443, UpstreamScheme: "https", Upstreams: pool},
 			{UpstreamIP: "fallback.example", UpstreamPort: 443, UpstreamScheme: "https", Upstreams: pool},
-			{UpstreamIP: "unused.example", UpstreamPort: 443, UpstreamScheme: "http", Upstreams: pool},
+			{UpstreamIP: "http-fallback.example", UpstreamPort: 443, UpstreamScheme: "http", Upstreams: pool},
 		}
 		var shared atomic.Int32
 		lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
@@ -424,6 +424,8 @@ func TestHTTPPinFallbackChecksEachClientDuringRetry(t *testing.T) {
 				return []netip.Addr{netip.MustParseAddr("10.0.0.5"), peer}, nil
 			case "fallback.example":
 				return []netip.Addr{netip.MustParseAddr("10.0.0.6")}, nil
+			case "http-fallback.example":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.7")}, nil
 			default:
 				t.Errorf("unexpected lookup of %q", host)
 				return nil, streamguard.ErrUnresolved
@@ -437,13 +439,14 @@ func TestHTTPPinFallbackChecksEachClientDuringRetry(t *testing.T) {
 			ctx := t.Context()
 			pin, unfinished := svc.pinner(ctx, 1, infra, built, clients, owners, lookup)
 			out, _, drops, err := screenHTTPRoutes(ctx, ctx, infra, built, []int64{1, 2, 3}, clients, pin, lookup, owners)
-			if err != nil || unfinished || shared.Load() != wantCalls || len(drops) != 4 || !errors.Is(drops[1].cause, ErrForeignTunnel) {
+			if err != nil || unfinished || shared.Load() != wantCalls || len(drops) != 5 ||
+				!errors.Is(drops[1].cause, ErrForeignTunnel) || !errors.Is(drops[3].cause, ErrForeignTunnel) {
 				t.Fatalf("round %d: calls=%d unfinished=%v drops=%+v err=%v", i, shared.Load(), unfinished, drops, err)
 			}
-			// HTTPS retains the name and checks both answers. HTTP dials only the safe pin.
+			// Both protocols reject the mixed answer for the other client.
 			if out[0].TargetRejected || len(out[0].Upstreams) != 1 || out[0].Upstreams[0].Host != "shared.example" ||
 				out[1].TargetRejected || len(out[1].Upstreams) != 0 || out[1].UpstreamIP != "10.0.0.6" ||
-				out[2].TargetRejected || len(out[2].Upstreams) != 1 || out[2].Upstreams[0].Host != "10.0.0.5" {
+				out[2].TargetRejected || len(out[2].Upstreams) != 0 || out[2].UpstreamIP != "10.0.0.7" {
 				t.Fatalf("round %d: unexpected pool or fallback selection", i)
 			}
 		}

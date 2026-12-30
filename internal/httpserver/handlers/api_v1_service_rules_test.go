@@ -54,3 +54,24 @@ func TestAPIServiceCreate_PanelRules(t *testing.T) {
 		t.Errorf("granted, free range: got %d, want 201", code)
 	}
 }
+
+func TestServiceWritersReserveTunnelRange(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_subnet = '100.96.0.0/16'"); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *sql.DB { return db }
+	api := &APIHandlers{DB: open, Logger: slog.Default()}
+	fb := &FOSSBillingHandlers{DB: open}
+	const body = `{"client_id":1,"name":"new","plan_id":1,"backend_ip":"::ffff:100.96.0.9",
+		"allowed_port_start":10001,"allowed_port_end":10002,"port_start":10001,"port_end":10002}`
+	for _, create := range []http.HandlerFunc{api.ServiceCreate, fb.ProvisionService} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"}))
+		rec := httptest.NewRecorder()
+		create(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "backend_ip not allowed") {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+}

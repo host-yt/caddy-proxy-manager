@@ -9,6 +9,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // hostsScopeDB extends the limited-admin fixture with the route/service/node
@@ -17,14 +18,20 @@ func hostsScopeDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := openLimitedAdminDB(t)
 	for _, s := range []string{
-		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, plan_id INTEGER, node_group_id INTEGER)`,
+		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, plan_id INTEGER, node_group_id INTEGER, backend_ip TEXT)`,
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, name TEXT, node_group_id INTEGER,
-		   approved_at TEXT, is_enabled INTEGER DEFAULT 1)`,
+		   approved_at TEXT, is_enabled INTEGER DEFAULT 1, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
+		`CREATE TABLE customer_wg_peer (id INTEGER PRIMARY KEY, client_id INTEGER, node_id INTEGER,
+		   assigned_ip TEXT, peer_group_id TEXT, status TEXT)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
 		   domain TEXT, path_prefix TEXT, aliases TEXT, aliases_verified TEXT,
-		   status TEXT DEFAULT 'active',
+		   status TEXT DEFAULT 'active', kind TEXT, backend_ip_override TEXT, via_wg_peer_id INTEGER,
+		   upstream_external INTEGER, backend_resolve_node_side INTEGER, sso_provider_url TEXT,
+		   sso_via_wg_peer_id INTEGER, dns_resolver_via_wg_peer_id INTEGER, dns_resolver_ip TEXT,
 		   custom_config TEXT, domain_verified INTEGER DEFAULT 0, verify_token TEXT,
 		   ssl_enabled INTEGER DEFAULT 1, updated_at TEXT)`,
+		`CREATE TABLE route_upstreams (route_id INTEGER, host TEXT, enabled INTEGER)`,
+		`CREATE TABLE route_location_rules (route_id INTEGER, action TEXT, upstream_host TEXT)`,
 		// Client 70 (reseller 7, the restricted admin's tenant) and client 90 (reseller 9).
 		`INSERT INTO services (id, client_id, plan_id, node_group_id) VALUES (1, 70, 7, 1), (2, 90, 9, 2)`,
 		`INSERT INTO caddy_nodes (id, name, node_group_id, approved_at, is_enabled)
@@ -185,6 +192,9 @@ func TestVerificationResetRequired(t *testing.T) {
 // FINDING 3 (r12): a scoped admin may only move an owned route inside the node
 // group its service is placed in; anything else is another tenant's iron.
 func TestMoveRouteToNodeBoundary(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db := hostsScopeDB(t)
 	h := limitedAdminHandlers(db)
 	ctx := context.Background()
