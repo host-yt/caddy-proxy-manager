@@ -403,14 +403,12 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		next.UpstreamPort = *in.UpstreamPort
 	}
 	if in.PathPrefix != nil {
-		p := strings.TrimSpace(*in.PathPrefix)
-		if p != "" {
-			if !strings.HasPrefix(p, "/") {
-				p = "/" + p
-			}
-			if strings.Contains(p, "..") {
-				return false, ErrInvalidDomain
-			}
+		if !caddyapi.ValidPathMatcher(*in.PathPrefix) {
+			return false, ErrUnsafePlaceholder
+		}
+		p, valid := NormalizePathPrefix(*in.PathPrefix)
+		if !valid {
+			return false, ErrInvalidDomain
 		}
 		next.PathPrefix = p
 	}
@@ -433,10 +431,12 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	nextForce = nextForce || enforced == 1
 
 	// Lock the hostname before validateRouteState opens a read snapshot.
+	var newPath any
 	if next.PathPrefix != curPath {
 		if err := CheckRouteClaim(ctx, tx, ownerClient, routeID, domain, next.PathPrefix); err != nil {
 			return false, err
 		}
+		newPath = next.PathPrefix
 	}
 	if err := validateRouteState(ctx, tx, serviceID, routeID, next); err != nil {
 		return false, err
@@ -470,23 +470,20 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		return false, nil
 	}
 
-	where := "id=?"
-	if !next.SSL {
-		where += " AND COALESCE(require_client_cert, 0) = 0"
-	}
 	in.Scope.Limited = in.Scope.Limited || clientID != 0
 	in.Scope.ClientID = ownerClient
 	features, err := LockFeatures(ctx, tx, in.Scope, serviceID, routeID)
 	if err != nil {
 		return false, err
 	}
+	// An unrelated patch must preserve a concurrent prefix correction.
 	res, err := tx.ExecContext(ctx,
-		`UPDATE routes SET upstream_port=?, path_prefix=?, ssl_enabled=?, websocket=?,
+		`UPDATE routes SET upstream_port=?, path_prefix=COALESCE(?, path_prefix), ssl_enabled=?, websocket=?,
 		        force_https=(? OR COALESCE(require_client_cert,0)), upstream_scheme=?,
 		        upstream_skip_tls_verify=?, waf_enabled=?, waf_blocking=?, rate_enabled=?, rate_window=?, rate_max_events=?, rate_key=?, updated_at=NOW()
-		  WHERE `+where,
-		next.UpstreamPort, next.PathPrefix, next.SSL, next.WebSocket, nextForce, pol.Scheme,
-		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID)
+		  WHERE id=? AND (? OR COALESCE(require_client_cert,0)=0)`,
+		next.UpstreamPort, newPath, next.SSL, next.WebSocket, nextForce, pol.Scheme,
+		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID, next.SSL)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return false, ErrDomainTaken

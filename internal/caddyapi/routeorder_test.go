@@ -69,6 +69,115 @@ func TestEmissionOrderProtectedSubpathBeatsOlderCatchAll(t *testing.T) {
 	}
 }
 
+func TestBuildNodeConfigPortalOAuthBeforePublicCatchAll(t *testing.T) {
+	public := Route{
+		ID: "1", Hosts: []string{"app.example", "public.example"},
+		UpstreamIP: "10.0.0.1", UpstreamPort: 8080, PortalDial: "panel:8443",
+	}
+	protected := Route{
+		ID: "2", Hosts: []string{"app.example"}, PathPrefix: "/team-a",
+		UpstreamIP: "10.0.0.2", UpstreamPort: 8080, PortalProtect: true,
+		PortalDial: "panel:8443", PortalTLS: true, PortalSNI: "panel.example",
+	}
+	cfg := BuildNodeConfig([]Route{public, protected}, NodeSettings{})
+	routes := srv0Of(cfg)["routes"].([]any)
+	if len(routes) != 3 {
+		t.Fatalf("want portal, protected path and public catch-all, got %d routes", len(routes))
+	}
+
+	// The first terminal route must own /hpg-portal/oauth/complete on
+	// app.example, without claiming public.example or any application path.
+	portal := routes[0].(map[string]any)
+	wantMatch := []any{map[string]any{"host": []string{"app.example"}, "path": []string{"/hpg-portal/*"}}}
+	if portal["terminal"] != true || !reflect.DeepEqual(portal["match"], wantMatch) {
+		t.Fatalf("unexpected first route: %v", portal)
+	}
+	handlers := portal["handle"].([]any)
+	if len(handlers) != 1 {
+		t.Fatalf("want direct portal passthrough, got %v", handlers)
+	}
+	proxy := handlers[0].(map[string]any)
+	wantUpstreams := []any{map[string]any{"dial": protected.PortalDial}}
+	if proxy["handler"] != "reverse_proxy" || !reflect.DeepEqual(proxy["upstreams"], wantUpstreams) || proxy["rewrite"] != nil {
+		t.Fatalf("OAuth callback must reach the panel with its original URI: %v", proxy)
+	}
+	set := proxy["headers"].(map[string]any)["request"].(map[string]any)["set"].(map[string]any)
+	for _, header := range []string{"Host", "X-Forwarded-Host"} {
+		if !reflect.DeepEqual(set[header], []string{"{http.request.host}"}) {
+			t.Errorf("portal lost the original %s: %v", header, set)
+		}
+	}
+	tls := proxy["transport"].(map[string]any)["tls"].(map[string]any)
+	if tls["server_name"] != protected.PortalSNI {
+		t.Errorf("portal TLS settings lost: %v", tls)
+	}
+	if !reflect.DeepEqual(routes[1], BuildRoute(protected)) || !reflect.DeepEqual(routes[2], BuildRoute(public)) {
+		t.Fatal("expected the protected gate followed by the public route with its callback guard")
+	}
+}
+
+// Before the portal namespace was reserved, a public prefix could take
+// priority over a protected root just for the second leg of an OAuth login.
+func TestBuildNodeConfigPortalCatchAllUpgrade(t *testing.T) {
+	root := Route{ID: "1",
+		PortalProtect: true, PortalDial: "panel:8080", UpstreamIP: "10.0.0.1", UpstreamPort: 8080}
+	legacy := Route{ID: "2", UpstreamIP: "10.0.0.2", UpstreamPort: 8080}
+	for _, tc := range []struct {
+		root, protectedHost, publicHost, prefix string
+	}{
+		{"", "app.example", "app.example", "/hpg-portal/2fa"},
+		{"/", "app.example", "*.example", "/HPG"},
+		{"", "*.example", "app.example", "/hpg-portal/2fa"},
+	} {
+		root.Hosts, root.PathPrefix = []string{tc.protectedHost, "other.test"}, tc.root
+		legacy.Hosts, legacy.PathPrefix = []string{tc.publicHost}, tc.prefix
+		cfg := BuildNodeConfig([]Route{root, legacy}, NodeSettings{})
+		routes := srv0Of(cfg)["routes"].([]any)
+		if len(routes) != 3 || !reflect.DeepEqual(routes[1], BuildRoute(legacy)) || !reflect.DeepEqual(routes[2], BuildRoute(root)) {
+			t.Fatalf("prefix %q: want one portal before the unchanged sibling and root, got %v", tc.prefix, routes)
+		}
+		first := routes[0].(map[string]any)
+		wantMatch := []any{map[string]any{"host": []string{"app.example"}, "path": []string{"/hpg-portal/*"}}}
+		if first["terminal"] != true || !reflect.DeepEqual(first["match"], wantMatch) {
+			t.Fatalf("prefix %q: unexpected portal matcher %v", tc.prefix, first)
+		}
+		proxy := first["handle"].([]any)[0].(map[string]any)
+		if proxy["handler"] != "reverse_proxy" || !reflect.DeepEqual(proxy["upstreams"], []any{map[string]any{"dial": root.PortalDial}}) {
+			t.Fatalf("prefix %q: 2FA must reach the panel, got %v", tc.prefix, proxy)
+		}
+	}
+	legacy.PathPrefix = "/api"
+	if got := portalPathRoutes([]Route{root, legacy}); len(got) != 0 {
+		t.Fatalf("unrelated sibling changed the catch-all passthrough: %v", got)
+	}
+}
+
+func TestBuildNodeConfigPortalSharedByProtectedPrefixes(t *testing.T) {
+	a := Route{ID: "1", Hosts: []string{"app.example"}, PathPrefix: "/team-a",
+		PortalProtect: true, PortalDial: "panel:8080", UpstreamIP: "10.0.0.1", UpstreamPort: 8080}
+	b := a
+	b.ID, b.PathPrefix = "2", "/team-b"
+	root := Route{ID: "3", Hosts: []string{"*.example"}, PathPrefix: "/", ForceHTTPS: true,
+		PortalDial: a.PortalDial, UpstreamIP: "10.0.0.2", UpstreamPort: 8080}
+	cfg := BuildNodeConfig([]Route{root, a, b}, NodeSettings{})
+	routes := srv0Of(cfg)["routes"].([]any)
+	if len(routes) != 4 {
+		t.Fatalf("want one shared portal and three application routes, got %d", len(routes))
+	}
+	first, err := json.Marshal(routes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"host":["app.example"],"path":["/hpg-portal/*"]`,
+		`"host":["*.example"],"protocol":"http"`, `"status_code":308`, `"dial":"panel:8080"`,
+	} {
+		if !strings.Contains(string(first), want) {
+			t.Errorf("portal must preserve the catch-all HTTPS upgrade, missing %s in %s", want, first)
+		}
+	}
+}
+
 // Overlap via an alias only (the primary hosts differ) must still reorder.
 func TestEmissionOrderAliasOverlap(t *testing.T) {
 	catchAll := Route{ID: "10", Hosts: []string{"shop.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80}

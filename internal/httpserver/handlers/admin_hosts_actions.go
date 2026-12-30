@@ -264,6 +264,10 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+routes.ErrUnsafePlaceholder.Error())
 		return
 	}
+	if _, valid := routes.NormalizePathPrefix(st.PathPrefix); !valid {
+		redirectWithFlash(w, r, "/admin/hosts", "", "invalid path prefix")
+		return
+	}
 	port, err := routes.ClonePort(ctx, tx, serviceID, st)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))

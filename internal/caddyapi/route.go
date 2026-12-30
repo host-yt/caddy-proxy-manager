@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -682,6 +683,26 @@ func buildRoute(r Route) map[string]any {
 	}
 
 	handlers := []any{}
+	// Keep legacy prefixes serving unrelated paths. A public catch-all can
+	// also share a host with a protected path.
+	if !r.IsPanelSelfRoute && !r.PortalProtect {
+		var reserved []string
+		if OverlapsPortalPath(r.PathPrefix) {
+			reserved = []string{"/hpg-portal", "/hpg-portal/*"}
+		} else if r.PortalDial != "" && (r.PathPrefix == "" || r.PathPrefix == "/") {
+			reserved = []string{"/hpg-portal/oauth/complete"}
+		}
+		if len(reserved) > 0 {
+			handlers = append(handlers, map[string]any{
+				"handler": "subroute",
+				"routes": []any{map[string]any{
+					"match":    []any{map[string]any{"path": reserved}},
+					"handle":   []any{quarantineDenyHandler("portal-path")},
+					"terminal": true,
+				}},
+			})
+		}
+	}
 	// Strip any client-supplied X-Mtls-Subject before anything else runs. The
 	// header is how a verified certificate subject reaches RBAC and the
 	// upstream, so a request that sets it itself must not be able to claim an
@@ -2202,6 +2223,28 @@ func ssoCopyHeadersHandle(hdrs []string) ([]any, []string) {
 	}, strip
 }
 
+// OverlapsPortalPath checks the literal part of a Caddy prefix matcher.
+// Only the host catch-all may cover the portal namespace.
+func OverlapsPortalPath(prefix string) bool {
+	p := strings.TrimSpace(prefix)
+	if p == "" || p == "/" {
+		return false
+	}
+	if decoded, err := url.PathUnescape(p); err == nil {
+		p = decoded
+	}
+	if i := strings.IndexAny(p, "*?[{\\"); i >= 0 {
+		p = p[:i]
+	}
+	trailingSlash := strings.HasSuffix(p, "/")
+	p = strings.ToLower(path.Clean(p))
+	if trailingSlash && p != "/" {
+		p += "/"
+	}
+	const portal = "/hpg-portal/"
+	return strings.HasPrefix(portal, p) || strings.HasPrefix(p, portal)
+}
+
 // portalCookieName is the panel's access-portal session cookie
 // (handlers.portalCookie).
 const portalCookieName = "hpg_portal"
@@ -2210,8 +2253,8 @@ const portalCookieName = "hpg_portal"
 // crossing into an application backend (primary or location proxy). These
 // ops act on the proxied copy only; the auth gates earlier in the chain still
 // see the original request.
-//   - The portal session cookie is a global bearer for every route granted to
-//     the user, so a backend must never see it. Other cookies are kept.
+//   - The portal session cookie authenticates the user on this host.
+//     Application backends must never receive it.
 //   - An External route's gate bearer authenticates the caller to the node,
 //     not to any origin.
 func upstreamRequestHeaders(r Route) map[string]any {
@@ -2231,57 +2274,58 @@ func upstreamRequestHeaders(r Route) map[string]any {
 	return req
 }
 
-// buildPortalForwardAuth emits the Caddy handler chain for the built-in
-// access portal: a passthrough subroute so /hpg-portal/* (login UI + verify)
-// reaches the panel un-gated, then a forward_auth subroute that calls the
-// panel's verify endpoint on every GET/HEAD document load. The panel returns
-// 2xx when the portal session is allowed for this host, 401/302 otherwise.
-//
-// Mirrors the external-SSO emission: original Host is preserved so the panel
-// knows which protected host is being requested, and X-Forwarded-* carry the
-// original method/uri/proto for the redirect-back handshake. Static assets +
-// XHR are skipped (same rationale as SSO) so a hard refresh doesn't stampede
-// the verifier and so cross-origin XHR redirects don't break SPAs.
 // PortalRouteHeader carries the guarded route's id on portal verify calls.
 const PortalRouteHeader = "X-Hpg-Portal-Route"
 
-func buildPortalForwardAuth(r Route) []any {
-	mkRP := func(extra map[string]any) map[string]any {
-		rp := map[string]any{
-			"handler":   "reverse_proxy",
-			"upstreams": []any{map[string]any{"dial": r.PortalDial}},
+func portalProxy(r Route, rp map[string]any) map[string]any {
+	rp["handler"] = "reverse_proxy"
+	rp["upstreams"] = []any{map[string]any{"dial": r.PortalDial}}
+	if r.PortalTLS {
+		tls := map[string]any{}
+		if r.PortalSNI != "" {
+			tls["server_name"] = r.PortalSNI
 		}
-		if r.PortalTLS {
-			tls := map[string]any{}
-			if r.PortalSNI != "" {
-				tls["server_name"] = r.PortalSNI
-			}
-			rp["transport"] = map[string]any{"protocol": "http", "tls": tls}
-		}
-		for k, v := range extra {
-			rp[k] = v
-		}
-		return rp
+		rp["transport"] = map[string]any{"protocol": "http", "tls": tls}
 	}
-	hostPreserve := map[string]any{
-		"request": map[string]any{
-			"set": map[string]any{"Host": []string{"{http.request.host}"}},
-		},
-	}
+	return rp
+}
 
+// A nested passthrough inherits the application's host matcher. At server
+// level the same portal endpoints must be scoped to the protected hosts.
+func portalPassthrough(r Route, host string, redirectHosts []string) map[string]any {
+	match := map[string]any{"path": []string{"/hpg-portal/*"}}
+	set := map[string]any{
+		"Host":             []string{"{http.request.host}"},
+		"X-Forwarded-Host": []string{"{http.request.host}"},
+	}
+	request := map[string]any{"set": set}
+	if host != "" {
+		match["host"] = []string{host}
+		// The server-level route runs before application header filters.
+		request["delete"] = []string{"True-Client-IP", "X-Mtls-Subject"}
+		set["X-Real-IP"] = []string{"{http.vars.client_ip}"}
+	}
+	handlers := []any{portalProxy(r, map[string]any{
+		"headers": map[string]any{"request": request},
+	})}
+	if len(redirectHosts) > 0 {
+		handlers = forceHTTPSWrap(handlers, redirectHosts)
+	}
+	return map[string]any{
+		"match":    []any{match},
+		"handle":   handlers,
+		"terminal": true,
+	}
+}
+
+func buildPortalForwardAuth(r Route) []any {
 	out := make([]any, 0, 3)
 	// (1) Passthrough: the panel serves /hpg-portal/* (login form, submit,
 	// verify, assets) directly without the auth gate, or the user could never
 	// reach the login page.
 	out = append(out, map[string]any{
 		"handler": "subroute",
-		"routes": []any{
-			map[string]any{
-				"match":    []any{map[string]any{"path": []string{"/hpg-portal/*"}}},
-				"handle":   []any{mkRP(map[string]any{"headers": hostPreserve})},
-				"terminal": true,
-			},
-		},
+		"routes":  []any{portalPassthrough(r, "", nil)},
 	})
 
 	// (2) forward_auth: 2xx continues to the backend; any non-2xx (401/302)
@@ -2301,7 +2345,7 @@ func buildPortalForwardAuth(r Route) []any {
 	// route (e.g. a public one on a different node). Always `set`, even when
 	// empty, so a client-sent copy never reaches the panel.
 	set[PortalRouteHeader] = []string{r.ID}
-	fwd := mkRP(map[string]any{
+	fwd := portalProxy(r, map[string]any{
 		"request_buffers": authRequestBodyMaxBytes,
 		"headers": map[string]any{
 			"request": map[string]any{

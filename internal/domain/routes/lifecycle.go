@@ -45,20 +45,16 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 // Create uses the supplied ServiceID and opens the transaction after preflight.
 func (s *Service) CreateWithService(ctx context.Context, clientID int64, in CreateInput, provision func(*sql.Tx) (int64, error)) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
-	pathPrefix := strings.TrimSpace(in.PathPrefix)
 	if !ValidDomain(domain) {
 		return 0, ErrInvalidDomain
 	}
-	if pathPrefix != "" {
-		if !strings.HasPrefix(pathPrefix, "/") {
-			pathPrefix = "/" + pathPrefix
-		}
-		if strings.Contains(pathPrefix, "..") {
-			return 0, ErrInvalidDomain
-		}
-		if !caddyapi.ValidPathMatcher(pathPrefix) {
-			return 0, ErrUnsafePlaceholder
-		}
+	// Report braces first because the portal overlap check treats "{" as a wildcard.
+	if !caddyapi.ValidPathMatcher(in.PathPrefix) {
+		return 0, ErrUnsafePlaceholder
+	}
+	pathPrefix, validPath := NormalizePathPrefix(in.PathPrefix)
+	if !validPath {
+		return 0, ErrInvalidDomain
 	}
 	// Both are emitted into the Caddy config, so an unsafe placeholder here
 	// quarantines the route at the next push. Every caller comes through

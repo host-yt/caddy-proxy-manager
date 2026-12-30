@@ -89,6 +89,15 @@ func validDomain(d string) bool {
 // ValidDomain checks both DNS syntax and the host matcher used by Caddy.
 func ValidDomain(d string) bool { return validDomain(d) && caddyapi.ValidHostMatcher(d) }
 
+// NormalizePathPrefix keeps the portal namespace available to the panel.
+func NormalizePathPrefix(raw string) (string, bool) {
+	p := strings.TrimSpace(raw)
+	if p != "" && !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p, !strings.Contains(p, "..") && !caddyapi.OverlapsPortalPath(p)
+}
+
 // NewVerifyToken exposes the DNS-TXT ownership nonce generator so an
 // out-of-service domain change can re-arm verification.
 func NewVerifyToken() (string, error) { return newVerifyToken() }

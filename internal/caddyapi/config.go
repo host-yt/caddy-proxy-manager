@@ -238,6 +238,92 @@ func mtlsHTTPRedirectRoute(routes []Route) map[string]any {
 	}
 }
 
+// Limit a catch-all's passthrough to the names actually shadowed by a
+// legacy prefix. A conflict on app.example must not claim all of *.example.
+func portalConflictHosts(hosts []string, conflicts [][]string) []string {
+	var out []string
+	for _, other := range conflicts {
+		if hostSetIsCatchAll(other) {
+			return hosts
+		}
+		for _, host := range hosts {
+			for _, sibling := range other {
+				a, b := NormalizeHost(host), NormalizeHost(sibling)
+				if a == "" || !hostPatternsIntersect(a, b) {
+					continue
+				}
+				// For two wildcard patterns, keep each concrete label.
+				labels := strings.Split(a, ".")
+				for i, label := range strings.Split(b, ".") {
+					if labels[i] == "*" {
+						labels[i] = label
+					}
+				}
+				out = append(out, strings.Join(labels, "."))
+			}
+		}
+	}
+	return out
+}
+
+// A protected prefix cannot match /hpg-portal/* itself. Route login, OAuth
+// and 2FA to the panel before a public sibling can consume those requests.
+// A protected catch-all has its own passthrough unless a legacy prefix
+// takes priority and denies requests in the reserved namespace.
+func portalPathRoutes(routes []Route) []any {
+	// Preserve HTTPS upgrades even when only the catch-all or another
+	// protected prefix on the same host requests one.
+	httpsHosts := make(map[string]bool)
+	hasWildcard := false
+	var conflicts [][]string
+	for _, r := range routes {
+		conflict := OverlapsPortalPath(r.PathPrefix)
+		if conflict {
+			conflicts = append(conflicts, r.Hosts)
+		}
+		if r.ForceHTTPS && (r.PortalProtect || pathSpecificity(r) == 0 || conflict) {
+			for _, host := range r.Hosts {
+				httpsHosts[NormalizeHost(host)] = true
+				hasWildcard = hasWildcard || strings.Contains(host, "*")
+			}
+		}
+	}
+
+	var out []any
+	seen := make(map[string]bool)
+	for _, r := range routes {
+		if !r.PortalProtect || r.PortalDenyOnMisconfig || r.PortalDial == "" {
+			continue
+		}
+		hosts := r.Hosts
+		if pathSpecificity(r) == 0 {
+			hosts = portalConflictHosts(hosts, conflicts)
+		}
+		for _, host := range hosts {
+			key := NormalizeHost(host)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			// A wildcard may cover a concrete sibling in either direction.
+			// Keep the redirect's own host matcher inside the portal matcher.
+			var redirects []string
+			if httpsHosts[key] {
+				redirects = []string{host}
+			} else if hasWildcard || strings.Contains(key, "*") {
+				for h := range httpsHosts {
+					if hostPatternsIntersect(key, h) {
+						redirects = append(redirects, h)
+					}
+				}
+				slices.Sort(redirects)
+			}
+			out = append(out, portalPassthrough(r, host, redirects))
+		}
+	}
+	return out
+}
+
 // withWildcardHosts adds "*.zone" to the host matcher of routes whose zone
 // has a live DNS-01 policy. Copies, so the caller's routes stay untouched.
 func withWildcardHosts(routes []Route, zones []string) []Route {
@@ -326,7 +412,7 @@ func EmptyNodeConfig(adminListen string) map[string]any {
 //
 // Shape (simplified):
 //
-//	apps.http.servers.srv0.routes = [ ...one per app route... ]
+//	apps.http.servers.srv0.routes = [ ...host-level routes, then app routes... ]
 //	apps.tls.automation.on_demand = { ask, rate_limit }
 //	apps.tls.automation.policies   = [{ on_demand: true, issuers: [acme(staging?)] }]
 func BuildNodeConfig(routes []Route, s NodeSettings) map[string]any {
@@ -354,6 +440,7 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 	if wr := s.WstunnelRoute; wr != nil && wr.Hostname != "" && wr.Port > 0 {
 		out = append(out, buildWstunnelCaddyRoute(wr, s.WstunnelRateLimit))
 	}
+	out = append(out, portalPathRoutes(routes)...)
 	for _, r := range routes {
 		r.CacheModuleAvailable = s.CacheModuleAvailable
 		r.RateLimitModuleAvailable = s.RateLimitModuleAvailable

@@ -36,8 +36,7 @@ func requestOps(rp map[string]any) map[string]any {
 	return req
 }
 
-// The portal session cookie is a bearer for every route granted to the user;
-// no application backend (primary, pool or location) nor the tenant's SSO
+// No application backend (primary, pool or location) nor the tenant's SSO
 // provider (outpost passthrough and forward-auth check) may receive it, while
 // the portal verifier keeps it and unrelated cookies survive.
 func TestPortalCookieNeverReachesApplicationBackends(t *testing.T) {
