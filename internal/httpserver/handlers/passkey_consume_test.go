@@ -84,6 +84,28 @@ func TestPasskeyConsumeSingleUse(t *testing.T) {
 	}
 }
 
+func TestPasskeyReloadPreservesBackupFlags(t *testing.T) {
+	_, db := registerTestHandlers(t, "passkey-backup.db")
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (7, 'owner@example.com', 'unused', 'admin')")
+	packageExec(t, db, `INSERT INTO webauthn_credentials
+		(user_id, credential_id, public_key, user_present, user_verified, backup_eligible, backup_state)
+		VALUES (7, 'key', 'public', 1, 1, 1, 0)`)
+	for _, backedUp := range []bool{false, true} {
+		packageExec(t, db, "UPDATE webauthn_credentials SET backup_state = ?", backedUp)
+		creds, err := auth.LoadCredentialsForUser(t.Context(), db, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := protocol.FlagUserPresent | protocol.FlagUserVerified | protocol.FlagBackupEligible
+		if backedUp {
+			want |= protocol.FlagBackupState
+		}
+		if len(creds) != 1 || creds[0].Flags != webauthn.NewCredentialFlags(want) {
+			t.Fatalf("lost backup flags on reload, backed up = %t", backedUp)
+		}
+	}
+}
+
 func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	wa, err := auth.NewWebAuthn("https://panel.example", "Panel")
 	if err != nil {
@@ -105,6 +127,9 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	if len(user.Creds) != 1 || !user.Creds[0].Flags.UserPresent || user.Creds[0].Flags.UserVerified {
 		t.Fatal("touch-only enrollment must preserve presence without verification")
 	}
+	if user.Creds[0].Flags != webauthn.NewCredentialFlags(protocol.FlagUserPresent) {
+		t.Fatal("touch-only enrollment lost its authenticator flags")
+	}
 	packageExec(t, db, "UPDATE webauthn_credentials SET user_verified = 1 WHERE credential_id = ?", id)
 	user, err = auth.LoadWAUser(t.Context(), db, 7)
 	if err != nil {
@@ -112,6 +137,9 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	}
 	if len(user.Creds) != 1 || !user.Creds[0].Flags.UserVerified {
 		t.Fatal("lost verification at enrollment")
+	}
+	if user.Creds[0].Flags != webauthn.NewCredentialFlags(protocol.FlagUserPresent|protocol.FlagUserVerified) {
+		t.Fatal("verified enrollment lost its authenticator flags")
 	}
 	_, sd, err := wa.Lib().BeginLogin(user)
 	if err != nil {
@@ -155,7 +183,7 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	}
 	cred, err := wa.Lib().ValidateLogin(user, got.SessionData, parsed)
 	if err != nil {
-		t.Fatalf("validate non-discoverable key after ticket round trip: %v", err)
+		t.Fatalf("validate non-discoverable key after ticket round trip: %v (%#v)", err, err)
 	}
 	if !cred.Flags.UserVerified || !bytes.Equal(cred.ID, id) {
 		t.Fatal("expected a verified assertion for the requested credential")
