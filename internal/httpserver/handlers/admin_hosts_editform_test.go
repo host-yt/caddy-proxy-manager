@@ -95,6 +95,24 @@ func TestHostsList_CompileBadgeUnknownNeverShowsOK(t *testing.T) {
 	}
 }
 
+func TestHostsUpdateRejectsPathBraces(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	for _, field := range []string{"path_prefix", "sso_paths", "portal_public_paths", "loc_path[]"} {
+		form := baseEditForm()
+		form.Set(field, "/{file./x}")
+		form.Set("loc_action[]", "block")
+		rec := postHostEditRec(h, form)
+		if field == "loc_path[]" {
+			if !strings.Contains(rec.Header().Get("Location"), "err=") {
+				t.Error("expected a location path error")
+			}
+		} else if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: got status %d, want 422", field, rec.Code)
+		}
+	}
+}
+
 // portal_public_paths must save on POST and come back on the next GET -
 // operators upgrading from the old implicit bypass need this to round-trip.
 func TestHostsUpdate_PortalPublicPathsRoundTrips(t *testing.T) {

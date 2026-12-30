@@ -468,6 +468,12 @@ Permissive mode remains available as a per-route, deliberate opt-out. Turning
 it on for a route is written to the audit log
 (`host.sso_permissive_enabled`).
 
+Before forward-auth, the proxy removes incoming copies of configured SSO
+headers in both modes. Only a successful auth response supplies them to the
+primary or location backend. This also covers requests outside the gate's
+scope. `Cookie` and `Authorization` remain available for session and API
+authentication. Use literal header names without leading or trailing stars.
+
 Migration `00147` moves every existing SSO-enabled route that was still on
 permissive to strict. Run `server doctor` with the new binary **before**
 starting it: its `routes: SSO strict mode` check lists every route the
@@ -587,7 +593,7 @@ really being served:
 | `push failed N/M` | Compiled cleanly, but at least one node refused or could not be reached on its last `/load`; that node still serves its previous config. |
 | `unconfirmed N/M` | Compiled cleanly; at least one node has no recorded `/load` since the upgrade that added this tracking. |
 | `compiled` | Compiled cleanly, but no enabled node serves the route. |
-| `quarantined` | An invalid custom handler chain, [placeholder](#12-tenant-placeholder-allow-list), basic auth username or deny range causes a terminal `503` on this route. |
+| `quarantined` | An invalid custom handler chain, [placeholder](#12-tenant-placeholder-allow-list), basic auth username or deny range causes a terminal `503` on this route. For [WAF directive quarantine](WAF.md#extra-directives), the route keeps serving with the base rules. |
 | `rejected` | An auth gate the operator turned on cannot be emitted - most often a portal with no group granted, or an mTLS route whose CA cannot be read. Served as a terminal `503`. |
 | `target rejected` | A backend or extra upstream failed the infrastructure/SSRF screen at emission time; that target is dropped. |
 | `not emitted` | The primary domain fails host matcher validation, an external upstream host is not allow-listed, or the panel cannot decrypt its proxy secret. The node omits this route. |
@@ -644,9 +650,17 @@ The allow-list applies to:
   placeholder example uses this pattern:
   `https://new.example.com{http.request.uri}`
 
-The rate-limit key is exempt from the allow-list by design (the UI offers
-building a custom one from request data); only the node-state namespaces
-above are refused there.
+Path prefixes, location paths, SSO paths and public portal paths reject both
+brace characters, including in otherwise permitted request placeholders.
+`server doctor` lists stored values to correct before upgrading. An active
+matcher containing braces quarantines its route. The denial matches the
+literal prefix with percent-encoded braces so sibling paths remain available.
+
+Rate-limit keys accept custom request data on uncapped plans. With a positive
+`rate_limit_rpm`, an enabled route limiter keeps `static` (one global counter),
+`{http.request.remote.host}`, `{http.request.client_ip}` or `{http.vars.client_ip}`.
+Other keys use the resolved client IP at publish time. The saved key remains
+available if the cap is removed.
 
 ### Refused at save, or held back at publish
 

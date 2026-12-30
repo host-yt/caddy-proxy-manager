@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Plan is a reseller package: aggregate quota + resource grants shared by every
@@ -26,7 +28,7 @@ type Plan struct {
 // agree.
 var KnownFeatures = []string{
 	"ssl", "wildcard", "websocket", "path", "external",
-	"waf", "geo", "l4", "cache", "rate_limit", "dns01", "weighted_lb",
+	"waf", "geo", "l4", "cache", "rate_limit", "dns01", "weighted_lb", "egress",
 }
 
 // PlansList returns all packages with their grants.
@@ -202,7 +204,22 @@ func (s *Store) ValidatePlanBounds(ctx context.Context, resellerID, nodeGroupID 
 	if db == nil {
 		return errors.New("reseller: no db")
 	}
-	pol, err := s.PolicyFor(ctx, resellerID)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := ValidatePlanBoundsTx(ctx, tx, resellerID, nodeGroupID, features, rateLimitRPM); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
+}
+
+// ValidatePlanBoundsTx holds package grants stable until the plan write commits.
+func ValidatePlanBoundsTx(ctx context.Context, db *sql.Tx, resellerID, nodeGroupID int64, features []string, rateLimitRPM int) error {
+	var pol Policy
+	err := db.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT COALESCE(reseller_plan_id,0), can_create_plans FROM resellers
+		 WHERE id=? AND status='active'`+store.ForUpdate(), resellerID).Scan(&pol.PlanID, &pol.CanCreatePlans)
 	if err != nil {
 		return err
 	}
@@ -212,41 +229,73 @@ func (s *Store) ValidatePlanBounds(ctx context.Context, resellerID, nodeGroupID 
 	if pol.PlanID == 0 {
 		return ErrPlanBounds{Reason: "no package assigned"}
 	}
-	var n int
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM reseller_plan_node_groups WHERE reseller_plan_id=? AND node_group_id=?`,
-		pol.PlanID, nodeGroupID).Scan(&n); err != nil {
-		return fmt.Errorf("reseller: pool grant: %w", err)
-	}
-	if n == 0 {
+	var cap int
+	err = db.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT p.rate_limit_rpm_cap FROM reseller_plans p
+		 JOIN reseller_plan_node_groups g ON g.reseller_plan_id=p.id
+		 WHERE p.id=? AND g.node_group_id=?`+store.ForUpdate(), pol.PlanID, nodeGroupID).Scan(&cap)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrPlanBounds{Reason: "node pool not granted by package"}
 	}
-	granted := map[string]bool{}
-	rows, err := db.QueryContext(ctx,
-		`SELECT feature FROM reseller_plan_features WHERE reseller_plan_id=?`, pol.PlanID)
 	if err != nil {
-		return fmt.Errorf("reseller: feature grants: %w", err)
+		return fmt.Errorf("reseller: pool grant: %w", err)
+	}
+	if cap > 0 && rateLimitRPM > cap {
+		return ErrPlanBounds{Reason: fmt.Sprintf("rate limit %d exceeds package cap %d", rateLimitRPM, cap)}
+	}
+	return RequireFeatures(ctx, db, resellerID, features...)
+}
+
+// FeatureScope distinguishes a platform write from a tenant write.
+type FeatureScope struct {
+	Limited    bool
+	ClientID   int64
+	ResellerID int64
+}
+
+// ServiceOwner locks the current tenant before comparing stored features.
+func (s FeatureScope) ServiceOwner(ctx context.Context, tx *sql.Tx, serviceID int64) (int64, error) {
+	if !s.Limited && s.ResellerID == 0 {
+		return 0, nil
+	}
+	var rid, clientID int64
+	err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT COALESCE(c.reseller_id,0), c.id FROM services s JOIN clients c ON c.id=s.client_id
+		 WHERE s.id=?`+store.ForUpdate(), serviceID).Scan(&rid, &clientID)
+	if err != nil || (s.ClientID != 0 && s.ClientID != clientID) || (s.ResellerID != 0 && rid != s.ResellerID) {
+		return 0, ErrPlanBounds{Reason: "service outside your scope"}
+	}
+	return rid, nil
+}
+
+// RequireFeatures checks the current package in the transaction doing the write.
+func RequireFeatures(ctx context.Context, tx interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, resellerID int64, features ...string) error {
+	if resellerID == 0 || len(features) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT f.feature FROM resellers r JOIN reseller_plan_features f ON f.reseller_plan_id=r.reseller_plan_id
+		 WHERE r.id=? AND r.status='active'`+store.ForUpdate(), resellerID)
+	if err != nil {
+		return err
 	}
 	defer rows.Close()
+	granted := make(map[string]bool)
 	for rows.Next() {
 		var f string
-		if rows.Scan(&f) == nil {
-			granted[f] = true
+		if err := rows.Scan(&f); err != nil {
+			return err
 		}
+		granted[f] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	for _, f := range features {
 		if !granted[f] {
 			return ErrPlanBounds{Reason: "feature not granted by package: " + f}
-		}
-	}
-	if rateLimitRPM > 0 {
-		var cap int
-		if err := db.QueryRowContext(ctx,
-			`SELECT rate_limit_rpm_cap FROM reseller_plans WHERE id=?`, pol.PlanID).Scan(&cap); err != nil {
-			return fmt.Errorf("reseller: rpm cap: %w", err)
-		}
-		if cap > 0 && rateLimitRPM > cap {
-			return ErrPlanBounds{Reason: fmt.Sprintf("rate limit %d exceeds package cap %d", rateLimitRPM, cap)}
 		}
 	}
 	return nil

@@ -280,8 +280,10 @@ func replaceGrantsTx(ctx context.Context, tx *sql.Tx, routeID int64, groupIDs []
 		if !all && !visibleGroupIDs[gid] {
 			continue // skip groups the caller is not allowed to reference
 		}
-		if _, err := tx.ExecContext(ctx,
-			store.InsertOrIgnore()+` INTO route_access_grants (route_id, group_id) VALUES (?, ?)`, routeID, gid); err != nil {
+		if _, err := tx.ExecContext(ctx, //nolint:gosec // Fixed dialect insert verb.
+			store.InsertOrIgnore()+` INTO route_access_grants (route_id, group_id)
+			 SELECT r.id, g.id FROM routes r JOIN services s ON s.id=r.service_id
+			 JOIN access_groups g ON g.id=? WHERE r.id=? AND (g.client_id IS NULL OR g.client_id=s.client_id)`, gid, routeID); err != nil {
 			return err
 		}
 	}
@@ -301,7 +303,11 @@ func (s *Service) IsAllowed(ctx context.Context, routeID, userID int64) (bool, e
 		`SELECT COUNT(*)
 		   FROM route_access_grants g
 		   JOIN access_group_members m ON m.group_id = g.group_id
-		  WHERE g.route_id = ? AND m.user_id = ?`, routeID, userID).Scan(&n)
+		   JOIN access_groups a ON a.id = g.group_id
+		   JOIN routes r ON r.id = g.route_id
+		   JOIN services s ON s.id = r.service_id
+		  WHERE (a.client_id IS NULL OR a.client_id = s.client_id)
+		    AND g.route_id = ? AND m.user_id = ?`, routeID, userID).Scan(&n)
 	if err != nil {
 		return false, err
 	}

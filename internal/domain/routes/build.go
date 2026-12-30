@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -284,7 +285,8 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	        -- facts: removing the last grant must deny, not republish the route
 	        -- to the public (HPG-003). The verifier re-checks membership anyway.
 	        COALESCE(r.portal_protect,0),
-	        EXISTS(SELECT 1 FROM route_access_grants rag WHERE rag.route_id=r.id),
+	        EXISTS(SELECT 1 FROM route_access_grants rag JOIN access_groups ag ON ag.id=rag.group_id
+	                WHERE rag.route_id=r.id AND (ag.client_id IS NULL OR ag.client_id=sv.client_id)),
 	        COALESCE(r.portal_public_paths,''),
 	        COALESCE(r.upstream_external, 0), COALESCE(r.upstream_host_header, ''), COALESCE(r.proxy_secret_enc, ''),
 	        COALESCE(r.strip_path_prefix, 0), COALESCE(r.upstream_path, ''),
@@ -479,8 +481,12 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		}
 		// The plan's rate_limit_rpm caps the route limiter at build time, so
 		// lowering it also clamps routes saved before the cap existed.
-		if planRateRPM > 0 && !rateEnabled {
-			rateKey = "" // plan-applied limit buckets per client IP
+		if planRateRPM > 0 {
+			// A plan bucket may group visitors together but must never split one.
+			allowed := []string{"static", "{http.request.remote.host}", "{http.request.client_ip}", "{http.vars.client_ip}"}
+			if !rateEnabled || !slices.Contains(allowed, rateKey) {
+				rateKey = ""
+			}
 		}
 		rateEnabled, rateWindow, rateMaxEvents = PlanRateLimit(rateEnabled, rateWindow, rateMaxEvents, planRateRPM)
 		var ssoCopyHeaders []string
@@ -658,11 +664,11 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		portalReady := s.PanelInternalHost != "" && s.PanelInternalPort != 0
 		mtlsEnforceable := sslEnabled && mtlsCACertPEM != "" && caddyapi.MTLSCAUsable(mtlsCACertPEM)
 		if wafEnabled {
-			if clean, dropped := caddyapi.SanitizeWAFDirectives(wafDirectives); dropped {
+			clean, dropped := caddyapi.SanitizeWAFDirectives(wafDirectives)
+			if dropped {
 				s.Logger.Warn("unparseable WAF directives dropped from config", "route_id", id)
-				wafDirectives = clean
 			}
-			wafDirectives = appendWAFDirectives(wafDirectives, wafSuppressionDirectives(wafSups, id))
+			wafDirectives = appendWAFDirectives(clean, wafSuppressionDirectives(wafSups, id))
 		}
 		built = append(built, caddyapi.Route{
 			ID:           fmt.Sprintf("%d", id),
@@ -881,6 +887,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		}
 	}
 	s.recordCompileNotes(ctx, ids, notes)
+	s.applyWAFQuarantine(ctx, built, ids)
 	// Emission order, not DB id order: a catch-all ahead of a narrower sibling
 	// on the same host would shadow it. ids must follow the same permutation -
 	// buildOneRoute pairs ids[i] with built[i].

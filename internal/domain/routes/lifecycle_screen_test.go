@@ -14,6 +14,7 @@ func TestCreateRefusesUnsafePlaceholders(t *testing.T) {
 		name string
 		in   CreateInput
 	}{
+		{"path prefix", CreateInput{Domain: "a.example", PathPrefix: "/{file./x}"}},
 		{"redirect url", CreateInput{Domain: "a.example", Kind: "redirect", RedirectURL: "https://x/{env.DB_PASSWORD}"}},
 		{"upstream host header", CreateInput{Domain: "a.example", UpstreamHostHeader: " {file./etc/passwd} "}},
 	}
@@ -41,6 +42,19 @@ func TestRoutePrefixReservesPortal(t *testing.T) {
 	for raw, want := range map[string]string{"": "", "/": "/", " api ": "/api", "/hpg/": "/hpg/", "/hpg-tools": "/hpg-tools"} {
 		if got, valid := NormalizePathPrefix(raw); !valid || got != want {
 			t.Errorf("prefix %q: got %q valid=%v", raw, got, valid)
+		}
+	}
+}
+
+func TestRouteStateRejectsPathBraces(t *testing.T) {
+	svc := quietService(seedFanoutRoute(t))
+	for _, path := range []string{"/{env.X}", "/{http.request.uri}", "/a{", "/b}"} {
+		st := RouteState{Kind: "redirect", PathPrefix: path}
+		if err := checkRouteState(t.Context(), nil, 1, 7, st, routePlan{path: true}); !errors.Is(err, ErrUnsafePlaceholder) {
+			t.Errorf("path %q: got %v", path, err)
+		}
+		if changed, err := svc.UpdateRoute(t.Context(), 1, 1, UpdateInput{PathPrefix: &path}); changed || !errors.Is(err, ErrUnsafePlaceholder) {
+			t.Errorf("update %q: changed=%v err=%v", path, changed, err)
 		}
 	}
 }

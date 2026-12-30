@@ -321,6 +321,10 @@ func (h *AdminHandlers) ResellerAssignClient(w http.ResponseWriter, r *http.Requ
 		rid = &id
 	}
 	if err := h.Resellers.AssignClient(r.Context(), clientID, rid); err != nil {
+		if errors.Is(err, reseller.ErrForeignPlan) {
+			redirectWithFlash(w, r, "/admin/resellers", "", err.Error())
+			return
+		}
 		redirectWithFlash(w, r, "/admin/resellers", "", "could not assign client")
 		return
 	}

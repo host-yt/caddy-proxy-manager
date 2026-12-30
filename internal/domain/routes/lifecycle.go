@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/dns"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -37,8 +38,15 @@ func LockedCAValid(ctx context.Context, tx *sql.Tx, id int64, pem string) bool {
 // route id.
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
+	if !ValidDomain(domain) {
+		return 0, ErrInvalidDomain
+	}
+	// Report braces first because the portal overlap check treats "{" as a wildcard.
+	if !caddyapi.ValidPathMatcher(in.PathPrefix) {
+		return 0, ErrUnsafePlaceholder
+	}
 	pathPrefix, validPath := NormalizePathPrefix(in.PathPrefix)
-	if !ValidDomain(domain) || !validPath {
+	if !validPath {
 		return 0, ErrInvalidDomain
 	}
 	// Both are emitted into the Caddy config, so an unsafe placeholder here
@@ -67,18 +75,17 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		planSSL      bool
 		planWS       bool
 		planPath     bool
-		planMaxDom   int
 		planWild     bool
 		planExtProxy bool
 	)
 	err = s.DB.QueryRowContext(ctx,
 		`SELECT s.client_id, s.backend_ip, s.allowed_port_start, s.allowed_port_end, s.node_group_id,
-		        p.ssl_enabled, p.websocket_enabled, p.path_routing_enabled, p.max_domains, p.wildcard_enabled,
+		        p.ssl_enabled, p.websocket_enabled, p.path_routing_enabled, p.wildcard_enabled,
 		        p.external_proxy_enabled
 		 FROM services s JOIN plans p ON p.id = s.plan_id
 		 WHERE s.id = ? LIMIT 1`,
 		in.ServiceID,
-	).Scan(&ownerClient, &backendIP, &portStart, &portEnd, &nodeGroupID, &planSSL, &planWS, &planPath, &planMaxDom, &planWild, &planExtProxy)
+	).Scan(&ownerClient, &backendIP, &portStart, &portEnd, &nodeGroupID, &planSSL, &planWS, &planPath, &planWild, &planExtProxy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrServiceNotYours
 	}
@@ -155,7 +162,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 	// Same allocation rules the update paths enforce, from one implementation:
 	// port range, port collision, path routing and the plan feature flags.
-	if err := s.checkRouteState(ctx, in.ServiceID, 0, RouteState{
+	if err := checkRouteState(ctx, s.DB, in.ServiceID, 0, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 		PathPrefix: pathPrefix, SSL: in.SSL, WebSocket: in.WebSocket,
 		RedirectURL: in.RedirectURL,
@@ -269,7 +276,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	if err := LockClaimHosts(ctx, tx, domain); err != nil {
 		return 0, err
 	}
-	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom); err != nil {
+	rid, err := s.CheckDomainQuotas(ctx, tx, in.ServiceID, ownerClient)
+	if err != nil {
+		return 0, err
+	}
+	if err := in.checkFeatures(ctx, tx, clientID, rid); err != nil {
 		return 0, err
 	}
 	if err := checkClaimAvailable(ctx, tx, ownerClient, 0, domain, pathPrefix); err != nil {
@@ -1215,6 +1226,10 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
+		if err == errWAFProbePending {
+			// Keep dns_ok eligible for the queued full push and Reconcile.
+			return
+		}
 		res, uerr := s.DB.ExecContext(ctx,
 			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", PushFailedMessage, routeID)
 		// A disable that landed meanwhile wins: no lifecycle event for it.
@@ -1368,15 +1383,6 @@ func (s *Service) DeleteExpired(ctx context.Context) {
 	}
 }
 
-// checkDomainQuotas enforces the plan's max_domains and the reseller's
-// aggregate domain quota inside the create transaction. Standalone COUNT(*)s
-// before the transaction let parallel creates all see the same last free slot,
-// so the service row (plan limit) and reseller row (aggregate) are locked
-// first, and only then counted. Locks come before any count so the counts read
-// after every competing create has committed.
-//
-// Lookup errors log and allow, as before: a business limit must not brick
-// creates on a transient. The quota errors themselves are returned.
 // checkPortQuota enforces the plan's max_ports: distinct upstream ports the
 // service's dialing routes use. The new route's port is excluded from the count,
 // so only a port the service does not use yet can hit the cap. Runs under the
@@ -1402,56 +1408,42 @@ func checkPortQuota(ctx context.Context, tx *sql.Tx, serviceID int64, port int) 
 	return nil
 }
 
-const (
-	serviceResellerSQL     = `SELECT c.reseller_id FROM services sv JOIN clients c ON c.id = sv.client_id WHERE sv.id = ?`
-	serviceResellerLockSQL = serviceResellerSQL + ` FOR UPDATE`
-)
-
-func (s *Service) checkDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID int64, planMaxDom int) error {
-	// The owning reseller is read here, with the client row locked, so a client
-	// transfer cannot land between this lookup and the reseller's count.
-	var resellerID int64
-	if s.Quota != nil {
-		var rid sql.NullInt64
-		q := serviceResellerSQL
-		if store.ForUpdate() != "" {
-			q = serviceResellerLockSQL
-		}
-		if err := tx.QueryRowContext(ctx, q,
-			serviceID).Scan(&rid); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			s.Logger.Warn("reseller quota check skipped", "service", serviceID, "err", err)
-		}
-		resellerID = rid.Int64
+// CheckDomainQuotas locks the service and its current owner before any count
+// establishes a snapshot.
+func (s *Service) CheckDomainQuotas(ctx context.Context, tx *sql.Tx, serviceID, clientID int64) (int64, error) {
+	var maxDomains int
+	var rid int64
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT p.max_domains, COALESCE(c.reseller_id,0)
+		 FROM services s JOIN plans p ON p.id=s.plan_id JOIN clients c ON c.id=s.client_id
+		 WHERE s.id=? AND s.client_id=?`+store.ForUpdate(), serviceID, clientID).Scan(&maxDomains, &rid); err != nil {
+		return 0, fmt.Errorf("lock subscription: %w", err)
 	}
-	checkReseller := resellerID != 0
-	var locked int64
-	if planMaxDom > 0 {
-		if err := tx.QueryRowContext(ctx,
-			"SELECT id FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&locked); err != nil {
-			return fmt.Errorf("lock service: %w", err)
+	if rid != 0 {
+		var locked int64
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			"SELECT id FROM resellers WHERE id=?"+store.ForUpdate(), rid).Scan(&locked); err != nil {
+			return 0, fmt.Errorf("lock reseller: %w", err)
 		}
 	}
-	if checkReseller {
-		if err := tx.QueryRowContext(ctx,
-			"SELECT id FROM resellers WHERE id = ?"+store.ForUpdate(), resellerID).Scan(&locked); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("lock reseller: %w", err)
-		}
-	}
-	if planMaxDom > 0 {
+	if maxDomains > 0 {
 		var n int
 		if err := tx.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM routes WHERE service_id = ?", serviceID).Scan(&n); err == nil && n >= planMaxDom {
-			return ErrMaxDomains
+			"SELECT COUNT(*) FROM routes WHERE service_id=?", serviceID).Scan(&n); err != nil {
+			return 0, err
+		}
+		if n >= maxDomains {
+			return 0, ErrMaxDomains
 		}
 	}
-	if checkReseller {
-		qerr := s.Quota.CanCreateRoute(ctx, tx, resellerID, serviceID)
-		if errors.Is(qerr, quota.ErrDomainQuota) {
-			return qerr
+	if rid != 0 {
+		q := s.Quota
+		if q == nil {
+			q = &quota.Service{}
 		}
-		if qerr != nil {
-			s.Logger.Warn("reseller quota check skipped", "reseller", resellerID, "err", qerr)
+		if err := q.CanCreateRoute(ctx, tx, rid, serviceID); err != nil {
+			return 0, err
 		}
 	}
-	return nil
+	return rid, nil
 }

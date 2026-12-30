@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -47,46 +48,52 @@ type routePlan struct {
 	ssl, ws, path      bool
 }
 
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // ValidateRouteState checks a route's full new state against the owning
 // service's plan. routeID is the row being written (0 on create) so the port
 // collision check can ignore the row itself.
 func (s *Service) ValidateRouteState(ctx context.Context, serviceID, routeID int64, st RouteState) error {
-	p, err := s.loadRoutePlan(ctx, serviceID)
-	if err != nil {
-		return err
-	}
-	return s.checkRouteState(ctx, serviceID, routeID, st, p)
+	return validateRouteState(ctx, s.DB, serviceID, routeID, st)
 }
 
-func (s *Service) loadRoutePlan(ctx context.Context, serviceID int64) (routePlan, error) {
+func validateRouteState(ctx context.Context, db rowQuerier, serviceID, routeID int64, st RouteState) error {
 	var p routePlan
-	err := s.DB.QueryRowContext(ctx,
+	err := db.QueryRowContext(ctx,
 		`SELECT s.allowed_port_start, s.allowed_port_end, pl.ssl_enabled, pl.websocket_enabled,
 		        pl.path_routing_enabled
 		   FROM services s JOIN plans pl ON pl.id = s.plan_id WHERE s.id = ? LIMIT 1`,
 		serviceID).Scan(&p.portStart, &p.portEnd, &p.ssl, &p.ws, &p.path)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, ErrServiceNotFound
+		return ErrServiceNotFound
 	}
 	if err != nil {
-		return p, fmt.Errorf("plan lookup: %w", err)
+		return fmt.Errorf("plan lookup: %w", err)
 	}
-	return p, nil
+	return checkRouteState(ctx, db, serviceID, routeID, st, p)
 }
 
 // checkRouteState is the rule set itself. Redirect routes never dial, external
 // routes target the origin's own port, so neither is bound by the customer port
 // allocation.
-func (s *Service) checkRouteState(ctx context.Context, serviceID, routeID int64, st RouteState, p routePlan) error {
+func checkRouteState(ctx context.Context, db rowQuerier, serviceID, routeID int64, st RouteState, p routePlan) error {
+	if !caddyapi.ValidPathMatcher(st.PathPrefix) {
+		return ErrUnsafePlaceholder
+	}
 	dials := st.Kind != "redirect" && !st.External
 	if dials {
 		if st.UpstreamPort < p.portStart || st.UpstreamPort > p.portEnd {
 			return ErrPortOutOfRange
 		}
 		var used int
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM routes WHERE service_id = ? AND upstream_port = ? AND id <> ?",
-			serviceID, st.UpstreamPort, routeID).Scan(&used); err == nil && used > 0 {
+			serviceID, st.UpstreamPort, routeID).Scan(&used); err != nil {
+			return fmt.Errorf("port collision check: %w", err)
+		}
+		if used > 0 {
 			return ErrPortInUse
 		}
 	}
@@ -181,6 +188,8 @@ func ScreenTenantText(v string) error {
 
 // UpdateInput is a partial route change: a nil field is left as it is.
 type UpdateInput struct {
+	Scope reseller.FeatureScope
+
 	UpstreamPort *int
 	PathPrefix   *string
 	SSL          *bool
@@ -210,7 +219,7 @@ type routePolicy struct {
 
 // apply overlays in onto p and validates it with the same rules as the UI
 // save, including the node-module gate for newly enabled features.
-func (s *Service) applyPolicy(ctx context.Context, nodeID int64, external bool, p routePolicy, in UpdateInput) (routePolicy, error) {
+func (s *Service) applyPolicy(ctx context.Context, tx *sql.Tx, nodeID int64, external bool, p routePolicy, in UpdateInput) (routePolicy, error) {
 	if in.UpstreamScheme != nil {
 		sc := strings.ToLower(strings.TrimSpace(*in.UpstreamScheme))
 		if sc != "http" && sc != "https" {
@@ -264,7 +273,7 @@ func (s *Service) applyPolicy(ctx context.Context, nodeID int64, external bool, 
 	// Never enable a feature the node's Caddy build lacks (probe wins over env flag).
 	if (in.WAFEnabled != nil && p.WAF) || (in.RateEnabled != nil && p.Rate) {
 		var pWAF, pRate sql.NullBool
-		_ = s.DB.QueryRowContext(ctx,
+		_ = tx.QueryRowContext(ctx,
 			`SELECT CASE WHEN modules_probed_at IS NOT NULL THEN has_waf END,
 			        CASE WHEN modules_probed_at IS NOT NULL THEN has_rate_limit END
 			   FROM caddy_nodes WHERE id = ?`, nodeID).Scan(&pWAF, &pRate)
@@ -295,23 +304,40 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	}
 	var (
 		ownerClient, serviceID, nodeID int64
-		kind                           string
+		kind, domain                   string
 		external, enforced             int
 		curPort                        int
 		curPath                        string
 		curSSL, curWS, curForce        int
 		cur                            routePolicy
 	)
-	switch err := s.DB.QueryRowContext(ctx,
-		`SELECT sv.client_id, r.service_id, COALESCE(r.caddy_node_id,0), r.kind,
+	// Look up only the lock target before the transaction. Take the service
+	// lock first, then merge the patch against the current, locked route.
+	switch err := s.DB.QueryRowContext(ctx, "SELECT service_id FROM routes WHERE id = ?", routeID).Scan(&serviceID); {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, ErrRouteNotFound
+	case err != nil:
+		return false, fmt.Errorf("route lookup: %w", err)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer rollbackRouteWrite(tx)
+	if _, _, err := LockServicePortRange(ctx, tx, serviceID); err != nil {
+		return false, err
+	}
+	switch err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT sv.client_id, COALESCE(r.caddy_node_id,0), r.kind, r.domain,
 		        COALESCE(r.upstream_external,0), COALESCE(r.require_client_cert,0),
 		        r.upstream_port, COALESCE(r.path_prefix,''), COALESCE(r.ssl_enabled,0),
 		        COALESCE(r.websocket,0), COALESCE(r.force_https,0),
 		        r.upstream_scheme, COALESCE(r.upstream_skip_tls_verify,0), COALESCE(r.waf_enabled,0), COALESCE(r.waf_blocking,0),
 		        COALESCE(r.rate_enabled,0), COALESCE(r.rate_window,''), COALESCE(r.rate_max_events,0), COALESCE(r.rate_key,'')
-		   FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
-		routeID,
-	).Scan(&ownerClient, &serviceID, &nodeID, &kind, &external, &enforced,
+		   FROM routes r JOIN services sv ON sv.id = r.service_id
+		  WHERE r.id = ? AND r.service_id = ?`+store.ForUpdate(),
+		routeID, serviceID,
+	).Scan(&ownerClient, &nodeID, &kind, &domain, &external, &enforced,
 		&curPort, &curPath, &curSSL, &curWS, &curForce,
 		&cur.Scheme, &cur.SkipTLSVerify, &cur.WAF, &cur.WAFBlock, &cur.Rate, &cur.RateWindow, &cur.RateMaxEvents, &cur.RateKey); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -331,6 +357,9 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		next.UpstreamPort = *in.UpstreamPort
 	}
 	if in.PathPrefix != nil {
+		if !caddyapi.ValidPathMatcher(*in.PathPrefix) {
+			return false, ErrUnsafePlaceholder
+		}
 		p, valid := NormalizePathPrefix(*in.PathPrefix)
 		if !valid {
 			return false, ErrInvalidDomain
@@ -355,17 +384,25 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	}
 	nextForce = nextForce || enforced == 1
 
-	if err := s.ValidateRouteState(ctx, serviceID, routeID, next); err != nil {
+	// Lock the hostname before validateRouteState opens a read snapshot.
+	var newPath any
+	if next.PathPrefix != curPath {
+		if err := CheckRouteClaim(ctx, tx, ownerClient, routeID, domain, next.PathPrefix); err != nil {
+			return false, err
+		}
+		newPath = next.PathPrefix
+	}
+	if err := validateRouteState(ctx, tx, serviceID, routeID, next); err != nil {
 		return false, err
 	}
-	pol, err := s.applyPolicy(ctx, nodeID, external == 1, cur, in)
+	pol, err := s.applyPolicy(ctx, tx, nodeID, external == 1, cur, in)
 	if err != nil {
 		return false, err
 	}
 	// Only a request that touches the limiter is held to the plan cap, so an
 	// older over-cap route (clamped at build time) can still be edited.
 	if in.RateEnabled != nil || in.RateWindow != nil || in.RateMaxEvents != nil {
-		if err := s.CheckPlanRate(ctx, serviceID, pol.Rate, pol.RateWindow, pol.RateMaxEvents); err != nil {
+		if err := checkPlanRate(ctx, tx, serviceID, pol.Rate, pol.RateWindow, pol.RateMaxEvents); err != nil {
 			return false, err
 		}
 	}
@@ -391,27 +428,13 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	if !next.SSL {
 		where += " AND COALESCE(require_client_cert, 0) = 0"
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	in.Scope.Limited = in.Scope.Limited || clientID != 0
+	in.Scope.ClientID = ownerClient
+	features, err := LockFeatures(ctx, tx, in.Scope, serviceID, routeID)
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := CheckLockedPort(ctx, tx, serviceID, next); err != nil {
-		return false, err
-	}
 	// An unrelated patch must preserve a concurrent prefix correction.
-	var newPath any
-	if next.PathPrefix != curPath {
-		newPath = next.PathPrefix
-		var domain string
-		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
-			"SELECT domain FROM routes WHERE id = ?"+store.ForUpdate(), routeID).Scan(&domain); err != nil {
-			return false, err
-		}
-		if err := CheckRouteClaim(ctx, tx, ownerClient, routeID, domain, next.PathPrefix); err != nil {
-			return false, err
-		}
-	}
 	//nolint:gosec // where contains only fixed id and mTLS predicates.
 	res, err := tx.ExecContext(ctx,
 		`UPDATE routes SET upstream_port=?, path_prefix=COALESCE(?, path_prefix), ssl_enabled=?, websocket=?,
@@ -442,6 +465,9 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		// Row exists, guard did not fire: another writer already stored this
 		// exact state. Still a no-op success.
 		return false, nil
+	}
+	if err := features.Check(ctx, tx, routeID); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("route update: %w", err)

@@ -250,6 +250,31 @@ func patchRoute7(t *testing.T, db *sql.DB, body string) *httptest.ResponseRecord
 	return rec
 }
 
+// Simulate a writer finishing just before this PATCH acquires the service lock.
+// Both ordinary route fields and policy fields must survive the port change.
+func TestAPIRouteUpdate_MergesConcurrentEdit(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, "UPDATE routes SET websocket=1 WHERE id=7")
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if strings.HasPrefix(query, "SELECT allowed_port_start, allowed_port_end FROM services") {
+			return exec("UPDATE routes SET websocket=0, upstream_scheme='https', rate_max_events=321 WHERE id=7")
+		}
+		return nil
+	})
+	if rec := patchRoute7(t, db, `{"upstream_port":10002}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body %s", rec.Code, rec.Body.String())
+	}
+	var port, ws, events int
+	var scheme string
+	if err := db.QueryRow("SELECT upstream_port, websocket, upstream_scheme, rate_max_events FROM routes WHERE id=7").
+		Scan(&port, &ws, &scheme, &events); err != nil {
+		t.Fatal(err)
+	}
+	if port != 10002 || ws != 0 || scheme != "https" || events != 321 {
+		t.Fatalf("merged route: port=%d websocket=%d scheme=%q events=%d", port, ws, scheme, events)
+	}
+}
+
 // The race the guard has to survive: mTLS is switched on after this request
 // has already decided that clearing SSL is safe, and before its UPDATE runs.
 // The hook fires on the UPDATE itself, so the interleaving is exact rather
@@ -623,6 +648,25 @@ func TestAPIServicePorts_RefusesRangeExcludingRoute(t *testing.T) {
 	}
 }
 
+func TestAPIRouteUpdateSetsAndClearsPrefix(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ body, want string }{
+		{`{"path_prefix":" api "}`, "/api"},
+		{`{"path_prefix":""}`, ""},
+	} {
+		if rec := patchRoute7(t, db, tc.body); rec.Code != http.StatusOK {
+			t.Fatalf("patch %s: status %d, body %s", tc.body, rec.Code, rec.Body.String())
+		}
+		var prefix string
+		if err := db.QueryRow("SELECT path_prefix FROM routes WHERE id = 7").Scan(&prefix); err != nil || prefix != tc.want {
+			t.Fatalf("patch %s: prefix = %q, want %q, err = %v", tc.body, prefix, tc.want, err)
+		}
+	}
+}
+
 func TestAPIRouteUpdatePreservesPrefixCorrection(t *testing.T) {
 	db := mtlsTLSEditDB(t)
 	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
@@ -680,6 +724,14 @@ func TestClientRouteEditSave_PathNeedsPlan(t *testing.T) {
 	}
 	if loc := post("HPG-Portal/oauth/complete"); !strings.Contains(loc, "err=") || pathOf() != "" {
 		t.Fatalf("reserved path accepted: %q path=%q", loc, pathOf())
+	}
+	if rec := patchRoute7(t, db, `{"path_prefix":"/{file./x}"}`); rec.Code != http.StatusBadRequest || pathOf() != "" {
+		t.Fatalf("unexpected API path edit: status=%d path=%q", rec.Code, pathOf())
+	}
+	for _, prefix := range []string{"/{env.X}", "api/{"} {
+		if loc := post(prefix); !strings.Contains(loc, "err=") || pathOf() != "" {
+			t.Fatalf("unexpected path edit for %q: %q path=%q", prefix, loc, pathOf())
+		}
 	}
 	if loc := post("api"); strings.Contains(loc, "err=") || pathOf() != "/api" {
 		t.Fatalf("entitled path edit rejected: %q path=%q", loc, pathOf())
