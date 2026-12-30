@@ -1599,7 +1599,7 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	// Client-owned tokens are intentionally limited to the read+write
 	// scopes the customer routes actually accept. The admin /v1/* scopes
 	// are reserved for admin-issued keys.
-	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes)
+	plain, id, prefix, err := sess.CreateAPIKey(ctx, db, name, scopes)
 	if err != nil {
 		h.Logger.Error("client api key create", "err", err)
 		redirectWithFlash(w, r, "/app/api-keys", "", "create failed")

@@ -171,21 +171,35 @@ func LoadCredentialsForUser(ctx context.Context, db *sql.DB, userID int64) ([]we
 
 // SaveCredential persists a freshly-registered credential and flips
 // users.has_passkey on. Returns the credential ID (DB autoincrement row).
-func SaveCredential(ctx context.Context, db *sql.DB, userID int64, cred *webauthn.Credential, name string) (int64, error) {
-	transports := joinTransports(cred.Transport)
+func (s *Session) SaveCredential(ctx context.Context, db *sql.DB, cred *webauthn.Credential, name string) (int64, error) {
+	where, args := sessionCondition(s.UserID, s.Epoch, s.Binding)
+	values := []any{
+		cred.ID, cred.PublicKey, cred.AttestationType, cred.Authenticator.AAGUID,
+		cred.Authenticator.SignCount, joinTransports(cred.Transport),
+		cred.Flags.BackupEligible, cred.Flags.BackupState,
+		cred.Flags.UserPresent, cred.Flags.UserVerified, strings.TrimSpace(name),
+	}
+	//nolint:gosec // sessionCondition selects fixed SQL and binds all session values.
 	res, err := db.ExecContext(ctx, `INSERT INTO webauthn_credentials
 		(user_id, credential_id, public_key, attestation_type, aaguid, sign_count,
 		 transports, backup_eligible, backup_state, user_present, user_verified, name)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, cred.ID, cred.PublicKey, cred.AttestationType, cred.Authenticator.AAGUID,
-		cred.Authenticator.SignCount, transports,
-		cred.Flags.BackupEligible, cred.Flags.BackupState,
-		cred.Flags.UserPresent, cred.Flags.UserVerified, strings.TrimSpace(name))
+		SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM users WHERE `+where, append(values, args...)...)
 	if err != nil {
 		return 0, err
 	}
-	id, _ := res.LastInsertId()
-	_, _ = db.ExecContext(ctx, `UPDATE users SET has_passkey = 1 WHERE id = ?`, userID)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n != 1 {
+		return 0, ErrUserGone
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	//nolint:gosec // Same fixed session predicate as the credential insert.
+	_, _ = db.ExecContext(ctx, "UPDATE users SET has_passkey = 1 WHERE "+where, args...)
 	return id, nil
 }
 

@@ -22,6 +22,16 @@ func bcryptHash(pw []byte) ([]byte, error) {
 	return bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)
 }
 
+// Capture the route before checking scope. The write must match the same row.
+func (h *AdminHandlers) routeBinding(ctx context.Context, routeID int64) (string, error) {
+	if routeID == 0 {
+		return "", nil
+	}
+	var binding string
+	err := h.DB().QueryRowContext(ctx, "SELECT route_binding FROM routes WHERE id = ?", routeID).Scan(&binding)
+	return binding, err
+}
+
 // BasicAuthAddUser handles POST /admin/hosts/{id}/basic-auth.
 // Adds or updates a basic auth account for the route.
 func (h *AdminHandlers) BasicAuthAddUser(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +47,8 @@ func (h *AdminHandlers) BasicAuthAddUser(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	sess := middleware.SessionFromContext(r.Context())
-	if !h.scopeCheckRoute(ctx, sess, routeID) {
+	binding, err := h.routeBinding(ctx, routeID)
+	if err != nil || !h.scopeCheckRoute(ctx, sess, routeID) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -58,15 +69,25 @@ func (h *AdminHandlers) BasicAuthAddUser(w http.ResponseWriter, r *http.Request)
 		redirectWithFlash(w, r, editURL, "", "hash error: "+sanitizeErr(herr))
 		return
 	}
-	var basicAuthQ string
+	basicAuthQ := `INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash)
+		SELECT id, ?, ? FROM routes WHERE id = ? AND route_binding = ? `
 	if store.Driver() == "sqlite3" {
-		basicAuthQ = `INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash) VALUES (?, ?, ?) ON CONFLICT(route_id, username) DO UPDATE SET bcrypt_hash=excluded.bcrypt_hash`
+		basicAuthQ += `ON CONFLICT(route_id, username) DO UPDATE SET bcrypt_hash=excluded.bcrypt_hash`
 	} else {
-		basicAuthQ = `INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE bcrypt_hash=VALUES(bcrypt_hash)`
+		basicAuthQ += `ON DUPLICATE KEY UPDATE bcrypt_hash=VALUES(bcrypt_hash)`
 	}
-	_, dbErr := h.DB().ExecContext(ctx, basicAuthQ, routeID, username, string(hash))
+	res, dbErr := h.DB().ExecContext(ctx, basicAuthQ, username, string(hash), routeID, binding)
 	if dbErr != nil {
 		redirectWithFlash(w, r, editURL, "", "save failed: "+sanitizeErr(dbErr))
+		return
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		redirectWithFlash(w, r, editURL, "", "save failed: "+sanitizeErr(err))
+		return
+	}
+	if n == 0 {
+		http.NotFound(w, r)
 		return
 	}
 	if h.Routes != nil {
@@ -90,7 +111,8 @@ func (h *AdminHandlers) BasicAuthRemoveUser(w http.ResponseWriter, r *http.Reque
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	sess := middleware.SessionFromContext(r.Context())
-	if !h.scopeCheckRoute(ctx, sess, routeID) {
+	binding, err := h.routeBinding(ctx, routeID)
+	if err != nil || !h.scopeCheckRoute(ctx, sess, routeID) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -102,8 +124,9 @@ func (h *AdminHandlers) BasicAuthRemoveUser(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	_, dbErr := h.DB().ExecContext(ctx,
-		"DELETE FROM route_basic_auth_users WHERE id = ? AND route_id = ?",
-		uid, routeID)
+		`DELETE FROM route_basic_auth_users WHERE id = ? AND route_id = ?
+		 AND EXISTS (SELECT 1 FROM routes WHERE id = ? AND route_binding = ?)`,
+		uid, routeID, routeID, binding)
 	if dbErr != nil {
 		redirectWithFlash(w, r, editURL, "", "delete failed: "+sanitizeErr(dbErr))
 		return

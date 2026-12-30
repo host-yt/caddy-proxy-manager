@@ -60,6 +60,14 @@ own plans through the panel UI, not the API); global plans stay platform-only.
 
 ---
 
+## Client deletion
+
+`DELETE /api/v1/clients/{id}` requires an admin key with access to the client.
+It removes the client login, services, routes and streams in one transaction,
+releases the routes' slots on every assigned node and queues configuration
+updates. It revokes the login's sessions. A client linked to a staff login
+returns `403`. Manage that login under Users.
+
 ## Common Response Format
 
 All responses use `Content-Type: application/json`.

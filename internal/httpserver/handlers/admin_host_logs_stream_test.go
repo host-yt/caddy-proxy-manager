@@ -39,8 +39,6 @@ func TestHostsLogsStreamRevalidatesAccess(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			exec("ALTER TABLE users ADD COLUMN auth_epoch INTEGER NOT NULL DEFAULT 0")
-
 			sessions := auth.NewSessionManager(rdb, "log_stream_test", false, "lax", time.Minute)
 			sessions.SetEpochSource(db)
 			h := &AdminHandlers{
@@ -63,20 +61,18 @@ func TestHostsLogsStreamRevalidatesAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := httptest.NewRecorder()
-			if _, err := sessions.Create(ctx, rec, req, auth.NewSession{UserID: 20, Role: "admin", Restricted: true}); err != nil {
+			if _, err := sessions.Create(ctx, rec, req, auth.NewSession{UserID: 20, Email: "admin@example.test", Role: "admin", Restricted: true}); err != nil {
 				t.Fatal(err)
 			}
-			for _, c := range rec.Result().Cookies() {
-				req.AddCookie(c)
-			}
-			destroy := func() { sessions.Destroy(context.Background(), httptest.NewRecorder(), req) }
+			req.AddCookie(cookieNamed(rec, "log_stream_test"))
+			destroy := func() { _ = sessions.Destroy(context.Background(), httptest.NewRecorder(), req) }
 			defer destroy()
 
 			resp, err := srv.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("stream status = %d", resp.StatusCode)
 			}

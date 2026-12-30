@@ -251,13 +251,12 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "require_client_cert needs an mTLS CA assigned")
 		return
 	}
+	var caPEM string
 	if requireClientCert && mtlsCAID > 0 {
 		// Reject if CA has no uploaded certificate or is not active.
-		var caCount int
-		_ = h.DB().QueryRowContext(r.Context(),
-			"SELECT COUNT(*) FROM mtls_cas WHERE id=? AND status='active' AND cert_pem IS NOT NULL AND cert_pem != ''",
-			mtlsCAID).Scan(&caCount)
-		if caCount == 0 {
+		if err := h.DB().QueryRowContext(r.Context(),
+			"SELECT cert_pem FROM mtls_cas WHERE id=? AND status='active'",
+			mtlsCAID).Scan(&caPEM); err != nil || caPEM == "" {
 			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected mTLS CA is not active - upload a certificate first")
 			return
 		}
@@ -1156,6 +1155,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }() // no-op once committed
+
+	if requireClientCert && !routes.LockedCAValid(ctx, tx, mtlsCAID, caPEM) {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected mTLS CA is not active - upload a certificate first")
+		return
+	}
 
 	// The port check above ran unlocked; a concurrent range change could have
 	// narrowed the service since.

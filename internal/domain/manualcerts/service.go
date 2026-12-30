@@ -56,11 +56,12 @@ func (r Record) Expiry() ExpiryStatus {
 
 // ImportInput carries raw PEM strings from the import form.
 type ImportInput struct {
-	Name     string
-	RouteID  sql.NullInt64
-	CertPEM  string
-	KeyPEM   string
-	ChainPEM string
+	Name         string
+	RouteID      sql.NullInt64
+	RouteBinding string
+	CertPEM      string
+	KeyPEM       string
+	ChainPEM     string
 }
 
 // Service drives CRUD on manual_certs. Encrypt/Decrypt are injected from
@@ -114,13 +115,22 @@ func (s *Service) Import(ctx context.Context, in ImportInput) (int64, error) {
 	res, err := db.ExecContext(ctx,
 		`INSERT INTO manual_certs
 		   (name, route_id, cert_pem, key_pem_enc, chain_pem, common_name, sans, not_before, not_after)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+		   FROM (SELECT 1) AS one
+		  WHERE ? IS NULL OR EXISTS (SELECT 1 FROM routes WHERE id = ? AND route_binding = ?)`,
 		in.Name, routeID, in.CertPEM, keyEnc,
 		in.ChainPEM, leaf.Subject.CommonName, string(sans),
-		leaf.NotBefore.UTC(), leaf.NotAfter.UTC(),
+		leaf.NotBefore.UTC(), leaf.NotAfter.UTC(), routeID, routeID, in.RouteBinding,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("import rows affected: %w", err)
+	}
+	if n != 1 {
+		return 0, sql.ErrNoRows
 	}
 	return res.LastInsertId()
 }
