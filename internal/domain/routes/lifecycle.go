@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/dns"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -47,6 +48,9 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		}
 		if strings.Contains(pathPrefix, "..") {
 			return 0, ErrInvalidDomain
+		}
+		if !caddyapi.ValidPathMatcher(pathPrefix) {
+			return 0, ErrUnsafePlaceholder
 		}
 	}
 	// Both are emitted into the Caddy config, so an unsafe placeholder here
@@ -1248,6 +1252,10 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
+		if err == errWAFProbePending {
+			// Keep dns_ok eligible for the queued full push and Reconcile.
+			return
+		}
 		res, uerr := s.DB.ExecContext(ctx,
 			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", PushFailedMessage, routeID)
 		// A disable that landed meanwhile wins: no lifecycle event for it.

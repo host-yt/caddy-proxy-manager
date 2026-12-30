@@ -52,6 +52,8 @@ func TestPackagePathContainment(t *testing.T) {
 		{"external without strip", "/api", "/api-v2", true, false, false, nil},
 		{"stripped sibling", "/api", "/api-v2", true, true, true, []string{"ssl", "path", "external"}},
 		{"stripped child", "/api", "/api/v2", true, true, false, nil},
+		{"stored literal brace", "/api}", "/api%7D/v2", true, true, false, nil},
+		{"stored literal brace sibling", "/api}", "/api%7D-v2", true, true, true, []string{"ssl", "path", "external"}},
 		{"stripped trailing slash", "/api/", "/api", true, true, true, nil},
 		{"strip narrows", "/api", "/api", true, false, true, nil},
 		{"strip adds exact path", "/api/", "/api/", true, false, true, []string{"ssl", "path", "external"}},

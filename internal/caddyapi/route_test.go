@@ -6,6 +6,38 @@ import (
 	"testing"
 )
 
+func TestSSOCopyHeadersBeforeGate(t *testing.T) {
+	for name, r := range map[string]Route{
+		"permissive": {},
+		"scoped":     {SSOPaths: []string{"/private/*"}, SSOHosts: []string{"app.example.com"}},
+		"location":   {LocationRules: []LocationRule{{Path: "/api/*", Action: "proxy", UpstreamHost: "10.0.0.2", UpstreamPort: 80}}},
+		"strict":     {SSOStrictMode: true},
+	} {
+		r.ID, r.Hosts = "1", []string{"app.example.com"}
+		r.UpstreamIP, r.UpstreamPort = "10.0.0.1", 80
+		r.SSOProviderURL = "https://sso.example.com"
+		r.SSOCopyHeaders = []string{" X-Authentik-Username ", "Bad Header", "authorization", "CoOkie", "*"}
+		handlers := BuildRoute(r)["handle"].([]any)
+		found := false
+		for i, handler := range handlers {
+			gate := mustJSONAny(t, handler)
+			if !strings.Contains(gate, "/outpost.goauthentik.io/auth/caddy") {
+				continue
+			}
+			found = true
+			if i == 0 || mustJSONAny(t, handlers[i-1]) != `{"handler":"headers","request":{"delete":["X-Authentik-Username"]}}` {
+				t.Errorf("%s: expected identity header deletion before gate", name)
+			}
+			if !strings.Contains(gate, `"status_code":[2]`) || !strings.Contains(gate, `"X-Authentik-Username":["{http.reverse_proxy.header.X-Authentik-Username}"]`) {
+				t.Errorf("%s: missing IdP response copy", name)
+			}
+		}
+		if !found {
+			t.Errorf("%s: missing gate", name)
+		}
+	}
+}
+
 func TestBuildRouteBasic(t *testing.T) {
 	r := Route{
 		ID:           "42",

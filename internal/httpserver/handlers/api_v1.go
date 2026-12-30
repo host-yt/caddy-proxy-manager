@@ -799,9 +799,9 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusConflict, routes.ErrServiceChanged.Error())
 		case errors.Is(err, routes.ErrExternalNotInPlan):
 			apiErr(w, http.StatusForbidden, "plan does not permit external upstreams")
-		case errors.Is(err, routes.ErrInvalidRewrite), errors.Is(err, routes.ErrUnsafePlaceholder):
+		case errors.Is(err, routes.ErrInvalidRewrite):
 			apiErr(w, http.StatusBadRequest, "invalid upstream_url path, strip_path_prefix or ttl_seconds")
-		case errors.Is(err, routes.ErrPathNotInPlan), errors.Is(err, routes.ErrWebSocketNotInPlan):
+		case errors.Is(err, routes.ErrUnsafePlaceholder), errors.Is(err, routes.ErrPathNotInPlan), errors.Is(err, routes.ErrWebSocketNotInPlan):
 			apiErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, routes.ErrServiceNotYours):
 			apiErr(w, http.StatusForbidden, "service not yours")
