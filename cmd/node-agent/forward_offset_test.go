@@ -326,6 +326,37 @@ func TestForwardRotation(t *testing.T) {
 	}
 }
 
+func TestForwardRestartWithRelativeLogPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "access.log"
+	if err := os.WriteFile(path, []byte("ack\nnext\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeForwardPos(path+".hpgpos", forwardPos{4, logFileID(fi)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{path, path + "/."} {
+		tail := &logTail{path: name, posPath: forwardPosPath("", name), log: testLogger()}
+		defer tail.close()
+		if err := tail.observe(true); err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if got, err := tail.batch(); err != nil || string(got) != "next\n" {
+			t.Fatalf("%q: batch = %q, %v, want unacknowledged record from rotation", name, got, err)
+		}
+	}
+}
+
 func TestForwardRetainedRotations(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string

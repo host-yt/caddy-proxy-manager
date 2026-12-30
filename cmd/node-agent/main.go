@@ -1202,6 +1202,7 @@ func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 // writable state dir is configured the sidecar lives there (the log volume is
 // typically read-only); otherwise it falls back next to the log file (legacy).
 func forwardPosPath(stateDir, logPath string) string {
+	logPath = filepath.Clean(logPath)
 	if stateDir == "" {
 		return logPath + ".hpgpos"
 	}

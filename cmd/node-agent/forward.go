@@ -34,9 +34,9 @@ func readForwardPos(path string) forwardPos {
 	return forwardPos{offset: -1}
 }
 
-func writeForwardPos(path string, pos forwardPos) error {
+func writeForwardPos(rawPath string, pos forwardPos) error {
 	// A fixed .tmp left by an older agent can still have mode 0644.
-	path = filepath.Clean(path)
+	path := filepath.Clean(rawPath)
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
@@ -106,11 +106,11 @@ type rotation struct {
 // Start at the last known inode. If it expired, oldest-first retention
 // leaves only newer files, so drain the entire remaining history.
 func retainedRotations(path, id string) ([]rotation, error) {
-	dir := filepath.Dir(path)
-	base := filepath.Base(path)
+	dir, base := filepath.Split(filepath.Clean(path))
 	ext := filepath.Ext(base)
 	prefix := strings.TrimSuffix(base, ext) + "-"
-	entries, err := os.ReadDir(dir)
+	// Split returns an empty directory for logs in the working directory.
+	entries, err := os.ReadDir(filepath.Clean(dir))
 	if err != nil {
 		return nil, err
 	}
