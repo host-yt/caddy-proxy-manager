@@ -178,6 +178,29 @@ func showCreate(ctx context.Context, db queryer, table string) (string, error) {
 	return ddl, nil
 }
 
+// Generated columns are scanned but recomputed on restore.
+func dumpBuffers(table string, cols []string, types []*sql.ColumnType) ([]string, []*sql.ColumnType, []any, []any) {
+	row := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	n := 0
+	for i, col := range cols {
+		if table == "routes" && col == "claim_scope" {
+			ptrs[i] = new(any)
+			continue
+		}
+		cols[n] = col
+		if types != nil {
+			types[n] = types[i]
+		}
+		ptrs[i] = &row[n]
+		n++
+	}
+	if types != nil {
+		types = types[:n]
+	}
+	return cols[:n], types, row[:n], ptrs
+}
+
 func dumpRows(ctx context.Context, db queryer, table string, w io.Writer) error {
 	if !validIdentifier(table) {
 		return fmt.Errorf("invalid table name: %q", table)
@@ -200,12 +223,8 @@ func dumpRows(ctx context.Context, db queryer, table string, w io.Writer) error 
 		return err
 	}
 
+	cols, colTypes, row, ptrs := dumpBuffers(table, cols, colTypes)
 	colList := "`" + strings.Join(cols, "`, `") + "`"
-	row := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
-	for i := range row {
-		ptrs[i] = &row[i]
-	}
 
 	first := true
 	for rows.Next() {

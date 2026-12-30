@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"maps"
 	"math"
 	"slices"
@@ -295,7 +296,13 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}); err != nil {
 		return 0, err
 	}
+	if err := LockClaimHosts(ctx, tx, domain); err != nil {
+		return 0, err
+	}
 	if err := s.checkDomainQuotas(ctx, tx, in.ServiceID, planMaxDom); err != nil {
+		return 0, err
+	}
+	if err := checkClaimAvailable(ctx, tx, ownerClient, 0, domain, pathPrefix); err != nil {
 		return 0, err
 	}
 	if in.Kind != "redirect" && !in.External {
@@ -376,38 +383,6 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			return 0, fmt.Errorf("verify token: %w", err)
 		}
 	}
-	// Anti-squat: the UNIQUE(domain,path) constraint would otherwise let a
-	// squatter's first-come UNVERIFIED row permanently block a later claim for the
-	// same domain. If the sole conflicting row is unverified, evict it inside this
-	// tx so the new claim can proceed (both then race to prove ownership via TXT).
-	// A VERIFIED conflicting row is never displaced - that owner proved control.
-	// A verified route of another tenant on this host (any path, primary or
-	// PROVEN alias) is never shadowed. Unverified rows are not served and stay
-	// subject to the anti-squat eviction below; an alias that was never proven
-	// is not served either, so it must not reserve the hostname against the
-	// tenant that can actually prove it.
-	foreign, err := HostHeldByOtherTenant(ctx, tx, ownerClient, domain)
-	if err != nil {
-		return 0, fmt.Errorf("domain collision check: %w", err)
-	}
-	if foreign {
-		return 0, ErrDomainTaken
-	}
-	var conflictID, conflictVerified int64
-	if e := tx.QueryRowContext(ctx,
-		`SELECT id, domain_verified FROM routes
-		 WHERE domain = ? AND COALESCE(path_prefix,'') = ? LIMIT 1`,
-		domain, pathPrefix,
-	).Scan(&conflictID, &conflictVerified); e == nil {
-		if conflictVerified == 1 {
-			return 0, ErrDomainTaken
-		}
-		// Unverified rows are never emitted, so no node config needs a push.
-		if _, e := evictUnverifiedRoute(ctx, tx, conflictID); e != nil {
-			return 0, ErrDomainTaken
-		}
-		s.Logger.Warn("anti-squat: evicted unverified route on create", "evicted_id", conflictID, "domain", domain)
-	}
 	// sso_strict_mode = 1: HPG-SEC-003, a new route defaults to the only SSO
 	// mode that actually authenticates every request. SSO itself stays off
 	// (sso_provider_url empty) until the operator sets it up via edit; this
@@ -436,7 +411,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		verified, verifyToken, in.BackendResolveNodeSide,
 		in.StripPathPrefix, upstreamPath, in.TTLSeconds, in.TTLSeconds)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return 0, ErrDomainTaken
 		}
 		return 0, fmt.Errorf("route insert: %w", err)
@@ -554,18 +529,12 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 // VerifyDNS re-runs the DNS check for an existing route and re-pushes
 // to Caddy if it transitions to dns_ok.
 func (s *Service) VerifyDNS(ctx context.Context, clientID, routeID int64) error {
-	var ownerClient int64
-	if err := s.DB.QueryRowContext(ctx,
-		`SELECT sv.client_id FROM routes r JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
-		routeID,
-	).Scan(&ownerClient); err != nil {
-		return err
+	_, _, err := s.VerifyDomainToken(ctx, clientID, routeID)
+	if errors.Is(err, ErrAlreadyVerified) {
+		s.advanceRoute(ctx, routeID)
+		return nil
 	}
-	if clientID != 0 && ownerClient != clientID {
-		return ErrServiceNotYours
-	}
-	s.advanceRoute(ctx, routeID)
-	return nil
+	return err
 }
 
 // txtContains is the DNS TXT proof lookup. Var so tests can stub DNS.
@@ -580,10 +549,7 @@ var ErrVerifyTokenMissing = errors.New("verification TXT record not found")
 
 // VerifyDomainToken proves the caller controls the route's domain by looking up
 // a DNS TXT record at _hpg-verify.<domain> and matching it against the route's
-// verify_token. On success it marks the route verified, evicts any STALE
-// UNVERIFIED squatter routes on the same domain+path owned by a different tenant
-// (anti-squat takeover), then advances the route. Returns the token+FQDN so the
-// caller can re-surface instructions on failure.
+// verify_token. Only a committed proof retires competing claims.
 func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64) (token, recordName string, err error) {
 	var (
 		ownerClient int64
@@ -613,77 +579,195 @@ func (s *Service) VerifyDomainToken(ctx context.Context, clientID, routeID int64
 		return token, recordName, ErrAlreadyVerified
 	}
 	if token == "" {
-		// No token on the row (shouldn't happen for self-service creates); refuse
-		// rather than silently verifying.
+		// Concurrent retries must publish the same challenge.
+		fresh, err := newVerifyToken()
+		if err != nil {
+			return "", recordName, err
+		}
+		if _, err := s.DB.ExecContext(ctx,
+			`UPDATE routes SET verify_token = ?
+			  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = ?
+			    AND service_id IN (SELECT id FROM services WHERE client_id = ?)
+			    AND domain_verified = 0 AND COALESCE(verify_token,'') = ''`,
+			fresh, routeID, domain, pathPrefix.String, ownerClient); err != nil {
+			return "", recordName, err
+		}
+		if err := s.DB.QueryRowContext(ctx,
+			`SELECT r.verify_token FROM routes r JOIN services s ON s.id = r.service_id
+			  WHERE r.id = ? AND r.domain = ? AND COALESCE(r.path_prefix,'') = ?
+			    AND s.client_id = ? AND r.domain_verified = 0`,
+			routeID, domain, pathPrefix.String, ownerClient).Scan(&token); err != nil {
+			return "", recordName, err
+		}
 		return token, recordName, ErrVerifyTokenMissing
 	}
 	if !txtContains(ctx, recordName, token) {
 		return token, recordName, ErrVerifyTokenMissing
 	}
-	// Commit the proof only against the hostname, path and token that were
-	// actually checked: a concurrent edit re-arms proof with a fresh token, and
-	// a stale success must not verify the replacement hostname.
-	res, err := s.DB.ExecContext(ctx,
-		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
-		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
-		    AND verify_token = ? AND domain_verified = 0`,
-		routeID, domain, pathPrefix, token)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return token, recordName, err
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		// A concurrent check may have verified this same hostname, path and
-		// token first; that is success, not a missing record. A changed proof
-		// identity still fails.
-		var done int
-		if e := s.DB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM routes WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
-			    AND verify_token = ? AND domain_verified = 1`,
-			routeID, domain, pathPrefix, token).Scan(&done); e == nil && done > 0 {
-			return token, recordName, ErrAlreadyVerified
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, rollbackErr)
 		}
+	}()
+	lockedAliases := splitHostList(aliases.String)
+	if err := CheckRouteClaim(ctx, tx, ownerClient, routeID, domain, pathPrefix.String, lockedAliases...); err != nil {
+		return token, recordName, err
+	}
+
+	// Recheck the proof identity and any aliases that would start serving with it.
+	var proven string
+	err = tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
+		`SELECT r.domain_verified, COALESCE(r.aliases_verified,'')
+		   FROM routes r WHERE r.id = ? AND r.service_id IN (SELECT id FROM services WHERE client_id = ?)
+		    AND r.domain = ? AND HEX(COALESCE(r.path_prefix,'')) = HEX(?) AND r.verify_token = ?`+store.ForUpdate(),
+		routeID, ownerClient, domain, pathPrefix.String, token).Scan(&verified, &proven)
+	if errors.Is(err, sql.ErrNoRows) {
 		return token, recordName, ErrVerifyTokenMissing
 	}
-
-	// Anti-squat takeover: now that this tenant PROVED ownership, remove any
-	// still-unverified route rows for the same domain+path held by a DIFFERENT
-	// tenant so their stale first-come claim can't keep blocking the real owner.
-	// Only unverified rows are evicted - a verified conflicting claim is left
-	// intact (that owner also proved control; a genuine dispute is out of scope).
-	rows, derr := s.DB.QueryContext(ctx,
-		`SELECT id FROM routes
-		 WHERE domain = ? AND COALESCE(path_prefix,'') = COALESCE(?, '')
-		   AND id <> ? AND domain_verified = 0`,
-		domain, pathPrefix, routeID)
-	if derr == nil {
-		var stales []int64
-		for rows.Next() {
-			var id int64
-			if rows.Scan(&id) == nil {
-				stales = append(stales, id)
-			}
+	if err != nil {
+		return token, recordName, err
+	}
+	if verified == 1 {
+		return token, recordName, ErrAlreadyVerified
+	}
+	for _, alias := range splitHostList(proven) {
+		if !slices.Contains(lockedAliases, alias) {
+			// A concurrent edit added an alias outside this transaction's locks.
+			return token, recordName, ErrVerifyTokenMissing
 		}
-		rows.Close()
-		for _, evID := range stales {
-			nodes, e := s.evictUnverifiedRouteTx(ctx, evID)
-			if e != nil || nodes == nil {
-				continue
-			}
-			s.Logger.Warn("anti-squat: evicted unverified route", "evicted_id", evID, "domain", domain, "winner_id", routeID)
-			// Row already gone: drop it from every node that held it.
-			go func(evID int64, nodes []int64) {
-				defer recoverBg(s.Logger, "antiSquat.removeRoute")
-				c, cancel := context.WithTimeout(s.BackgroundCtx(), 30*time.Second)
-				defer cancel()
-				for _, n := range nodes {
-					_ = s.pushRouteIncremental(c, n, evID, routeRemove)
-				}
-			}(evID, nodes)
+		held, err := HostHeldByOtherTenant(ctx, tx, ownerClient, alias)
+		if err != nil {
+			return token, recordName, err
+		}
+		if held {
+			return token, recordName, ErrDomainTaken
 		}
 	}
 
+	retired, err := retireClaims(ctx, tx, routeID, domain, pathPrefix.String)
+	if err != nil {
+		return token, recordName, err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE routes SET domain_verified = 1, last_error = NULL, updated_at = NOW()
+		  WHERE id = ? AND domain = ? AND COALESCE(path_prefix,'') = ?
+		    AND verify_token = ? AND domain_verified = 0`,
+		routeID, domain, pathPrefix.String, token)
+	if err != nil {
+		return token, recordName, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return token, recordName, err
+	} else if n != 1 {
+		return token, recordName, ErrVerifyTokenMissing
+	}
+	if err := tx.Commit(); err != nil {
+		return token, recordName, err
+	}
+	for id, nodes := range retired {
+		s.Logger.Warn("retired pending route after proof", "evicted_id", id, "domain", domain, "winner_id", routeID)
+		s.removeFromNodes(id, nodes)
+	}
 	s.advanceRoute(ctx, routeID)
 	return token, recordName, nil
+}
+
+// CheckRouteClaim locks the whole matcher before checking the primary.
+// Callers check aliases under those locks according to their approval policy.
+func CheckRouteClaim(ctx context.Context, tx *sql.Tx, ownerClient, routeID int64, domain, path string, aliases ...string) error {
+	if err := LockClaimHosts(ctx, tx, append(aliases, domain)...); err != nil {
+		return err
+	}
+	return checkClaimAvailable(ctx, tx, ownerClient, routeID, domain, path)
+}
+
+// LockClaimHosts serializes claims across replicas, even for alias-only names.
+// Take the whole set before the first snapshot read. Sorted 16-bit buckets
+// bound storage without retaining hostnames. Collisions only serialize more work.
+func LockClaimHosts(ctx context.Context, tx *sql.Tx, hosts ...string) error {
+	buckets := make([]uint32, 0, len(hosts))
+	for _, host := range hosts {
+		host = strings.ToLower(strings.TrimSpace(host))
+		buckets = append(buckets, crc32.ChecksumIEEE([]byte(host))%65536)
+	}
+	slices.Sort(buckets)
+	// A duplicate-key update takes an exclusive InnoDB lock until commit.
+	// SQLite serializes writers at the first insert.
+	q := "INSERT INTO route_claim_locks (bucket) VALUES (?) ON DUPLICATE KEY UPDATE bucket=bucket"
+	if store.Driver() == "sqlite3" {
+		q = "INSERT OR IGNORE INTO route_claim_locks (bucket) VALUES (?)"
+	}
+	for _, bucket := range slices.Compact(buckets) {
+		if _, err := tx.ExecContext(ctx, q, bucket); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkClaimAvailable(ctx context.Context, tx *sql.Tx, ownerClient, routeID int64, domain, path string) error {
+	var count int
+	held, err := HostHeldByOtherTenant(ctx, tx, ownerClient, domain)
+	if err != nil {
+		return err
+	}
+	if held {
+		return ErrDomainTaken
+	}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM routes WHERE domain = ? AND COALESCE(path_prefix,'') = ?
+		    AND domain_verified = 1 AND id <> ?`, domain, path, routeID).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrDomainTaken
+	}
+	return nil
+}
+
+// The caller holds the host lock until both slot releases and proof commit.
+func retireClaims(ctx context.Context, tx *sql.Tx, winner int64, domain, path string) (map[int64][]int64, error) {
+	// A pending route may have moved to another host since the first read.
+	// Match the locked winner's path byte-for-byte. MySQL's default route
+	// collation treats distinct paths such as /cafe and /café as equal.
+	const competitors = `SELECT id FROM routes WHERE domain = ? AND HEX(COALESCE(path_prefix,'')) = HEX(?)
+		    AND id <> ? AND domain_verified = 0 ORDER BY id`
+	q := competitors
+	if store.ForUpdate() != "" {
+		q = competitors + " FOR UPDATE"
+	}
+	rows, err := tx.QueryContext(ctx, q, domain, path, winner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	retired := make(map[int64][]int64, len(ids))
+	for _, id := range ids {
+		nodes, err := evictUnverifiedRoute(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if nodes == nil {
+			return nil, sql.ErrNoRows
+		}
+		retired[id] = nodes
+	}
+	return retired, nil
 }
 
 // HostHeldByOtherTenant reports whether a verified route of a tenant other than
@@ -745,23 +829,60 @@ func (s *Service) verifyAliases(ctx context.Context, routeID int64, aliases, tok
 		out = append(out, a)
 	}
 	// Also collapses a stale entry for a removed alias.
-	joined := strings.Join(out, ",")
-	if !changed && joined == strings.Join(splitHostList(prev.String), ",") {
+	previous := strings.Join(splitHostList(prev.String), ",")
+	if !changed && strings.Join(out, ",") == previous {
 		return out
 	}
-	// Only against the alias list that was swept: an edit that removed an alias
-	// meanwhile must not get its proof back from this stale result.
-	res, err := s.DB.ExecContext(ctx,
-		"UPDATE routes SET aliases_verified = ? WHERE id = ? AND COALESCE(aliases,'') = ?", joined, routeID, aliases)
+	// DNS can take seconds. Another tenant may have acquired a primary or
+	// alias in that interval, so decide under the same locks as primary proof.
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		s.Logger.Warn("alias verification: begin", "route_id", routeID, "err", err)
+		return nil
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := LockClaimHosts(ctx, tx, out...); err != nil {
+		s.Logger.Warn("alias verification: lock", "route_id", routeID, "err", err)
+		return nil
+	}
+	keep := out[:0]
+	for _, a := range out {
+		if !proven[a] {
+			held, err := HostHeldByOtherTenant(ctx, tx, owner, a)
+			if err != nil {
+				s.Logger.Warn("alias verification: ownership", "route_id", routeID, "err", err)
+				return nil
+			}
+			if held {
+				continue
+			}
+		}
+		keep = append(keep, a)
+	}
+	joined := strings.Join(keep, ",")
+	if joined == previous {
+		return keep
+	}
+	// A sweep cannot undo a concurrent edit, token rotation or approval.
+	res, err := tx.ExecContext(ctx,
+		`UPDATE routes SET aliases_verified = ?
+		  WHERE id = ? AND COALESCE(aliases,'') = ? AND verify_token = ?
+		    AND COALESCE(aliases_verified,'') = ?
+		    AND service_id IN (SELECT id FROM services WHERE client_id = ?)`,
+		joined, routeID, aliases, token, prev.String, owner)
 	if err != nil {
 		s.Logger.Warn("alias verification: persist", "route_id", routeID, "err", err)
-		return splitHostList(prev.String)
+		return nil
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return splitHostList(prev.String)
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return nil
+	}
+	if err := tx.Commit(); err != nil {
+		s.Logger.Warn("alias verification: commit", "route_id", routeID, "err", err)
+		return nil
 	}
 	s.SchedulePushForRoute(ctx, routeID)
-	return out
+	return keep
 }
 
 // RecheckPendingAliases re-runs the TXT proof for every route that still has
@@ -1035,7 +1156,9 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
 		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM route_node_assignments WHERE route_id = ?", routeID); err != nil {
@@ -1053,20 +1176,6 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 		nodes = []int64{}
 	}
 	return nodes, nil
-}
-
-// evictUnverifiedRouteTx runs evictUnverifiedRoute in its own transaction.
-func (s *Service) evictUnverifiedRouteTx(ctx context.Context, routeID int64) ([]int64, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	nodes, err := evictUnverifiedRoute(ctx, tx, routeID)
-	if err != nil || nodes == nil {
-		return nil, err
-	}
-	return nodes, tx.Commit()
 }
 
 // PushFailedMessage keeps node admin addresses out of tenant-visible errors.

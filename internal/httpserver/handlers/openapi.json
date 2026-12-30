@@ -34,7 +34,7 @@
     },
     {
       "name": "Routes",
-      "description": "Domain → upstream-port mappings. Caddy config is pushed asynchronously. DNS verification and SSL are queued background jobs."
+      "description": "Domain → upstream-port mappings. Caddy config is pushed asynchronously. Backend DNS lookups share a five-second budget per node build. On resolution failure the panel rechecks the last pinned address, or refuses that target if no safe pin exists. DNS verification and SSL are queued background jobs."
     },
     {
       "name": "Nodes",
@@ -257,7 +257,7 @@
         "properties": {
           "id": { "type": "integer", "format": "int64", "example": 1 },
           "name": { "type": "string", "example": "ams-node-01" },
-          "api_url": { "type": "string", "example": "http://10.8.0.2:2019" },
+          "api_url": { "type": "string", "example": "http://10.8.0.2:2021" },
           "public_hostname": { "type": "string", "example": "ams01.proxy.example.com" },
           "public_ip": { "type": "string", "format": "ipv4", "example": "185.10.20.30" },
           "node_group_id": { "type": "integer", "format": "int64", "example": 1 },
@@ -814,7 +814,7 @@
         "tags": ["Routes"],
         "summary": "Create a route",
         "operationId": "routeCreate",
-        "description": "Maps a domain (+ optional path prefix) to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Caddy config is pushed asynchronously; SSL certificate provisioning may take up to a few minutes.",
+        "description": "Maps a domain (+ optional path prefix) to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Client and scoped admin keys create pending TXT claims. Different services may claim the same domain and path until verified. A verified hostname is reserved to its tenant across paths. Caddy config is pushed asynchronously after verification.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -855,7 +855,7 @@
           "400": { "description": "Invalid domain, port out of allowed range, upstream assigned to another client's tunnel, or invalid route settings such as a nonpositive rate limit window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Service not yours", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Domain already mapped, no node available, plan domain limit reached, or service changed during route creation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Verified hostname conflict, duplicate claim on this service, no node available, plan domain limit reached, or service changed during route creation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -930,6 +930,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Verified hostname or duplicate claim on this service", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1063,7 +1064,7 @@
         "tags": ["Routes"],
         "summary": "Queue DNS verification",
         "operationId": "routeVerifyDNS",
-        "description": "Enqueues a background DNS check. Caddy issues a certificate once DNS resolves to the node's IP.",
+        "description": "Checks the pending TXT challenge at _hpg-verify.<domain> before checking DNS routing. Success removes competing pending routes for that domain and path. A missing token is issued on first check and displayed in the panel.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1075,6 +1076,7 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Not your route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "TXT proof missing or hostname already mapped", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1097,6 +1099,7 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Not your route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "TXT proof missing or hostname already mapped", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1143,7 +1146,7 @@
                 "required": ["name", "api_url", "node_group_id", "max_routes"],
                 "properties": {
                   "name": { "type": "string", "example": "ams-node-01" },
-                  "api_url": { "type": "string", "example": "http://10.8.0.2:2019" },
+                  "api_url": { "type": "string", "example": "http://10.8.0.2:2021", "description": "For remote nodes use the node-agent proxy port (default 2021). Registering a direct remote URL requires HPG_ALLOW_UNAUTHENTICATED_NODE_ADMIN=1. Pushes to that URL require the per-node allowance even after key issuance." },
                   "public_hostname": { "type": "string", "example": "ams01.proxy.example.com" },
                   "public_ip": { "type": "string", "format": "ipv4", "example": "185.10.20.30" },
                   "node_group_id": { "type": "integer", "format": "int64", "example": 1 },
@@ -1846,7 +1849,7 @@
         "tags": ["Provisioning"],
         "summary": "Provision a route",
         "operationId": "provisionRoute",
-        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service.",
+        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service. Scoped keys require DNS TXT verification.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,

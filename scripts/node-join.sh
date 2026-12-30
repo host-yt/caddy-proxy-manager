@@ -263,13 +263,13 @@ if [[ -n "$manager_note" ]]; then
   warn "Until you complete that step the manager will not be able to reach this node's Admin API."
 fi
 echo
-log "Open the admin UI → Caddy nodes → click 'resync' once handshake is up."
+log "Open the admin UI, verify the node fingerprint and approve the node."
 echo
 warn "This node's Caddy Admin API is unauthenticated and reachable from the whole"
 warn "control-plane mesh. Close it (docs/MULTI_NODE.md section 12):"
 echo "  1. panel → node → Enable tunnel, copy HPG_ADMIN_PROXY_KEY"
 echo "  2. run hpg-node-agent here with HPG_ADMIN_PROXY_LISTEN=${wg_addr%%/*}:2021"
-echo "  3. panel → node → API URL = http://${wg_addr%%/*}:2021"
-echo "  4. change the mapping above to \"127.0.0.1:2019:2019\" and restart Caddy"
+echo "  3. change the mapping above to \"127.0.0.1:2019:2019\" and recreate Caddy"
+echo "  4. save node API URL http://${wg_addr%%/*}:2021 in the panel to schedule a push"
 echo "  5. optional, strongest: move the admin endpoint onto a socket so it has"
 echo "     no TCP port at all - docs/MULTI_NODE.md#moving-a-node-off-the-tcp-admin-port"

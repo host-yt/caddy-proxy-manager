@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -117,4 +118,22 @@ func TestEvictUnverifiedRoute_ReleasesFanoutSlots(t *testing.T) {
 	if nodes, err := svc.evictUnverifiedRouteTx(context.Background(), 1); err != nil || nodes != nil {
 		t.Errorf("re-evict: nodes=%v err=%v, want nil", nodes, err)
 	}
+}
+
+// evictUnverifiedRouteTx runs evictUnverifiedRoute in its own transaction.
+func (s *Service) evictUnverifiedRouteTx(ctx context.Context, routeID int64) (nodes []int64, err error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, rollbackErr)
+		}
+	}()
+	nodes, err = evictUnverifiedRoute(ctx, tx, routeID)
+	if err != nil || nodes == nil {
+		return nil, err
+	}
+	return nodes, tx.Commit()
 }
