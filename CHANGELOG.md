@@ -23,8 +23,9 @@ is deliberately left as published.
 
 ## [Unreleased]
 
-**Plan a maintenance window.** Read the [upgrade notes](#upgrade-notes)
-before replacing any containers or stopping the old panel.
+**Plan a maintenance window.** Follow the [upgrade notes](#upgrade-notes)
+before replacing any containers. Run the candidate panel's doctor before
+startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
@@ -34,38 +35,58 @@ before replacing any containers or stopping the old panel.
   requires a loopback connection, a loopback Host and no forwarding headers.
   The wizard accepts only the original active super admin's credentials
   when resuming an installation.
+- Outside `APP_ENV=development`, the panel requires an HTTPS `APP_URL` and
+  enforces Secure cookies for sessions and challenges. Plain HTTP requests
+  to `/auth`, `/admin` and `/app`, including provider callbacks, return 403
+  unless a trusted proxy reports HTTPS. Admin redirects with status messages
+  stay on local paths.
 - The panel reads all `X-Forwarded-For` lines from trusted proxies right to
-  left. An invalid or empty hop before the visitor leaves the proxy IP in
-  use. Approved, enabled mesh nodes can relay visitor IPs for portal logging
-  and limits on portal paths only. Panel, portal and API responses default
-  to `Cache-Control: no-store`, including CSV exports.
+  left. IPv4 and bracketed IPv6 hops can include ports. An invalid or empty
+  hop before the visitor leaves the proxy IP in use. `APP_TRUST_REALIP_HEADERS`
+  applies only to trusted proxies with an absent or fully trusted chain.
+  Approved, enabled mesh nodes can relay visitor IPs for logging and limits
+  on portal paths only. Relay approval alone does not enable these extra
+  headers.
+- Panel, portal and API responses default to `Cache-Control: no-store`,
+  including CSV exports.
 - **Panel and portal password sign-in** ignores email case but requires the
   stored spelling, including accents. Public auth forms accept 64 KiB and
   login addresses up to 254 bytes. Both forms share a limit of 10 failures per
-  email and IP in 15 minutes. IPv6 clients share a /64. Only one password
-  or recovery check per IP can run or wait per process. Busy checks return
-  429 without charging an attempt. After 50 failures for one email in 15
-  minutes, the portal delays checks by two seconds and cuts the per-IP
-  limit for that email to three. Password throttling remains best effort
-  during Redis outages.
+  email and IP in 15 minutes. IPv6 clients share a /64. After 50 failures
+  for one email in 15 minutes, the portal delays checks by two seconds and
+  cuts the per-IP limit for that email to three. The panel keeps the limit
+  of 10 and adds the same delay when CAPTCHA is off. Password throttling
+  remains best effort during Redis outages.
+- Per process, the panel and portal each allow two to four simultaneous
+  password or recovery code checks, using up to 512 MiB combined at default
+  Argon2 settings. Only one check per IP can run or wait across both.
+  The wait for a slot is at most 2.5 seconds. Busy checks return 429
+  without charging an attempt.
 - **Second-factor checks require Redis** and share 10 attempts per account
   in 15 minutes, with five per panel ticket and three per portal challenge.
-  Success resets the account counter. Public POSTs share 60 requests
-  per IP per minute. SMS enrollment requires Redis and shares the login
+  Success resets the account counter. Recovery codes require four groups
+  of four lowercase base32 characters, separated by hyphens. Verification
+  counts toward the public POST limit of 60 requests per IP per minute.
+  During 2FA, only panel OTP delivery with a live pending ticket is
+  exempt. SMS enrollment requires Redis and shares the login
   cooldown of one minute and 10 sends per account per UTC day. Enrollment
   also allows 10 per number per day. Failed sends count.
 - Changing or resetting a factor or changing an enrolled SMS number clears
   trusted devices and pending panel challenges. Sessions and API keys stay
   valid for factor changes alone. If Redis cannot delete a session at logout,
   the panel signs the user out everywhere while keeping API keys valid.
-- **Self-registration** now starts with email only. Users set a password
-  through a 30-minute link. Staff activation skips pending signups and
-  confirmation preserves any suspension. Completing a reset or invitation
-  verifies the current address. Changing a login
-  email clears verification, outstanding links, sessions, device trust and
-  API key access. Reset and mailbox verification requests allow one link
-  per account per minute and require CAPTCHA when enabled. If all delivery
-  workers are busy, retry after 30 seconds. The portal remains CAPTCHA-free.
+- **Self-registration** starts with email only. Follow the 30-minute link
+  and enter the same password of at least 12 characters twice. Staff
+  activation skips pending signups. Confirmation retires sibling links
+  and activates the account only if its authorization epoch is still zero,
+  preserving suspensions.
+- Completing a reset or invitation verifies the current address. Changing
+  a login email clears verification, outstanding links, sessions, device
+  trust and API key access. Password reset and mailbox verification require
+  CAPTCHA when enabled and share four background delivery workers. When
+  all four are busy, requests return 503 with `Retry-After: 30` before
+  issuing a token. The one-minute cooldown per account still applies if
+  delivery fails. The portal remains CAPTCHA-free.
 - An emailed password reset or staff password replacement removes passkeys
   and provider links, revokes API keys and ends sessions. The panel refuses
   both operations for roles barred from password sign-in. SSO-only mode
@@ -82,12 +103,18 @@ before replacing any containers or stopping the old panel.
 - For a new client without enrolled codes, the **first automatic provider
   link** by email retires the password, passkeys, outstanding links, sessions
   and API keys. To keep them, sign in first and link the provider under
-  Account. Clients whose prior SSO use is unknown must link explicitly.
-- **Adding a passkey or linking a provider** requires the original session
-  and current password. Passwordless and SSO-only users
-  can leave confirmation blank to request a five-minute email code. This
-  needs SMTP and Redis. Use the account forms. Direct `?link=1` links no
-  longer start linking. The panel emails the user when a method is added
+  Account. Unlinked clients with unknown SSO history can complete an
+  email match with an enrolled local code without linking. Those without
+  local codes need an explicit link.
+- **Adding a passkey or linking a provider** requires confirmation in the
+  original session. Impersonated sessions cannot add login methods.
+  Confirm with your current password when password sign-in is available.
+  Failed password confirmations count toward login limits. Passwordless
+  and SSO-only users can leave confirmation blank to request a five-minute
+  email code. This needs SMTP and Redis and shares the email OTP cooldown
+  and daily allowance. A wrong code consumes the confirmation.
+  Use the account forms. Direct `?link=1` links no longer start linking.
+  The panel emails the user when a method is added
   and prevents removal of the last usable panel login. New passkeys must
   be discoverable and require a PIN or biometrics.
 - Only a `super_admin` can change admin 2FA enforcement. With enforcement
@@ -113,8 +140,10 @@ before replacing any containers or stopping the old panel.
   Successful primary proof removes competing pending routes and their
   settings for that exact domain and path. A verified domain or alias
   reserves the name across paths against other tenants. Changing a domain
-  or path in the client or scoped admin form requires fresh proof. Legacy
-  alias approval rechecks current names and ownership.
+  or path in the client or scoped admin form requires fresh proof. Renaming
+  an unverified draft generates fresh proof even for platform admins. DNS
+  verification and SSL retry return 409 in the API for missing TXT proof or
+  competing ownership. Legacy alias approval rechecks names and ownership.
 - **Forward auth** strips incoming copies of configured SSO identity
   headers even outside the protected paths. Only successful auth responses
   supply those values to backends. Cookie and Authorization remain available.
@@ -123,7 +152,11 @@ before replacing any containers or stopping the old panel.
 - **HTTP and stream destinations** are checked against
   panel, database, Redis, node and mesh addresses. Approved node public
   addresses stay reserved while disabled. Management IPs are reserved
-  even before approval. Ordinary private backends remain supported.
+  even before approval. Panel, Redis and database service names are reserved
+  on every port, their resolved IPs on the service ports. Checks use the
+  connected MySQL TCP endpoint, including wizard overrides. SQLite and
+  socket-only connections reserve no database TCP endpoint. Ordinary
+  private backends remain supported.
 - Each node reserves its configured customer tunnel subnet even when
   disabled. Services can use only peers assigned to their client on the
   serving node. This covers all plans, overrides, pools, proxy paths, SSO,
@@ -137,19 +170,33 @@ before replacing any containers or stopping the old panel.
   minute. Deleting a peer holds its address until that node loads a full
   configuration built after deletion (00177, `customer_wg_ip_hold`).
 - The agent checks customer tunnel INPUT and FORWARD isolation on every
-  poll. If it cannot install or verify the rules, it takes the interface
-  down, clearing local peers if necessary. It retries automatically and
-  keeps the panel's peers. WSS requires a successful nftables update.
-  Nodes explicitly declaring `rate_limit` limit `/wg-tunnel*` to 30 requests
-  per visitor IP every three seconds.
+  poll. By default, if it cannot install or verify isolation, it takes the
+  interface down or clears local peers and retries on later polls. The
+  panel keeps the peers. With a WSS port configured, a failed firewall
+  update stops WSS in `auto` mode. In forced WSS mode the agent exits
+  with code 5, even if existing rules still protect UDP.
+- Nodes explicitly declaring `rate_limit` limit `/wg-tunnel*` to 30 requests
+  per visitor IP every three seconds. In the node editor, enable **Override
+  fleet defaults for this node** and confirm all installed modules. With
+  the override off, ordinary routes inherit fleet defaults. Older forms
+  preserve existing declarations.
 - **Reseller package grants** apply to scoped admins and clients in the
   panel, API, Nginx Proxy Manager imports and FOSSBilling, even on global
   service plans. Check pools and features before adding hosts, widening
   paths or listener matches, changing ports or raising plan RPM limits.
   New routes need `ssl` by default, wildcard certificates need both
-  `wildcard` and `dns01`, and streams need `l4`. Missing grants return 403.
-  Existing use can continue or shrink after a downgrade.
+  `wildcard` and `dns01`, and streams need `l4`. Widening effective stream
+  access through allow or deny ranges also requires `l4`. Host and stream
+  saves recheck client scope. Custom egress also requires the current
+  service plan's permission. Missing feature grants return 403 in the API.
   A reseller without a package has no aggregate limits and no feature grants.
+- After a package downgrade, existing use can continue or shrink. Unrelated
+  edits keep an unchanged wildcard zone regardless of case. RDP prefix
+  comparisons also ignore case. Narrowing a location subtree to its base
+  path is allowed. Re-enabling a disabled member of a weighted pool
+  requires `weighted_lb`.
+- Nginx Proxy Manager imports and previews require self-provisioning and
+  use the group of the lowest-ID eligible approved, enabled node.
 - Client, service and actual domain totals apply even to platform operations,
   self-provisioning and transfers. With overselling off, increases in
   allocated plan capacity must also fit. Internal host plans count actual
@@ -165,31 +212,45 @@ before replacing any containers or stopping the old panel.
   global and destination-client portal groups. Protected routes without
   valid grants deny access.
 - The panel attributes **access logs and WAF events** to routes served
-  by the reporting node at the time, excludes the panel host, caps future
-  timestamps and strips queries under `/auth/` and `/api/wg/`. Ambiguous
-  records go to `telemetry_quarantine` outside tenant views, rollups and
-  alerts. Unmatched WAF events remain available to unrestricted admins.
+  by the reporting node at the time, caps future timestamps and strips
+  queries under `/auth/` and `/api/wg/`. Ambiguous records go to
+  `telemetry_quarantine` outside tenant views, rollups and alerts.
+- The panel discards new access records for its own hostname and keeps
+  panel-host WAF events as unmatched events for unrestricted admins.
+  Historical access records and previously attributed panel-host WAF
+  events retain their original attribution until retention removes them.
 - The API reference loads Scalar 1.89.0 with an integrity check. CI and
   release scans use a pinned image digest.
 
 ### Fixed
 
 - `install.sh -- remove` also stops background loops that lost their pid file.
-- Default route limits now count each visitor IP separately. Panel and
-  forward-auth requests receive the resolved IP in `X-Real-IP`. On plans
-  with an RPM cap, custom keys other than IP or `static` use the visitor IP
-  at publish time. The stored key survives removal of the cap.
+- Caddy uses the resolved visitor IP for empty rate keys at publish time
+  and for limits imposed by a plan. The editor and API still save
+  `{http.request.remote.host}` by default, which can group visitors behind
+  a proxy. Plans with an RPM cap retain recognized IP keys and `static`
+  on enabled limits. Other keys use the visitor IP until the cap is removed.
+  Panel and forward-auth requests receive the resolved IP in `X-Real-IP`.
 - `RATE_LIMIT_ASK_PER_MIN` counts only uncached TLS decisions. Over budget,
   eligible primary domains, verified aliases and WSS hosts in the shared
   snapshot still get a live check. Remote nodes use `APP_URL` for TLS asks
   when `APP_INTERNAL_URL` is unset, local or the bundled `http://app:8080`.
 - An installed panel stops on database reconnect or migration failure.
+  Startup logs give a reason without printing raw database or URL errors.
   Retrying the wizard's database step reconnects tunnel, SMS and AI services.
+- Invitations and the GitHub and Google callbacks shown in Settings use the
+  runtime `APP_URL`. Authorization and token exchange use the same callbacks.
 - Failed host, import and stream creation rolls back any new service.
   Cloning requires self-provisioning permission, current grants and free
-  node capacity. Clones start disabled without aliases, custom JSON or extra
-  WAF directives. Check the allocated port, save the domain, verify the
-  fresh TXT challenge and enable the host. Expiring hosts cannot be cloned.
+  node capacity. Clones start disabled without aliases, custom JSON, invalid
+  upstream headers or extra WAF directives. Check the allocated port, save
+  the domain, verify the fresh TXT challenge and enable the host. Expiring
+  hosts cannot be cloned.
+- Internal proxy creation, cloning and upstream port edits check the actual
+  destination and port against infrastructure reservations. If the upstream
+  changes during an API port edit, refresh and retry after a 409.
+- Successful TXT verification releases all competing claims' node slots
+  for the same domain and path. **Retry** reports newly verified domains.
 - API route updates preserve concurrent edits to omitted fields. Internal
   proxies require a free port within the service range. Disabled drafts
   reserve ports. Suspension also stops verified routes awaiting DNS checks.
@@ -199,36 +260,57 @@ before replacing any containers or stopping the old panel.
   with a full node reload. An unreadable linked certificate or key stops
   publication. Pushes to one node are serialized across replicas and retry
   unfinished work without discarding newer changes.
-- HTTP backend DNS lookups share five seconds per node build. The panel
-  checks every answer and prefers a stable IPv4 address unless IPv6 is
-  requested. It caches successes for 30 seconds and failures for a minute.
+- HTTP backend DNS lookups use up to 16 workers, three seconds per name
+  and five seconds per node build. The panel checks every answer and
+  prefers a stable IPv4 address unless IPv6 is requested. It caches
+  successes for 30 seconds and failures for a minute.
   On failure it rechecks the previous pin. A refused primary or SSO target
   returns 503 and logs `route.blocked_target`. A failed proxy path stays
-  blocked. Refused pool members drop out and an empty pool falls back to
-  the checked primary.
-  Temporary stream DNS failures close the affected route until retry,
+  blocked. Refused pool members drop out. A usable HTTP pool takes priority
+  over a stored resolver. An empty pool falls back to the checked primary.
+- Stream DNS lookups have a separate six-second budget with eight workers.
+  An interrupted refresh may reuse earlier answers after screening them
+  again. A completed lookup failure closes the affected route until retry,
   including RDP prefixes that would otherwise reach the default listener.
+  A configured stream pool replaces the primary. Only pool members are
+  checked and used, with no fallback to the unused primary.
 - Failover and its preview account for healthy capacity, existing standbys
-  and usable local tunnel peers. Health checks restore missing standbys.
-  A locally blocked admin connection marks health unknown and cannot by
-  itself trigger failover. DNS steering keeps the last address until a
-  healthy replacement is confirmed.
+  and usable local tunnel peers. Alert-driven failover can move a bound
+  route to a sibling with a usable HA peer. Periodic automatic failover
+  skips routes with primary tunnel bindings. Health checks restore missing
+  standbys. A locally blocked admin connection marks health unknown and
+  cannot by itself trigger failover. DNS steering keeps the last address
+  until a healthy replacement is confirmed.
+- **Node drain and decommission** save progress across restarts (00195).
+  Draining nodes keep management access while new route and stream
+  placements, failover and background pushes skip them. A completed drain
+  disables the source. If interrupted, retry the operation on the source
+  to finish the handoff, rollback or cleanup before disabling or deleting
+  the node. The API returns 409 when a migration blocks node deletion or
+  an attempt to disable a draining node.
 - WAF retention now keeps 10,000 events per route per reporting node and
   20,000 unmatched events per node. Former nodes share a separate limit
-  per route. `waf_attack_surge` shares a threshold and cooldown per route
+  per route. Pre-00183 events have their own unknown-source allowance.
+  `waf_attack_surge` shares a threshold and cooldown per route
   across nodes and aliases. Webhooks include `route_id` and use the route
   domain for `host`. SQLite error-rate alerts now count partial failures.
-- Access and WAF forwarders resume across log rotation and restart. Access
-  retries preserve the original batch. WAF ingest returns 503 for retry
-  when route attribution is unavailable. The agent splits large peer stats
-  reports and the panel counts each known peer once per report. Incomplete
-  lookups return 503.
+- Access and WAF forwarders resume from saved offsets across restarts
+  with retained, uncompressed rotations. Access retries preserve the original
+  batch, targeting 1 MiB. Records exceeding the 8 MiB read window and
+  incomplete final lines of rotated files may be skipped. WAF ingest
+  returns 503 for retry when route attribution is unavailable.
+- Agent statistics reports contain at most 256 peers and 64 KiB each.
+  The panel counts each known peer once per report. Incomplete lookups
+  return 503.
 - Customer key rotation measures age from creation or the latest rotation.
   Unfetched-key alerts include links issued in the rotation second.
   `node-join.sh` refuses an existing `wg0` or configuration and checks the
   loaded fingerprint. If PSK confirmation is uncertain, `node-psk.sh` keeps
   the new key. Check the panel and retry if pending.
 - Scheduled backups retain their deadline across restarts and leader changes.
+  Changing the interval replaces the saved deadline. A new leader runs
+  overdue work. Orphaned temporary files older than two hours are removed
+  even when scheduling is off.
   Retention keeps successful backups until that destination has a replacement
   within the window. Restore drills select the latest successful local backup.
   SQLite restores preserve retired service IDs. MySQL dumps respect
@@ -243,134 +325,206 @@ before replacing any containers or stopping the old panel.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is
-  independent. Tools respect client scope and stop after reading logs or
-  WAF events. Only panel paths are clickable in replies.
+  independent. Tools respect client scope. After reading logs or WAF events,
+  they finish the current batch and allow only a text response. Only panel
+  paths are clickable in replies.
 - **Settings -> AI assistant** can cap messages per client user per UTC day
-  (`ai.client_daily_limit`, blank or 0 for unlimited). One reply can stream
-  per user. Sends need Redis even without a cap. Once sent to the provider,
-  a message counts even on failure or deletion. Each user can keep 100
-  conversations of 200 messages each, including replies. Inputs are limited
+  (`ai.client_daily_limit`, maximum 2147483647). Blank or 0 allows unlimited
+  sends without accumulating daily usage. Sends require Redis and only
+  one reply can stream per user. Setup failures refund the reservation.
+  With a cap, a message counts once the provider request starts, even on
+  failure or deletion.
+- Client chat limits include existing conversations. Each user can keep
+  100 conversations of 200 messages each. At 199 messages, the thread
+  refuses another send to reserve room for the reply. Inputs are limited
   to 16 KiB. The provider receives up to 40 prior messages totaling 64 KiB.
 - **Settings -> WireGuard** sets the tunnel limit per client per node
-  (default 256, 0 for unlimited). Pending, active and revoked peers count,
-  each HA member on its own node. Lowering the limit keeps existing tunnels.
-  An admin must delete a peer to free its slot.
+  (`wireguard.max_tunnels_per_client_per_node`, maximum 2147483647,
+  0 for unlimited). Missing or malformed values default to 256.
+  Pending, active and revoked peers count, each HA member on its own node.
+  Lowering the limit keeps existing tunnels.
+  An admin must delete a peer to free its slot. Address allocation wraps
+  through the IPv4 pool, removing the previous 2,000-attempt limit.
 - Reseller packages and Terraform support the `egress` grant for custom
   outbound IPs. The service plan must also allow it. Migration 00180 grants
-  it to Unlimited. Migration 00185 enables external origins on existing
-  platform `_admin-self` plans. That name and numeric pool suffixes are reserved.
+  it to Unlimited. Migration 00185 enables external origins only on global
+  `npm` plans named exactly `_admin-self` or `_admin-self-<node_group_id>`.
+  Downgrading leaves this grant in place. If both names are taken, new
+  internal plans use `_admin-self-0-<node_group_id>-<n>` and still count
+  only actual domains toward reseller capacity. Reserve these names.
 - **Verify your email for SSO** on the login page works with registration
   closed and in SSO-only mode. Active users confirm within 30 minutes and
   then sign in separately. Where portal passwords are allowed, passwordless
-  OIDC clients can set an **Access portal password** under Account. Confirm
-  with the linked identity in the original session. Setup keeps the link
+  OIDC clients can set an **Access portal password** under Account. Enter
+  the same password of at least 12 characters twice and confirm with the
+  linked identity in the original session. Setup keeps the link
   and invalidates reset links. The password also works on the panel where
   password sign-in is enabled.
 
 ### Upgrade notes
 
+#### Before starting the upgraded panel
+
+- **Run the candidate image's `/app/server doctor` against the installed
+  database.** Doctor reads database settings from the environment independently
+  of the wizard's saved configuration. Verify the database and migration
+  version. For SQLite, set `DB_DRIVER=sqlite3` and point `DB_SQLITE_PATH`
+  at the installed file inside the container. Resolve stored route, tunnel,
+  WAF and node access issues first. The leader automatically republishes
+  configuration about ten seconds after startup.
+- **Check SQLite integrations for 64-bit service IDs before provisioning.**
+  Migration 00189 rebuilds `services` with `AUTOINCREMENT` and preserves
+  existing IDs. Migration 00190 raises the next ID to at least
+  281474976710656 (2⁴⁸). Check billing adapters, external databases and
+  any integration that stores service IDs.
 - **Before upgrading FOSSBilling installations**, pause provisioning,
   suspend and delete hooks, including retries. [Update the adapter and
-  reconcile subscriptions](docs/INSTALL.md#6-upgrade) before the panel.
+  reconcile subscriptions](docs/INSTALL.md#fossbilling) before the panel.
   Give every service a stable, nonblank reference unique within the client
   (128 characters maximum), including suspended and terminated services.
   Backfill `external_reference` with `PATCH /api/v1/services/{id}`.
   Send `external_ref` on creation and URL-encode both `client_id` and
-  `external_ref` on suspend and delete. Preserve case and spaces. Missing
-  or mismatched hook parameters return 404. Creation retries return the
-  existing service ID or 409 for a terminated subscription.
+  `external_ref` on suspend and delete. Matching is byte-exact, including
+  case and spaces.
+- Blank or oversized provisioning references return 400. For duplicates,
+  the panel prefers active services, then suspended services, choosing
+  the lowest ID within each status. Creation retries return 200 with the
+  existing service ID or 409 if only terminated matches remain. Missing
+  or mismatched hook references return 404 for in-scope services.
+  Out-of-scope services return 403.
+- **Check production HTTPS.** Set an HTTPS `APP_URL` without credentials.
+  If a proxy terminates TLS, include its immediate address as seen by the
+  app in `APP_TRUSTED_PROXIES` and have it overwrite `X-Forwarded-Proto`
+  with a single `https` value for HTTPS requests. Production enforces
+  `SESSION_COOKIE_SECURE` and `SESSION_COOKIE_SECURE_STRICT`. Use
+  `APP_ENV=development` for local HTTP testing.
+- Match provider registrations to the exact public callback URLs. GitHub
+  and Google use `APP_URL` plus `/auth/github/callback` or
+  `/auth/google/callback`. Recreate the app after environment changes.
+  Save the HTTPS OIDC redirect separately, since changing `APP_URL` leaves
+  it intact. Redirects must be absolute HTTP(S) URLs without credentials
+  or fragments.
+- OIDC discovery and saving SSO-only settings require valid HTTPS
+  authorization, token and signing-key endpoints. Token and key hosts
+  must pass outbound checks. The key endpoint must return usable signing
+  keys.
 - **Check sign-in first.** Test SMTP, Redis and an alternate factor for
   staff using legacy passkeys. Older keys with user verification can still
   work after a password. Use standalone passkey sign-in after upgrade before
   relying on that key as the last login method (00191). Check that clients
-  can sign in before enabling SSO-only mode. Save OIDC with
-  passwords enabled, complete an OIDC login including 2FA, then enable it
+  can sign in before enabling SSO-only mode. Save OIDC with passwords
+  enabled, complete an OIDC login including 2FA, then enable SSO-only mode
   with the secret field blank. Discovery alone is insufficient. Repeat
   after changing the client, secret, callback, scopes or sign-in policy.
+- **Before 00192**, run doctor with the intended SSO-only policy in place.
+  Stop if the database or inventory check fails or `clients: SSO-only upgrade`
+  is missing. For each listed client with no provider link and unknown
+  SSO history, verify passwordless access and arrange linking in Account
+  or [independently verified recovery](docs/INSTALL.md#panel-oauth-and-oidc-through-migration-192).
+  A registered passkey alone may still require a password.
 - **Prepare the stack.** Follow the [production upgrade steps](docs/DEPLOY.md#production-upgrade-steps).
   Keep the `TRIGGER` privilege on the panel database for the MySQL/MariaDB
   app account. Startup checks it and restores missing triggers. SQLite
-  needs no grant. Update copied Compose files with the images. Standard
-  Compose and Portainer now pass `DNS01_AVAILABLE` to the app. Set
-  `INSTALL_TOKEN` for Compose or any installation behind a proxy. Purge
-  previously cached CSV exports from CDNs.
-- **Before replacing any agent**, run the candidate image with
+  needs no grant. Keep `MARIADB_ROOT_PASSWORD` on the host and database
+  service. Doctor checks it with a host environment file, and the app
+  container needs no copy. Set `INSTALL_TOKEN` for Compose or any
+  installation behind a proxy. Purge previously cached CSV exports from CDNs.
+- Update copied Compose files along with the images. Standard Compose and
+  Portainer pass `DNS01_AVAILABLE` to the app with a default of `0`. Lite
+  fixes it at `0`. Portainer now accepts `APP_INTERNAL_URL`, defaulting to
+  `http://app:8080`.
+
+#### Mesh and agent preflight
+
+- **Upgrade the app and WireGuard sidecar together.** All three bundled
+  stacks pass `APP_PORT` to the panel (1–65535, default 8080). Forwarded
+  IPv4 traffic from the mesh is limited to replies and TCP callbacks to
+  the manager's mesh IP and published `APP_PORT`. The default
+  `APP_BIND_HOST=127.0.0.1` cannot receive mesh callbacks. Publish a
+  reachable listener restricted to the intended sources. Protect host
+  input and IPv6 separately.
+- Check remote ask and ingest URLs and preserve node source IPs. For
+  remote portal callbacks, explicitly pass `APP_INTERNAL_HOST` and
+  `APP_INTERNAL_PORT` into the app container with a reachable destination.
+  The bundled stacks omit both variables, leaving the default `app:8080`.
+- Reserve the IPv4 mangle and filter chains named `HPG-WG0` for the
+  sidecar. It flushes existing contents. Legacy hooks allow only forwarded
+  replies until the panel renders updated hooks at startup or on its
+  60-second refresh. Address or firewall hook changes restart `wg0`.
+  Peer-only changes sync live. Restart the sidecar if a firewall reload
+  removes its rules.
+- **Before replacing any containers**, run the candidate agent image with
   [`-tunnel-preflight`](docs/MULTI_NODE.md#customer-tunnel-firewall) on
   every agent host with its real environment, host networking, `NET_ADMIN`
   and JSON-capable iproute2. Resolve any interface, key or firewall failure
-  first. `HPG_POLL_INTERVAL` must be a positive duration.
-  `HPG_REQUIRE_NFTABLES=0` alone still suspends unprotected peers. Only for
+  first. Preflight checks the configured private key even if the interface
+  is absent. `HPG_POLL_INTERVAL` must be a positive duration.
+  `HPG_WG_INTERFACE` rejects leading hyphens, `.`, `..`, `all` and `interfaces`.
+- Bundled agents default `HPG_REQUIRE_NFTABLES` and
+  `HPG_ALLOW_UNFILTERED_TUNNELS` to `0`. This still suspends unprotected
+  peers. `HPG_REQUIRE_NFTABLES=1` overrides the external firewall exception
+  and can abort initial setup with exit code 3. Only for
   externally enforced and verified INPUT and FORWARD isolation, use
   `HPG_TUNNEL_TRANSPORT=udp`, `HPG_REQUIRE_NFTABLES=0` and
   `HPG_ALLOW_UNFILTERED_TUNNELS=1`. WSS needs nftables.
-- **Drain before 00189 and 00193.** Pause traffic, route edits and sign-ins.
-  Keep the old panel and agents running until every access and WAF forwarder
-  has [finished rotated files and caught up](docs/MULTI_NODE.md#drain-telemetry-before-migrations-00189-and-00193),
-  even if the last route was deleted. Verify each committed `.hpgpos`
-  against the active file. Postpone if any agent is behind or offline.
-  Drain once for both migrations, again before 00193 if already on
-  00189 through 00192.
-- **Stop all old panel replicas and back up the database.** Upgrade all
-  replicas together. Use the embedded migration runner with
-  `HPG_TELEMETRY_DRAINED=1` on the upgrading app only after confirming the
-  drain. Remove it once migrations finish and keep it out of `.env`.
-  Fresh installs and subsequent boots need no confirmation.
-- Allow extra startup time for 00183 on large log tables. It adds
-  `waf_events.node_id`, leaves historical sources unknown, strips stored
-  `/auth/` queries and corrects future WAF timestamps. Migrations 00189,
-  00190 and 00193 track when routes, host and path matches and serving nodes
-  change. Review and prune quarantined records separately according to
-  your retention policy (00194).
-- **Upgrade the app and WireGuard sidecar together.** Expect a brief mesh
-  restart. Forwarded IPv4 traffic from the mesh is limited to replies and
-  TCP callbacks to the manager's mesh IP and published `APP_PORT` (default
-  8080). Publish a reachable listener there. Protect host input and IPv6
-  separately. Restart the sidecar if a firewall reload removes its rules.
-  Check remote ask and ingest URLs, `APP_INTERNAL_HOST` and
-  `APP_INTERNAL_PORT` for portal callbacks, and preserve node source IPs.
-- **Check nodes before resync.** Verify join fingerprints and public
+- Standard, Lite and Portainer default `HPG_WSTUNNEL_BIND_ADDR` to
+  `172.18.0.1`. Match it to Caddy's `host.docker.internal` gateway.
+  Standalone agents fall back to the tunnel gateway and then loopback.
+- Keep `HPG_AGENT_STATE_DIR` writable and persistent. Restrict access to
+  it and its backups. Pending `.hpgpos` files can contain raw access-log
+  records before panel redaction. Retain uncompressed log rotations and
+  allow disk space for them.
+- **Check node access.** Verify join fingerprints and public
   addresses before approval. Start the agent admin proxy, restrict direct
   Caddy access to loopback and save `http://<wg-ip>:2021` as the node API
-  URL to schedule a push. Set `HPG_ADMIN_PROXY_PORTS` for other proxy ports.
+  URL to schedule a push. `HPG_ADMIN_PROXY_PORTS` replaces the default
+  list, so include `2021` explicitly to retain it. URLs without a port
+  use 80 for HTTP or 443 for HTTPS in this check.
   `HPG_ALLOW_UNAUTHENTICATED_NODE_ADMIN=1` permits legacy registration only.
   Direct pushes carry no proxy key and still need the per-node allowance
   even after key issuance. Selecting the proxy with a usable key clears
   that allowance before the first request.
-- **Check customer tunnels.** Validate stored primary and HA endpoints
-  before rotation or download. Bracket IPv6 with a port. A failed endpoint
-  check returns 500 and leaves the one-hour bootstrap token usable.
-  Ordinary startup refuses a different or missing key on an existing
+- **Check customer tunnels.** Enabling or rotating requires a valid subnet
+  CIDR and a normalized endpoint of at most 255 bytes. Remove surrounding
+  whitespace. Use decimal ports from 1 to 65535 without leading zeros and
+  bracket IPv6 when specifying a port. Missing ports use the listener port.
+  Validate stored primary and HA endpoints before rotation or download.
+  A failed download endpoint check returns 500 and leaves the one-hour
+  bootstrap token usable.
+- Ordinary startup refuses a different or missing key on an existing
   interface. For [server key rotation](docs/MULTI_NODE.md#rotate-a-customer-tunnel-key),
-  stop the agent, use `-rotate-from-public-key` with the independently
-  verified old public key, repeat preflight and reinstall customer configs.
-  Check that Caddy can reach `HPG_WSTUNNEL_BIND_ADDR` and resync WSS nodes.
-- **Review existing routes.** Run `/app/server doctor` before resync for
-  stored tunnel addresses, peer bindings and path matchers. It does not
-  resolve backend names in the tunnel inventory. Check [DNS and tunnel
+  **record and independently verify the old public key before selecting
+  Rotate**. Stop the agent, select Rotate and install the newly displayed
+  credentials. Run `-rotate-from-public-key <old-public-key>` once, skipping
+  this command if the host interface is absent. Repeat preflight, recreate
+  the agent and reinstall customer configurations.
+
+#### Route checks before startup
+
+- Doctor checks stored tunnel addresses, peer bindings and path matchers.
+  Its tunnel inventory does not resolve backend names. Check [DNS and tunnel
   placement](docs/ROUTES.md#7-backend-address-pinning) on each copy. Bind
   HA tunnels to use the local member. A missing required peer can keep
-  a route off that node. Drain or decommission can leave routes on the
-  source. Rebind them and retry. A referenced peer prevents node deletion
-  even when its route runs elsewhere.
+  a route off that node.
+- Move or delete stream listeners before a node drain or decommission.
+  Drain leaves tunnel-bound anchors and replicas on the source.
+  Decommission can remove a bound replica only if another usable copy
+  survives. Rebind remaining routes and retry. A referenced peer prevents
+  node deletion even when its route runs elsewhere. After a forced partial
+  decommission, an offline source may still serve moved routes when it
+  reconnects. Keep it out of traffic until its configuration is cleared
+  or synchronized.
 - A custom resolver alone no longer enables node-side DNS. Only a
   `super_admin` can enable it. A bound backend name otherwise dials the
   local peer. Tunnel nodes pin resolvable names where possible and retain
   exact external origin answers across restarts. Wildcard-only origins
   need public addresses. Ordinary DNS pins are lost on panel restart.
-- Review [legacy domain claims](docs/ROUTES.md#upgrading-older-primary-domains)
-  in `route_domain_legacy_claims`. Migration 00182 resets proof on some old
-  HTTP and TLS routes pending DNS or disabled by suspension with no deployment evidence.
-  Claims with only a DNS timestamp retain verification. Review ownership
-  for `review_required=1` before resetting proof or resuming service.
-  For `proof_reset=1`, publish the TXT value and choose Re-check or Retry.
-  A first check creates any missing token. Review retained names before
-  enabling them. Resolve duplicate pending claims before downgrading past
-  00181.
 - Move application prefixes overlapping `/hpg-portal` (including shorter
   prefixes such as `/hpg`, regardless of case). Root catch-alls still work.
   After sync the portal takes priority on protected hosts and aliases,
   preserving HTTPS redirects. Conflicting public routes can return 503 on
-  reserved paths.
+  reserved paths. Public root catch-alls with a portal destination reserve
+  `/hpg-portal/oauth/complete` and can return 503 there.
 - Correct [stored route settings](docs/ROUTES.md#editing-and-republishing-older-routes).
   New path matchers and basic-auth names reject braces. Basic-auth names
   also reject colons and control characters. The limit is 128 characters
@@ -378,41 +532,103 @@ before replacing any containers or stopping the old panel.
   placeholders, usernames or deny ranges can return 503 for that route.
   Invalid primary domains are skipped, as are individual invalid aliases.
   An invalid SSO host list applies the gate to all hosts. Invalid allow
-  exceptions grant no access. Use positive rate windows, 1 to 1,000,000
-  events, valid probe paths and named header or query balancing keys.
-  Older invalid settings fall back to one minute, no active probe or round
-  robin respectively. The editor accepts up to 50 extra backends per save.
+  exceptions grant no access. Supply positive rate windows even when
+  saving disabled limits. Empty windows reset to `1m` and nonpositive
+  event counts default to 100. Use 1 to 1,000,000 events, valid probe
+  paths and named header or query balancing keys. Invalid stored windows
+  fall back to one minute. Invalid probe paths disable active probes and
+  invalid balancing keys fall back to round robin. The editor accepts up
+  to 50 extra backends per save.
   Leave the sticky cookie secret blank to keep it or explicitly clear it.
 - Check **mixed-owner RDP listeners**. Scoped changes require
   default and prefixed streams on a shared port to belong to the same
   reseller or, for client-scoped admins, the same client. Existing listeners
-  keep routing. Use distinct valid SNI or HTTP Host names and unpadded CIDR
-  masks. Stored padded masks are normalized. Invalid access or active
-  PROXY protocol trust lists close the stream.
-  After resync, review host status and fix or recheck quarantined streams
-  with invalid matchers or refused destinations.
-- **WAF suppressions** accept IDs from 1 to 999999999 or ascending ranges
-  without leading zeros. Review [extra directives](docs/WAF.md#extra-directives).
-  Zero IDs and reversed ranges no longer apply. Probes change live
-  configuration and can temporarily omit extras. The
-  panel resumes across pushes (00186), quarantines only the failing route's
-  extras and suppressions, keeps base rules active and retries on change or
-  the first build after one hour.
+  keep routing. SNI and HTTP Host matchers reject duplicates after
+  normalization and accept up to 65,535 bytes of comma-separated normalized
+  names. Use unpadded CIDR masks. Stored padded masks are normalized.
+  Invalid access or active PROXY protocol trust lists close the stream.
+- New **WAF suppressions** require canonical decimal IDs from 1 to 999999999
+  or ascending ranges without leading zeros. Stored padded IDs are normalized.
+  Zero IDs and reversed ranges no longer apply. Review
+  [extra directives](docs/WAF.md#extra-directives). Old group quarantines
+  retry immediately. Up to three isolation probes per push change live
+  configuration and can temporarily omit extras. The panel resumes across
+  pushes (00186), quarantines only the failing route's extras and
+  suppressions, keeps base rules active and retries on change or the first
+  build after one hour.
+
+#### Drain and restart
+
+Fleet generation advances to 3 while session schema stays at 2. Generation
+3 can finish older passkey challenges, but generation 2 cannot finish new
+ones. Avoid mixed-version traffic. Remove old replicas that restart after
+the generation fence shuts them down.
+
+1. **Pause traffic, route edits, sign-ins and account changes** on all
+   replicas. Keep them paused through migration and verification. Repeat
+   the SSO inventory before crossing 00192.
+2. **Before 00189 or 00193**, keep the old panel and agents running until
+   every enabled access and WAF forwarder has [finished rotated files and
+   caught up](docs/MULTI_NODE.md#drain-telemetry-before-migrations-00189-and-00193),
+   even after deleting the last route. Verify each committed `.hpgpos`
+   against the active file. If no forwarders are enabled, confirm there is
+   no backlog. Postpone if any agent is offline or behind.
+   Drain once for both migrations, or again before 00193 if already on
+   00189 through 00192.
+3. **Stop all old panel replicas and back up the database.** When crossing
+   00189 or 00193, confirm the drain and start **one** upgrading app with
+   the embedded runner and `HPG_TELEMETRY_DRAINED=1`. Wait for migrations
+   to finish. Keep the flag out of `.env`. Fresh installs and
+   subsequent boots need no confirmation.
+4. **Recreate the stack without the flag** for all upgrades. Use the same
+   panel version on every replica and include the `node` profile where
+   enabled.
+
+Allow extra startup time for 00183 on large log tables. It adds
+`waf_events.node_id`, leaves historical sources unknown, strips stored
+`/auth/` queries and corrects future WAF timestamps. Migrations 00189,
+00190 and 00193 track when routes, host and path matches and serving nodes
+change. Review and prune quarantined records separately according to your
+retention policy (00194).
+
+#### Before resuming traffic
+
+- Review [legacy domain claims](docs/ROUTES.md#upgrading-older-primary-domains)
+  in `route_domain_legacy_claims`. Migration 00182 resets proof on some old
+  HTTP and TLS routes pending DNS or disabled by suspension with no deployment
+  evidence. Claims with only a DNS timestamp retain verification. Review
+  ownership for `review_required=1` before resetting proof or resuming service.
+  For `proof_reset=1`, publish the TXT value and choose Re-check or Retry.
+  A first check creates any missing token. Review retained names before
+  enabling them. Resolve duplicate pending claims before downgrading past
+  00181.
 - **SQLite users must sign in again** (00179). Portal users sign
   in again on each hostname. Request fresh verification, reset and invitation
   links and expect a new trusted-device challenge (00178, 00187, 00188).
-  Review [SSO history](docs/INSTALL.md#6-upgrade) before reopening sign-ins.
-  Migration 00192 recognizes existing links and retained panel SSO evidence.
+- Migration 00188 preserves pending inactive, unverified client signups
+  with unused signup links, including expired ones. Renew them through
+  `/auth/forgot?verify=1` even after registration closes.
+- Migration 00192 recognizes existing links and retained panel SSO evidence.
   Backfill unknown history only with independent proof of earlier panel SSO.
+  For SSO-only clients still unable to sign in, follow the [verified linking
+  procedure](docs/INSTALL.md#panel-oauth-and-oidc-through-migration-192)
+  with writes paused. Verify ownership and the exact OIDC issuer and
+  subject before using `scripts/link-legacy-oidc.sql`. Test sign-in over
+  public HTTPS before reopening access.
 - Migration 00179 recounts node slots and removes orphaned links. Check
   basic-auth accounts, manual certificates, traffic history and mTLS CAs
   where IDs may have been reused. Missing CAs leave enforcement on and deny
   access unless `mtls.fail_open` is set.
-- Keep `HPG_AGENT_STATE_DIR` writable and persistent. Allow disk space for
-  uncompressed access-log rotations. Check panel readiness, agent health
-  and customer connections before resuming traffic and edits after the
-  migration cutoff second. Suspended tunnels now fail agent health checks
-  even while logging continues.
+- Updated agent images set `HPG_TUNNEL_READINESS=1`. Bundled health checks
+  require the agent to create `/run/hpg-tunnel-ready` after fetching and
+  synchronizing peers at startup or after suspension. Keep the marker
+  writable. Suspension fails these checks even while logging continues.
+  Older images retain process-only checks.
+- Check that Caddy can reach `HPG_WSTUNNEL_BIND_ADDR` and resync WSS nodes.
+  Review host status and fix or recheck quarantined streams with invalid
+  matchers or refused destinations. Verify panel readiness, agent health
+  and customer connections. Resume traffic and edits only after the
+  migration cutoff second has passed.
 
 ## [1.19.2] - 2026-12-26
 
