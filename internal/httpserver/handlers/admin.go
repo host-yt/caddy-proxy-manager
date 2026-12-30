@@ -363,19 +363,21 @@ func (h *AdminHandlers) render(w http.ResponseWriter, page string, data any) {
 }
 
 func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errMsg string) {
-	q := ""
+	var parts []string
 	if flash != "" {
-		q = "?flash=" + escapeQuery(flash)
+		parts = append(parts, "flash="+escapeQuery(flash))
 	}
 	if errMsg != "" {
-		if q == "" {
-			q = "?"
-		} else {
-			q += "&"
-		}
-		q += "err=" + escapeQuery(errMsg)
+		parts = append(parts, "err="+escapeQuery(errMsg))
 	}
-	http.Redirect(w, r, path+q, http.StatusSeeOther)
+	if len(parts) > 0 {
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + strings.Join(parts, "&")
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
 // escapeQuery percent-encodes a flash/diagnostic message for a query value.

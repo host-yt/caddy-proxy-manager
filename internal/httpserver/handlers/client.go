@@ -579,8 +579,11 @@ func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
 			var rr clientRouteRow
 			if err := rows.Scan(&rr.ID, &rr.Domain, &rr.PathPrefix, &rr.UpstreamPort, &rr.ServiceName, &rr.Status, &rr.LastError, &rr.MaintenanceMode, &rr.SvcStatus, &rr.CertDaysLeft, &rr.DomainVerified, &rr.VerifyToken); err == nil {
 				// Older failed rows may still contain the raw node admin URL.
-				if rr.Status == "failed" {
+				switch rr.Status {
+				case "failed":
 					rr.LastError = routes.PushFailedMessage
+				case "disabled":
+					rr.LastError = ""
 				}
 				if rr.SvcStatus == "suspended" {
 					d.HasSuspendedService = true
