@@ -73,7 +73,7 @@ Base roles (`users.role`): `super_admin`, `admin`, `client`, `support`, plus `ap
 
 The `admin` role has an explicit sub-hierarchy (`internal/adminscope/service.go` `resolveMode`):
 
-- **Unrestricted platform admin** - full access.
+- **Unrestricted platform admin** - access across clients, subject to owner and `super_admin` restrictions. Admin search shows only the caller's API keys unless the caller is a `super_admin`.
 - **Reseller-admin** (`users.reseller_id` set) - scoped to its reseller's owned clients/plans only; a default-deny allow-list middleware (`reseller_boundary.go`) gates its panel routes, and its API key cannot touch global infra (`requireGlobalAPIAdmin`).
 - **Client-scoped admin** (`users.is_restricted = 1`) - limited to its `admin_client_scope` assignments. Restriction is an **explicit opt-in flag**, not inferred from assignment-row count: this closes the old footgun where deleting a scoped admin's last client silently escalated it to full access. `is_restricted=1` with zero scope rows now means "sees nothing".
 
@@ -85,7 +85,8 @@ The `admin` role has an explicit sub-hierarchy (`internal/adminscope/service.go`
 - Route groups enforce role at the chi middleware level (`RequireRole` middleware)
 - Client handlers use `client_id` from session context and apply `IN (...)` DB filters; never trust user-supplied IDs for scoping
 - Admin impersonation sets `ImpersonatorUserID` in session; audit log records both IDs
-- `REQUIRE_ADMIN_2FA` flag blocks admin routes until a 2FA factor is enrolled
+- Only a `super_admin` can change admin 2FA enforcement in Settings. `REQUIRE_ADMIN_2FA=1` forces enforcement regardless of the panel setting.
+- Restricted and reseller admins see the public endpoint and health of nodes connected to their visible routes or tunnels on the map. Fleet totals, node load, mesh details and raw push or purge errors require unrestricted scope.
 - **Reseller suspension is fail-closed**: setting `resellers.status='suspended'` makes `resolveMode` return a hard-empty (`denied`) scope - the reseller-admin sees and manages nothing (never falls through to platform-wide access), and its live sessions are revoked on suspend.
 
 ---
@@ -252,6 +253,10 @@ own streams and cannot clear a quarantine without fixing the destination.
 
 `APP_SECRET` must be ≥ 32 characters.
 
+For SFTP and FTP(S) backups, enter the password again when changing the host,
+port, user, host key, transport security or private-network permission. Leave
+the password blank to keep it when editing the path, name or enabled state.
+
 ### Rotating `APP_SECRET`
 
 `cmd/rotate-secret` re-encrypts every at-rest blob under a new key. It is
@@ -413,9 +418,9 @@ Redis sliding-window implementation (`internal/httpserver/middleware/ratelimit.g
 | `/internal/ask` (on-demand TLS) | Per IP |
 | Unauthenticated POST (global) | Per IP |
 | API key requests | Per key, set on key record (RPM) |
-| AI assistant | Per user, RPM cap |
+| AI assistant | Per IP per minute, plus [one active reply and an optional daily limit per client user](SPEC.md#ai-assistant) |
 
-Exceeding limits returns HTTP 429 with `Retry-After` header.
+Time-based limits return HTTP 429 with a `Retry-After` header.
 
 ---
 

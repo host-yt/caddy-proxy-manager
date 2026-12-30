@@ -59,7 +59,7 @@ type Turn struct {
 	ToolCalls []ToolCall
 }
 
-// Options tunes a single StreamChat call. Zero values fall back to per-adapter
+// Options tunes a single chat call. Zero values fall back to per-adapter
 // defaults so callers can pass an empty Options.
 type Options struct {
 	// Model overrides the provider default model id when non-empty.
@@ -68,6 +68,8 @@ type Options struct {
 	MaxTokens int
 	// Temperature is passed through when >=0; negative means "omit / provider default".
 	Temperature float64
+	// DisableToolCalls keeps the tool definitions for history but requests a text-only reply.
+	DisableToolCalls bool
 }
 
 // Chunk is one streamed piece of assistant text. Done marks the final sentinel

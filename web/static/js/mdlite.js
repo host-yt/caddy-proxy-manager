@@ -13,11 +13,10 @@
       .replace(/'/g, '&#39;');
   }
 
-  // Sanitize href: only http://, https://, or relative paths starting with /
+  // Only root-relative panel paths. Browsers strip tabs and newlines from URLs.
   function safeHref(href) {
     var h = (href || '').trim();
-    if (/^https?:\/\//i.test(h)) return h;
-    if (h.charAt(0) === '/') return h;
+    if (h.charAt(0) === '/' && h.charAt(1) !== '/' && !/[\\\x00-\x1f]/.test(h)) return h;
     return null; // drop unsafe href, keep link text
   }
 

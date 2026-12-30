@@ -194,8 +194,7 @@ func (s *Service) SaveDestination(ctx context.Context, d Destination, createdBy 
 	return id, nil
 }
 
-// SecretConfigKeys are destination config fields that never go back to the
-// browser. On update an empty value means "keep the stored one".
+// SecretConfigKeys are destination config fields that never go back to the browser.
 var SecretConfigKeys = []string{"password", "private_key", "private_key_pass", "secret_key"}
 
 // IsSecretConfigKey reports whether k is one of SecretConfigKeys.
@@ -231,10 +230,31 @@ func ValidateDestination(d Destination) error {
 	return err
 }
 
-// UpdateDestination replaces a destination's name, enabled flag and config.
-// The kind is fixed (a different kind is a different destination). cfg
-// replaces the stored config except for secret keys left empty, which keep
-// their stored value, so editing a host never forces re-typing a password.
+// Match the effective connection settings used by the SFTP and FTP clients.
+func samePasswordTarget(kind string, old, next map[string]string) bool {
+	port := func(cfg map[string]string) string {
+		if p := strings.TrimSpace(cfg["port"]); p != "" {
+			return p
+		}
+		if kind == KindSFTP {
+			return "22"
+		}
+		return "21"
+	}
+	if strings.TrimSpace(old["host"]) != strings.TrimSpace(next["host"]) || port(old) != port(next) ||
+		strings.TrimSpace(old["user"]) != strings.TrimSpace(next["user"]) || allowPrivate(old) != allowPrivate(next) {
+		return false
+	}
+	if kind == KindSFTP {
+		return strings.TrimSpace(old["host_key"]) == strings.TrimSpace(next["host_key"]) &&
+			(old["insecure_host_key"] == "1") == (next["insecure_host_key"] == "1")
+	}
+	return strings.EqualFold(strings.TrimSpace(old["tls"]), strings.TrimSpace(next["tls"])) &&
+		(old["skip_verify"] == "1") == (next["skip_verify"] == "1") &&
+		(old["insecure_ftp"] == "1") == (next["insecure_ftp"] == "1")
+}
+
+// UpdateDestination keeps blank secrets only for compatible edits.
 func (s *Service) UpdateDestination(ctx context.Context, id int64, name string, enabled bool, cfg map[string]string) error {
 	db := s.DB()
 	if db == nil {
@@ -243,20 +263,27 @@ func (s *Service) UpdateDestination(ctx context.Context, id int64, name string, 
 	if name == "" {
 		return errors.New("name required")
 	}
-	cur, err := s.GetDestination(ctx, id)
+	var kind, previous string
+	if err := db.QueryRowContext(ctx, "SELECT kind, config_enc FROM backup_destinations WHERE id = ?", id).Scan(&kind, &previous); err != nil {
+		return err
+	}
+	old, err := s.decodeConfig(previous)
 	if err != nil {
 		return err
+	}
+	if (kind == KindSFTP || kind == KindFTP) && cfg["password"] == "" && old["password"] != "" && !samePasswordTarget(kind, old, cfg) {
+		return errors.New("re-enter the password when changing the server, user or connection security")
 	}
 	merged := make(map[string]string, len(cfg))
 	for k, v := range cfg {
 		merged[k] = v
 	}
 	for _, k := range SecretConfigKeys {
-		if merged[k] == "" && cur.Config[k] != "" {
-			merged[k] = cur.Config[k]
+		if merged[k] == "" && old[k] != "" {
+			merged[k] = old[k]
 		}
 	}
-	next := Destination{ID: id, Name: name, Kind: cur.Kind, Enabled: enabled, Config: merged}
+	next := Destination{ID: id, Name: name, Kind: kind, Enabled: enabled, Config: merged}
 	if err := ValidateDestination(next); err != nil {
 		return err
 	}
@@ -264,12 +291,19 @@ func (s *Service) UpdateDestination(ctx context.Context, id int64, name string, 
 	if err != nil {
 		return err
 	}
-	// Existence was checked by GetDestination above. No RowsAffected check:
-	// MySQL reports 0 for a re-save of identical values, which is not "missing".
-	_, err = db.ExecContext(ctx,
-		`UPDATE backup_destinations SET name = ?, config_enc = ?, is_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		name, enc, boolToInt(enabled), id)
-	return err
+	// Fresh ciphertext changes even on a re-save. Preserve any concurrent rotation.
+	res, err := db.ExecContext(ctx,
+		`UPDATE backup_destinations SET name = ?, config_enc = ?, is_enabled = ?, updated_at = CURRENT_TIMESTAMP
+		 WHERE id = ? AND kind = ? AND config_enc = ?`, name, enc, boolToInt(enabled), id, kind, previous)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errors.New("destination changed, reload and try again")
+	}
+	return nil
 }
 
 // DeleteDestination removes a destination. Existing job rows cascade.
