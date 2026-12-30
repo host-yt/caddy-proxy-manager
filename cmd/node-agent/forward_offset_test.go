@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A record larger than the 8 MiB read window must not wedge the forwarder:
@@ -183,11 +185,25 @@ func TestForwardLegacyOffsetUpgrade(t *testing.T) {
 }
 
 func TestForwardLegacyOffsetAfterRotation(t *testing.T) {
-	for _, tailOnly := range []bool{false, true} {
+	for _, tc := range []struct {
+		tailOnly bool
+		before   time.Duration
+	}{
+		{false, time.Minute},
+		{true, time.Minute},
+		{false, 0},
+		{true, 0},
+	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "access.log")
 		pos := forwardPosPath(dir, path)
 		if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The last write predates the checkpoint, even though the rename
+		// happened afterwards. Comparing the backup's mtime would skip "new".
+		lastWrite := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, lastWrite, lastWrite); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(pos, []byte("4\n"), 0o600); err != nil {
@@ -196,19 +212,28 @@ func TestForwardLegacyOffsetAfterRotation(t *testing.T) {
 		if err := os.Rename(path, path+".1"); err != nil {
 			t.Fatal(err)
 		}
+		// Exercise both a strictly earlier checkpoint and a coarse-clock tie.
+		var backup unix.Stat_t
+		if err := unix.Stat(path+".1", &backup); err != nil {
+			t.Fatal(err)
+		}
+		checkpoint := time.Unix(0, backup.Ctim.Nano()).Add(-tc.before)
+		if err := os.Chtimes(pos, checkpoint, checkpoint); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, []byte("new\nmore\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"new\nmore\n", "more\n"} {
 			tail := &logTail{path: path, posPath: pos, log: testLogger()}
-			if err := tail.observe(tailOnly); err != nil {
+			if err := tail.observe(tc.tailOnly); err != nil {
 				t.Fatal(err)
 			}
 			got, err := tail.batch()
 			tail.save(4) // Only the first new record was acknowledged.
 			tail.close()
 			if err != nil || string(got) != want {
-				t.Fatalf("tailOnly=%t: got %q, %v, want %q", tailOnly, got, err, want)
+				t.Fatalf("%+v: got %q, %v, want %q", tc, got, err, want)
 			}
 		}
 	}
