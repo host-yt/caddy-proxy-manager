@@ -409,6 +409,21 @@ func (m *Manager) destroyForUserIn(ctx context.Context, prefix string, userID in
 	return killed, errors.Join(errs...)
 }
 
+// Logout falls back to invalidating the user's sessions without retiring API keys.
+func (m *Manager) Logout(ctx context.Context, w http.ResponseWriter, r *http.Request, s *Session) error {
+	if err := m.Destroy(ctx, w, r); err == nil || s == nil || m.db == nil {
+		return err
+	}
+	binding, err := randomID(24)
+	if err != nil {
+		return err
+	}
+	where, args := sessionCondition(s.UserID, s.Epoch, s.Binding)
+	//nolint:gosec // sessionCondition supplies only fixed SQL and bound arguments.
+	_, err = m.db.ExecContext(ctx, "UPDATE users SET session_binding = ? WHERE "+where, append([]any{binding}, args...)...)
+	return err
+}
+
 // Destroy removes the session and clears the cookie. The cookie is cleared
 // even when the Redis delete fails; that error is logged and returned so the
 // caller can revoke the session another way (see RevokeUser).

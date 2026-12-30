@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,5 +34,37 @@ func TestUsersScopeUpdateRejectsResellerBoundAccount(t *testing.T) {
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM admin_client_scope WHERE admin_user_id = 2`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("scope rows saved for a reseller-bound account (n=%d, err=%v)", n, err)
+	}
+}
+
+func TestUsersScopeUpdateOnlyResetsVisibleAssignments(t *testing.T) {
+	for _, size := range []int{1, scopeClientLimit} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			db := openLimitedAdminDB(t)
+			packageExec(t, db, "INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (1, 90), (3, 70)")
+			router := chi.NewRouter()
+			router.Post("/admin/users/{id}/scope", limitedAdminHandlers(db).UsersScopeUpdate)
+
+			// Uncheck client 70 in the last slot. Client 90 was off the page.
+			form := url.Values{"scope_loaded": {"1"}, "is_restricted": {"1"}}
+			for i := 1; i < size; i++ {
+				form.Add("visible_client_ids", strconv.Itoa(1000+i))
+			}
+			form.Add("visible_client_ids", "70")
+			r := httptest.NewRequest(http.MethodPost, "/admin/users/1/scope", strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r = r.WithContext(middleware.ContextWithSession(r.Context(), &auth.Session{UserID: 99, Role: "super_admin"}))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+
+			if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "flash=") {
+				t.Fatalf("scope update returned %d %q", w.Code, loc)
+			}
+			if countRows(t, db, "SELECT COUNT(*) FROM admin_client_scope WHERE admin_user_id = 1 AND client_id = 70") != 0 ||
+				countRows(t, db, "SELECT COUNT(*) FROM admin_client_scope WHERE admin_user_id = 1 AND client_id = 90") != 1 ||
+				countRows(t, db, "SELECT COUNT(*) FROM admin_client_scope WHERE admin_user_id = 3 AND client_id = 70") != 1 {
+				t.Fatal("expected only admin 1's assignment to client 70 to be removed")
+			}
+		})
 	}
 }

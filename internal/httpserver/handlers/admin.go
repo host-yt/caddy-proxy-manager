@@ -3548,8 +3548,7 @@ type userRow struct {
 	LastLoginAt string
 	CanToggle   bool
 	CanDelete   bool
-	ScopeCount  int
-	ScopeIDs    string
+	ScopeIDs    []int64
 	Restricted  bool // explicit users.is_restricted flag
 	ByReseller  bool // scoped by reseller ownership; client scope does not apply
 }
@@ -3564,6 +3563,7 @@ type usersData struct {
 	baseAdminData
 	Users               []userRow
 	ScopeClients        []userScopeClientRow
+	ScopeTruncated      bool
 	Filter              string
 	Q                   string
 	CanCreateSuperAdmin bool
@@ -3581,18 +3581,18 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 	}
 	db := h.DB()
 	if db == nil {
-		h.render(w, "users", d)
+		http.Error(w, "no db", http.StatusServiceUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
 	defer cancel()
 
-	q := `SELECT id, COALESCE(full_name,''), email, role, is_active, totp_enabled,
+	// Collect ordered IDs in Go so the editor never receives a truncated GROUP_CONCAT.
+	q := `SELECT users.id, COALESCE(full_name,''), email, role, is_active, totp_enabled,
 	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
-	             (SELECT COUNT(*) FROM admin_client_scope acs WHERE acs.admin_user_id = users.id),
-	             COALESCE((SELECT GROUP_CONCAT(acs.client_id ORDER BY acs.client_id SEPARATOR ',') FROM admin_client_scope acs WHERE acs.admin_user_id = users.id), ''),
+	             acs.client_id,
 	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
-	      FROM users`
+	      FROM users LEFT JOIN admin_client_scope acs ON acs.admin_user_id = users.id`
 	args := []any{}
 	var conds []string
 	if d.Filter != "" {
@@ -3607,53 +3607,79 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 	if len(conds) > 0 {
 		q += " WHERE " + strings.Join(conds, " AND ")
 	}
-	q += " ORDER BY id ASC"
+	q += " ORDER BY users.id, acs.client_id"
+	fail := func(err error) {
+		h.Logger.Error("load users and client scope", "err", err)
+		http.Error(w, "could not load users and client scope", http.StatusInternalServerError)
+	}
 	rows, err := db.QueryContext(ctx, q, args...)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var u userRow
-			if err := rows.Scan(&u.ID, &u.FullName, &u.Email, &u.Role, &u.IsActive, &u.TOTPEnabled, &u.LastLoginAt, &u.ScopeCount, &u.ScopeIDs, &u.Restricted, &u.ByReseller); err == nil {
-				// Safety: a user can't disable/delete themselves; only super_admin
-				// can act on another super_admin.
-				canAct := true
-				if sess != nil && sess.UserID == u.ID {
-					canAct = false
-				}
-				if u.Role == "super_admin" && (sess == nil || sess.Role != "super_admin") {
-					canAct = false
-				}
-				u.CanToggle = canAct
-				u.CanDelete = canAct
-				d.Users = append(d.Users, u)
-			}
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u userRow
+		var clientID sql.NullInt64
+		if err := rows.Scan(&u.ID, &u.FullName, &u.Email, &u.Role, &u.IsActive, &u.TOTPEnabled, &u.LastLoginAt, &clientID, &u.Restricted, &u.ByReseller); err != nil {
+			fail(err)
+			return
+		}
+		if len(d.Users) == 0 || d.Users[len(d.Users)-1].ID != u.ID {
+			u.CanToggle = (sess == nil || sess.UserID != u.ID) && (u.Role != "super_admin" || d.CanCreateSuperAdmin)
+			u.CanDelete = u.CanToggle
+			d.Users = append(d.Users, u)
+		}
+		if clientID.Valid {
+			last := &d.Users[len(d.Users)-1]
+			last.ScopeIDs = append(last.ScopeIDs, clientID.Int64)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		fail(err)
+		return
+	}
 	if d.CanManageScopes {
-		d.ScopeClients = h.loadScopeClientRows(ctx, db)
+		d.ScopeClients, err = h.loadScopeClientRows(ctx, db)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if len(d.ScopeClients) > scopeClientLimit {
+			d.ScopeTruncated = true
+			d.ScopeClients = d.ScopeClients[:scopeClientLimit]
+		}
 	}
 
 	h.render(w, "users", d)
 }
 
-func (h *AdminHandlers) loadScopeClientRows(ctx context.Context, db *sql.DB) []userScopeClientRow {
+const scopeClientLimit = 1000
+
+// Keep the statement independent of form data. Unused IN parameters bind
+// as NULL, so a partial page cannot match any additional clients.
+var deleteVisibleScopeSQL = strings.Replace(
+	"DELETE FROM admin_client_scope WHERE admin_user_id = ? AND client_id IN (:clients)",
+	":clients", placeholders(scopeClientLimit), 1)
+
+func (h *AdminHandlers) loadScopeClientRows(ctx context.Context, db *sql.DB) ([]userScopeClientRow, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT c.id, COALESCE(c.display_name, u.full_name, u.email), u.email
 		 FROM clients c JOIN users u ON u.id = c.user_id
-		 ORDER BY COALESCE(c.display_name, u.full_name, u.email) LIMIT 1000`)
+		 ORDER BY COALESCE(c.display_name, u.full_name, u.email), c.id LIMIT ?`, scopeClientLimit+1)
 	if err != nil {
-		h.Logger.Warn("scope client list", "err", err)
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var out []userScopeClientRow
 	for rows.Next() {
 		var c userScopeClientRow
-		if err := rows.Scan(&c.ID, &c.DisplayName, &c.Email); err == nil {
-			out = append(out, c)
+		if err := rows.Scan(&c.ID, &c.DisplayName, &c.Email); err != nil {
+			return nil, err
 		}
+		out = append(out, c)
 	}
-	return out
+	return out, rows.Err()
 }
 
 // UsersUpdate edits a panel user's name, email, role, and active flag in
@@ -3898,7 +3924,10 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "invalid scope form")
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -3922,6 +3951,25 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Use the original page selection even if the client ordering has changed.
+	shown := r.PostForm["visible_client_ids"]
+	if r.PostForm.Get("scope_loaded") != "1" || len(shown) > scopeClientLimit {
+		redirectWithFlash(w, r, "/admin/users", "", "reload the client scope editor")
+		return
+	}
+	visible := make(map[int64]bool, len(shown))
+	args := make([]any, scopeClientLimit+1)
+	args[0] = id
+	for i, raw := range shown {
+		clientID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || clientID <= 0 {
+			redirectWithFlash(w, r, "/admin/users", "", "invalid scope client")
+			return
+		}
+		visible[clientID] = true
+		args[i+1] = clientID
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "tx begin failed")
@@ -3929,14 +3977,20 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	if _, err := tx.ExecContext(ctx, "DELETE FROM admin_client_scope WHERE admin_user_id = ?", id); err != nil {
-		redirectWithFlash(w, r, "/admin/users", "", "scope reset failed")
-		return
+	if len(shown) > 0 {
+		if _, err := tx.ExecContext(ctx, deleteVisibleScopeSQL, args...); err != nil {
+			redirectWithFlash(w, r, "/admin/users", "", "scope reset failed")
+			return
+		}
 	}
 	seen := map[int64]bool{}
-	for _, raw := range r.Form["client_ids"] {
-		clientID, _ := strconv.ParseInt(raw, 10, 64)
-		if clientID <= 0 || seen[clientID] {
+	for _, raw := range r.PostForm["client_ids"] {
+		clientID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || !visible[clientID] {
+			redirectWithFlash(w, r, "/admin/users", "", "invalid scope selection")
+			return
+		}
+		if seen[clientID] {
 			continue
 		}
 		seen[clientID] = true
@@ -3947,10 +4001,13 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	// Explicit restriction flag (decoupled from row count so removing the last
-	// client keeps a restricted admin scoped-to-nothing instead of escalating
-	// to full access). A restricted admin with no clients sees nothing.
-	restricted := r.FormValue("is_restricted") == "1"
+	var clientCount int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_client_scope WHERE admin_user_id = ?", id).Scan(&clientCount); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "scope count failed")
+		return
+	}
+	// A restricted admin with no assignments must still see no clients.
+	restricted := r.PostForm.Get("is_restricted") == "1"
 	if _, err := tx.ExecContext(ctx, "UPDATE users SET is_restricted = ? WHERE id = ?", restricted, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "scope flag save failed")
 		return
@@ -3977,7 +4034,7 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.scope.update", Entity: "user",
 		EntityID: strconv.FormatInt(id, 10),
-		Meta:     map[string]any{"email": email, "client_count": len(seen), "sessions_purged": purged},
+		Meta:     map[string]any{"email": email, "client_count": clientCount, "sessions_purged": purged},
 	})
 	msg := "Access scope updated; their sessions were revoked"
 	if !purged {
@@ -5217,6 +5274,13 @@ func saveSettingsTx(ctx context.Context, db *sql.DB, plain, secret map[string]st
 		return err
 	}
 	defer tx.Rollback()
+	if err := writeSettings(ctx, tx, plain, secret); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func writeSettings(ctx context.Context, tx *sql.Tx, plain, secret map[string]string) error {
 	for encFlag, kv := range []map[string]string{plain, secret} {
 		for k, v := range kv {
 			if _, err := tx.ExecContext(ctx, store.UpsertSettingSQL(), k, v, encFlag); err != nil {
@@ -5224,7 +5288,7 @@ func saveSettingsTx(ctx context.Context, db *sql.DB, plain, secret map[string]st
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (h *AdminHandlers) encryptSetting(plaintext string) (string, error) {
@@ -5735,6 +5799,73 @@ func (h *AdminHandlers) TwoFADisable(w http.ResponseWriter, r *http.Request) {
 
 // ---- Settings: OIDC ---------------------------------------------------
 
+// validateOIDCSettings also checks stored settings before relying on an OIDC
+// link as the remaining login method. Keep this check local to the transaction.
+func validateOIDCSettings(enabled bool, issuer, clientID, redirectURL string, requireLogin bool) error {
+	if strings.Contains(issuer, "/.well-known/") {
+		return errors.New("OIDC issuer: paste the issuer base URL (no /.well-known/openid-configuration)")
+	}
+	if enabled && (issuer == "" || strings.TrimSpace(clientID) == "") {
+		return errors.New("OIDC: issuer and client_id are required when enabled")
+	}
+	if issuer != "" {
+		u, err := url.Parse(issuer)
+		if err != nil {
+			return errors.New("OIDC issuer: invalid URL")
+		}
+		if u.Scheme != "https" {
+			return errors.New("OIDC issuer: must use https:// (RFC 8252)")
+		}
+		if err := security.ValidateOutboundURL(u); err != nil {
+			return err
+		}
+	}
+	if redirectURL != "" {
+		ru, err := url.Parse(redirectURL)
+		if err != nil || ru.Hostname() == "" || (ru.Scheme != "https" && ru.Scheme != "http") || ru.User != nil || ru.Fragment != "" {
+			return errors.New("OIDC redirect_url: must be a full http(s) URL without credentials or fragment")
+		}
+		if port := ru.Port(); port != "" {
+			if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+				return errors.New("OIDC redirect_url: invalid port")
+			}
+		}
+	}
+	if requireLogin && (!enabled || redirectURL == "") {
+		return errors.New("SSO-only mode requires enabled OIDC with a redirect URL")
+	}
+	return nil
+}
+
+// Check the final settings inside the write transaction, including any
+// retained secret. Concurrent edits cannot substitute an untested client.
+func (h *AdminHandlers) saveOIDCSettings(ctx context.Context, db *sql.DB, plain, secret map[string]string) error {
+	if plain["oidc.password_login_disabled"] != "1" {
+		return saveSettingsTx(ctx, db, plain, secret)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx)
+	if err := writeSettings(ctx, tx, plain, secret); err != nil {
+		return err
+	}
+	cfg, err := h.OIDC.ConfigFrom(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var verified string
+	err = tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = ?", oidcVerifiedLogin).Scan(&verified)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if verified == "" || verified != cfg.LoginID {
+		return errors.New("save with SSO-only mode off, sign in with these OIDC settings, then enable SSO-only mode")
+	}
+	return tx.Commit()
+}
+
 func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -5747,7 +5878,10 @@ func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "super_admin role required", http.StatusForbidden)
 		return
 	}
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		redirectWithFlash(w, r, "/admin/settings", "", "invalid OIDC form")
+		return
+	}
 	enabled := r.FormValue("enabled") == "1"
 	providerName := strings.TrimSpace(r.FormValue("provider_name"))
 	issuer := strings.TrimSpace(r.FormValue("issuer"))
@@ -5760,12 +5894,6 @@ func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 	pwdLoginDisabled := r.FormValue("password_login_disabled") == "1"
 	scopes := strings.TrimSpace(r.FormValue("scopes"))
 
-	// Reject obvious paste mistake: discovery URL instead of issuer URL.
-	if strings.Contains(issuer, "/.well-known/") {
-		redirectWithFlash(w, r, "/admin/settings", "", "OIDC issuer: paste the issuer base URL (no /.well-known/openid-configuration)")
-		return
-	}
-
 	// Autofill redirect URL from AppURL when admin leaves the field blank.
 	if redirectURL == "" && h.State != nil {
 		st := h.State.Get()
@@ -5774,32 +5902,14 @@ func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if enabled && (issuer == "" || clientID == "") {
-		redirectWithFlash(w, r, "/admin/settings", "", "OIDC: issuer and client_id are required when enabled")
-		return
-	}
-	if issuer != "" {
-		u, err := url.Parse(issuer)
-		if err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "OIDC issuer: invalid URL")
-			return
-		}
-		if u.Scheme != "https" { // no loopback http exemption: SSRF guard blocks loopback anyway
-			redirectWithFlash(w, r, "/admin/settings", "", "OIDC issuer: must use https:// (RFC 8252)")
-			return
-		}
-		if err := security.ValidateOutboundURL(u); err != nil {
+	if err := validateOIDCSettings(enabled, issuer, clientID, redirectURL, pwdLoginDisabled); err != nil {
+		if errors.Is(err, security.ErrSSRFBlocked) {
 			h.Logger.Warn("OIDC issuer validation failed", "err", err)
 			redirectWithFlash(w, r, "/admin/settings", "", "OIDC issuer: URL not allowed")
 			return
 		}
-	}
-	if redirectURL != "" {
-		ru, err := url.Parse(redirectURL)
-		if err != nil || (ru.Scheme != "https" && ru.Scheme != "http") {
-			redirectWithFlash(w, r, "/admin/settings", "", "OIDC redirect_url: must be a full http(s) URL")
-			return
-		}
+		redirectWithFlash(w, r, "/admin/settings", "", err.Error())
+		return
 	}
 	if defaultRole != "support" && defaultRole != "admin" && defaultRole != "client" {
 		defaultRole = "client"
@@ -5821,6 +5931,18 @@ func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 	}
 	pwdDisabledStr := "0"
 	if pwdLoginDisabled {
+		if h.OIDC == nil || h.OIDC.DB == nil {
+			redirectWithFlash(w, r, "/admin/settings", "", "SSO-only mode requires enabled OIDC with a redirect URL")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		_, err := h.OIDC.TestDiscovery(ctx, issuer)
+		cancel()
+		if err != nil {
+			h.Logger.Warn("SSO-only discovery failed", "err", err)
+			redirectWithFlash(w, r, "/admin/settings", "", "SSO-only mode requires successful OIDC discovery")
+			return
+		}
 		pwdDisabledStr = "1"
 	}
 	allowUnverified := r.FormValue("allow_unverified_email") == "1"
@@ -5862,7 +5984,7 @@ func (h *AdminHandlers) SettingsOIDC(w http.ResponseWriter, r *http.Request) {
 		}
 		secret = map[string]string{"oidc.client_secret": ct}
 	}
-	if err := saveSettingsTx(ctx, db, plain, secret); err != nil {
+	if err := h.saveOIDCSettings(ctx, db, plain, secret); err != nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+sanitizeErr(err))
 		return
 	}

@@ -19,12 +19,15 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
+	"github.com/host-yt/caddy-proxy-manager/internal/oidc"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // OAuthIdentityHandlers manages the link/unlink UI for oauth_identities.
 // Shared between /admin/oauth-identities and /app/oauth-identities routes.
 type OAuthIdentityHandlers struct {
+	Auth   *AuthHandlers
 	DB     func() *sql.DB
 	Logger *slog.Logger
 }
@@ -59,17 +62,20 @@ func listIdentities(ctx context.Context, db *sql.DB, userID int64) ([]oauthIdent
 	return out, rows.Err()
 }
 
-// rowQuerier is satisfied by both *sql.DB and *sql.Tx so loginMethodCount can
-// run inside the unlink transaction (where it must see the locked snapshot).
+// rowQuerier is satisfied by both *sql.DB and *sql.Tx.
 type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// loginMethodCount returns the total number of independent login paths for the
-// user. Each oauth identity counts separately so a user with 2 OAuth providers
-// can unlink one while keeping the other. Fails closed: any query error is
-// returned so callers never delete a credential on a partial/incorrect count.
-func loginMethodCount(ctx context.Context, q rowQuerier, userID int64) (int, error) {
+// Passkey removal and OAuth unlink must serialize before counting login methods.
+func lockLoginMethods(ctx context.Context, tx *sql.Tx, userID int64) error {
+	var id int64
+	return tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = ?"+store.ForUpdate(), userID).Scan(&id)
+}
+
+// loginMethodCount counts usable panel logins left after the proposed removal.
+// Pass zero for the credential type being kept. Any query error aborts removal.
+func (h *AuthHandlers) loginMethodCount(ctx context.Context, q *sql.Tx, userID, excludeIdentityID, excludePasskeyID int64) (int, error) {
 	var methods int
 
 	// A portal password cannot replace the last panel login in SSO-only mode.
@@ -90,24 +96,60 @@ func loginMethodCount(ctx context.Context, q rowQuerier, userID int64) (int, err
 		}
 	}
 
-	// Each passkey is an independent login path.
+	// Enrollment flags and last_used_at can also describe a key that needs a password.
 	var passkeys int
 	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?`, userID,
+		`SELECT COUNT(*) FROM webauthn_credentials
+		 WHERE user_id = ? AND id <> ? AND last_passwordless_at IS NOT NULL`, userID, excludePasskeyID,
 	).Scan(&passkeys); err != nil {
 		return 0, err
 	}
 	methods += passkeys
 
-	// Each linked OAuth identity is an independent login path.
-	var oauthCount int
-	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM oauth_identities WHERE user_id = ?`, userID,
-	).Scan(&oauthCount); err != nil {
-		return 0, err
+	if h == nil {
+		return methods, nil
 	}
-	methods += oauthCount
-
+	// Match issuers byte for byte even on MySQL's case-insensitive collation.
+	countLinks := func(provider, issuer string) (int, error) {
+		var linked int
+		err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM oauth_identities
+			WHERE user_id = ? AND id <> ? AND subject <> ''
+			  AND HEX(provider) = HEX(?) AND HEX(issuer) = HEX(?)`,
+			userID, excludeIdentityID, provider, issuer,
+		).Scan(&linked)
+		return linked, err
+	}
+	if h.OIDC != nil {
+		cfg, err := h.OIDC.ConfigFrom(ctx, q)
+		if err != nil && !errors.Is(err, oidc.ErrSecretUnavailable) {
+			return 0, err
+		}
+		if err == nil && validateOIDCSettings(cfg.Enabled, cfg.Issuer, cfg.ClientID, cfg.RedirectURL, true) == nil {
+			linked, err := countLinks("oidc", cfg.Issuer)
+			if err != nil {
+				return 0, err
+			}
+			methods += linked
+		}
+	}
+	if h.OAuth2X != nil {
+		for _, provider := range []string{oauth2x.ProviderGitHub, oauth2x.ProviderGoogle} {
+			linked, err := countLinks(provider, provider)
+			if err != nil {
+				return 0, err
+			}
+			if linked == 0 {
+				continue
+			}
+			ready, err := h.OAuth2X.LoginConfigured(ctx, q, provider)
+			if err != nil {
+				return 0, err
+			}
+			if ready {
+				methods += linked
+			}
+		}
+	}
 	return methods, nil
 }
 
@@ -166,11 +208,6 @@ func (h *OAuthIdentityHandlers) Unlink(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	// Serialize login-method removal per user: lock the user row, then count and
-	// delete inside one transaction. Two concurrent unlinks would otherwise both
-	// read methods==2, both pass the guard, and both delete -> last-method
-	// lockout. FOR UPDATE makes the second unlink wait for the first to commit
-	// and re-read the now-reduced count.
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		http.Error(w, "unlink failed", http.StatusInternalServerError)
@@ -178,10 +215,7 @@ func (h *OAuthIdentityHandlers) Unlink(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() // no-op after a successful Commit
 
-	var lockUID int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT id FROM users WHERE id = ?`+store.ForUpdate(), sess.UserID,
-	).Scan(&lockUID); err != nil {
+	if err := lockLoginMethods(ctx, tx, sess.UserID); err != nil {
 		http.Error(w, "lookup failed", http.StatusInternalServerError)
 		return
 	}
@@ -202,17 +236,14 @@ func (h *OAuthIdentityHandlers) Unlink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Refuse unlink when removing this identity would leave no login method.
-	// Count inside the tx (locked snapshot); fail closed on a count error so we
-	// never delete on an undercount. methods counts each OAuth identity
-	// separately, so (methods-1) >= 1 means at least one path remains.
-	methods, cerr := loginMethodCount(ctx, tx, sess.UserID)
+	// A stale identity may already be excluded from the usable methods.
+	methods, cerr := h.Auth.loginMethodCount(ctx, tx, sess.UserID, identityID, 0)
 	if cerr != nil {
 		h.Logger.Error("oauth unlink count", "err", cerr, "user_id", sess.UserID)
 		http.Error(w, "unlink failed", http.StatusInternalServerError)
 		return
 	}
-	if methods-1 < 1 {
+	if methods == 0 {
 		// Release the user lock and SQLite's single connection before auditing.
 		rollbackLoginTx(tx, h.Logger)
 		uid := sess.UserID

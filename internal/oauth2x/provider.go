@@ -72,13 +72,36 @@ const httpTimeout = 10 * time.Second
 // a zero-value (disabled) Config with no error when the row is absent so the
 // login page can simply not render the button.
 func (s *Service) LoadConfig(ctx context.Context, provider string) (Config, error) {
+	db := s.dbOrNil()
+	if db == nil {
+		return Config{Provider: provider, DefaultRole: "support"}, errors.New("db not ready")
+	}
+	return s.loadConfig(ctx, db, provider)
+}
+
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+var errSecretUnavailable = errors.New("client secret unavailable")
+
+// LoginConfigured checks the same credentials as AuthURL using the caller's
+// transaction. Unreadable secrets disable only that provider. SQL errors abort.
+func (s *Service) LoginConfigured(ctx context.Context, db rowQuerier, provider string) (bool, error) {
+	cfg, err := s.loadConfig(ctx, db, provider)
+	if errors.Is(err, errSecretUnavailable) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return cfg.Enabled && strings.TrimSpace(cfg.ClientID) != "" && strings.TrimSpace(cfg.ClientSecret) != "", nil
+}
+
+func (s *Service) loadConfig(ctx context.Context, db rowQuerier, provider string) (Config, error) {
 	c := Config{Provider: provider, DefaultRole: "support"}
 	if !IsSupported(provider) {
 		return c, fmt.Errorf("unsupported provider %q", provider)
-	}
-	db := s.dbOrNil()
-	if db == nil {
-		return c, errors.New("db not ready")
 	}
 	var (
 		enabled    bool
@@ -111,12 +134,12 @@ func (s *Service) LoadConfig(ctx context.Context, provider string) (Config, erro
 			// Fail closed: never forward an undecryptable ciphertext as the
 			// secret. Without a crypto manager we cannot decrypt, so abort
 			// rather than sail a blob through to the token exchange.
-			if s.State == nil {
-				return c, fmt.Errorf("%s client_secret is encrypted but no crypto manager available", provider)
+			if s == nil || s.State == nil {
+				return c, fmt.Errorf("%s client_secret is encrypted but no crypto manager available: %w", provider, errSecretUnavailable)
 			}
 			pt, derr := s.State.Decrypt(secret.String)
 			if derr != nil {
-				return c, fmt.Errorf("decrypt %s client_secret: %w", provider, derr)
+				return c, fmt.Errorf("decrypt %s client_secret: %w: %w", provider, errSecretUnavailable, derr)
 			}
 			c.ClientSecret = pt
 		} else {
