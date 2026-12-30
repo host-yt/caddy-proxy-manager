@@ -2750,7 +2750,8 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// ON DELETE CASCADE will remove the clients row when we delete the user.
 	// role='client' again in the DELETE so a concurrent promotion cannot slip in.
-	res, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	res, err := deleteWithTunnelResync(ctx, db, h.Routes, userID, userTunnelPeers,
+		"DELETE FROM users WHERE id = ? AND role = 'client'")
 	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
@@ -3901,7 +3902,7 @@ func (h *AdminHandlers) UsersDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id); err != nil {
+	if _, err := deleteWithTunnelResync(ctx, db, h.Routes, id, userTunnelPeers, "DELETE FROM users WHERE id = ?"); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/users", "", "user owns data; remove dependents first")
 			return
@@ -4324,13 +4325,14 @@ type cloudflareView struct {
 }
 
 type wireguardView struct {
-	Enabled    bool
-	Endpoint   string
-	ListenPort int
-	Subnet     string
-	ControlIP  string
-	PublicKey  string
-	HasPrivate bool
+	Enabled     bool
+	Endpoint    string
+	ListenPort  int
+	Subnet      string
+	ControlIP   string
+	PublicKey   string
+	HasPrivate  bool
+	TunnelLimit int
 }
 
 type settingsData struct {
@@ -4454,17 +4456,18 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 		wgKV := h.loadSettings(ctx, db, []string{
 			"wireguard.enabled", "wireguard.endpoint", "wireguard.listen_port",
 			"wireguard.subnet", "wireguard.control_ip",
-			"wireguard.public_key", "wireguard.private_key",
+			"wireguard.public_key", "wireguard.private_key", wgpeer.TunnelLimitSetting,
 		})
 		port := atoiOr(wgKV["wireguard.listen_port"], 51820)
 		d.WireGuard = wireguardView{
-			Enabled:    wgKV["wireguard.enabled"] == "1",
-			Endpoint:   wgKV["wireguard.endpoint"],
-			ListenPort: port,
-			Subnet:     defaultStr(wgKV["wireguard.subnet"], "10.66.0.0/24"),
-			ControlIP:  defaultStr(wgKV["wireguard.control_ip"], "10.66.0.1"),
-			PublicKey:  wgKV["wireguard.public_key"],
-			HasPrivate: wgKV["wireguard.private_key"] != "",
+			Enabled:     wgKV["wireguard.enabled"] == "1",
+			Endpoint:    wgKV["wireguard.endpoint"],
+			ListenPort:  port,
+			Subnet:      defaultStr(wgKV["wireguard.subnet"], "10.66.0.0/24"),
+			ControlIP:   defaultStr(wgKV["wireguard.control_ip"], "10.66.0.1"),
+			PublicKey:   wgKV["wireguard.public_key"],
+			HasPrivate:  wgKV["wireguard.private_key"] != "",
+			TunnelLimit: wgpeer.TunnelLimit(wgKV[wgpeer.TunnelLimitSetting]),
 		}
 		d.SMTP = smtpView{
 			Host:        kv["smtp.host"],
@@ -5973,7 +5976,10 @@ func (h *AdminHandlers) SettingsWireguard(w http.ResponseWriter, r *http.Request
 		http.Error(w, "no db", http.StatusServiceUnavailable)
 		return
 	}
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		redirectWithFlash(w, r, "/admin/settings", "", "invalid form")
+		return
+	}
 	enabled := r.FormValue("enabled") == "1"
 	endpoint := strings.TrimSpace(r.FormValue("endpoint"))
 	port, _ := strconv.Atoi(r.FormValue("listen_port"))
@@ -6009,13 +6015,22 @@ func (h *AdminHandlers) SettingsWireguard(w http.ResponseWriter, r *http.Request
 	if enabled {
 		enabledStr = "1"
 	}
-	if err := h.saveSettings(ctx, db, map[string]string{
+	values := map[string]string{
 		"wireguard.enabled":     enabledStr,
 		"wireguard.endpoint":    endpoint,
 		"wireguard.listen_port": strconv.Itoa(port),
 		"wireguard.subnet":      subnet,
 		"wireguard.control_ip":  controlIP,
-	}, false); err != nil {
+	}
+	if r.PostForm.Has("tunnel_limit") {
+		n, err := strconv.ParseUint(strings.TrimSpace(r.PostForm.Get("tunnel_limit")), 10, 31)
+		if err != nil {
+			redirectWithFlash(w, r, "/admin/settings", "", "Enter a non-negative whole number for the tunnel limit.")
+			return
+		}
+		values[wgpeer.TunnelLimitSetting] = strconv.FormatUint(n, 10)
+	}
+	if err := h.saveSettings(ctx, db, values, false); err != nil {
 		redirectWithFlash(w, r, "/admin/settings", "", "save failed")
 		return
 	}

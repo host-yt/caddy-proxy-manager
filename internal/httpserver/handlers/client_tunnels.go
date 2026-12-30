@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -110,21 +111,30 @@ func (h *ClientHandlers) ClientTunnelsCreate(w http.ResponseWriter, r *http.Requ
 		clientRedirectFlash(w, r, "/app/tunnels", "", "no client account")
 		return
 	}
-	_ = r.ParseForm()
-	nodeID, _ := strconv.ParseInt(r.FormValue("node_id"), 10, 64)
+	if err := r.ParseForm(); err != nil {
+		clientRedirectFlash(w, r, "/app/tunnels", "", "invalid form")
+		return
+	}
+	nodeID, err := strconv.ParseInt(r.FormValue("node_id"), 10, 64)
 	name := strings.TrimSpace(r.FormValue("name"))
-	if nodeID == 0 {
+	if err != nil || nodeID <= 0 {
 		clientRedirectFlash(w, r, "/app/tunnels", "", "node is required")
 		return
 	}
-	// Scope: client may only peer a node in a group they hold a service in.
-	if !clientTunnelNodeAllowed(ctx, h.DB(), clientID, nodeID) {
-		clientRedirectFlash(w, r, "/app/tunnels", "", "node not available")
-		return
+	if h.ReissueRDB != nil {
+		n, err := middleware.IncrWithTTL(ctx, h.ReissueRDB, "hpg:ctun:create:"+itoa64(clientID), time.Minute)
+		if err == nil && n > 5 {
+			clientRedirectFlash(w, r, "/app/tunnels", "", "too many requests, try again in a minute")
+			return
+		}
 	}
 	peer, token, err := h.WGPeers.Create(ctx, wgpeer.CreateInput{
-		ClientID: clientID, NodeID: nodeID, Name: name,
+		ClientID: clientID, NodeID: nodeID, Name: name, CheckPlacement: clientTunnelPlacement(ctx, clientID),
 	})
+	if errors.Is(err, wgpeer.ErrNodeUnavailable) {
+		clientRedirectFlash(w, r, "/app/tunnels", "", wgpeer.ErrNodeUnavailable.Error())
+		return
+	}
 	if err != nil {
 		clientRedirectFlash(w, r, "/app/tunnels", "", "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
@@ -282,18 +292,21 @@ func loadClientTunnelNodeOptions(ctx context.Context, db *sql.DB, clientID int64
 	return out
 }
 
-// clientTunnelNodeAllowed enforces the same scope server-side.
-func clientTunnelNodeAllowed(ctx context.Context, db *sql.DB, clientID, nodeID int64) bool {
-	if db == nil {
-		return false
+// Restricted admins and clients share the active service requirement.
+func clientTunnelPlacement(ctx context.Context, clientID int64) wgpeer.PlacementCheck {
+	return func(tx *sql.Tx, groupID int64) error {
+		var n int
+		err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM services WHERE node_group_id = ? AND client_id = ? AND status = 'active'`,
+			groupID, clientID).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return wgpeer.ErrNodeUnavailable
+		}
+		return nil
 	}
-	var n int
-	err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM caddy_nodes n
-		 JOIN services s ON s.node_group_id = n.node_group_id
-		 WHERE n.id = ? AND n.tunnel_enabled = 1 AND s.client_id = ? AND s.status = 'active'`,
-		nodeID, clientID).Scan(&n)
-	return err == nil && n > 0
 }
 
 // clientRedirectFlash mirrors redirectWithFlash but lives in the
