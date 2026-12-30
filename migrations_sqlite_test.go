@@ -497,7 +497,8 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 	for _, q := range []string{
 		`INSERT INTO node_groups (id, name) VALUES (1, 'default')`,
 		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, is_enabled) VALUES (1, 'edge', 'http://127.0.0.1:1', 1, 1)`,
-		`INSERT INTO plans (id, name, node_group_id) VALUES (1, 'basic', 1)`,
+		// Service 2 resumes five routes and then claims pending.example as its sixth.
+		`INSERT INTO plans (id, name, node_group_id, max_domains) VALUES (1, 'basic', 1, 6)`,
 		`INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@x', 'h', 'client'), (2, 'b@x', 'h', 'client')`,
 		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 1, 'first'), (2, 2, 'second')`,
 		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
