@@ -591,7 +591,72 @@ DB invariant (enforced by `chk_wstunnel_port` CHECK constraint):
 control-plane mesh (`wg0`) still uses UDP 51820 between manager and nodes.
 These are two separate WG interfaces with separate purposes.
 
+### Drain telemetry before migrations 00189 and 00193
+
+Migration 00189 sets a new ownership cutoff for every existing route.
+Migration 00193 starts recording which nodes previously served each matcher.
+Drain once if applying both together. If already on 00189 through 00192,
+drain again before 00193, even if only historical cutoffs remain.
+Keep the old panel and agents online while you pause customer traffic
+and stop route changes.
+On each node, confirm both access and WAF forwarders have finished rotated
+files and reached the active files. For each enabled log, compare its
+`.hpgpos` in `HPG_AGENT_STATE_DIR` with `stat -c '%s %d:%i' LOGFILE` inside
+the agent. The offset must equal the size and the device and inode must
+match when present. A checkpoint starting with a device and inode followed
+by two offsets can contain a pending access batch. Wait for the committed
+offset and check for forwarding errors. Do not skip the backlog
+with tail-only mode. If an agent is behind or offline, postpone migration.
+
+Stop the old replicas, back up the database, and set
+`HPG_TELEMETRY_DRAINED=1` on the upgrading app only after confirming the
+drain. Remove it once migration completes. Resume traffic after the cutoff
+second. Fresh installs and subsequent boots need no confirmation.
+
+For late records with ambiguous route ownership, a database administrator
+can inspect `SELECT id, created_at, kind, node_id, host, source_hash, payload
+FROM telemetry_quarantine ORDER BY id`. The JSON uses the normal URI
+redaction. The hash identifies an access batch or WAF event. Export to
+restricted storage, verify historical ownership independently before any
+disclosure and delete reviewed rows by ID according to retention policy.
+Tenant views, rollups and alerts exclude these records.
+
+Starting with migration 00193, access logs and WAF events for a removed or
+reassigned route can also qualify for quarantine. The panel checks the
+former node, host, path and release time. Earlier global cutoffs cannot
+establish which node served a missing route.
+
 ### Customer tunnel firewall
+
+**Before replacing a running agent**, run the candidate image on each
+node with the same host network, NET_ADMIN and environment. With the new
+Compose file and candidate tag selected, run
+`docker compose --profile node run --rm --no-deps hpg-node-agent -tunnel-preflight`.
+This checks the existing interface key and asks nft to validate the isolation
+transaction without applying it. Fix any interface or key mismatch first.
+The agent requires iproute2 with JSON output and refuses to take over a
+different WireGuard key or a non-WireGuard link.
+
+On legacy iptables hosts, **stop the upgrade if this check fails**.
+`HPG_REQUIRE_NFTABLES=0` alone no longer keeps customer tunnels running.
+Enable kernel nftables support and grant the agent NET_ADMIN, then repeat
+the check. To stay on legacy iptables, first persist equivalent INPUT and
+FORWARD rules for the tunnel on every applicable IP family. Allow replies
+to established or related flows and drop new traffic arriving from peers
+before any broader accepts. Verify after a firewall reload. Then set
+`HPG_TUNNEL_TRANSPORT=udp`, `HPG_REQUIRE_NFTABLES=0` and
+`HPG_ALLOW_UNFILTERED_TUNNELS=1` in the agent environment and repeat the
+check. The agent cannot verify external rules. WSS requires nftables.
+
+After rollout, check container health and a customer connection. With the
+updated Compose files, images advertising `HPG_TUNNEL_READINESS=1` fail
+the health check for suspended tunnels even while log forwarding continues.
+At startup and after suspension, readiness requires a successful peer
+fetch from the panel and a successful `wg syncconf`.
+Older images including 1.19.2 retain the process check. The image supplies
+this flag automatically.
+If readiness does not recover, restore the previous image and configuration
+while keeping isolation in place.
 
 Before enabling customer peers and on every poll, the agent replaces the
 `hpg_tunnel` nftables table with the input and forward isolation rules
@@ -611,6 +676,36 @@ this protection enabled. Setting it to `1` still requests exit on startup
 failure. Only if equivalent input and forwarding rules are managed outside
 the agent, set `HPG_ALLOW_UNFILTERED_TUNNELS=1` to allow UDP peers when
 the agent cannot verify isolation. Strict mode takes precedence.
+
+### Rotate a customer tunnel key
+
+Use an agent image that lists `-rotate-from-public-key` in its help.
+The host interface survives container replacement. Ordinary startup will
+refuse a different key, including a keyless interface.
+
+1. Before selecting **Rotate**, record the node's old public key from
+   `SELECT tunnel_pubkey FROM caddy_nodes WHERE id = ?` in the panel
+   database or from a trusted customer configuration for that node.
+   Compare it with `wg show wg-tun0 public-key` on the host, using the
+   configured interface name. Stop on any discrepancy. Never use the
+   live value alone as proof of ownership.
+2. Stop the agent, select **Rotate** in the panel and update the agent's
+   environment with the new credentials from the one-time display.
+3. Run the following once with the independently verified **old public**
+   key. The command checks the link and firewall, replaces the key and
+   listen port, verifies the result and exits. Keep the old agent stopped.
+
+   ```sh
+   docker compose --profile node run --rm --no-deps hpg-node-agent \
+     -rotate-from-public-key '<old-public-key>'
+   ```
+
+4. Run `-tunnel-preflight` with the new environment, then recreate the
+   agent with `docker compose --profile node up -d --force-recreate hpg-node-agent`.
+   Reinstall customer configurations with the new server public key.
+   If the host link is absent, skip the rotation command and use normal
+   startup to create it. For an existing keyless link, first have the
+   host administrator establish its origin and resolve the name conflict.
 
 ---
 

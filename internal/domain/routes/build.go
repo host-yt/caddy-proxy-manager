@@ -515,8 +515,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		// node that holds no peer of that tunnel would resolve the IdP / backend
 		// name through public DNS. Skip the copy (as for a missing backend peer)
 		// instead; copies on nodes with the peer are unaffected. The DNS peer
-		// only matters where the node itself resolves a name (failoverRoutesSQL
-		// applies the same conditions).
+		// only matters where the node itself resolves a name.
 		if (ssoProviderURL != "" && ssoViaPeerID.Valid && ssoResolverIP == "") ||
 			(dnsViaPeerID.Valid && dnsResolverIP == "" && dnsResolverPeerIP == "" && (resolveNodeSide || upstreamExternal)) {
 			s.Logger.Warn("skipping route: its SSO/DNS tunnel peer is not on this node",

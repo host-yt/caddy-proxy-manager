@@ -420,13 +420,13 @@ func wafAttackSurge(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 		threshold = 50
 	}
 	rows, err := db.QueryContext(ctx, `
-		SELECT we.route_id, r.domain, COUNT(*) AS blocks
+		SELECT we.route_id, r.domain, r.route_binding, COUNT(*) AS blocks
 		  FROM waf_events we
 		  JOIN routes r ON r.id = we.route_id
 		 WHERE we.ts >= (`+store.DateSubParam("MINUTE")+`)
 		   AND we.ts <= `+store.Now()+`
 		   AND we.action = 'blocked'
-		 GROUP BY we.route_id, r.domain
+		 GROUP BY we.route_id, r.domain, r.route_binding
 		HAVING blocks >= ?
 		 ORDER BY blocks DESC
 		 LIMIT 10`,
@@ -443,15 +443,16 @@ func wafAttackSurge(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 	var out []Alert
 	for rows.Next() {
 		var routeID, blocks int64
-		var domain string
-		if err := rows.Scan(&routeID, &domain, &blocks); err != nil {
+		var domain, binding string
+		if err := rows.Scan(&routeID, &domain, &binding, &blocks); err != nil {
 			continue
 		}
 		out = append(out, Alert{
-			RuleID:   "waf_attack_surge",
-			Severity: SeverityCritical,
-			Title:    fmt.Sprintf("WAF attack surge on %.235s", domain),
-			Detail:   fmt.Sprintf("%d blocked requests in last %dm", blocks, window),
+			routeBinding: binding,
+			RuleID:       "waf_attack_surge",
+			Severity:     SeverityCritical,
+			Title:        fmt.Sprintf("WAF attack surge on %.235s", domain),
+			Detail:       fmt.Sprintf("%d blocked requests in last %dm", blocks, window),
 			Labels: map[string]string{
 				"route_id": strconv.FormatInt(routeID, 10),
 				"host":     domain,

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,6 +280,7 @@ func TestMigrationSSOStrictBackfill(t *testing.T) {
 		}
 	}
 
+	t.Setenv("HPG_TELEMETRY_DRAINED", "1")
 	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
 		t.Fatalf("upgrade failed: %v", err)
 	}
@@ -460,6 +462,57 @@ func TestSQLiteServiceIDsAfterAuditPruning(t *testing.T) {
 	}
 }
 
+func TestNodeHistoryDrainAfterLastRouteDeleted(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	t.Setenv("HPG_TELEMETRY_DRAINED", "0")
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "history.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 188); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO node_groups (id,name) VALUES (1,'default')`,
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,agent_token_hash)
+		 VALUES (1,'edge','http://127.0.0.1:1',1,SHA2('agent',256))`,
+		`INSERT INTO plans (id,name,node_group_id) VALUES (1,'basic',1)`,
+		`INSERT INTO users (id,email,password_hash,role) VALUES (1,'a@x','h','client')`,
+		`INSERT INTO clients (id,user_id,display_name) VALUES (1,1,'first')`,
+		`INSERT INTO services (id,client_id,name,backend_ip,allowed_port_start,allowed_port_end,plan_id,node_group_id)
+		 VALUES (1,1,'svc','192.0.2.1',1,80,1,1)`,
+		`INSERT INTO routes (service_id,caddy_node_id,domain,upstream_port,domain_verified,status)
+		 VALUES (1,1,'deleted.example',80,1,'active')`,
+		`DELETE FROM routes`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err == nil || !strings.Contains(err.Error(), "00189") {
+		t.Fatalf("upgrade with a registered agent but no remaining routes: %v", err)
+	}
+	t.Setenv("HPG_TELEMETRY_DRAINED", "1")
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 191); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HPG_TELEMETRY_DRAINED", "0")
+	if _, err := db.ExecContext(ctx, "DELETE FROM caddy_nodes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO telemetry_host_cutoffs (host,path_prefix,segment_only,released_at)
+		VALUES ('deleted.example','',0,CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 193); err == nil || !strings.Contains(err.Error(), "00193") {
+		t.Fatalf("upgrade with only historical matchers: %v", err)
+	}
+}
+
 func TestLegacyDomainClaimsSQLite(t *testing.T) {
 	prev := store.Driver()
 	store.SetDriver("sqlite3")
@@ -542,8 +595,29 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 		VALUES (8, 1, 1, 'platform.example', 8008, 'pending_dns', 1, '2037-01-01 00:00:00')`); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HPG_TELEMETRY_DRAINED", "0")
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err == nil || !strings.Contains(err.Error(), "HPG_TELEMETRY_DRAINED") {
+		t.Fatalf("upgrade without drain confirmation: %v", err)
+	}
+	// A prior drain for 189 cannot cover records queued before 193.
+	t.Setenv("HPG_TELEMETRY_DRAINED", "1")
+	for _, version := range []int64{189, 190, 191, 192} {
+		if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", version); err != nil {
+			t.Fatalf("upgrade to %d: %v", version, err)
+		}
+		t.Setenv("HPG_TELEMETRY_DRAINED", "0")
+		err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations")
+		if err == nil || !strings.Contains(err.Error(), "00193") || !strings.Contains(err.Error(), "HPG_TELEMETRY_DRAINED") {
+			t.Fatalf("upgrade from %d without node history drain: %v", version, err)
+		}
+	}
+	t.Setenv("HPG_TELEMETRY_DRAINED", "1")
 	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("HPG_TELEMETRY_DRAINED", "0")
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatalf("restart after migration: %v", err)
 	}
 	var reset, suspended, tokens, preserved, modern int
 	if err := db.QueryRowContext(ctx, `SELECT
@@ -602,6 +676,9 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 		"DELETE FROM route_node_assignments WHERE route_id=4 AND node_id=2",
 		"UPDATE routes SET aliases_verified='A.example; b.example' WHERE id=1",
 		"UPDATE routes SET aliases_verified=NULL, domain='renamed.example' WHERE id=1",
+		"UPDATE routes SET caddy_node_id=2 WHERE id=1",
+		"UPDATE routes SET domain='last.example' WHERE id=1",
+		"INSERT INTO route_node_assignments (route_id,node_id) VALUES (1,1)",
 		"DELETE FROM routes WHERE id=1",
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
@@ -612,5 +689,10 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM telemetry_host_cutoffs
 		WHERE host IN ('issued.example','live.example','a.example','b.example','renamed.example') AND released_at IS NOT NULL`).Scan(&released); err != nil || released != 5 {
 		t.Fatalf("released hostnames=%d err=%v", released, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM telemetry_node_releases
+		WHERE (node_id=1 AND host IN ('live.example','a.example','b.example','renamed.example','last.example'))
+		   OR (node_id=2 AND host IN ('issued.example','renamed.example','last.example'))`).Scan(&released); err != nil || released != 8 {
+		t.Fatalf("released node matchers=%d err=%v", released, err)
 	}
 }

@@ -1212,41 +1212,40 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Step 3: fetch active routes on this node.
+	// Slot reservations must follow the same route order as tryAutoFailover.
 	rrows, err := db.QueryContext(ctx,
-		`SELECT id, domain, status FROM routes WHERE caddy_node_id = ? AND status = 'active'`, id)
-	if err == nil {
-		defer rrows.Close()
-		for rrows.Next() {
-			var route failoverPreviewRoute
-			if e := rrows.Scan(&route.RouteID, &route.Domain, &route.Status); e == nil {
-				resp.RoutesToMove = append(resp.RoutesToMove, route)
-			}
+		`SELECT id, domain, status FROM routes WHERE caddy_node_id = ? AND status = 'active' ORDER BY id`, id)
+	if err != nil {
+		apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+		return
+	}
+	defer rrows.Close()
+	var ids []int64
+	for rrows.Next() {
+		var route failoverPreviewRoute
+		if err := rrows.Scan(&route.RouteID, &route.Domain, &route.Status); err != nil {
+			apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+			return
 		}
+		resp.RoutesToMove = append(resp.RoutesToMove, route)
+		ids = append(ids, route.RouteID)
+	}
+	if err := rrows.Err(); err != nil {
+		apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+		return
 	}
 
-	// Step 4: evaluate can_move per route, using auto-failover's own query.
-	movableOnAll := map[int64]bool{}
-	for ti, t := range resp.EligibleTargets {
-		ids, err := alert.FailoverMovableRoutes(ctx, db, id, t.ID)
+	noTargets := len(resp.EligibleTargets) == 0
+	var movable map[int64]bool
+	if resp.Mode == "failover" && !noTargets {
+		movable, err = alert.FailoverMovableRoutes(ctx, db, id, groupID, ids)
 		if err != nil {
 			apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
 			return
 		}
-		for rid := range ids {
-			if ti == 0 {
-				movableOnAll[rid] = true
-			}
-		}
-		for rid := range movableOnAll {
-			if !ids[rid] {
-				delete(movableOnAll, rid)
-			}
-		}
 	}
-	noTargets := len(resp.EligibleTargets) == 0
 	for i := range resp.RoutesToMove {
-		if resp.Mode == "single" || resp.Mode == "" {
+		if resp.Mode != "failover" {
 			resp.RoutesToMove[i].CanMove = false
 			resp.RoutesToMove[i].Reason = "group_mode_not_failover"
 			resp.BlockedCount++
@@ -1258,11 +1257,9 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 			resp.BlockedCount++
 			continue
 		}
-		// Auto-failover picks one healthy sibling without ordering, so a
-		// route is shown movable only when every eligible target can serve it.
-		if !movableOnAll[resp.RoutesToMove[i].RouteID] {
+		if !movable[resp.RoutesToMove[i].RouteID] {
 			resp.RoutesToMove[i].CanMove = false
-			resp.RoutesToMove[i].Reason = "sibling_cannot_serve_tunnels"
+			resp.RoutesToMove[i].Reason = "no_compatible_sibling_with_capacity"
 			resp.BlockedCount++
 			continue
 		}

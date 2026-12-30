@@ -23,6 +23,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -306,9 +307,9 @@ func resolveWstunnelAllowCIDRs(log *slog.Logger) []string {
 	return nil
 }
 
-// validIfname matches the Linux interface-name constraints.
+// validIfname excludes option-like names and wg show's special selectors.
 func validIfname(s string) bool {
-	if s == "" || len(s) > 15 {
+	if s == "" || len(s) > 15 || s[0] == '-' || s == "." || s == ".." || s == "all" || s == "interfaces" {
 		return false
 	}
 	for _, r := range s {
@@ -348,6 +349,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		os.Exit(runDoctor())
 	}
+	preflight := flag.Bool("tunnel-preflight", false, "check tunnel upgrade compatibility without changing the host")
+	var rotateFrom string
+	flag.Func("rotate-from-public-key", "replace the specified previous tunnel public key with the configured key and exit", func(value string) error {
+		if !validPubkey(value) {
+			return fmt.Errorf("expected the previous WireGuard public key")
+		}
+		rotateFrom = value
+		return nil
+	})
 	dry := flag.Bool("dry-run", false, "print actions, do not execute")
 	doctor := flag.Bool("doctor", false, "run preflight diagnostics and exit")
 	flag.Parse()
@@ -364,6 +374,26 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if rotateFrom != "" {
+		if *dry || *preflight {
+			log.Error("rotation cannot be combined with dry-run or preflight")
+			os.Exit(2)
+		}
+		if err := rotateTunnelKey(ctx, log, cfg, rotateFrom); err != nil {
+			log.Error("tunnel rotation failed", "err", err)
+			os.Exit(3)
+		}
+		return
+	}
+
+	if *preflight {
+		if err := tunnelPreflight(ctx, log, cfg); err != nil {
+			log.Error("tunnel upgrade blocked", "err", err)
+			os.Exit(3)
+		}
+		return
+	}
 
 	// Optional: front this node's Caddy admin API so the panel authenticates
 	// to the agent instead of reaching an unauthenticated port on the mesh.
@@ -424,7 +454,18 @@ func main() {
 		}
 		wssStart()
 	}
-	ready := reconcile(ctx, log, cfg, *dry, false, wssReconcile)
+	const marker = "/run/hpg-tunnel-ready"
+	if !*dry {
+		setTunnelReady(log, marker, false)
+	}
+	poll := func(ready bool) bool {
+		ok := reconcile(ctx, log, cfg, *dry, ready, wssReconcile)
+		if !*dry {
+			setTunnelReady(log, marker, ok)
+		}
+		return ok
+	}
+	ready := poll(false)
 
 	log.Info("agent up", "iface", cfg.Interface, "panel", cfg.PanelURL, "poll", cfg.PollInterval.String(),
 		"wstunnel_bind", cfg.WstunnelBindAddr)
@@ -460,7 +501,7 @@ func main() {
 			log.Info("shutting down")
 			return
 		case <-t.C:
-			ready = reconcile(ctx, log, cfg, *dry, ready, wssReconcile)
+			ready = poll(ready)
 			// Throttle the GeoIP DB check independently of the fast poll tick.
 			if time.Since(lastGeoSync) >= geoSyncInterval {
 				syncGeoIP(ctx, log, cfg)
@@ -470,6 +511,124 @@ func main() {
 	}
 }
 
+func setTunnelReady(log *slog.Logger, path string, ready bool) {
+	var err error
+	if ready {
+		err = os.WriteFile(path, nil, 0o600)
+	} else if err = os.Remove(path); os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		log.Error("cannot update tunnel health", "err", err)
+	}
+}
+
+// Even installing drops for the wrong host interface can disconnect the node.
+func verifyTunnel(ctx context.Context, c config, allowMissing bool) error {
+	return checkTunnel(ctx, c, allowMissing, "")
+}
+
+// Only the one-shot rotation command can supply a previous key.
+func checkTunnel(ctx context.Context, c config, allowMissing bool, previous string) error {
+	if !validIfname(c.Interface) {
+		return fmt.Errorf("invalid tunnel interface %q", c.Interface)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(ctx, "ip", "-j", "-d", "link", "show").Output()
+	if err != nil {
+		return fmt.Errorf("cannot inspect host links: %w", err)
+	}
+	var links []struct {
+		Name string `json:"ifname"`
+		Info struct {
+			Kind string `json:"info_kind"`
+		} `json:"linkinfo"`
+	}
+	if err := json.Unmarshal(raw, &links); err != nil {
+		return err
+	}
+	found := false
+	for _, link := range links {
+		if link.Name == c.Interface {
+			if link.Info.Kind != "wireguard" {
+				return fmt.Errorf("%s is not a WireGuard interface", c.Interface)
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		if allowMissing {
+			return nil
+		}
+		return fmt.Errorf("missing WireGuard interface %s", c.Interface)
+	}
+	live, err := run(ctx, false, "wg", "show", c.Interface, "public-key")
+	if err != nil {
+		return fmt.Errorf("cannot verify WireGuard interface %s: %w", c.Interface, err)
+	}
+	cmd := exec.CommandContext(ctx, "wg", "pubkey")
+	cmd.Stdin = strings.NewReader(c.PrivateKey + "\n")
+	want, err := cmd.Output()
+	key := strings.TrimSpace(string(want))
+	if err != nil || !validPubkey(key) {
+		return fmt.Errorf("cannot derive public key from HPG_WG_PRIVATE_KEY")
+	}
+	live = strings.TrimSpace(live)
+	if previous != "" {
+		if !validPubkey(previous) || live != previous {
+			return fmt.Errorf("WireGuard interface %s does not match the previous public key", c.Interface)
+		}
+		return nil
+	}
+	if key != live {
+		return fmt.Errorf("WireGuard interface %s does not match HPG_WG_PRIVATE_KEY", c.Interface)
+	}
+	return nil
+}
+
+func rotateTunnelKey(ctx context.Context, log *slog.Logger, c config, previous string) error {
+	if previous == "" {
+		return fmt.Errorf("missing previous public key")
+	}
+	if err := checkTunnel(ctx, c, false, previous); err != nil {
+		return err
+	}
+	if err := ensureFirewall(ctx, log, c, false); err != nil && (!allowExternalFirewall() || c.TunnelTransport == "wss") {
+		return err
+	}
+	if err := checkTunnel(ctx, c, false, previous); err != nil {
+		return err
+	}
+	if err := setTunnelKey(ctx, c); err != nil {
+		return err
+	}
+	return verifyTunnel(ctx, c, false)
+}
+
+func allowExternalFirewall() bool {
+	return os.Getenv("HPG_REQUIRE_NFTABLES") != "1" && os.Getenv("HPG_ALLOW_UNFILTERED_TUNNELS") == "1"
+}
+
+func tunnelPreflight(ctx context.Context, log *slog.Logger, c config) error {
+	if err := verifyTunnel(ctx, c, true); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "nft", "-c", "-f", "-")
+	cmd.Stdin = strings.NewReader(isolationScript(log, c))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !allowExternalFirewall() || c.TunnelTransport == "wss" {
+			return fmt.Errorf("nft check failed (%w) %s. HPG_REQUIRE_NFTABLES=0 alone suspends unprotected peers. See docs/MULTI_NODE.md before upgrading", err, strings.TrimSpace(string(out)))
+		}
+		log.Warn("UDP only, verify operator-managed input and forward drops before upgrading")
+	}
+	return nil
+}
+
 // Check isolation before bringing up an existing interface or polling the panel.
 // The same gate runs on startup and after every host firewall reload.
 func reconcile(ctx context.Context, log *slog.Logger, c config, dry, ready bool, wssReconcile func(error)) bool {
@@ -477,6 +636,18 @@ func reconcile(ctx context.Context, log *slog.Logger, c config, dry, ready bool,
 		return ready
 	}
 	hh := forwardHealth{ListenPort: c.ListenPort}
+	if !dry {
+		if err := verifyTunnel(ctx, c, !ready); err != nil {
+			if ctx.Err() != nil {
+				return ready
+			}
+			log.Error("refusing to manage interface", "err", err)
+			hh.LastSetupError = err.Error()
+			health.set(hh)
+			wssReconcile(err)
+			return false
+		}
+	}
 	nftErr := ensureFirewall(ctx, log, c, dry)
 	if ctx.Err() != nil {
 		return ready
@@ -492,10 +663,10 @@ func reconcile(ctx context.Context, log *slog.Logger, c config, dry, ready bool,
 		switch {
 		case installed:
 			log.Warn("nft update failed, existing tunnel isolation verified", "err", nftErr)
-		case !strict && os.Getenv("HPG_ALLOW_UNFILTERED_TUNNELS") == "1":
+		case allowExternalFirewall():
 			log.Warn("tunnel isolation unverified, relying on operator firewall", "err", nftErr)
 		default:
-			log.Error("tunnel isolation unverified, suspending peers", "err", nftErr)
+			log.Error("tunnel isolation unverified, suspending peers. Run -tunnel-preflight and see docs/MULTI_NODE.md", "err", nftErr)
 			suspendPeers(ctx, log, c)
 			suspended = true
 		}
@@ -536,8 +707,7 @@ func reconcile(ctx context.Context, log *slog.Logger, c config, dry, ready bool,
 	hh.ForwardPolicyDropDetected = forwardPolicyDropDetected(ctx, log)
 	hh.MTU = currentTunnelMTU(c.Interface)
 	health.set(hh)
-	syncPeers(ctx, log, c, dry)
-	return true
+	return syncPeers(ctx, log, c, dry, ready)
 }
 
 // ensureIPForward makes sure net.ipv4.ip_forward=1; without it the kernel
@@ -616,9 +786,19 @@ func ensureInterface(ctx context.Context, log *slog.Logger, c config, dry bool) 
 	// only then do we create it. After create the rest is idempotent.
 	if _, err := run(ctx, dry, "ip", "link", "show", c.Interface); err != nil {
 		log.Info("creating interface", "iface", c.Interface)
-		if _, err := run(ctx, dry, "ip", "link", "add", c.Interface, "type", "wireguard"); err != nil {
-			return fmt.Errorf("ip link add: %w", err)
+		if err := createTunnel(ctx, log, c); err != nil {
+			return err
 		}
+	} else if !dry {
+		// A link may have appeared while nft applied the rules.
+		if err := verifyTunnel(ctx, c, false); err != nil {
+			return err
+		}
+		if err := setTunnelKey(ctx, c); err != nil {
+			return err
+		}
+	} else {
+		log.Info("(dry) would set private key + listen port", "port", c.ListenPort)
 	}
 	// Address (idempotent: ip addr add is fine, dup returns error we ignore).
 	_, _ = run(ctx, dry, "ip", "address", "add", c.GatewayCIDR, "dev", c.Interface)
@@ -632,17 +812,50 @@ func ensureInterface(ctx context.Context, log *slog.Logger, c config, dry bool) 
 	if _, err := run(ctx, dry, "ip", "link", "set", c.Interface, "up"); err != nil {
 		return fmt.Errorf("ip link set up: %w", err)
 	}
-	// Key file fed via stdin (avoid leaking on argv).
-	if dry {
-		log.Info("(dry) would set private key + listen port", "port", c.ListenPort)
-		return nil
+	return nil
+}
+
+// Never publish a keyless link under the configured host name. A successful
+// exclusive add gives this attempt ownership of a fresh, down staging link.
+// Even a hard stop before rename leaves the target free for the next start.
+func createTunnel(ctx context.Context, log *slog.Logger, c config) error {
+	target := c.Interface
+	c.Interface = "hpg" + rand.Text()[:12]
+	if _, err := run(ctx, false, "ip", "link", "add", "name", c.Interface, "type", "wireguard"); err != nil {
+		return fmt.Errorf("ip link add: %w", err)
 	}
+	published := false
+	defer func() {
+		if published {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := run(cleanup, false, "ip", "link", "del", "dev", c.Interface); err != nil {
+			log.Warn("cannot remove unfinished tunnel", "iface", c.Interface, "err", err)
+		}
+	}()
+	if err := setTunnelKey(ctx, c); err != nil {
+		return err
+	}
+	if err := verifyTunnel(ctx, c, false); err != nil {
+		return err
+	}
+	// Rename fails if another link claimed the target during setup.
+	if _, err := run(ctx, false, "ip", "link", "set", "dev", c.Interface, "name", target); err != nil {
+		return fmt.Errorf("publish WireGuard interface: %w", err)
+	}
+	published = true
+	return nil
+}
+
+func setTunnelKey(ctx context.Context, c config) error {
 	keyFile, err := writeTemp(c.PrivateKey)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(keyFile)
-	if _, err := run(ctx, dry, "wg", "set", c.Interface, "private-key", keyFile, "listen-port", c.ListenPort); err != nil {
+	if _, err := run(ctx, false, "wg", "set", c.Interface, "private-key", keyFile, "listen-port", c.ListenPort); err != nil {
 		return fmt.Errorf("wg set key/port: %w", err)
 	}
 	return nil
@@ -707,6 +920,27 @@ func probePathMTU(ctx context.Context, host string) int {
 // enforce both ingress drops and the WSS listener allowlist.
 func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) error {
 	const tableName = "hpg_tunnel"
+	script := isolationScript(log, c)
+	optional := tunnelOptionalNftScript(tableName, c.Interface, c.ListenPort)
+	if dry {
+		log.Info("(dry) nftables scripts", "isolation", script, "optional", optional)
+		return nil
+	}
+	if err := applyNft(ctx, script); err != nil {
+		return err
+	}
+	log.Info("nftables drop rule installed", "table", tableName, "iface", c.Interface)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := applyNft(ctx, optional); err != nil {
+		log.Warn("handshake rate limit and MSS clamp unavailable", "err", err)
+	}
+	return nil
+}
+
+func isolationScript(log *slog.Logger, c config) string {
+	const tableName = "hpg_tunnel"
 	script := tunnelNftScript(tableName, c.Interface)
 	// Only Caddy's bridge and loopback need the raw WebSocket listener.
 	// Residual (a): kernel WireGuard always binds to 0.0.0.0 (`wg set listen-port`
@@ -727,22 +961,7 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 			tableName, c.WstunnelPort, allowSet)
 		log.Info("wstunnel ingress restricted", "allow", allowSet)
 	}
-	optional := tunnelOptionalNftScript(tableName, c.Interface, c.ListenPort)
-	if dry {
-		log.Info("(dry) nftables scripts", "isolation", script, "optional", optional)
-		return nil
-	}
-	if err := applyNft(ctx, script); err != nil {
-		return err
-	}
-	log.Info("nftables drop rule installed", "table", tableName, "iface", c.Interface)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err := applyNft(ctx, optional); err != nil {
-		log.Warn("handshake rate limit and MSS clamp unavailable", "err", err)
-	}
-	return nil
+	return script
 }
 
 func applyNft(ctx context.Context, script string) error {
@@ -814,14 +1033,23 @@ func tunnelDropsInstalled(ctx context.Context, iface string) bool {
 // Keep peer keys and counters across a firewall outage. Returning false
 // from reconcile makes the next successful poll run ensureInterface again.
 func suspendPeers(ctx context.Context, log *slog.Logger, c config) {
+	if err := verifyTunnel(ctx, c, false); err != nil {
+		log.Error("refusing to suspend interface", "err", err)
+		return
+	}
 	downCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	_, downErr := run(downCtx, false, "ip", "link", "set", "dev", c.Interface, "down")
 	cancel()
 	if downErr == nil || ctx.Err() != nil {
 		return
 	}
+	if err := verifyTunnel(ctx, c, false); err != nil {
+		log.Error("refusing to clear peers", "err", err)
+		return
+	}
 	log.Error("cannot take tunnel down, clearing peers", "err", downErr)
-	path, err := writeTemp("[Interface]\n")
+	conf, _ := buildSyncconf(log, c, peerListReply{})
+	path, err := writeTemp(conf)
 	if err == nil {
 		defer os.Remove(path)
 		clearCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -1039,11 +1267,16 @@ type peerListReply struct {
 // syncPeers fetches the desired peer set from the panel and applies it
 // to wg-tun0 via `wg syncconf`. Revoked peers are removed. Handshake
 // timestamps are reported back as a best-effort observability signal.
-func syncPeers(ctx context.Context, log *slog.Logger, c config, dry bool) {
+// Refresh errors preserve prior readiness only while we still own the link.
+func syncPeers(ctx context.Context, log *slog.Logger, c config, dry, ready bool) bool {
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	url := c.PanelURL + "/api/node/wg/peers"
-	req, _ := http.NewRequestWithContext(pctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, url, nil)
+	if err != nil {
+		log.Warn("peer request", "err", err)
+		return ready
+	}
 	req.Header.Set("Authorization", "Bearer "+c.NodeToken)
 	// Declare PSK support on the request that consumes the peer list, not
 	// only in the stats report: the panel must know what it is talking to
@@ -1054,34 +1287,42 @@ func syncPeers(ctx context.Context, log *slog.Logger, c config, dry bool) {
 	resp, err := agentHTTP.Do(req)
 	if err != nil {
 		log.Warn("pull failed", "err", err)
-		return
+		return ready
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		log.Warn("pull non-200", "code", resp.StatusCode, "body", strings.TrimSpace(string(body)))
-		return
+		return ready
 	}
 	var reply peerListReply
 	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
 		log.Warn("pull decode", "err", err)
-		return
+		return ready
 	}
 
 	b, active := buildSyncconf(log, c, reply)
 	if dry {
 		log.Info("(dry) syncconf would apply", "peers", active)
-		return
+		return true
 	}
 	confPath, err := writeTemp(b)
 	if err != nil {
 		log.Warn("temp conf", "err", err)
-		return
+		return ready
 	}
 	defer os.Remove(confPath)
+	// The named interface may have been replaced during the panel request.
+	if err := verifyTunnel(pctx, c, false); err != nil {
+		if ctx.Err() != nil {
+			return ready
+		}
+		log.Error("refusing to sync peers", "err", err)
+		return false
+	}
 	if _, err := run(pctx, false, "wg", "syncconf", c.Interface, confPath); err != nil {
 		log.Warn("wg syncconf", "err", err)
-		return
+		return ready
 	}
 	clearDroppedPSKs(pctx, log, c, reply)
 	log.Info("reconciled", "peers", active)
@@ -1089,6 +1330,7 @@ func syncPeers(ctx context.Context, log *slog.Logger, c config, dry bool) {
 	// Best-effort handshake report (form-encoded so the panel handler
 	// stays trivial).
 	go reportStats(ctx, log, c)
+	return true
 }
 
 // buildSyncconf renders the `wg syncconf` body for the desired peer set and

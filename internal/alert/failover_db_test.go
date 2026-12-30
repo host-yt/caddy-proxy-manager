@@ -67,6 +67,10 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	movable, err := FailoverMovableRoutes(t.Context(), db, 1, 1, []int64{1, 7, 10})
+	if err != nil || !movable[1] || movable[7] || movable[10] {
+		t.Fatalf("one remaining slot: %v, err=%v", movable, err)
+	}
 	e.tryAutoFailover(t.Context(), db, 1)
 	var src, dst, moved, assigned, pending int
 	if err := db.QueryRow(`SELECT
@@ -107,5 +111,22 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 				t.Errorf("tunnel_enabled=%d: route %d on node %d, want %d", tunnel, id, got, w[tunnel])
 			}
 		}
+	}
+
+	for _, q := range []string{
+		`UPDATE routes SET caddy_node_id = 1`,
+		`UPDATE caddy_nodes SET current_routes=1, max_routes=2 WHERE id=2`,
+		`INSERT INTO route_node_assignments (route_id,node_id) VALUES (12,2)`,
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,health_status,approved_at,max_routes)
+		 VALUES (3,'plain','http://n3',1,1,'healthy',CURRENT_TIMESTAMP,1)`,
+		`PRAGMA query_only=ON`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	movable, err = FailoverMovableRoutes(t.Context(), db, 1, 1, []int64{3, 7, 8, 10, 12})
+	if err != nil || !movable[3] || !movable[7] || movable[8] || movable[10] || !movable[12] {
+		t.Fatalf("HA, plain and warm placements: %v, err=%v", movable, err)
 	}
 }

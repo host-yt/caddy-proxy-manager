@@ -53,4 +53,25 @@ func TestWAFSurgeGroupsByRoute(t *testing.T) {
 	if key := dedupeKey(got[0]); key != "waf_attack_surge|route_id=7" {
 		t.Errorf("cooldown key = %q", key)
 	}
+
+	e := &Evaluator{}
+	cfg := Config{WAFSurgeThreshold: 3, CooldownSeconds: 1800}
+	e.dispatch(t.Context(), db, cfg, got[0])
+	for _, q := range []string{
+		"UPDATE routes SET domain='renamed.example' WHERE id=7",
+		"UPDATE routes SET route_binding=hex(randomblob(16)) WHERE id=7",
+		"UPDATE routes SET route_binding=hex(randomblob(16)) WHERE id=7",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+		alerts := wafAttackSurge(t.Context(), db, cfg)
+		if len(alerts) != 1 {
+			t.Fatalf("alerts = %+v", alerts)
+		}
+		e.dispatch(t.Context(), db, cfg, alerts[0])
+	}
+	if n := countAlertLog(t, db, "waf_attack_surge"); n != 3 {
+		t.Fatalf("got %d alerts, want one per binding", n)
+	}
 }

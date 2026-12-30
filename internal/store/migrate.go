@@ -8,6 +8,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -156,6 +157,12 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 		return fmt.Errorf("goose provider: %w", err)
 	}
 
+	nodeHistory := upTo == 0 || upTo >= 193
+	if (upTo == 0 || upTo >= 189) && os.Getenv("HPG_TELEMETRY_DRAINED") != "1" {
+		if err := requireTelemetryDrain(ctx, db, nodeHistory); err != nil {
+			return err
+		}
+	}
 	if Driver() == "sqlite3" {
 		done, ferr := sqliteMigrationFKBracket(ctx, db)
 		if ferr != nil {
@@ -197,13 +204,59 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 	} else if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("goose up: %w", err)
 	}
-	return ensureTelemetryTriggers(ctx, db)
+	return ensureTelemetryTriggers(ctx, db, nodeHistory)
+}
+
+// Only the operator can verify the offsets on every remote agent.
+func requireTelemetryDrain(ctx context.Context, db *sql.DB, nodeHistory bool) error {
+	query := "SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='routes')"
+	if Driver() == "sqlite3" {
+		query = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='routes')"
+	}
+	var exists bool
+	if err := db.QueryRowContext(ctx, query).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	var hasTelemetry, agentTokensApplied, ownershipApplied, historyApplied bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM routes),
+		EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=20 AND is_applied=1),
+		EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=189 AND is_applied=1),
+		EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=193 AND is_applied=1)`).
+		Scan(&hasTelemetry, &agentTokensApplied, &ownershipApplied, &historyApplied); err != nil {
+		return err
+	}
+	version := 189
+	if ownershipApplied {
+		if !nodeHistory || historyApplied {
+			return nil
+		}
+		version = 193
+	}
+	// Deleting the last route can leave queued records. Before 189 there
+	// are no cutoffs, so check for agents that can still submit logs.
+	if !hasTelemetry {
+		switch {
+		case ownershipApplied:
+			query = "SELECT EXISTS(SELECT 1 FROM telemetry_host_cutoffs)"
+		case agentTokensApplied:
+			query = "SELECT EXISTS(SELECT 1 FROM caddy_nodes WHERE agent_token_hash IS NOT NULL)"
+		default:
+			return nil
+		}
+		if err := db.QueryRowContext(ctx, query).Scan(&hasTelemetry); err != nil {
+			return err
+		}
+	}
+	if hasTelemetry {
+		return fmt.Errorf("before migration %05d drain access and WAF logs on every node, then set HPG_TELEMETRY_DRAINED=1 for this upgrade (docs/MULTI_NODE.md)", version)
+	}
+	return nil
 }
 
 // Logical restores include tables and the goose version, but omit triggers.
 // Ensure these on boot under the migration lock as well as on upgrade. Capture
 // OLD names in the same transaction for every route writer, including bulk edits.
-func ensureTelemetryTriggers(ctx context.Context, db *sql.DB) error {
+func ensureTelemetryTriggers(ctx context.Context, db *sql.DB, nodeHistory bool) error {
 	sqlite := Driver() == "sqlite3"
 	const served = `OLD.domain_verified = 1 AND OLD.status IN ('active','dns_ok','pending_ssl','pending_dns')`
 	newServed := strings.ReplaceAll(served, "OLD.", "NEW.")
@@ -229,15 +282,20 @@ func ensureTelemetryTriggers(ctx context.Context, db *sql.DB) error {
 		}
 		return "LOWER(TRIM(TRAILING '.' FROM " + list + ".hostname))"
 	}
-	cutoffs := func(src, from, where string) string {
+	cutoffs := func(src, from, where, node string) string {
+		table, columns := "telemetry_host_cutoffs", "host,path_prefix,segment_only"
+		if node != "" {
+			table, columns = "telemetry_node_releases", "node_id,"+columns
+			node += ", "
+		}
 		length := "CHAR_LENGTH"
 		upsert := " ON DUPLICATE KEY UPDATE released_at=GREATEST(released_at,CURRENT_TIMESTAMP);"
 		if sqlite {
 			length = "length"
-			upsert = " ON CONFLICT(host,path_prefix,segment_only) DO UPDATE SET released_at=max(released_at,excluded.released_at);"
+			upsert = " ON CONFLICT(" + columns + ") DO UPDATE SET released_at=max(released_at,excluded.released_at);"
 		}
-		return "INSERT INTO telemetry_host_cutoffs (host, path_prefix, segment_only, released_at) " +
-			"SELECT " + host("names_list") + ", " + src + "path_prefix, (" + src + "upstream_external AND " + src + "strip_path_prefix), CURRENT_TIMESTAMP" +
+		return "INSERT INTO " + table + " (" + columns + ",released_at) " +
+			"SELECT " + node + host("names_list") + ", " + src + "path_prefix, (" + src + "upstream_external AND " + src + "strip_path_prefix), CURRENT_TIMESTAMP" +
 			" FROM " + from + names(src) + " AS names_list WHERE " + length + "(" + host("names_list") + ") BETWEEN 1 AND 255" + where + upsert
 	}
 	// A path or placement change affects every name. Otherwise record only
@@ -246,9 +304,11 @@ func ensureTelemetryTriggers(ctx context.Context, db *sql.DB) error {
 		return matcherChanged + " OR NOT EXISTS (SELECT 1 FROM " + names(other) + " AS kept WHERE " +
 			host("kept") + " = " + host("names_list") + ")"
 	}
-	update := cutoffs("OLD.", "", " AND (NOT ("+newServed+") OR "+different("NEW.")+")") +
-		cutoffs("NEW.", "", " AND "+newServed+" AND ("+different("OLD.")+")")
-	peer := cutoffs("r.", "routes r, ", " AND r.id=OLD.route_id AND "+strings.ReplaceAll(served, "OLD.", "r."))
+	removed := " AND (NOT (" + newServed + ") OR " + different("NEW.") + ")"
+	update := cutoffs("OLD.", "", removed, "") +
+		cutoffs("NEW.", "", " AND "+newServed+" AND ("+different("OLD.")+")", "")
+	peerWhere := " AND r.id=OLD.route_id AND " + strings.ReplaceAll(served, "OLD.", "r.")
+	peer := cutoffs("r.", "routes r, ", peerWhere, "")
 	trigger := func(name, event, condition, body string) string {
 		stmt := "CREATE TRIGGER IF NOT EXISTS telemetry_" + name + " " + event
 		if sqlite {
@@ -263,13 +323,29 @@ func ensureTelemetryTriggers(ctx context.Context, db *sql.DB) error {
 	if sqlite {
 		enable = trigger("route_resume", "AFTER UPDATE ON routes", resume, "UPDATE routes SET telemetry_since=CURRENT_TIMESTAMP WHERE id=NEW.id;")
 	}
-	for _, stmt := range []string{
+	statements := []string{
 		enable,
 		trigger("route_update", "AFTER UPDATE ON routes", changed, update),
-		trigger("route_delete", "AFTER DELETE ON routes", served, cutoffs("OLD.", "", "")),
+		trigger("route_delete", "AFTER DELETE ON routes", served, cutoffs("OLD.", "", "", "")),
 		trigger("peer_update", "AFTER UPDATE ON route_node_assignments", "OLD.node_id <> NEW.node_id", peer),
 		trigger("peer_delete", "AFTER DELETE ON route_node_assignments", "1=1", peer),
-	} {
+	}
+	if nodeHistory {
+		// Record only formerly served matchers. Capture fan-out before a route
+		// deletion cascades to its assignments (MySQL skips child triggers).
+		released := func(where string) string {
+			return cutoffs("OLD.", "", where, "OLD.caddy_node_id") +
+				cutoffs("OLD.", "route_node_assignments a, ", " AND a.route_id=OLD.id"+where, "a.node_id")
+		}
+		oldPeer := cutoffs("r.", "routes r, ", peerWhere, "OLD.node_id")
+		statements = append(statements,
+			trigger("node_route_update", "BEFORE UPDATE ON routes", changed, released(removed)),
+			trigger("node_route_delete", "BEFORE DELETE ON routes", served, released("")),
+			trigger("node_peer_update", "BEFORE UPDATE ON route_node_assignments", "OLD.node_id <> NEW.node_id OR OLD.route_id <> NEW.route_id", oldPeer),
+			trigger("node_peer_delete", "BEFORE DELETE ON route_node_assignments", "1=1", oldPeer),
+		)
+	}
+	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("install telemetry trigger: %w", err)
 		}

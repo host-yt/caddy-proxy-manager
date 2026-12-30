@@ -190,14 +190,16 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		}
 		// Attribute the event to a route on THIS node. Trust nothing from the
 		// client: resolve server-side from the authenticated nodeID + the event's
-		// host/uri (Coraza does not emit a route id). Unattributable events are
-		// stored with NULL route_id. Correct attribution is what makes the
-		// per-route WAF view, scoped-admin visibility, and per-route pruning work.
+		// host/uri (Coraza does not emit a route id). Keep the original matcher
+		// inputs for released routes too, excluding the reserved panel host.
+		host := accesslog.NormalizeHost(item.Host)
+		if entries, found := idx[host]; !found || entries != nil {
+			e.RouteHost = host
+			e.RoutePath, _, _ = strings.Cut(item.URI, "?")
+		}
 		if route := idx.lookup(item.Host, item.URI); route.id > 0 {
 			e.RouteID = sql.NullInt64{Int64: route.id, Valid: true}
 			e.RouteBinding = &route.binding
-			e.RouteHost = accesslog.NormalizeHost(item.Host)
-			e.RoutePath, _, _ = strings.Cut(item.URI, "?")
 		} else {
 			e.RouteID = sql.NullInt64{}
 		}
