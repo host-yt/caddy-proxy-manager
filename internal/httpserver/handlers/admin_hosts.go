@@ -345,6 +345,9 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 			&hr.Req24h, &hr.Err24h,
 			&groupIDRaw, &hr.GroupName, &hr.GroupColor,
 		); err == nil {
+			if !seeAll && hr.Status == "failed" {
+				hr.LastError = routes.PushFailedMessage
+			}
 			if groupIDRaw > 0 {
 				hr.GroupID = sql.NullInt64{Int64: groupIDRaw, Valid: true}
 			}
@@ -386,7 +389,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 			h.Logger.Error("hosts list node apply states", "err", err)
 		}
 		for i := range d.Hosts {
-			fillApplyState(&d.Hosts[i], states[d.Hosts[i].RouteID])
+			fillApplyState(&d.Hosts[i], states[d.Hosts[i].RouteID], seeAll)
 		}
 	}
 
@@ -397,7 +400,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 var applyRank = map[string]int{routes.ApplyApplied: 1, routes.ApplyUnknown: 2, routes.ApplyPending: 3, routes.ApplyFailed: 4}
 
 // fillApplyState folds per-node apply states into the row's badge fields.
-func fillApplyState(hr *hostRow, nodes []routes.NodeApply) {
+func fillApplyState(hr *hostRow, nodes []routes.NodeApply, seeAll bool) {
 	parts := make([]string, 0, len(nodes))
 	for _, n := range nodes {
 		hr.ApplyTotal++
@@ -408,7 +411,7 @@ func fillApplyState(hr *hostRow, nodes []routes.NodeApply) {
 			hr.ApplyState = n.State
 		}
 		p := n.NodeName + ": " + n.State
-		if n.Error != "" {
+		if seeAll && n.Error != "" {
 			p += " (" + n.Error + ")"
 		}
 		if n.Attempts > 0 {

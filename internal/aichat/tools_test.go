@@ -58,7 +58,7 @@ func TestAnthropicChatWithToolsPayload(t *testing.T) {
 	if err := json.Unmarshal(ct.body, &req); err != nil {
 		t.Fatalf("unmarshal req: %v", err)
 	}
-	if len(req.Tools) != 1 || req.Tools[0].Name != "list_nodes" {
+	if len(req.Tools) != 1 || req.Tools[0].Name != "list_nodes" || req.ToolChoice != nil {
 		t.Fatalf("tools not serialized: %+v", req.Tools)
 	}
 	if len(req.Tools[0].InputSchema) == 0 {
@@ -108,7 +108,7 @@ func TestOpenAIChatWithToolsPayload(t *testing.T) {
 	if err := json.Unmarshal(ct.body, &req); err != nil {
 		t.Fatalf("unmarshal req: %v", err)
 	}
-	if len(req.Tools) != 1 || req.Tools[0].Type != "function" || req.Tools[0].Function.Name != "list_nodes" {
+	if len(req.Tools) != 1 || req.Tools[0].Type != "function" || req.Tools[0].Function.Name != "list_nodes" || req.ToolChoice != "" {
 		t.Fatalf("tools not serialized: %+v", req.Tools)
 	}
 	if req.Stream {
@@ -142,6 +142,38 @@ func TestOpenAIToolResultSerialization(t *testing.T) {
 	}
 	if !strings.Contains(body, `"tool_calls"`) {
 		t.Fatalf("assistant tool_calls not serialized: %s", body)
+	}
+}
+
+func TestFinalToolTurnKeepsDefinitions(t *testing.T) {
+	msgs := []Message{
+		{Role: RoleUser, Content: "list nodes"},
+		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "call_1", Name: "list_nodes", Arguments: json.RawMessage(`{}`)}}},
+		{Role: RoleTool, ToolCallID: "call_1", Content: `{"nodes":[]}`},
+	}
+	for _, tc := range []struct {
+		client Client
+		choice string
+	}{
+		{&anthropicClient{}, `{"type":"none"}`},
+		{&openaiClient{}, `"none"`},
+		{&openrouterClient{}, `"none"`},
+	} {
+		t.Run(tc.client.Provider(), func(t *testing.T) {
+			ct := withTransport(t, `{}`)
+			opts := Options{Temperature: -1, DisableToolCalls: true}
+			if _, err := tc.client.ChatWithTools(context.Background(), msgs, opts, sampleTools); err != nil {
+				t.Fatal(err)
+			}
+			var req map[string]json.RawMessage
+			if err := json.Unmarshal(ct.body, &req); err != nil {
+				t.Fatal(err)
+			}
+			if string(req["tool_choice"]) != tc.choice || !strings.Contains(string(req["tools"]), "list_nodes") ||
+				strings.Count(string(req["messages"]), "call_1") != 2 {
+				t.Fatalf("unexpected final request: %s", ct.body)
+			}
+		})
 	}
 }
 

@@ -12,10 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ErrNotFound is returned when a session does not exist or belongs to another user.
 var ErrNotFound = errors.New("chatstore: session not found")
+
+var ErrSessionLimit = errors.New("chatstore: session limit reached")
 
 // Session represents a single AI chat thread.
 type Session struct {
@@ -46,10 +50,11 @@ func New(db *sql.DB) *Store {
 	return &Store{db: db}
 }
 
+const insertSession = `INSERT INTO ai_chat_sessions (user_id, title, provider) VALUES (?, ?, ?)`
+
 // CreateSession inserts a new session row and returns its auto-increment id.
 func (s *Store) CreateSession(ctx context.Context, userID int64, title, provider string) (int64, error) {
-	const q = `INSERT INTO ai_chat_sessions (user_id, title, provider) VALUES (?, ?, ?)`
-	res, err := s.db.ExecContext(ctx, q, userID, title, provider)
+	res, err := s.db.ExecContext(ctx, insertSession, userID, title, provider)
 	if err != nil {
 		return 0, fmt.Errorf("chatstore: create session: %w", err)
 	}
@@ -60,14 +65,62 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, title, provider
 	return id, nil
 }
 
+// Serialize creates on the owner row so the count and insert share one limit.
+func (s *Store) CreateClientSession(ctx context.Context, userID int64, title, provider string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var owner int64
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = ?"+store.ForUpdate(), userID).Scan(&owner); err != nil {
+		return 0, err
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM ai_chat_sessions WHERE user_id = ?", owner).Scan(&count); err != nil {
+		return 0, err
+	}
+	if count >= 100 {
+		return 0, ErrSessionLimit
+	}
+	res, err := tx.ExecContext(ctx, insertSession, owner, title, provider)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// ClientSessionFull runs under the user's stream lease and reserves room for a reply.
+func (s *Store) ClientSessionFull(ctx context.Context, userID, sessionID int64) (bool, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_chat_messages m
+		JOIN ai_chat_sessions s ON s.id = m.session_id WHERE s.user_id = ? AND s.id = ?`, userID, sessionID).Scan(&count)
+	return count >= 199, err
+}
+
 // AppendMessage inserts a message into a session owned by userID and returns
 // its id. Ownership is re-checked inside the INSERT: a session id can be freed
 // and reused by another user while a reply is still being generated, so an
 // earlier check alone is not enough. Returns ErrNotFound on a foreign/missing id.
 func (s *Store) AppendMessage(ctx context.Context, userID, sessionID int64, role, content string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("chatstore: begin append: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Lock the session against pruning before inserting. Two messages can
+	// share a timestamp, so only the INSERT's row count proves ownership.
+	if _, err := tx.ExecContext(ctx, `UPDATE ai_chat_sessions SET updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND user_id = ?`, sessionID, userID); err != nil {
+		return 0, fmt.Errorf("chatstore: update session activity: %w", err)
+	}
 	const q = `INSERT INTO ai_chat_messages (session_id, role, content)
 		SELECT id, ?, ? FROM ai_chat_sessions WHERE id = ? AND user_id = ?`
-	res, err := s.db.ExecContext(ctx, q, role, content, sessionID, userID)
+	res, err := tx.ExecContext(ctx, q, role, content, sessionID, userID)
 	if err != nil {
 		return 0, fmt.Errorf("chatstore: append message: %w", err)
 	}
@@ -79,6 +132,9 @@ func (s *Store) AppendMessage(ctx context.Context, userID, sessionID int64, role
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, fmt.Errorf("chatstore: append message last-id: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("chatstore: commit append: %w", err)
 	}
 	return id, nil
 }

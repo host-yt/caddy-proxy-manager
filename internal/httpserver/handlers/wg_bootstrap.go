@@ -51,6 +51,7 @@ type WGBootstrapHandler struct {
 	// so this resync is the only thing that adds it (healthy) or removes the
 	// stale route (unhealthy). Also fired when geoip_db_present changes.
 	OnWstunnelHealthy func(nodeID int64)
+	statsByNode       sync.Map // node ID -> *nodeStats
 }
 
 // bootstrapToken reads the token from an `Authorization: Bearer` header, or
@@ -556,28 +557,21 @@ const maxLinkBytesPerSec = 100_000_000_000 / 8
 // even a first report can't claim an arbitrary byte count.
 const bandwidthFirstReportWindow = time.Hour
 
-// lastStatsReport tracks, per node+pubkey, the wall-clock time of the last
-// accepted stats report. In-memory only (resets on restart) - it exists to
-// bound implausible deltas, not as a source of truth; DB counters remain so.
-var lastStatsReport sync.Map // key: "<nodeID>|<pubkey>" -> time.Time
+// Serialize counter baselines per node. Only a complete peer snapshot can
+// tell us which timestamps to retire after deletion or key rotation.
+type nodeStats struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
 
-// bandwidthCeiling returns the max plausible byte delta for one peer given
-// the elapsed time since its last report, and records now as the new
-// last-seen time. Unknown elapsed (first report since process start) falls
-// back to bandwidthFirstReportWindow rather than allowing an unbounded value.
-func bandwidthCeiling(nodeID int64, pubkey string, now time.Time) int64 {
-	key := strconv.FormatInt(nodeID, 10) + "|" + pubkey
+func bandwidthCeiling(last, now time.Time) int64 {
 	elapsed := bandwidthFirstReportWindow
-	if v, ok := lastStatsReport.Load(key); ok {
-		last, _ := v.(time.Time)
+	if !last.IsZero() {
 		if !now.After(last) {
-			// No time has passed since the last report, so there is no new
-			// allowance - and the newer timestamp stays.
 			return 0
 		}
 		elapsed = now.Sub(last)
 	}
-	lastStatsReport.Store(key, now)
 	return int64(elapsed.Seconds() * maxLinkBytesPerSec)
 }
 
@@ -717,58 +711,61 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 		id             int64
 		prevRx, prevTx int64
 	}
-	now := time.Now()
+	state, _ := h.statsByNode.LoadOrStore(nodeID, &nodeStats{last: make(map[string]time.Time)})
+	stats := state.(*nodeStats)
+	stats.mu.Lock()
+	defer stats.mu.Unlock()
+
 	prev := map[string]prevRow{}
-	if rows, err := db.QueryContext(ctx,
+	rows, err := db.QueryContext(ctx,
 		`SELECT pubkey, id, prev_rx_bytes, prev_tx_bytes FROM customer_wg_peer WHERE node_id = ? AND pubkey IS NOT NULL`,
-		nodeID); err == nil {
-		for rows.Next() {
-			var pk string
-			var pr prevRow
-			if rows.Scan(&pk, &pr.id, &pr.prevRx, &pr.prevTx) == nil {
-				prev[pk] = pr
-			}
+		nodeID)
+	if err != nil {
+		http.Error(w, "peer counters unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pk string
+		var pr prevRow
+		if err := rows.Scan(&pk, &pr.id, &pr.prevRx, &pr.prevTx); err != nil {
+			http.Error(w, "peer counters unavailable", http.StatusServiceUnavailable)
+			return
 		}
-		rows.Close()
+		prev[pk] = pr
+	}
+	if rows.Err() != nil {
+		http.Error(w, "peer counters unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	for pk := range stats.last {
+		if _, ok := prev[pk]; !ok {
+			delete(stats.last, pk)
+		}
 	}
 
-	// One accounting pass per peer: a repeated key would reuse the same
-	// counter baseline and add its delta again.
-	seen := make(map[string]bool, len(body.Stats))
+	now := time.Now()
 	for _, s := range body.Stats {
-		if seen[s.Pubkey] {
-			continue
-		}
-		seen[s.Pubkey] = true
-		// pubkey is base64 of a 32-byte key (44 chars). The agent now reports
-		// EVERY configured peer including never-handshook ones (epoch 0) so the
-		// panel can show "provisioned but never connected"; we still must NOT
-		// clobber a good last_handshake with 0 - see the COALESCE-style guard.
-		if len(s.Pubkey) != 44 {
-			continue
-		}
-		ep := sql.NullString{String: s.Endpoint, Valid: s.Endpoint != ""}
-		// Reset-safe delta: a counter that went backwards means wg reset it
-		// (rekey/restart), so the new raw value IS the delta since last report.
 		pr, known := prev[s.Pubkey]
-		var rxDelta, txDelta int64
-		if known {
-			if s.RxBytes >= pr.prevRx {
-				rxDelta = s.RxBytes - pr.prevRx
-			} else {
-				rxDelta = s.RxBytes
-			}
-			if s.TxBytes >= pr.prevTx {
-				txDelta = s.TxBytes - pr.prevTx
-			} else {
-				txDelta = s.TxBytes
-			}
+		if !known || len(s.Pubkey) != 44 {
+			continue
+		}
+		delete(prev, s.Pubkey) // Use each baseline only once per report.
+		ep := sql.NullString{String: s.Endpoint, Valid: s.Endpoint != ""}
+		// After a counter reset the new raw value is the delta.
+		rxDelta, txDelta := s.RxBytes, s.TxBytes
+		if s.RxBytes >= pr.prevRx {
+			rxDelta -= pr.prevRx
+		}
+		if s.TxBytes >= pr.prevTx {
+			txDelta -= pr.prevTx
 		}
 		// NODE_WG-02: clamp both deltas to what's physically plausible over the
 		// elapsed time since this node+peer last reported, so a compromised or
 		// buggy agent can't inflate cumulative_*_bytes (billing/metering) with
 		// one implausible report.
-		ceiling := bandwidthCeiling(nodeID, s.Pubkey, now)
+		last := stats.last[s.Pubkey]
+		ceiling := bandwidthCeiling(last, now)
 		if rxDelta > ceiling {
 			h.Logger.Warn("wg stats: rx delta exceeds plausible ceiling, clamping",
 				"node_id", nodeID, "delta", rxDelta, "ceiling", ceiling)
@@ -800,15 +797,18 @@ func (h *WGBootstrapHandler) NodePeerStatsReport(w http.ResponseWriter, r *http.
 			        prev_rx_bytes        = ?,
 			        prev_tx_bytes        = ?,
 			        endpoint             = ?
-			  WHERE node_id = ? AND pubkey = ?`,
+			  WHERE id = ? AND node_id = ? AND pubkey = ?`,
 			hsEpoch, hsTime, s.RxBytes, s.TxBytes,
-			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, nodeID, s.Pubkey); err != nil {
+			rxDelta, txDelta, s.RxBytes, s.TxBytes, ep, pr.id, nodeID, s.Pubkey); err != nil {
 			h.Logger.Error("wg stats: peer counter update failed",
 				"node_id", nodeID, "err", err)
 			continue
 		}
+		if now.After(last) {
+			stats.last[s.Pubkey] = now
+		}
 		// Record a usage sample only when there was traffic, for history graphs.
-		if known && (rxDelta > 0 || txDelta > 0) {
+		if rxDelta > 0 || txDelta > 0 {
 			_, _ = db.ExecContext(ctx,
 				`INSERT INTO customer_wg_peer_usage_sample (peer_id, node_id, rx_delta, tx_delta) VALUES (?, ?, ?, ?)`,
 				pr.id, nodeID, rxDelta, txDelta)
