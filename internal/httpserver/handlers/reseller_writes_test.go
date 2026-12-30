@@ -1136,6 +1136,80 @@ func TestPackageClientRouteEdits(t *testing.T) {
 	save(false)
 }
 
+func TestPackageClientRouteCreate(t *testing.T) {
+	h, _ := packageHandlers(t)
+	db := h.DB()
+	client := &ClientHandlers{DB: h.DB, Logger: h.Logger, Routes: h.Routes}
+	sess := &auth.Session{UserID: 1, Role: "client"}
+	form := url.Values{
+		"service_id": {"1"}, "domain": {"client.example"}, "upstream_port": {"10002"},
+		"ssl": {"1"}, "websocket": {"1"},
+	}
+	create := func(wantErr string) {
+		t.Helper()
+		rec := packagePost(client.RouteCreate, sess, "", form)
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || rec.Code != http.StatusSeeOther {
+			t.Fatalf("want %q, got %d %v (%v)", wantErr, rec.Code, loc, err)
+		}
+		if got := loc.Query().Get("err"); (got == "") != (wantErr == "") || !strings.Contains(got, wantErr) {
+			t.Fatalf("want %q, got %q", wantErr, got)
+		}
+		if wantErr != "" && countRows(t, db, "SELECT COUNT(*) FROM routes") != 1 {
+			t.Fatal("refusal created a route")
+		}
+	}
+	create("feature not granted by package: ssl")
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'ssl')")
+	create("feature not granted by package: websocket")
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'websocket')")
+	packageExec(t, db, "UPDATE reseller_plans SET max_domains_total=1 WHERE id=9")
+	create("reseller domain limit")
+	packageExec(t, db, "UPDATE reseller_plans SET max_domains_total=2 WHERE id=9")
+	create("")
+	if countRows(t, db, `SELECT COUNT(*) FROM routes WHERE domain='client.example'
+		AND ssl_enabled=1 AND websocket=1 AND domain_verified=0`) != 1 {
+		t.Fatal("granted client host missing or already verified")
+	}
+}
+
+func TestPackageScopedPanelEditAfterServiceMove(t *testing.T) {
+	for _, kind := range []string{"host", "stream"} {
+		t.Run(kind, func(t *testing.T) {
+			h, _ := packageHandlers(t)
+			db := h.DB()
+			packageExec(t, db, "INSERT INTO clients (id,user_id) VALUES (2,2)")
+			sess := &auth.Session{UserID: 3, Role: "admin", Restricted: true}
+			handler, query := h.HostsUpdate, "s.backend_ip, r.backend_ip_override"
+			form := baseEditForm()
+			form.Set("cache_enabled", "1")
+			if kind == "stream" {
+				packageExec(t, db, `INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port)
+					VALUES (7,1,1,'tcp',15000,9000)`)
+				handler, query = h.StreamsUpdate, "SELECT sr.caddy_node_id, sv.client_id, sr.protocol"
+				form = url.Values{"listen_port": {"15001"}, "match_mode": {"any"}}
+			}
+			// The initial scope check saw client 1. The write must not inherit
+			// the platform-direct client's exemption from package grants.
+			moved := false
+			setMTLSSQLHook(t, func(exec func(string) error, q string) error {
+				if !moved && strings.Contains(q, query) {
+					moved = true
+					return exec("UPDATE services SET client_id=2 WHERE id=1")
+				}
+				return nil
+			})
+			if rec := packagePost(handler, sess, "7", form); !moved || rec.Code != http.StatusForbidden {
+				t.Fatalf("moved=%v status=%d location=%s", moved, rec.Code, rec.Header().Get("Location"))
+			}
+			if countRows(t, db, "SELECT COUNT(*) FROM routes WHERE cache_enabled=1") != 0 ||
+				countRows(t, db, "SELECT COUNT(*) FROM stream_routes WHERE listen_port=15001") != 0 {
+				t.Fatal("out-of-scope edit was persisted")
+			}
+		})
+	}
+}
+
 func TestPackageCloneEgress(t *testing.T) {
 	h, sess := packageHandlers(t)
 	db := h.DB()
@@ -1156,6 +1230,104 @@ func TestPackageCloneEgress(t *testing.T) {
 	clone(1)
 	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'egress')")
 	clone(2)
+}
+
+func TestPackageHostEgressPlanChange(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "UPDATE plans SET allow_egress_ip=1 WHERE id=1")
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'egress')")
+	// The package still allows egress when the service loses its entitlement.
+	changed := false
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if !changed && strings.Contains(query, "s.backend_ip, r.backend_ip_override") {
+			changed = true
+			return exec("UPDATE plans SET allow_egress_ip=0 WHERE id=1")
+		}
+		return nil
+	})
+	form := baseEditForm()
+	form.Set("outbound_ip_mode", "random")
+	form.Set("tag", "refused")
+	loc := packagePost(h.HostsUpdate, sess, "7", form).Header().Get("Location")
+	if !changed || !strings.Contains(loc, "plan+does+not+allow+custom+egress") {
+		t.Fatalf("plan change=%v response=%s", changed, loc)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM routes WHERE id=7 AND (outbound_ip_mode='random' OR tag='refused')") != 0 {
+		t.Fatal("refused egress edit changed the host")
+	}
+}
+
+func TestPackageWeightedPoolAfterDowngrade(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	h.Routes.WeightedLBAvailable = true
+	form := baseEditForm()
+	form.Set("ssl", "1")
+	form.Set("lb_policy", "weighted_round_robin")
+	form["upstream_host[]"] = []string{"10.9.9.10", "10.9.9.11"}
+	form["upstream_port[]"] = []string{"10002", "10003"}
+	form["upstream_weight[]"] = []string{"2", "3"}
+	save := func(refuse bool) {
+		t.Helper()
+		loc := packagePost(h.HostsUpdate, sess, "7", form).Header().Get("Location")
+		if loc == "" || strings.Contains(loc, "err=") != refuse || (refuse && !strings.Contains(loc, "weighted_lb")) {
+			t.Fatalf("refuse=%v response=%s", refuse, loc)
+		}
+	}
+	save(true)
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'weighted_lb')")
+	save(false)
+	packageExec(t, db, "UPDATE resellers SET reseller_plan_id=NULL WHERE id=7")
+	form.Set("tag", "retained")
+	save(false)
+	form["upstream_enabled[]"] = []string{"1", "0"}
+	save(false)
+	form["upstream_enabled[]"] = []string{"1", "1"}
+	form.Set("tag", "refused")
+	save(true)
+	if countRows(t, db, `SELECT COUNT(*) FROM route_upstreams u JOIN routes r ON r.id=u.route_id
+		WHERE r.id=7 AND r.tag='retained' AND r.status='active' AND r.lb_policy='weighted_round_robin'
+		AND u.port=10003 AND u.enabled=0`) != 1 {
+		t.Fatal("refusal changed the saved pool or its host")
+	}
+}
+
+func TestPackageWildcardEdit(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "UPDATE plans SET wildcard_enabled=1 WHERE id=1")
+	packageExec(t, db, "INSERT INTO dns_providers (name,provider,api_token_enc) VALUES ('locked.example','cloudflare','x')")
+	form := baseEditForm()
+	form.Set("ssl", "1")
+	form.Set("wildcard_enabled", "1")
+	form.Set("wildcard_zone", "locked.example")
+	save := func(refuse bool) {
+		t.Helper()
+		loc := packagePost(h.HostsUpdate, sess, "7", form).Header().Get("Location")
+		if loc == "" || strings.Contains(loc, "err=") != refuse {
+			t.Fatalf("refuse=%v response=%s", refuse, loc)
+		}
+	}
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'wildcard')")
+	save(true)
+	packageExec(t, db, "UPDATE reseller_plan_features SET feature='dns01' WHERE reseller_plan_id=9")
+	save(true)
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'wildcard')")
+	save(false)
+
+	// Losing the grants and provider must not block an unrelated edit,
+	// including when an older row stores the zone in mixed case.
+	packageExec(t, db, "DELETE FROM reseller_plan_features WHERE reseller_plan_id=9")
+	packageExec(t, db, "DELETE FROM dns_providers WHERE name='locked.example'")
+	packageExec(t, db, "UPDATE routes SET wildcard_zone='Locked.Example' WHERE id=7")
+	form.Set("tag", "retained")
+	save(false)
+	if countRows(t, db, "SELECT COUNT(*) FROM routes WHERE id=7 AND wildcard_enabled=1 AND tag='retained'") != 1 {
+		t.Fatal("existing wildcard was lost on save")
+	}
+	form.Del("wildcard_enabled")
+	save(false)
 }
 
 func TestPackageLegacyHostDefaults(t *testing.T) {
@@ -1202,6 +1374,8 @@ func TestPackageStreamMatcherChanges(t *testing.T) {
 		{"sni", "*.example", "a.b.example", true},
 		{"sni", "db.example", "*.example", true},
 		{"sni", "DB.EXAMPLE,web.example", "db.example", false},
+		{"rdp", "Team", "Team", false},
+		{"rdp", "team", "TEAM/User", false},
 		{"rdp", "Team", "team/user", false},
 		{"rdp", "team/user", "team", true},
 		{"rdp", "team", "", true},

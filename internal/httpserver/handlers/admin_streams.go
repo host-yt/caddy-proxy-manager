@@ -966,8 +966,8 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		listenPort = p
 	}
-	_, all, ok := h.adminClientScope(ctx, sess)
-	if !ok {
+	allowed, all, ok := h.adminClientScope(ctx, sess)
+	if !ok || (!all && !allowed[cur.clientID]) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -1286,7 +1286,7 @@ func (u streamUpdate) checkGrant(ctx context.Context, tx *sql.Tx, id int64) erro
 		for _, v := range parseCSVList(u.MatchValues) {
 			if !slices.ContainsFunc(old, func(s string) bool {
 				if mode == "rdp" {
-					return strings.HasPrefix(v, strings.ToLower(s))
+					return strings.HasPrefix(strings.ToLower(v), strings.ToLower(s))
 				}
 				return streamHostCovers(s, v)
 			}) {

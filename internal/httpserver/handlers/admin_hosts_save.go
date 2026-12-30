@@ -290,7 +290,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		_ = h.DB().QueryRowContext(r.Context(),
 			"SELECT COALESCE(wildcard_enabled,0), COALESCE(wildcard_zone,'') FROM routes WHERE id = ?", id).Scan(&oldWild, &oldZone)
 		var n int
-		if oldWild && oldZone == wildcardZone {
+		if oldWild && strings.EqualFold(oldZone, wildcardZone) {
 			n = 1
 		} else if err := h.DB().QueryRowContext(r.Context(),
 			"SELECT COUNT(*) FROM dns_providers WHERE name = ?", wildcardZone).Scan(&n); err != nil {
@@ -314,7 +314,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		outboundIPMode = "default"
 	}
 	outboundIP := strings.TrimSpace(r.FormValue("outbound_ip"))
-	// Plan gate: check whether the plan allows non-default egress.
 	editPath := "/admin/hosts/" + strconv.FormatInt(id, 10) + "/edit"
 	// Hard block: reject save when a module-gated feature is on but the node lacks
 	// the Caddy module. Effective capability = the per-node operator-declared flag
@@ -356,20 +355,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if rateEnabled && !effRate {
 			redirectWithFlash(w, r, editPath, "", "Rate limiting requires the caddy-ratelimit module. Enable RATE_LIMIT_AVAILABLE, or tick Rate limit under Module capabilities on the node edit page once Caddy is built with it.")
-			return
-		}
-	}
-	if outboundIPMode != "default" {
-		var planAllowEgress bool
-		_ = h.DB().QueryRowContext(r.Context(),
-			`SELECT COALESCE(p.allow_egress_ip,0)
-			   FROM routes r
-			   JOIN services s ON s.id = r.service_id
-			   JOIN plans p ON p.id = s.plan_id
-			  WHERE r.id = ?`, id,
-		).Scan(&planAllowEgress)
-		if !planAllowEgress {
-			redirectWithFlash(w, r, editPath, "", "egress: plan does not allow custom egress IP")
 			return
 		}
 	}
@@ -1094,8 +1079,8 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Scope resolution may query the DB. Do it before taking the writer connection.
-	_, all, scopeOK := h.adminClientScope(ctx, sess)
-	if !scopeOK || sess == nil {
+	allowed, all, scopeOK := h.adminClientScope(ctx, sess)
+	if !scopeOK || sess == nil || (!all && !allowed[ownerClientID]) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -1121,6 +1106,17 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
 		return
+	}
+
+	// Keep the service plan entitlement stable through the package check and save.
+	if outboundIPMode != "default" {
+		var planAllowEgress bool
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			`SELECT p.allow_egress_ip FROM services s JOIN plans p ON p.id=s.plan_id
+			 WHERE s.id=?`+store.ForUpdate(), serviceID).Scan(&planAllowEgress); err != nil || !planAllowEgress {
+			redirectWithFlash(w, r, editPath, "", "egress: plan does not allow custom egress IP")
+			return
+		}
 	}
 
 	// Re-check the hostname claims INSIDE the tx: the pre-checks above race a

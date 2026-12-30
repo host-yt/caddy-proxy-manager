@@ -791,7 +791,8 @@ func (h *AdminHandlers) HostsRetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if err := h.Routes.VerifyDNS(ctx, 0, id); errors.Is(err, routes.ErrVerifyTokenMissing) {
+	newProof, err := h.Routes.VerifyDNSWithResult(ctx, 0, id)
+	if errors.Is(err, routes.ErrVerifyTokenMissing) {
 		redirectWithFlash(w, r, "/admin/hosts/"+itoa64(id)+"/edit", "", "Domain not verified. Publish the TXT record shown on the host and retry.")
 		return
 	} else if err != nil {
@@ -804,7 +805,11 @@ func (h *AdminHandlers) HostsRetry(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "admin.host.retry", Entity: "route", EntityID: itoa64(id),
 	})
-	redirectWithFlash(w, r, "/admin/hosts", "Retry triggered", "")
+	flash := "Retry triggered"
+	if newProof {
+		flash = "Domain verified"
+	}
+	redirectWithFlash(w, r, "/admin/hosts", flash, "")
 }
 
 // HostsRegenerateSecret rotates the inbound bearer for an external-upstream

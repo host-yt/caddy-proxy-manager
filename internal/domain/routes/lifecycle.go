@@ -662,12 +662,19 @@ func (s *Service) reserveRouteNodes(ctx context.Context, tx *sql.Tx, routeID int
 // VerifyDNS re-runs the DNS check for an existing route and re-pushes
 // to Caddy if it transitions to dns_ok.
 func (s *Service) VerifyDNS(ctx context.Context, clientID, routeID int64) error {
+	_, err := s.VerifyDNSWithResult(ctx, clientID, routeID)
+	return err
+}
+
+// VerifyDNSWithResult reports whether this attempt established ownership.
+// VerifyDomainToken already advances a newly verified route.
+func (s *Service) VerifyDNSWithResult(ctx context.Context, clientID, routeID int64) (bool, error) {
 	_, _, err := s.VerifyDomainToken(ctx, clientID, routeID)
 	if errors.Is(err, ErrAlreadyVerified) {
 		s.advanceRoute(ctx, routeID)
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // txtContains is the DNS TXT proof lookup. Var so tests can stub DNS.
