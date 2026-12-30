@@ -333,6 +333,10 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		fbErr(w, http.StatusBadRequest, "plan not found")
 		return
 	}
+	if scope.Limited && reseller.RequireNodeGroup(ctx, tx, rid, nodeGroupID) != nil {
+		fbErr(w, http.StatusForbidden, errPlacementNotGranted.Error())
+		return
+	}
 	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
 		fbErr(w, http.StatusBadRequest, "backend_ip not allowed")
 		return
@@ -441,6 +445,8 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 			fbErr(w, http.StatusConflict, "no node available")
 		case errors.Is(err, routes.ErrNodeAtCapacity):
 			fbErr(w, http.StatusConflict, "node reached max_routes while creating; retry")
+		case errors.Is(err, quota.ErrDomainQuota):
+			fbErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, routes.ErrMaxDomains):
 			fbErr(w, http.StatusConflict, "plan domain limit reached")
 		case errors.Is(err, routes.ErrMaxPorts):

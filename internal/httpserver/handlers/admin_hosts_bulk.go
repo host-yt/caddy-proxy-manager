@@ -254,38 +254,56 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 // tenant than the caller (a super admin moved or released it). Safe to show.
 var errSelfClientOutOfScope = errors.New("your admin client belongs to a different reseller - ask a super admin to reassign it")
 
-// ensureAdminClient returns the self-client for an admin, creating it on first
+// lookupAdminClient returns zero if the admin has no self-client yet.
+// Preflight can screen tunnel ownership without reserving a client slot.
+func lookupAdminClient(ctx context.Context, db rowQuerier, userID, resellerID int64) (int64, error) {
+	const lookup = "SELECT id, reseller_id FROM clients WHERE user_id = ?"
+	query := lookup
+	if _, ok := db.(*sql.Tx); ok && store.ForUpdate() != "" {
+		// Avoid starting a quota snapshot before the reseller lock.
+		query = lookup + " FOR UPDATE"
+	}
+	var id int64
+	var owner sql.NullInt64
+	err := db.QueryRowContext(ctx, query, userID).Scan(&id, &owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if owner.Int64 != resellerID || owner.Valid != (resellerID > 0) {
+		return 0, errSelfClientOutOfScope
+	}
+	return id, nil
+}
+
+// ensureAdminClientTx returns the self-client for an admin, creating it on first
 // use. Each user has at most one clients row (uq_clients_user). resellerID is
 // the caller's Session.ResellerID: a new self-client carries it, so hosts and
 // streams they self-provision stay inside their reseller scope (scope is
 // derived from clients.reseller_id). An existing self-client whose owner
 // differs is refused, never re-owned: ownership changes only through the
 // super-admin assign/release action, and rewriting it here would undo one.
-func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64) (int64, error) {
-	var id int64
-	var curReseller sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT id, reseller_id FROM clients WHERE user_id = ?", userID).Scan(&id, &curReseller)
-	if err == nil {
-		if curReseller.Int64 != resellerID || curReseller.Valid != (resellerID > 0) {
-			return 0, errSelfClientOutOfScope
-		}
-		return id, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+func ensureAdminClientTx(ctx context.Context, tx *sql.Tx, userID, resellerID int64) (int64, error) {
+	id, err := lookupAdminClient(ctx, tx, userID, resellerID)
+	if err != nil || id != 0 {
+		return id, err
 	}
 	var resellerCol any
 	if resellerID > 0 {
+		if err := (&quota.Service{}).CanCreateClient(ctx, tx, resellerID); err != nil {
+			return 0, err
+		}
 		resellerCol = resellerID
 	}
-	res, err := db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		"INSERT INTO clients (user_id, display_name, reseller_id) VALUES (?, ?, ?)",
 		userID, "admin (self)", resellerCol)
 	if err != nil {
 		return 0, err
 	}
-	id, _ = res.LastInsertId()
-	return id, nil
+	return res.LastInsertId()
 }
 
 // ensureAdminPlan returns the id of the "_admin-self" plan, creating it
@@ -328,21 +346,29 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 }
 
 // Hosts and imports both provision inside the route creation transaction.
-func (h *AdminHandlers) adminServiceProvisioner(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID int64) func(*sql.Tx) (int64, error) {
-	return h.adminServiceProvisionerWithResolution(ctx, clientID, backendIP, port, planID, nodeGroupID, 0, false)
+func (h *AdminHandlers) adminServiceProvisioner(ctx context.Context, sess *auth.Session, backendIP string, port int, planID, nodeGroupID int64) routes.ServiceProvisioner {
+	return h.adminServiceProvisionerWithResolution(ctx, sess, backendIP, port, planID, nodeGroupID, 0, false)
 }
 
-func (h *AdminHandlers) adminServiceProvisionerWithResolution(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) func(*sql.Tx) (int64, error) {
-	return func(tx *sql.Tx) (int64, error) {
+func (h *AdminHandlers) adminServiceProvisionerWithResolution(ctx context.Context, sess *auth.Session, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) routes.ServiceProvisioner {
+	return func(tx *sql.Tx) (int64, int64, error) {
+		clientID, err := ensureAdminClientTx(ctx, tx, sess.UserID, sess.ResellerID)
+		if err != nil {
+			if errors.Is(err, errSelfClientOutOfScope) {
+				return 0, 0, err
+			}
+			h.Logger.Error("admin hosts: ensure client", "err", err)
+			return 0, 0, errors.New("could not provision admin client")
+		}
 		id, err := ensureAdminServiceWithResolution(ctx, tx, h.Quota, clientID, backendIP, port, planID, nodeGroupID, viaWGPeerID, resolveNodeSide)
 		if err != nil {
 			if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
-				return 0, err
+				return 0, 0, err
 			}
 			h.Logger.Error("admin hosts: ensure service", "err", err)
-			return 0, errors.New("could not provision admin service")
+			return 0, 0, errors.New("could not provision admin service")
 		}
-		return id, nil
+		return clientID, id, nil
 	}
 }
 

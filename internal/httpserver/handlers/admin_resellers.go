@@ -321,7 +321,8 @@ func (h *AdminHandlers) ResellerAssignClient(w http.ResponseWriter, r *http.Requ
 		rid = &id
 	}
 	if err := h.Resellers.AssignClient(r.Context(), clientID, rid); err != nil {
-		if errors.Is(err, reseller.ErrForeignPlan) {
+		if errors.Is(err, reseller.ErrForeignPlan) || errors.Is(err, quota.ErrClientQuota) ||
+			errors.Is(err, quota.ErrServiceQuota) || errors.Is(err, quota.ErrDomainQuota) {
 			redirectWithFlash(w, r, "/admin/resellers", "", err.Error())
 			return
 		}

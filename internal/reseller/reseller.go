@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -360,7 +361,21 @@ func (s *Store) AssignClient(ctx context.Context, clientID int64, resellerID *in
 			retErr = errors.Join(retErr, err)
 		}
 	}()
-	// Take the client lock before inspecting subscriptions, as on attachment.
+	// Serialize transfers with service attachment and destination creates.
+	var current sql.NullInt64
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		"SELECT reseller_id FROM clients WHERE id=?"+store.ForUpdate(), clientID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	var change quota.Change
+	if resellerID != nil && *resellerID != current.Int64 {
+		change, err = quota.LockChange(ctx, tx, *resellerID, true)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE clients SET reseller_id = ? WHERE id = ?`, resellerID, clientID); err != nil {
 		return fmt.Errorf("reseller: assign client: %w", err)
@@ -377,6 +392,9 @@ func (s *Store) AssignClient(ctx context.Context, clientID int64, resellerID *in
 	}
 	if incompatible != 0 {
 		return ErrForeignPlan
+	}
+	if err := change.Check(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

@@ -216,6 +216,12 @@ func (s *Store) ValidatePlanBounds(ctx context.Context, resellerID, nodeGroupID 
 
 // ValidatePlanBoundsTx holds package grants stable until the plan write commits.
 func ValidatePlanBoundsTx(ctx context.Context, db *sql.Tx, resellerID, nodeGroupID int64, features []string, rateLimitRPM int) error {
+	return ValidatePlanEditTx(ctx, db, resellerID, nodeGroupID, 0, features, rateLimitRPM)
+}
+
+// ValidatePlanEditTx checks added capabilities. Keeping the same pool still
+// requires authoring permission and a package, even when no grants changed.
+func ValidatePlanEditTx(ctx context.Context, db *sql.Tx, resellerID, nodeGroupID, previousGroup int64, features []string, rateLimitRPM int) error {
 	var pol Policy
 	err := db.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 		`SELECT COALESCE(reseller_plan_id,0), can_create_plans FROM resellers
@@ -232,8 +238,9 @@ func ValidatePlanBoundsTx(ctx context.Context, db *sql.Tx, resellerID, nodeGroup
 	var cap int
 	err = db.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 		`SELECT p.rate_limit_rpm_cap FROM reseller_plans p
-		 JOIN reseller_plan_node_groups g ON g.reseller_plan_id=p.id
-		 WHERE p.id=? AND g.node_group_id=?`+store.ForUpdate(), pol.PlanID, nodeGroupID).Scan(&cap)
+		 LEFT JOIN reseller_plan_node_groups g ON g.reseller_plan_id=p.id AND g.node_group_id=?
+		 WHERE p.id=? AND (g.node_group_id IS NOT NULL OR ?)`+store.ForUpdate(),
+		nodeGroupID, pol.PlanID, previousGroup > 0 && nodeGroupID == previousGroup).Scan(&cap)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrPlanBounds{Reason: "node pool not granted by package"}
 	}
@@ -266,6 +273,22 @@ func (s FeatureScope) ServiceOwner(ctx context.Context, tx *sql.Tx, serviceID in
 		return 0, ErrPlanBounds{Reason: "service outside your scope"}
 	}
 	return rid, nil
+}
+
+// RequireNodeGroup locks the current grant through the placement write.
+func RequireNodeGroup(ctx context.Context, tx *sql.Tx, rid, groupID int64) error {
+	if rid == 0 {
+		return nil
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT g.node_group_id FROM resellers r
+		 JOIN reseller_plan_node_groups g ON g.reseller_plan_id=r.reseller_plan_id
+		 WHERE r.id=? AND r.status='active' AND g.node_group_id=?`+store.ForUpdate(), rid, groupID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPlanBounds{Reason: "node group is not granted by your package"}
+	}
+	return err
 }
 
 // RequireFeatures checks the current package in the transaction doing the write.

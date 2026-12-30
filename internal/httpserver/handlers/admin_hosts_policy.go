@@ -357,16 +357,6 @@ func (h *AdminHandlers) placementGrants(ctx context.Context, sess *auth.Session)
 	return granted, rows.Err()
 }
 
-// resellerGrantsNodeGroup reports whether a reseller's package grants the node group.
-func resellerGrantsNodeGroup(ctx context.Context, q rowQuerier, resellerID, nodeGroupID int64) (bool, error) {
-	var n int
-	err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM resellers r
-		   JOIN reseller_plan_node_groups g ON g.reseller_plan_id = r.reseller_plan_id
-		  WHERE r.id = ? AND g.node_group_id = ?`, resellerID, nodeGroupID).Scan(&n)
-	return n > 0, err
-}
-
 // servicePortOverlap reports whether [start,end] overlaps another service on the same backend.
 // IP backends compare by parsed address, so another spelling of the same IP
 // (::ffff:10.0.0.1, 2001:DB8:0::1) cannot claim ports already reserved on it.

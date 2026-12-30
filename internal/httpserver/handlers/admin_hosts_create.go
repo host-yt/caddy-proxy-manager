@@ -305,7 +305,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
+	clientID, err := lookupAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 	if err != nil {
 		h.Logger.Error("admin hosts: ensure client", "err", err)
 		msg := "could not provision admin client"
@@ -388,13 +388,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A limited admin is a tenant, not the operator: pass their clientID so the
-	// route must prove DNS ownership. Only a platform admin stays trusted.
-	ownerScope := int64(0)
-	if tenantScoped {
-		ownerScope = clientID
-	}
-	routeID, err := h.Routes.CreateWithService(ctx, ownerScope, routes.CreateInput{
+	routeID, err := h.Routes.CreateWithService(ctx, routes.CreateInput{
 		Scope:          reseller.FeatureScope{Limited: tenantScoped, ResellerID: sess.ResellerID},
 		UpstreamPort:   port,
 		UpstreamScheme: form.UpstreamScheme,
@@ -422,7 +416,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 
 		RequireClientCert: form.RequireClientCert,
 		MTLSCAID:          form.MTLSCAID,
-	}, h.adminServiceProvisionerWithResolution(ctx, clientID, form.BackendIP, port, planID, nodeGroupID, viaWGPeerID, form.ResolveNodeSide))
+	}, h.adminServiceProvisionerWithResolution(ctx, sess, form.BackendIP, port, planID, nodeGroupID, viaWGPeerID, form.ResolveNodeSide))
 	if err != nil {
 		h.Logger.Warn("admin hosts: route create", "err", err)
 		h.renderHostsNewErr(w, r, form, "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL

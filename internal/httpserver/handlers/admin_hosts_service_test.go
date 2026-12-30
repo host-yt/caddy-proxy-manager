@@ -277,7 +277,7 @@ func TestHostsCreateChecksLocalHATunnelMembers(t *testing.T) {
 	var serviceID int64
 	if err := db.QueryRow(`SELECT s.id FROM services s JOIN routes r ON r.service_id = s.id
 		JOIN route_node_assignments a ON a.route_id = r.id AND a.node_id = 2
-		WHERE r.domain = 'ha.example' AND s.backend_ip = '100.96.0.4'
+		WHERE r.domain = 'ha.example' AND r.domain_verified = 1 AND s.backend_ip = '100.96.0.4'
 		  AND r.via_wg_peer_id = 1 AND r.backend_ip_override IS NULL`).Scan(&serviceID); err != nil {
 		t.Fatalf("missing HA route with local peer selection: %v", err)
 	}
@@ -307,16 +307,16 @@ func TestHostsCreateRollsBackServiceWhenTunnelPlacementChanges(t *testing.T) {
 	db := hostTunnelPlacementDB(t)
 	ctx := t.Context()
 	h := &AdminHandlers{Logger: slog.Default(), Routes: &routes.Service{DB: db, Logger: slog.Default()}}
-	provision := h.adminServiceProvisionerWithResolution(ctx, 1, "::ffff:100.96.0.4", 80, 1, 1, 1, false)
+	provision := h.adminServiceProvisionerWithResolution(ctx, &auth.Session{UserID: 1}, "::ffff:100.96.0.4", 80, 1, 1, 1, false)
 	in := routes.CreateInput{Domain: "changed.example", UpstreamPort: 80, ViaWGPeerID: 1, Disabled: true}
-	_, err := h.Routes.CreateWithService(ctx, 0, in, func(tx *sql.Tx) (int64, error) {
-		id, err := provision(tx)
+	_, err := h.Routes.CreateWithService(ctx, in, func(tx *sql.Tx) (int64, int64, error) {
+		clientID, id, err := provision(tx)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		// The secondary loses its local member after the initial backend check.
 		_, err = tx.ExecContext(ctx, "UPDATE customer_wg_peer SET status='revoked' WHERE id=2")
-		return id, err
+		return clientID, id, err
 	})
 	if !errors.Is(err, routes.ErrTunnelNotOnNode) {
 		t.Fatalf("missing secondary member: %v", err)

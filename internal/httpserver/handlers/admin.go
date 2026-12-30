@@ -2094,14 +2094,36 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackTx(tx)
-	// F5: a reseller editing its own plan stays inside the package bounds.
+	// Compare against the locked plan so a stale form cannot restore a revoked
+	// feature. A lower RPM limit also remains editable after a cap reduction.
 	if sess.ResellerID > 0 {
-		feats := planFeatureTokens(ssl, pathRouting, websocket, wildcard, externalProxy, allowEgressIP, rateLimit)
-		if err := reseller.ValidatePlanBoundsTx(ctx, tx, sess.ResellerID, groupID, feats, rateLimit); err != nil {
+		var oldSSL, oldPath, oldWS, oldWild, oldExternal, oldEgress bool
+		var oldRate int
+		var oldGroup int64
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			`SELECT ssl_enabled, path_routing_enabled, websocket_enabled, wildcard_enabled,
+			        external_proxy_enabled, allow_egress_ip, COALESCE(rate_limit_rpm,0), node_group_id
+			 FROM plans WHERE id=? AND reseller_id=?`+store.ForUpdate(), id, sess.ResellerID).
+			Scan(&oldSSL, &oldPath, &oldWS, &oldWild, &oldExternal, &oldEgress, &oldRate, &oldGroup); err != nil {
+			redirectWithFlash(w, r, "/admin/plans", "", "plan outside your scope")
+			return
+		}
+		addedRate := 0
+		if rateLimit > oldRate {
+			addedRate = rateLimit
+		}
+		feats := planFeatureTokens(ssl && !oldSSL, pathRouting && !oldPath, websocket && !oldWS,
+			wildcard && !oldWild, externalProxy && !oldExternal, allowEgressIP && !oldEgress, addedRate)
+		if err := reseller.ValidatePlanEditTx(ctx, tx, sess.ResellerID, groupID, oldGroup, feats, addedRate); err != nil {
 			h.Logger.Warn("plan bounds check failed", "err", err)
 			redirectWithFlash(w, r, "/admin/plans", "", "plan is outside your package bounds")
 			return
 		}
+	}
+	changes, err := quota.LockPlanChanges(ctx, tx, id)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "plan quota check failed")
+		return
 	}
 	var rateLimitVal sql.NullInt32
 	if rateLimit > 0 {
@@ -2134,6 +2156,10 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 			redirectWithFlash(w, r, "/admin/plans", "", "plan not found")
 			return
 		}
+	}
+	if err := changes.Check(ctx, tx); err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "plan exceeds the reseller package quota or check failed")
+		return
 	}
 	if err := checkResellerPlan(ctx, tx, id, sess.ResellerID); err != nil {
 		redirectWithFlash(w, r, "/admin/plans", "", err.Error())
@@ -2694,12 +2720,22 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "forbidden: your account is scoped to assigned clients")
 		return
 	}
+	// LoadDefs needs the pool's only SQLite connection before BeginTx takes it.
+	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
 		return
 	}
 	defer rollbackLoginTx(tx, h.Logger)
+	// Lock the reseller before the invitation policy can open a read snapshot.
+	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
+		if qerr := h.Quota.CanCreateClient(ctx, tx, sess.ResellerID); qerr != nil {
+			h.Logger.Warn("client quota check failed", "err", qerr)
+			redirectWithFlash(w, r, "/admin/clients", "", "client quota reached or check failed")
+			return
+		}
+	}
 	// Invitations use password reset. Check the same client policy before
 	// creating either row and hold it through the account commit.
 	if invite {
@@ -2711,16 +2747,6 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		if !allowed {
 			redirectWithFlash(w, r, "/admin/clients", "", "Client invitations are unavailable while password login is disabled.")
 			return
-		}
-	}
-	// Reseller aggregate quota: cap the number of clients under the reseller.
-	if h.Quota != nil {
-		if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
-			if qerr := h.Quota.CanCreateClient(ctx, tx, sess.ResellerID); qerr != nil {
-				h.Logger.Warn("client quota check failed", "err", qerr)
-				redirectWithFlash(w, r, "/admin/clients", "", "client quota reached or check failed")
-				return
-			}
 		}
 	}
 
@@ -2738,7 +2764,6 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, _ := res.LastInsertId()
 
-	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
 	if cfErr != nil {
 		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
@@ -3116,7 +3141,8 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 
 	// IDOR guard: a restricted admin may only create services for its own tenants.
 	sess := middleware.SessionFromContext(r.Context())
-	if sess == nil || !h.scopeCheckClient(ctx, sess, clientID) {
+	clients, all, ok := h.adminClientScope(ctx, sess)
+	if sess == nil || !ok || (!all && !clients[clientID]) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: client outside your scope")
 		return
 	}
@@ -3144,7 +3170,7 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: plan outside your scope")
 		return
 	}
-	if rid != 0 && h.Quota != nil {
+	if rid != 0 {
 		if qerr := h.Quota.CanCreateService(ctx, tx, rid, planID); qerr != nil {
 			h.Logger.Warn("service quota check failed", "err", qerr)
 			redirectWithFlash(w, r, "/admin/services", "", "service quota reached or check failed")
@@ -3157,12 +3183,9 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "plan not found")
 		return
 	}
-	// A reseller admin places only on node groups its package grants, as on host create.
-	if sess.ResellerID > 0 {
-		if ok, gerr := resellerGrantsNodeGroup(ctx, tx, sess.ResellerID, nodeGroupID); gerr != nil || !ok {
-			redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
-			return
-		}
+	if !all && reseller.RequireNodeGroup(ctx, tx, rid, nodeGroupID) != nil {
+		redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
+		return
 	}
 	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, clientID, backendIP); err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
@@ -3257,8 +3280,9 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 	// moving a service into or out of another tenant's scope).
 	sess := middleware.SessionFromContext(r.Context())
 	var sourceClient int64
+	clients, all, ok := h.adminClientScope(ctx, sess)
 	if err := db.QueryRowContext(ctx, "SELECT client_id FROM services WHERE id=?", id).Scan(&sourceClient); err != nil ||
-		!h.scopeCheckClient(ctx, sess, sourceClient) || !h.scopeCheckClient(ctx, sess, clientID) {
+		sess == nil || !ok || (!all && (!clients[sourceClient] || !clients[clientID])) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: outside your scope")
 		return
 	}
@@ -3283,37 +3307,43 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "service not found")
 		return
 	}
-	if _, err := reseller.LockClientPlan(ctx, tx, clientID, planID, sess.ResellerID); err != nil {
+	rid, err := reseller.LockClientPlan(ctx, tx, clientID, planID, sess.ResellerID)
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: plan outside your scope")
 		return
 	}
-	var previousClient, sourceReseller int64
+	var previousClient, sourceReseller, oldPlanID, oldGroupID int64
 	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
-		`SELECT s.client_id, COALESCE(c.reseller_id,0) FROM services s JOIN clients c ON c.id=s.client_id
-		 WHERE s.id=?`+store.ForUpdate(), id).Scan(&previousClient, &sourceReseller); err != nil ||
+		`SELECT s.client_id, COALESCE(c.reseller_id,0), s.plan_id, COALESCE(s.node_group_id,0)
+		 FROM services s JOIN clients c ON c.id=s.client_id
+		 WHERE s.id=?`+store.ForUpdate(), id).Scan(&previousClient, &sourceReseller, &oldPlanID, &oldGroupID); err != nil ||
 		previousClient != sourceClient || (sess.ResellerID != 0 && sess.ResellerID != sourceReseller) {
 		redirectWithFlash(w, r, "/admin/services", "", "service not found")
 		return
+	}
+	var change quota.Change
+	if sourceReseller != rid || oldPlanID != planID {
+		change, err = quota.LockChange(ctx, tx, rid, sourceReseller != rid)
+		if err != nil {
+			redirectWithFlash(w, r, "/admin/services", "", "service quota check failed")
+			return
+		}
 	}
 	if n, err := routes.RoutesOutsidePorts(ctx, tx, id, portStart, portEnd); err != nil || n > 0 {
 		redirectWithFlash(w, r, "/admin/services", "", "port range excludes ports used by existing routes; move or delete them first")
 		return
 	}
 
-	var nodeGroupID, oldGroupID int64
+	var nodeGroupID int64
 	if err := tx.QueryRowContext(ctx, "SELECT node_group_id FROM plans WHERE id = ?", planID).Scan(&nodeGroupID); err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "plan not found")
 		return
 	}
-	// Only a move is gated, so a service the platform placed stays editable.
-	if sess != nil && sess.ResellerID > 0 {
-		_ = tx.QueryRowContext(ctx, "SELECT COALESCE(node_group_id,0) FROM services WHERE id = ?", id).Scan(&oldGroupID)
-		if nodeGroupID != oldGroupID {
-			if ok, gerr := resellerGrantsNodeGroup(ctx, tx, sess.ResellerID, nodeGroupID); gerr != nil || !ok {
-				redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
-				return
-			}
-		}
+	// Keep an existing placement editable after a package change.
+	if !all && (nodeGroupID != oldGroupID || sourceReseller != rid) &&
+		reseller.RequireNodeGroup(ctx, tx, rid, nodeGroupID) != nil {
+		redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
+		return
 	}
 	if err := routes.CheckServiceBackend(ctx, tx, id, nodeGroupID, clientID, backendIP); err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
@@ -3333,6 +3363,10 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		clientID, name, backendIP, portStart, portEnd, planID, nodeGroupID, extRef, notesVal, id); err != nil {
 		h.Logger.Error("service update", "err", err)
 		redirectWithFlash(w, r, "/admin/services", "", "update failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
+		return
+	}
+	if err := change.Check(ctx, tx); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "service exceeds the reseller package quota or check failed")
 		return
 	}
 	if previousClient != clientID {
