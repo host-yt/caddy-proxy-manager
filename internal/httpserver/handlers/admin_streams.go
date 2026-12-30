@@ -1236,14 +1236,41 @@ func coversCIDRs(outer, inner string) bool {
 	if outer == inner {
 		return true
 	}
-	ranges := parseCSVList(outer)
+	// A true entry covers the whole prefix. A false entry records one
+	// fully covered child. Each child is promoted only once, so reaching
+	// the same parent again completes the pair, even with duplicate CIDRs.
+	covered := make(map[netip.Prefix]bool)
+	for _, raw := range parseCSVList(outer) {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil {
+			continue
+		}
+		p = p.Masked()
+		for !covered[p] {
+			covered[p] = true
+			if p.Bits() == 0 {
+				break
+			}
+			p = netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
+			if _, seen := covered[p]; !seen {
+				covered[p] = false
+				break
+			}
+		}
+	}
+
+	// Every inner prefix must be covered directly or by an ancestor.
 	for _, raw := range parseCSVList(inner) {
 		p, err := netip.ParsePrefix(raw)
-		if err != nil || !slices.ContainsFunc(ranges, func(s string) bool {
-			q, err := netip.ParsePrefix(s)
-			return err == nil && q.Bits() <= p.Bits() && q.Contains(p.Addr())
-		}) {
+		if err != nil {
 			return false
+		}
+		p = p.Masked()
+		for !covered[p] {
+			if p.Bits() == 0 {
+				return false
+			}
+			p = netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
 		}
 	}
 	return true
