@@ -384,10 +384,21 @@ serves, which is the anchor placement plus any active-active fan-out peer in
 - **Access log** (`POST /internal/access-log`): each batch resolves against an
   index of the authenticated node's own routes. Hosts match the primary domain
   and proven aliases only, and the longest matching `path_prefix` wins, so
-  several path-routed routes on one domain are told apart. A line for a host
-  the node does not serve is dropped, never attributed elsewhere.
-- **WAF events** (`POST /api/node/waf/events`): same index, same rules; a
-  client-supplied `route_id` is ignored and resolved server-side.
+  several path-routed routes on one domain are told apart. The panel host from
+  `APP_URL` takes precedence over exact and wildcard tenant matches. Panel and
+  unmatched lines are dropped. Malformed lines do not interrupt a batch.
+- **WAF events** (`POST /api/node/waf/events`) use the same host reservation.
+  The panel derives the source node from the bearer token and resolves the
+  route server-side. Unmatched events remain available to unrestricted admins
+  and are excluded from surge alerts. Each serving node has its own retention
+  limit. Former nodes share a limit per route, separate from events with an
+  unknown source node.
+
+Both stores strip query strings under `/auth/` and `/api/wg/`. Migration 00183
+also removes stored `/auth/` queries. Historical access logs lack a host field,
+so their original route attribution stays unchanged. WAF events already stored
+for the panel hostname remain visible under their original route attribution
+until retention removes them.
 
 The property both uphold: a stolen node token can lie about that node's own
 traffic, and cannot touch another node's or another tenant's history.

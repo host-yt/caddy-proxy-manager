@@ -1,7 +1,4 @@
 // Package wafevents stores and retrieves WAF event records.
-// Events are kept in waf_events; attributed rows are trimmed to maxPerRoute per
-// route by PruneRoute, which the ingest caller runs once per batch (not per
-// insert - see InsertIfNew).
 package wafevents
 
 import (
@@ -12,14 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/accesslog"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
-const maxPerRoute = 10_000
+const (
+	maxPerRoute     = 10_000
+	maxUnattributed = 20_000
+)
 
 // Event is one WAF event record.
 type Event struct {
 	ID             int64
+	NodeID         sql.NullInt64
 	RouteID        sql.NullInt64
 	TS             time.Time
 	Severity       string
@@ -55,36 +57,29 @@ type Store struct {
 // New returns a Store backed by db.
 func New(db func() *sql.DB) *Store { return &Store{db: db} }
 
-// Insert appends one event and trims older rows beyond maxPerRoute for that route.
-// Prune is best-effort; a transient failure never discards the newly inserted event.
+const insertEventSQL = `INSERT INTO waf_events (node_id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message)
+	VALUES (?,?,?,?,?,?,?,?,?,?)`
+
+// Bound the stored time and redact only after computing the replay key.
+func (e Event) insertArgs() []any {
+	ts := e.TS.UTC()
+	if now := time.Now().UTC(); ts.After(now) {
+		ts = now.Truncate(time.Second)
+	}
+	return []any{e.NodeID, e.RouteID, ts, e.Severity, e.RuleID, e.Action,
+		e.RemoteIP, e.Host, accesslog.RedactURI(e.URI), e.Message}
+}
+
+// Insert appends one event and trims its node's history on a best-effort basis.
 func (s *Store) Insert(ctx context.Context, e Event) error {
 	db := s.db()
 	if db == nil {
 		return nil
 	}
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO waf_events (route_id,ts,severity,rule_id,action,remote_ip,host,uri,message)
-		 VALUES (?,?,?,?,?,?,?,?,?)`,
-		e.RouteID, e.TS, e.Severity, e.RuleID, e.Action, e.RemoteIP, e.Host, e.URI, e.Message,
-	); err != nil {
+	if _, err := db.ExecContext(ctx, insertEventSQL, e.insertArgs()...); err != nil {
 		return err
 	}
-	if e.RouteID.Valid {
-		// Keep only maxPerRoute most recent rows per route.
-		_, _ = db.ExecContext(ctx,
-			`DELETE FROM waf_events
-			 WHERE route_id = ?
-			   AND id NOT IN (
-			       SELECT id FROM (
-			           SELECT id FROM waf_events
-			           WHERE route_id = ?
-			           ORDER BY ts DESC, id DESC
-			           LIMIT ?
-			       ) sub
-			   )`,
-			e.RouteID, e.RouteID, maxPerRoute,
-		)
-	}
+	_ = s.Prune(ctx, e.NodeID, e.RouteID)
 	return nil
 }
 
@@ -99,7 +94,7 @@ func (s *Store) Insert(ctx context.Context, e Event) error {
 // Per-route pruning is NOT done here: it is a sort over up to maxPerRoute rows
 // and running it once per event made a 500-event batch exceed the ingest timeout
 // (node-agent then retried the whole backlog forever). Callers prune once per
-// distinct route after the batch via PruneRoute.
+// distinct route after the batch via Prune.
 func (s *Store) InsertIfNew(ctx context.Context, e Event, key string) (bool, error) {
 	db := s.db()
 	if db == nil {
@@ -118,11 +113,7 @@ func (s *Store) InsertIfNew(ctx context.Context, e Event, key string) (bool, err
 	if n, _ := res.RowsAffected(); n == 0 {
 		return false, nil // already ingested: drop the replay
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO waf_events (route_id,ts,severity,rule_id,action,remote_ip,host,uri,message)
-		 VALUES (?,?,?,?,?,?,?,?,?)`,
-		e.RouteID, e.TS, e.Severity, e.RuleID, e.Action, e.RemoteIP, e.Host, e.URI, e.Message,
-	); err != nil {
+	if _, err := tx.ExecContext(ctx, insertEventSQL, e.insertArgs()...); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -156,9 +147,7 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 		return nil, err
 	}
 	defer seen.Close()
-	ins, err := tx.PrepareContext(ctx,
-		`INSERT INTO waf_events (route_id,ts,severity,rule_id,action,remote_ip,host,uri,message)
-		 VALUES (?,?,?,?,?,?,?,?,?)`)
+	ins, err := tx.PrepareContext(ctx, insertEventSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -184,10 +173,7 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue // already ingested: drop the replay
 		}
-		e := &events[i]
-		if _, err := ins.ExecContext(ctx,
-			e.RouteID, e.TS, e.Severity, e.RuleID, e.Action, e.RemoteIP, e.Host, e.URI, e.Message,
-		); err != nil {
+		if _, err := ins.ExecContext(ctx, events[i].insertArgs()...); err != nil {
 			return nil, err
 		}
 		inserted[i] = true
@@ -198,56 +184,72 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 	return inserted, nil
 }
 
-// PruneRoute trims waf_events for one route to its maxPerRoute newest rows.
-// Best-effort: run once per distinct route after a batch of inserts, not per
-// event. No-op for routeID <= 0: unattributed (route_id NULL) rows have NO
-// per-route bound - PruneUnattributed caps them globally instead.
-func (s *Store) PruneRoute(ctx context.Context, routeID int64) error {
-	db := s.db()
-	if db == nil || routeID <= 0 {
-		return nil
-	}
-	_, err := db.ExecContext(ctx,
-		`DELETE FROM waf_events
-		 WHERE route_id = ?
-		   AND id NOT IN (
-		       SELECT id FROM (
-		           SELECT id FROM waf_events
-		           WHERE route_id = ?
-		           ORDER BY ts DESC, id DESC
-		           LIMIT ?
-		       ) sub
-		   )`,
-		routeID, routeID, maxPerRoute,
-	)
-	return err
-}
-
-// maxUnattributed caps waf_events rows with NULL route_id - events whose host/uri
-// matched no configured route (scanners, bare-IP probes). It is the ONLY bound on
-// those rows, which a WAF sees in high volume, so without it the table grows
-// without limit under scan traffic.
-const maxUnattributed = 20_000
-
-// PruneUnattributed trims NULL-route rows to the newest maxUnattributed. Best-
-// effort: run once per batch that inserted any unattributed event.
-func (s *Store) PruneUnattributed(ctx context.Context) error {
+// Prune trims the reporting node and the separate pre-00183 pool for the
+// same route. No new node batch will ever report a NULL source.
+func (s *Store) Prune(ctx context.Context, nodeID, routeID sql.NullInt64) error {
 	db := s.db()
 	if db == nil {
 		return nil
 	}
-	_, err := db.ExecContext(ctx,
-		`DELETE FROM waf_events
-		 WHERE route_id IS NULL
-		   AND id NOT IN (
-		       SELECT id FROM (
-		           SELECT id FROM waf_events
-		           WHERE route_id IS NULL
-		           ORDER BY ts DESC, id DESC
-		           LIMIT ?
-		       ) sub
-		   )`, maxUnattributed,
-	)
+	if nodeID.Valid {
+		if err := prunePool(ctx, db, nodeID, routeID); err != nil {
+			return err
+		}
+	}
+	return prunePool(ctx, db, sql.NullInt64{}, routeID)
+}
+
+// A cutoff by insert ID leaves concurrent inserts alone.
+func prunePool(ctx context.Context, db *sql.DB, nodeID, routeID sql.NullInt64) error {
+	scope := "node_id IS NULL"
+	var args []any
+	if nodeID.Valid {
+		scope = "node_id = ?"
+		args = append(args, nodeID.Int64)
+	}
+	keep := maxUnattributed
+	if routeID.Valid {
+		scope += " AND route_id = ?"
+		args = append(args, routeID.Int64)
+		keep = maxPerRoute
+	} else {
+		scope += " AND route_id IS NULL"
+	}
+	args = append(args, args...)
+	_, err := db.ExecContext(ctx, `DELETE FROM waf_events WHERE `+scope+`
+		AND id < (SELECT id FROM (
+			SELECT id FROM waf_events WHERE `+scope+`
+			ORDER BY id DESC LIMIT 1 OFFSET ?
+		) cutoff)`, append(args, keep-1)...)
+	return err
+}
+
+// PruneOrphans covers routes that no longer receive events. Former placements
+// share one cap per route so rotating nodes cannot grow history indefinitely.
+// Pre-00183 rows keep a separate cap. For unmatched events, only a missing
+// source node makes the event an orphan.
+func (s *Store) PruneOrphans(ctx context.Context) error {
+	db := s.db()
+	if db == nil {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, `DELETE FROM waf_events WHERE id IN (
+		SELECT id FROM (
+			SELECT e.id, e.route_id,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY e.route_id, (e.node_id IS NULL) ORDER BY e.id DESC
+			       ) AS position_in_route
+			  FROM waf_events e
+			  LEFT JOIN caddy_nodes n ON n.id = e.node_id
+			  LEFT JOIN route_node_assignments a ON a.route_id = e.route_id AND a.node_id = e.node_id
+			  LEFT JOIN routes r ON r.id = e.route_id
+			       AND (r.caddy_node_id = e.node_id OR a.node_id IS NOT NULL)
+			       AND r.status IN ('pending_dns','dns_ok','active','pending_ssl')
+			       AND r.domain_verified = 1
+			 WHERE n.id IS NULL OR (e.route_id IS NOT NULL AND r.id IS NULL)
+		) ranked
+		WHERE position_in_route > CASE WHEN route_id IS NULL THEN ? ELSE ? END
+	)`, maxUnattributed, maxPerRoute)
 	return err
 }
 
@@ -291,12 +293,12 @@ func (s *Store) Recent(ctx context.Context, routeID int64, n int) ([]Event, erro
 		args []any
 	)
 	if routeID > 0 {
-		q = `SELECT id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
+		q = `SELECT id,node_id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
 		            acknowledged_at,acknowledged_by
 		     FROM waf_events WHERE route_id = ? ORDER BY ts DESC, id DESC LIMIT ?`
 		args = []any{routeID, n}
 	} else {
-		q = `SELECT id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
+		q = `SELECT id,node_id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
 		            acknowledged_at,acknowledged_by
 		     FROM waf_events ORDER BY ts DESC, id DESC LIMIT ?`
 		args = []any{n}
@@ -414,7 +416,7 @@ func (s *Store) Filtered(ctx context.Context, f Filter) ([]Event, error) {
 	}
 
 	where, args := wafFilterWhere(f)
-	q := `SELECT id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
+	q := `SELECT id,node_id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
 	             acknowledged_at,acknowledged_by
 	      FROM waf_events` + where + ` ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
@@ -474,7 +476,7 @@ func scanEvents(rows *sql.Rows) ([]Event, error) {
 	for rows.Next() {
 		var e Event
 		if err := rows.Scan(
-			&e.ID, &e.RouteID, &e.TS,
+			&e.ID, &e.NodeID, &e.RouteID, &e.TS,
 			&e.Severity, &e.RuleID, &e.Action,
 			&e.RemoteIP, &e.Host, &e.URI, &e.Message, &e.CreatedAt,
 			&e.AcknowledgedAt, &e.AcknowledgedBy,

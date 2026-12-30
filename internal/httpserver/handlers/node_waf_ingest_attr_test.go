@@ -165,3 +165,99 @@ func TestWAFRouteIndexResolveWildcard(t *testing.T) {
 		t.Errorf("exact host route lost to wildcard: %d", got)
 	}
 }
+
+func TestWAFIngestBoundsFutureTimestamp(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET agent_token_hash = SHA2('test', 256) WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET aliases_verified = '*.example' WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	dbf := func() *sql.DB { return db }
+	h := &NodeWAFIngestHandler{
+		DB: dbf, WAFEvents: wafevents.New(dbf), Logger: slog.Default(), PanelHost: "Panel.example",
+	}
+	body := `{"events":[
+		{"ts":"2099-01-01T00:00:00Z","severity":"high","action":"blocked","rule_id":"1","host":"locked.example","node_id":2},
+		{"ts":"2099-01-02T00:00:00Z","severity":"high","action":"blocked","rule_id":"1","host":"locked.example","node_id":2},
+		{"ts":"2099-01-01T00:00:00Z","severity":"high","action":"blocked","rule_id":"2","host":"panel.example:443","route_id":7,"uri":"/auth/reset?token=dummy","tx_id":"a"},
+		{"ts":"0001-01-01T00:00:00Z","severity":"high","action":"blocked","rule_id":"3","host":"locked.example"}
+	]}`
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/node/waf/events", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer test")
+		rr := httptest.NewRecorder()
+		h.Ingest(rr, req)
+		return rr
+	}
+	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
+		if strings.Contains(query, "route_node_assignments") {
+			return sql.ErrConnDone
+		}
+		return nil
+	})
+	if rr := post(); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("index failure = %d, want 503", rr.Code)
+	}
+	setMTLSSQLHook(t, nil)
+	for _, want := range []string{`{"accepted":3}`, `{"accepted":0}`} {
+		rr := post()
+		if rr.Code != http.StatusOK || rr.Body.String() != want {
+			t.Fatalf("ingest = %d %s, want 200 %s", rr.Code, rr.Body.String(), want)
+		}
+	}
+	events, err := h.WAFEvents.Recent(context.Background(), 0, 10)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("events = %+v, err = %v", events, err)
+	}
+	for _, e := range events {
+		if !e.NodeID.Valid || e.NodeID.Int64 != 1 || e.TS.After(time.Now()) {
+			t.Errorf("unexpected source or timestamp: %+v", e)
+		}
+		if e.RuleID == "2" {
+			if e.RouteID.Valid || e.URI != "/auth/reset" {
+				t.Errorf("panel event = %+v", e)
+			}
+		} else if !e.RouteID.Valid || e.RouteID.Int64 != 7 {
+			t.Errorf("route event = %+v", e)
+		}
+	}
+}
+
+func TestWAFIngestPrunesLegacyPools(t *testing.T) {
+	// Exercise the batch trim independently of the hourly sweep.
+	last := wafSeenLastPrune.Swap(time.Now().Unix())
+	defer wafSeenLastPrune.Store(last)
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET agent_token_hash = SHA2('test', 256) WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	// Before 00183 neither matched nor unmatched rows had a source node.
+	if _, err := db.Exec(`WITH RECURSIVE seq(i) AS (
+		SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i < 20001
+	) INSERT INTO waf_events (route_id, ts)
+	  SELECT 7, CURRENT_TIMESTAMP FROM seq WHERE i <= 10001
+	  UNION ALL SELECT NULL, CURRENT_TIMESTAMP FROM seq`); err != nil {
+		t.Fatal(err)
+	}
+	dbf := func() *sql.DB { return db }
+	h := &NodeWAFIngestHandler{DB: dbf, WAFEvents: wafevents.New(dbf), Logger: slog.Default()}
+	body := `{"events":[{"ts":"2026-01-01T00:00:00Z","severity":"high","action":"blocked","rule_id":"1","host":"locked.example"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/node/waf/events", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer test")
+	rr := httptest.NewRecorder()
+	h.Ingest(rr, req)
+	if rr.Code != http.StatusOK || rr.Body.String() != `{"accepted":1}` {
+		t.Fatalf("ingest = %d %s", rr.Code, rr.Body.String())
+	}
+	var matched, unmatched, current int
+	if err := db.QueryRow(`SELECT SUM(node_id IS NULL AND route_id = 7),
+		SUM(node_id IS NULL AND route_id IS NULL), SUM(node_id = 1 AND route_id = 7)
+		FROM waf_events`).Scan(&matched, &unmatched, &current); err != nil {
+		t.Fatal(err)
+	}
+	if matched != 10000 || unmatched != 20000 || current != 1 {
+		t.Fatalf("matched legacy = %d, unmatched legacy = %d, current = %d", matched, unmatched, current)
+	}
+}

@@ -959,7 +959,7 @@
         "tags": ["Routes"],
         "summary": "Recent access-log entries of a route",
         "operationId": "routeAccessLogs",
-        "description": "Newest first. Same tenant boundary as GET /routes/{id}.",
+        "description": "Newest first. Same tenant boundary as GET /routes/{id}. New entries exclude the panel host. Queries under /auth/ and /api/wg/ are omitted.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } },
@@ -977,7 +977,7 @@
         "tags": ["Routes"],
         "summary": "WAF events of a route",
         "operationId": "routeWAFEvents",
-        "description": "Newest first, paginated with limit/offset. Same tenant boundary as GET /routes/{id}. `suppressed` is true when an active suppression (route or global) matches the event's rule.",
+        "description": "Newest first, paginated with limit/offset. Same tenant boundary as GET /routes/{id}. `suppressed` is true when an active suppression (route or global) matches the event's rule. Each reporting node retains its last 10,000 inserts per route. Queries under /auth/ and /api/wg/ are omitted.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } },
@@ -1668,7 +1668,7 @@
         "tags": ["Node Agent"],
         "summary": "Ingest WAF events",
         "operationId": "nodeWAFEvents",
-        "description": "Custom Caddy WAF (Coraza) module ships batches of blocked/logged events to the panel for the security dashboard. Deduped by an idempotency ledger.",
+        "description": "Coraza events are deduplicated per authenticated node. The server resolves routes and reserves the panel host. Unmatched events are retained separately per node and excluded from surge alerts. Future timestamps are capped at ingestion time. Timestamps before year 1000 UTC are skipped.",
         "security": [{ "nodeAuthToken": [] }],
         "requestBody": {
           "required": true,
@@ -1676,6 +1676,7 @@
         },
         "responses": {
           "200": { "description": "Accepted", "content": { "application/json": { "schema": { "type": "object", "properties": { "accepted": { "type": "integer" }, "deduped": { "type": "integer" } } } } } },
+          "503": { "description": "Retry the same batch if attribution or storage is unavailable." },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }

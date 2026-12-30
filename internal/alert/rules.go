@@ -412,8 +412,7 @@ func highErrorRate(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 	return out
 }
 
-// wafAttackSurge fires when the WAF blocks many requests on a single host
-// within the rolling window. Fires once per host per cooldown window.
+// A route shares one threshold and cooldown across its aliases and nodes.
 func wafAttackSurge(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 	window := cfg.WAFSurgeWindowMinutes
 	if window <= 0 {
@@ -424,11 +423,13 @@ func wafAttackSurge(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 		threshold = 50
 	}
 	rows, err := db.QueryContext(ctx, `
-		SELECT host, COUNT(*) AS blocks
-		  FROM waf_events
-		 WHERE ts >= (`+store.DateSubParam("MINUTE")+`)
-		   AND action = 'blocked'
-		 GROUP BY host
+		SELECT we.route_id, r.domain, COUNT(*) AS blocks
+		  FROM waf_events we
+		  JOIN routes r ON r.id = we.route_id
+		 WHERE we.ts >= (`+store.DateSubParam("MINUTE")+`)
+		   AND we.ts <= `+store.Now()+`
+		   AND we.action = 'blocked'
+		 GROUP BY we.route_id, r.domain
 		HAVING blocks >= ?
 		 ORDER BY blocks DESC
 		 LIMIT 10`,
@@ -444,17 +445,21 @@ func wafAttackSurge(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 	defer rows.Close()
 	var out []Alert
 	for rows.Next() {
-		var host string
-		var blocks int64
-		if err := rows.Scan(&host, &blocks); err != nil {
+		var routeID, blocks int64
+		var domain string
+		if err := rows.Scan(&routeID, &domain, &blocks); err != nil {
 			continue
 		}
 		out = append(out, Alert{
 			RuleID:   "waf_attack_surge",
 			Severity: SeverityCritical,
-			Title:    fmt.Sprintf("WAF attack surge on %s", host),
+			Title:    fmt.Sprintf("WAF attack surge on %.235s", domain),
 			Detail:   fmt.Sprintf("%d blocked requests in last %dm", blocks, window),
-			Labels:   map[string]string{"host": host, "blocks": strconv.FormatInt(blocks, 10)},
+			Labels: map[string]string{
+				"route_id": strconv.FormatInt(routeID, 10),
+				"host":     domain,
+				"blocks":   strconv.FormatInt(blocks, 10),
+			},
 		})
 	}
 	return out
