@@ -286,8 +286,10 @@ func (h *AdminHandlers) loadAdminMapCounts(ctx context.Context, db *sql.DB, allC
 	c.Services = adminMapCount(ctx, db, "SELECT COUNT(*) FROM services s WHERE 1=1"+adminMapScopedWhere("s.client_id", allClients, scopeIDs), adminMapArgs(scopeIDs, !allClients)...)
 	c.Routes = adminMapCount(ctx, db, "SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id WHERE 1=1"+adminMapScopedWhere("s.client_id", allClients, scopeIDs), adminMapArgs(scopeIDs, !allClients)...)
 	c.ActiveRoutes = adminMapCount(ctx, db, "SELECT COUNT(*) FROM routes r JOIN services s ON s.id = r.service_id WHERE r.status='active'"+adminMapScopedWhere("s.client_id", allClients, scopeIDs), adminMapArgs(scopeIDs, !allClients)...)
-	c.Nodes = adminMapCount(ctx, db, "SELECT COUNT(*) FROM caddy_nodes")
-	c.HealthyNodes = adminMapCount(ctx, db, "SELECT COUNT(*) FROM caddy_nodes WHERE health_status='healthy' AND is_enabled=1 AND approved_at IS NOT NULL")
+	if allClients {
+		c.Nodes = adminMapCount(ctx, db, "SELECT COUNT(*) FROM caddy_nodes")
+		c.HealthyNodes = adminMapCount(ctx, db, "SELECT COUNT(*) FROM caddy_nodes WHERE health_status='healthy' AND is_enabled=1 AND approved_at IS NOT NULL")
+	}
 	c.Tunnels = adminMapCount(ctx, db, "SELECT COUNT(*) FROM customer_wg_peer p WHERE 1=1"+adminMapScopedWhere("p.client_id", allClients, scopeIDs), adminMapArgs(scopeIDs, !allClients)...)
 	c.ActiveTunnels = adminMapCount(ctx, db, "SELECT COUNT(*) FROM customer_wg_peer p WHERE p.status='active'"+adminMapScopedWhere("p.client_id", allClients, scopeIDs), adminMapArgs(scopeIDs, !allClients)...)
 	return c
@@ -449,15 +451,17 @@ func (h *AdminHandlers) loadAdminMapNodes(ctx context.Context, db *sql.DB, allCl
 	}
 	where := ""
 	args := []any{}
+	details := `COALESCE(wg_ip,''), COALESCE(tunnel_endpoint,''), COALESCE(tunnel_subnet,''), current_routes, max_routes, fwd_mtu`
 	if !allClients {
+		details = `'', '', '', 0, 0, NULL`
 		where = " WHERE id IN (" + adminMapPlaceholders(len(nodeIDs)) + ")"
 		args = adminMapArgs(nodeIDs, true)
 	}
-	q := `SELECT id, name, COALESCE(public_hostname,''), COALESCE(public_ip,''), COALESCE(wg_ip,''),
-		        health_status, is_enabled, COALESCE(tunnel_enabled,0), COALESCE(tunnel_endpoint,''), COALESCE(tunnel_subnet,''),
-		        current_routes, max_routes, fwd_mtu
+	q := `SELECT id, name, COALESCE(public_hostname,''), COALESCE(public_ip,''),
+		        health_status, is_enabled, COALESCE(tunnel_enabled,0), ` + details + `
 		 FROM caddy_nodes` + where + `
-		 ORDER BY is_enabled DESC, FIELD(health_status,'healthy','degraded','unknown','down'), priority DESC, id DESC LIMIT ?`
+		 ORDER BY is_enabled DESC, CASE health_status WHEN 'healthy' THEN 1 WHEN 'degraded' THEN 2
+		        WHEN 'unknown' THEN 3 WHEN 'down' THEN 4 ELSE 0 END, priority DESC, id DESC LIMIT ?`
 	args = append(args, adminMapNodeLimit)
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -467,8 +471,8 @@ func (h *AdminHandlers) loadAdminMapNodes(ctx context.Context, db *sql.DB, allCl
 	var out []*adminMapNode
 	for rows.Next() {
 		var n adminMapNode
-		if err := rows.Scan(&n.ID, &n.Name, &n.PublicHostname, &n.PublicIP, &n.WGIP, &n.HealthStatus, &n.Enabled,
-			&n.TunnelEnabled, &n.TunnelEndpoint, &n.TunnelSubnet, &n.CurrentRoutes, &n.MaxRoutes, &n.TunnelMTU); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.PublicHostname, &n.PublicIP, &n.HealthStatus, &n.Enabled,
+			&n.TunnelEnabled, &n.WGIP, &n.TunnelEndpoint, &n.TunnelSubnet, &n.CurrentRoutes, &n.MaxRoutes, &n.TunnelMTU); err != nil {
 			h.Logger.Warn("map nodes scan", "err", err)
 			continue
 		}

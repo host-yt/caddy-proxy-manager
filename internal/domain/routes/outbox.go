@@ -54,6 +54,27 @@ func (s *Service) markPushPending(ctx context.Context, ex execer, nodeIDs ...int
 	return nil
 }
 
+// HoldTunnelIPs ties address reuse to the first full push that includes the
+// peer deletion. The marker, holds and deletion must commit together.
+func (s *Service) HoldTunnelIPs(ctx context.Context, tx *sql.Tx, nodeID int64, ips []string) error {
+	if err := s.markPushPending(ctx, tx, nodeID); err != nil {
+		return err
+	}
+	// Collect released addresses here so ordinary config pushes need no extra writes.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM customer_wg_ip_hold
+		WHERE node_id=? AND release_seq <= (SELECT pushed_seq FROM node_push_pending WHERE node_id=?)`,
+		nodeID, nodeID); err != nil {
+		return err
+	}
+	for _, ip := range ips {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO customer_wg_ip_hold (node_id, assigned_ip, release_seq)
+			SELECT node_id, ?, seq FROM node_push_pending WHERE node_id=?`, ip, nodeID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // pendingSeq reads the marker's seq before a snapshot is built; 0 = none.
 func (s *Service) pendingSeq(ctx context.Context, nodeID int64) int64 {
 	var seq int64

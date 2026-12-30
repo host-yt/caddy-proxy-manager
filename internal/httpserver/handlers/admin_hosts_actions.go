@@ -365,6 +365,12 @@ func (h *AdminHandlers) HostsPurgeCache(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := client.PurgeCache(ctx); err != nil {
 		h.Metrics.CacheOp("purge", "fail")
+		_, all, ok := h.adminClientScope(ctx, middleware.SessionFromContext(ctx))
+		if !ok || !all {
+			h.Logger.Warn("cache purge", "id", id, "err", err)
+			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "cache purge failed")
+			return
+		}
 		if errors.Is(err, caddyapi.ErrNotFound) {
 			// 404 on every Souin path. Distinguish "panel never pushed
 			// apps.cache" from "panel pushed it but Caddy build lacks
