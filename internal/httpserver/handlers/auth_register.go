@@ -85,6 +85,9 @@ func (h *AuthHandlers) RegisterPage(w http.ResponseWriter, r *http.Request) {
 
 // RegisterSubmit handles POST /auth/register.
 func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	db := h.DB()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
@@ -94,7 +97,6 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = r.ParseForm()
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 	password := r.FormValue("password")
 	confirm := r.FormValue("confirm_password")

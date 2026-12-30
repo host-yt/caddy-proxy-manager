@@ -583,11 +583,11 @@ the panel gates the WSS config on `tunnel_wstunnel_healthy`.
 | Sessions | Random 24-byte ID, Redis-backed, 12-hour TTL, rotated on login |
 | CSRF | Per-session synchronizer token; `crypto/subtle.ConstantTimeCompare`; skips `/api/*` and safe methods |
 | API key auth | Argon2id hash; HMAC pre-screen from `APP_SECRET` for fast rejection |
-| Rate limiting | Redis sliding window: login per (email, IP), `/internal/ask` per IP, global unauthenticated POST cap |
-| Brute-force lockout | Incremental Redis counter on failed logins; locks the account after threshold |
+| Rate limiting | Redis limits for panel and portal login per (email, IP), `/internal/ask` per IP, global unauthenticated POST cap |
+| Brute-force lockout | [Shared password and second-factor limits](SECURITY.md#rate-limiting) for the panel and portal |
 | Secrets at rest | AES-256-GCM (NONCE prepended, HKDF-SHA256 key from `APP_SECRET`) for DB password in wizard state, WG private keys, DNS provider credentials, customer tunnel server keys, external route proxy secrets |
 | TLS | Caddy on-demand TLS; Let's Encrypt (ACME HTTP-01 default, DNS-01 for wildcards); staging flag for testing |
-| CAPTCHA | Cloudflare Turnstile, optional, DB-configurable without restart |
+| CAPTCHA | Optional Turnstile, hCaptcha or reCAPTCHA on panel login and password reset requests. Portal login uses a delay and a stricter per-IP limit after repeated failures. |
 | 2FA | TOTP (pquerna/otp), SMS OTP, email OTP, recovery codes (stored as argon2id hashes), WebAuthn/passkeys |
 | OIDC | coreos/go-oidc/v3; provider config in `settings` table |
 | IP trust | `TrustedRealIP` middleware honors `X-Forwarded-For` only from `APP_TRUSTED_PROXIES` CIDRs; `CloudflareIP` middleware is separately gated |

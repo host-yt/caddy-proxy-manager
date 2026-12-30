@@ -47,8 +47,7 @@ type PortalHandlers struct {
 	State    *installstate.Manager // for decrypting totp_secret_enc
 	OAuth2X  *oauth2x.Service      // social login for the portal; nil disables buttons
 	AppURL   string                // panel base URL, used to build OAuth callback URLs
-	// Auth supplies the panel's second-factor policy (methods, lockout, OTP
-	// delivery). nil fails closed: an MFA-enrolled user cannot finish.
+	// Shares password failure counters and second-factor policy with the panel.
 	Auth *AuthHandlers
 }
 
@@ -59,14 +58,12 @@ type metricsLoginEmitter interface {
 }
 
 const (
-	portalCookie      = "hpg_portal"
-	portalCSRFCookie  = "hpg_portal_csrf"
-	portalSessPrefix  = auth.PortalSessionKeyPrefix
-	portalLoginPath   = "/hpg-portal/login"
-	portalFailWindow  = 15 * time.Minute
-	portalFailIPLimit = 10
-	portalMaxBackLen  = 2048
-	portalDefaultTTL  = 12 * time.Hour
+	portalCookie     = "hpg_portal"
+	portalCSRFCookie = "hpg_portal_csrf"
+	portalSessPrefix = auth.PortalSessionKeyPrefix
+	portalLoginPath  = "/hpg-portal/login"
+	portalMaxBackLen = 2048
+	portalDefaultTTL = 12 * time.Hour
 )
 
 // portalSession is the Redis-stored record keyed by a random id in the cookie.
@@ -296,11 +293,29 @@ func (h *PortalHandlers) LoginPage(w http.ResponseWriter, r *http.Request) {
 	h.renderLogin(w, r, http.StatusOK, d)
 }
 
+// Tenant hosts cannot use the panel's domain-bound CAPTCHA key. At the
+// shared threshold, slow verification and tighten only the email/IP bucket.
+const portalStrictIPLimit = 3
+
+func (h *PortalHandlers) checkPortalPassword(ctx context.Context, email, ip, hash, password string) (int, string) {
+	slow := h.Auth.emailFailCount(ctx, email) >= loginFailMaxEmail
+	limit := loginFailIPLimit
+	if slow {
+		limit = portalStrictIPLimit
+	}
+	if h.Auth.emailIPFailCount(ctx, email, ip) >= limit {
+		return http.StatusTooManyRequests, "Too many failed attempts. Try again in a few minutes."
+	}
+	return h.Auth.verifyLoginPassword(ctx, auth.PortalPasswords, email, ip, hash, password, slow)
+}
+
 // LoginSubmit validates credentials against the users table (reusing argon2),
 // creates a portal session, and redirects back to the originally-requested URL
 // (validated same-host) or "/".
 func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !parseLoginForm(w, r) {
+		return
+	}
 	host := portalRequestHost(r)
 	if !h.verifyPortalCSRF(r) {
 		back := portalSafeBack(r.FormValue("back"), host)
@@ -314,7 +329,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	db := h.DB()
-	if db == nil {
+	if db == nil || h.Auth == nil {
 		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
 		return
 	}
@@ -324,16 +339,11 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := security.ClientIP(r)
-	if h.portalLocked(ctx, email, ip) {
-		h.renderLogin(w, r, http.StatusTooManyRequests, portalViewData{Error: "Too many failed attempts. Try again later.", Back: back, Host: host})
-		return
-	}
-
-	routeID, protect, _ := h.Portal.RouteForRequest(ctx, host, portalPathOf(back))
-
+	identity := email
 	var (
 		userID      int64
 		hash        string
+		role        string
 		isActive    bool
 		fullName    sql.NullString
 		totpEnabled bool
@@ -342,28 +352,46 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		proofEpoch  int64 // read with the hash: the epoch this password proof belongs to
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT id, password_hash, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch
+		`SELECT id, email, password_hash, role, is_active, full_name, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch
 		   FROM users WHERE email = ? LIMIT 1`, email).
-		Scan(&userID, &hash, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled, &proofEpoch)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Equalize timing against account enumeration (same trick as panel login).
-		_ = auth.VerifyPassword(decoyPasswordHash(), password)
-		h.recordPortalFail(ctx, email, ip)
-		h.auditPortalLogin(ctx, r, nil, "portal.login.fail", email, host, "unknown_email")
-		h.renderLogin(w, r, http.StatusUnauthorized, portalViewData{Error: "Invalid email or password.", Back: back, Host: host})
-		return
-	}
-	if err != nil {
+		Scan(&userID, &identity, &hash, &role, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled, &proofEpoch)
+	unknown := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !unknown {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Server error.", Back: back, Host: host})
 		return
 	}
-	if !isActive || auth.VerifyPassword(hash, password) != nil {
-		h.recordPortalFail(ctx, email, ip)
-		h.auditPortalLogin(ctx, r, &userID, "portal.login.fail", email, host, "bad_credentials")
-		h.renderLogin(w, r, http.StatusUnauthorized, portalViewData{Error: "Invalid email or password.", Back: back, Host: host})
+	// An accent-insensitive database match must behave like a missing row.
+	if strings.ToLower(identity) != email {
+		unknown, identity, hash = true, email, ""
+	}
+	status, msg := h.checkPortalPassword(ctx, identity, ip, hash, password)
+	if status == 0 && !isActive {
+		h.Auth.recordFail(ctx, identity, ip)
+		status, msg = http.StatusUnauthorized, "Invalid email or password."
+	}
+	if status != 0 {
+		if status == http.StatusUnauthorized {
+			uid, reason := &userID, "bad_credentials"
+			if unknown {
+				uid, reason = nil, "unknown_email"
+			}
+			h.auditPortalLogin(ctx, r, uid, "portal.login.fail", email, host, reason)
+		}
+		h.renderLogin(w, r, status, portalViewData{Error: msg, Back: back, Host: host})
+		return
+	}
+	email = identity
+	if allowed, err := passwordLoginAllowed(ctx, db, role); err != nil {
+		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
+		return
+	} else if !allowed && len(h.loadPortalOAuthProviders(ctx)) > 0 {
+		// The portal has no OIDC flow, so it needs an OAuth alternative.
+		h.auditPortalLogin(ctx, r, &userID, "portal.login.fail", email, host, "password_login_disabled")
+		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Password login disabled - use SSO.", Back: back, Host: host})
 		return
 	}
 
+	routeID, protect, _ := h.Portal.RouteForRequest(ctx, host, portalPathOf(back))
 	// Authorization check: the user must be granted to this protected route.
 	// We refuse to mint a session for someone with no access so a stolen
 	// portal cookie can never be replayed on a route they aren't entitled to.
@@ -376,6 +404,10 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.RDB == nil {
+		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
+		return
+	}
 	rememberMe := r.FormValue("remember_me") == "1"
 
 	// Any enrolled factor gates the session, same rule as the panel login.
@@ -384,13 +416,12 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
 			return
 		}
-		// clearPortalFails because password was correct; 2FA failures have own tracking.
-		h.clearPortalFails(ctx, email, ip)
+		h.Auth.clearFails(ctx, email, ip)
 		http.Redirect(w, r, "/hpg-portal/2fa", http.StatusSeeOther)
 		return
 	}
 
-	h.clearPortalFails(ctx, email, ip)
+	h.Auth.clearFails(ctx, email, ip)
 	if err := h.createPortalSession(ctx, w, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not create session.", Back: back, Host: host})
 		return
@@ -517,7 +548,9 @@ func (h *PortalHandlers) Portal2FAPage(w http.ResponseWriter, r *http.Request) {
 // Portal2FASend delivers an sms|email code for the pending challenge and binds
 // its ticket to the challenge record, so only this challenge can redeem it.
 func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	nonce, st := h.loadPortal2FA(ctx, r)
@@ -573,56 +606,48 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/hpg-portal/2fa?m="+method, http.StatusSeeOther)
 }
 
-// verifyPortal2FA checks code against an enrolled factor with the panel's
-// rules and returns the factor that matched ("" on failure).
-func (h *PortalHandlers) verifyPortal2FA(ctx context.Context, db *sql.DB, st *portal2FAState, method, code string) string {
-	a := h.Auth
-	if a == nil {
-		return ""
-	}
-	hasTOTP, hasSMS, hasEmail, _, def := a.twoFAOptions(ctx, st.UserID)
-	if method == "" {
-		method = def
-	}
-	if !twoFAMethodEnrolled(method, hasTOTP, hasSMS, hasEmail) {
-		return ""
-	}
+// verifyPortal2FA runs after checking enrolment and reserving an attempt.
+// An empty factor with no error means the submitted code was wrong.
+func (h *PortalHandlers) verifyPortal2FA(ctx context.Context, db *sql.DB, st *portal2FAState, method, code, ip string) (string, error) {
 	switch method {
 	case "totp":
 		secret, ok, needsUpgrade := readTOTPSecret(ctx, db, h.State, st.UserID)
-		if ctr, err := auth.MatchTOTP(secret, code, time.Now()); ok && err == nil && a.markTOTPConsumed(ctx, st.UserID, ctr) {
+		if !ok {
+			return "", auth.ErrPasswordThrottled
+		}
+		if ctr, err := auth.MatchTOTP(secret, code, time.Now()); err == nil && h.Auth.markTOTPConsumed(ctx, st.UserID, ctr) {
 			if needsUpgrade {
 				upgradeTOTPSecret(ctx, db, h.State, st.UserID, secret)
 			}
-			return "totp"
+			return "totp", nil
 		}
-		if a.tryRecoveryCode(ctx, db, st.UserID, code) {
-			return "recovery"
-		}
+		fallthrough
 	case "recovery":
-		if a.tryRecoveryCode(ctx, db, st.UserID, code) {
-			return "recovery"
+		err := tryRecoveryCode(ctx, auth.PortalPasswords, ip, db, st.UserID, code)
+		if err == nil {
+			return "recovery", nil
+		}
+		if !errors.Is(err, auth.ErrPasswordMismatch) {
+			return "", err
 		}
 	case "sms":
-		if st.OTPMethod == "sms" && st.OTPTicket != "" {
-			uid, err := auth.VerifySMSOTP(ctx, h.RDB, st.OTPTicket, strings.ReplaceAll(code, "-", ""))
-			if err == nil && uid == st.UserID {
-				return "sms"
-			}
+		uid, err := auth.VerifySMSOTP(ctx, h.RDB, st.OTPTicket, strings.ReplaceAll(code, "-", ""))
+		if err == nil && uid == st.UserID {
+			return "sms", nil
 		}
 	case "email":
-		if st.OTPMethod == "email" && st.OTPTicket != "" {
-			uid, err := auth.VerifyEmailOTP(ctx, h.RDB, st.OTPTicket, code)
-			if err == nil && uid == st.UserID {
-				return "email"
-			}
+		uid, err := auth.VerifyEmailOTP(ctx, h.RDB, st.OTPTicket, code)
+		if err == nil && uid == st.UserID {
+			return "email", nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	host := portalRequestHost(r)
 	if !h.verifyPortalCSRF(r) {
 		h.render2FA(w, r, http.StatusForbidden, portal2FAViewData{Host: host, Error: "Session expired. Please try again."})
@@ -630,7 +655,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	}
 
 	c, err := r.Cookie(portal2FACookie)
-	if err != nil || c.Value == "" {
+	if err != nil || c.Value == "" || h.Auth == nil || h.RDB == nil {
 		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return
 	}
@@ -661,45 +686,57 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		h.render2FA(w, r, http.StatusServiceUnavailable, portal2FAViewData{Host: host, Error: "Service unavailable."})
 		return
 	}
+	if st.Attempts >= portal2FAMaxAttempts {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
+	d := h.portal2FAView(ctx, st.UserID, method)
+	d.Host = host
+	d.Sent = st.OTPTicket != "" && st.OTPMethod == d.Method
+	if method == "" {
+		method = d.Method
+	}
+	if code == "" || method == "" || method != d.Method || ((method == "sms" || method == "email") && !d.Sent) {
+		d.Error = "Select an enabled method and enter a code."
+		h.retryPortal2FA(w, r, nonce, st, d, http.StatusBadRequest)
+		return
+	}
+
 	// Per-user lock shared with the panel: a fresh password login must not
 	// reset the guessing budget.
-	if h.Auth == nil || h.Auth.twoFALocked(ctx, st.UserID) {
+	var refundID string
+	if method == "recovery" || method == "totp" {
+		refundID = rand.Text()
+	}
+	allowed, last := h.Auth.reserve2FA(ctx, st.UserID, "", refundID)
+	if !allowed {
 		h.clearPortal2FACookie(w)
 		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 		return
 	}
 
-	mfa := h.verifyPortal2FA(ctx, db, &st, method, code)
+	mfa, err := h.verifyPortal2FA(ctx, db, &st, method, code, security.ClientIP(r))
+	if err != nil {
+		h.Auth.refund2FA(st.UserID, "", refundID)
+		d.Error = "Verification is busy. Please try again."
+		h.retryPortal2FA(w, r, nonce, st, d, http.StatusTooManyRequests)
+		return
+	}
 	if mfa == "" {
 		st.Attempts++
-		h.Auth.record2FAFail(ctx, st.UserID)
 		h.auditPortalLogin(ctx, r, &st.UserID, "portal.2fa.fail", st.Email, st.Host, "bad_code")
 		if h.Metrics != nil {
 			h.Metrics.LoginEvent("fail", "portal", method)
 		}
-		if st.Attempts >= portal2FAMaxAttempts {
+		if last || st.Attempts >= portal2FAMaxAttempts {
 			// Consumed by GetDel above; do not re-mint. Force re-login.
 			h.clearPortal2FACookie(w)
 			http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
 			return
 		}
-		remaining := time.Until(time.Unix(st.ExpiresAt, 0))
-		if remaining <= 0 {
-			h.clearPortal2FACookie(w)
-			http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
-			return
-		}
-		// Re-mint with original expiry (not a fresh portal2FATTR window).
-		b2, _ := json.Marshal(st)
-		_ = h.RDB.Set(ctx, portal2FARedisPfx+nonce, b2, remaining).Err()
-		http.SetCookie(w, &http.Cookie{
-			Name: portal2FACookie, Value: nonce, Path: "/hpg-portal",
-			HttpOnly: true, Secure: h.Secure, SameSite: h.SameSite,
-		})
-		d := h.portal2FAView(ctx, st.UserID, method)
-		d.Host, d.Error = host, "Invalid code. Try again."
-		d.Sent = st.OTPTicket != "" && st.OTPMethod == d.Method
-		h.render2FA(w, r, http.StatusUnauthorized, d)
+		d.Error = "Invalid code. Try again."
+		h.retryPortal2FA(w, r, nonce, st, d, http.StatusUnauthorized)
 		return
 	}
 
@@ -717,6 +754,25 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		h.Metrics.LoginEvent("success", "portal", mfa)
 	}
 	http.Redirect(w, r, st.Back, http.StatusSeeOther)
+}
+
+// Restore a GETDEL challenge even if verification exhausted the handler
+// deadline. The original absolute expiry still bounds every retry.
+func (h *PortalHandlers) retryPortal2FA(w http.ResponseWriter, r *http.Request, nonce string, st portal2FAState, d portal2FAViewData, status int) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	remaining := time.Until(time.Unix(st.ExpiresAt, 0))
+	b, err := json.Marshal(st)
+	if err != nil || remaining <= 0 || h.RDB.Set(ctx, portal2FARedisPfx+nonce, b, remaining).Err() != nil {
+		h.clearPortal2FACookie(w)
+		http.Redirect(w, r, "/hpg-portal/login", http.StatusSeeOther)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure and SameSite follow the deployment settings
+		Name: portal2FACookie, Value: nonce, Path: "/hpg-portal",
+		HttpOnly: true, Secure: h.Secure, SameSite: h.SameSite,
+	})
+	h.render2FA(w, r, status, d)
 }
 
 func (h *PortalHandlers) clearPortal2FACookie(w http.ResponseWriter) {
@@ -814,7 +870,9 @@ func (h *PortalHandlers) LogoutConfirm(w http.ResponseWriter, r *http.Request) {
 // bypasses the panel's CSRF middleware). The double-submit token below is the
 // same mechanism LoginSubmit/Portal2FASubmit already use.
 func (h *PortalHandlers) Logout(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	if !h.verifyPortalCSRF(r) {
 		h.LogoutConfirm(w, r)
 		return
@@ -911,34 +969,6 @@ func (h *PortalHandlers) auditPortalLogin(ctx context.Context, r *http.Request, 
 		UserID: userID, ActorType: audit.ActorUser, Action: action,
 		Entity: "auth", EntityID: maskEmail(email), Meta: meta,
 	})
-}
-
-// ---- brute-force lockout (Redis, mirrors panel login) -------------------
-
-func (h *PortalHandlers) portalFailKey(email, ip string) string {
-	return "hpg:portal:fail:" + ip + ":" + email
-}
-
-func (h *PortalHandlers) portalLocked(ctx context.Context, email, ip string) bool {
-	if h.RDB == nil || ip == "" {
-		return false
-	}
-	n, err := h.RDB.Get(ctx, h.portalFailKey(email, ip)).Int()
-	return err == nil && n >= portalFailIPLimit
-}
-
-func (h *PortalHandlers) recordPortalFail(ctx context.Context, email, ip string) {
-	if h.RDB == nil || ip == "" {
-		return
-	}
-	_, _ = middleware.IncrWithTTL(ctx, h.RDB, h.portalFailKey(email, ip), portalFailWindow)
-}
-
-func (h *PortalHandlers) clearPortalFails(ctx context.Context, email, ip string) {
-	if h.RDB == nil || ip == "" {
-		return
-	}
-	_ = h.RDB.Del(ctx, h.portalFailKey(email, ip)).Err()
 }
 
 // ---- helpers ------------------------------------------------------------
@@ -1079,8 +1109,7 @@ func (h *PortalHandlers) renderLogin(w http.ResponseWriter, r *http.Request, sta
 	_, _ = w.Write(buf.Bytes())
 }
 
-// portalLoginTmpl is a minimal self-contained login page. No external assets so
-// it renders even when the protected backend is down / unreachable.
+// Portal pages cannot depend on the protected backend for assets.
 var portalLoginTmpl = template.Must(template.New("portal_login").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
