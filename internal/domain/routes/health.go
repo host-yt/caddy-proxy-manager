@@ -168,7 +168,7 @@ func (s *Service) reconcileStandbys(ctx context.Context, resync map[int64]bool) 
 	return nil
 }
 
-func (s *Service) addStandby(ctx context.Context, routeID int64, answers PlacementDNS) (int64, error) {
+func (s *Service) addStandby(ctx context.Context, routeID int64, answers *PlacementDNS) (int64, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
