@@ -30,13 +30,15 @@
     {{end}}
 
     {{if .PasswordLoginDisabled}}
-    <p class="t-small mb-4" style="color:rgb(var(--muted))">Password login is disabled. Please use SSO to sign in.</p>
-    {{else}}
+    <p class="t-small mb-4" style="color:rgb(var(--muted))">Use SSO to sign in. Password sign-in is available only to admins.</p>
+    <details class="mb-4"{{if .Error}} open{{end}}>
+      <summary class="t-small cursor-pointer mb-3">Admin password sign-in</summary>
+    {{end}}
     <form method="POST" action="/auth/login" id="login-form" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.LoginCSRF}}">
       <div id="stage-email">
         <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Email</label>
-        <input name="email" id="login-email" value="{{.Email}}" type="email" required autofocus autocomplete="username"
+        <input name="email" id="login-email" value="{{.Email}}" type="email" required{{if not .PasswordLoginDisabled}} autofocus{{end}} autocomplete="username"
                class="r-input w-full">
         <button type="button" id="stage-email-next" class="r-btn-primary w-full mt-3 cursor-pointer">
           Next
@@ -60,7 +62,7 @@
         <button class="r-btn-primary w-full cursor-pointer">Sign in</button>
       </div>
     </form>
-    {{end}}
+    {{if .PasswordLoginDisabled}}</details>{{end}}
 
     {{if or .OIDCEnabled .PasskeyEnabled .GitHubEnabled .GoogleEnabled}}
     {{if not .PasswordLoginDisabled}}

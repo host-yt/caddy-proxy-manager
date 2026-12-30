@@ -213,6 +213,9 @@ type NewSession struct {
 
 // Create stores a new session in Redis and writes the cookie.
 func (m *Manager) Create(ctx context.Context, w http.ResponseWriter, r *http.Request, ns NewSession) (*Session, error) {
+	if m == nil || m.rdb == nil {
+		return nil, errors.New("session store unavailable")
+	}
 	id, err := randomID(32)
 	if err != nil {
 		return nil, err
@@ -275,6 +278,9 @@ func (m *Manager) Load(ctx context.Context, r *http.Request) (*Session, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if m.rdb == nil {
+		return nil, errors.New("session store unavailable")
 	}
 	// Bound the Redis read: a slow/blippy Redis must not pin every
 	// authenticated request for the full HTTP request timeout. On timeout

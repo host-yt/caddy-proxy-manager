@@ -18,6 +18,7 @@ import (
 	xnorm "golang.org/x/text/unicode/norm"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -39,9 +40,7 @@ func oauth2StateCookie(provider string) string { return "hpg_oauth_state_" + pro
 
 // OAuth2Start kicks off a GitHub/Google sign-in. Provider comes from the URL.
 // State + PKCE verifier live in a short Redis ticket keyed by a random state,
-// with a matching cookie so the callback can verify CSRF. ?link=1 embeds the
-// session user id so the callback links instead of logging in - same contract
-// as OIDCStart.
+// with a matching cookie so the callback can verify CSRF.
 func (h *AuthHandlers) OAuth2Start(w http.ResponseWriter, r *http.Request) {
 	provider := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
 	if !oauth2x.IsSupported(provider) || h.OAuth2X == nil {
@@ -63,10 +62,8 @@ func (h *AuthHandlers) OAuth2Start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	statePayload := map[string]string{"verifier": verifier}
-	if r.URL.Query().Get("link") == "1" {
-		if sess, _ := h.Sessions.Load(ctx, r); sess != nil {
-			statePayload["link_user_id"] = strconv.FormatInt(sess.UserID, 10)
-		}
+	if !h.providerStart(ctx, w, r, provider, statePayload) {
+		return
 	}
 	payload, _ := json.Marshal(statePayload)
 	if err := h.RDB.Set(ctx, oauth2RedisKey(provider, state), payload, oauth2StateTTL).Err(); err != nil {
@@ -112,18 +109,24 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
-	stored, err := h.RDB.Get(ctx, oauth2RedisKey(provider, state)).Bytes()
+	if h.RDB == nil || h.Sessions == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	stored, err := h.RDB.GetDel(ctx, oauth2RedisKey(provider, state)).Bytes()
 	if err != nil {
 		http.Error(w, "state expired", http.StatusForbidden)
 		return
 	}
-	// Single-use: consume the ticket so the code cannot be replayed.
-	_ = h.RDB.Del(ctx, oauth2RedisKey(provider, state)).Err()
 	var s struct {
-		Verifier   string `json:"verifier"`
-		LinkUserID string `json:"link_user_id,omitempty"`
+		Verifier    string `json:"verifier"`
+		LinkUserID  string `json:"link_user_id,omitempty"`
+		LinkSession string `json:"link_session,omitempty"`
 	}
-	_ = json.Unmarshal(stored, &s)
+	if err := json.Unmarshal(stored, &s); err != nil {
+		http.Error(w, "invalid state", http.StatusForbidden)
+		return
+	}
 	// Always clear the state cookie - flow is over either way.
 	clearCookie := func() {
 		// Same flags as the set in OAuth2Start, so the deletion matches attribute-wise.
@@ -167,7 +170,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		// be the same logged-in user - blocks linking onto a victim via a stale
 		// or forged ?link=1 start.
 		sess, _ := h.Sessions.Load(ctx, r)
-		if sess == nil || sess.UserID != linkUID {
+		if sess == nil || sess.UserID != linkUID || !loginProofMatches(sess.CSRFToken, s.LinkSession) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				Action: "oauth.link.denied", Entity: "user", EntityID: s.LinkUserID,
 				Meta: map[string]any{"reason": "session_mismatch", "provider": provider},
@@ -175,7 +178,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/auth/login?flash=Please+sign+in+again+to+link+a+provider", http.StatusSeeOther)
 			return
 		}
-		h.oauth2LinkIdentity(ctx, w, r, db, linkUID, provider, issuer, info, email)
+		h.oauth2LinkIdentity(ctx, w, r, db, sess, provider, issuer, info, email)
 		return
 	}
 
@@ -210,19 +213,20 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var (
-		userID   int64
-		role     string
-		isActive bool
+		userID     int64
+		proofEpoch int64
+		role       string
+		isActive   bool
 	)
 	var queryErr error
 	if linkErr == nil && linkedUID > 0 {
 		queryErr = db.QueryRowContext(ctx,
-			"SELECT id, role, is_active FROM users WHERE id = ? LIMIT 1", linkedUID,
-		).Scan(&userID, &role, &isActive)
+			"SELECT id, role, is_active, auth_epoch FROM users WHERE id = ? LIMIT 1", linkedUID,
+		).Scan(&userID, &role, &isActive, &proofEpoch)
 	} else {
 		queryErr = db.QueryRowContext(ctx,
-			"SELECT id, role, is_active FROM users WHERE email = ? LIMIT 1", email,
-		).Scan(&userID, &role, &isActive)
+			"SELECT id, role, is_active, auth_epoch FROM users WHERE email = ? LIMIT 1", email,
+		).Scan(&userID, &role, &isActive, &proofEpoch)
 	}
 
 	if errors.Is(queryErr, sql.ErrNoRows) {
@@ -256,6 +260,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		userID = uid
+		linkedUID = uid
 		isActive = true
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &userID, Action: "oauth.user.provisioned", Entity: "user",
@@ -279,15 +284,9 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var clientID int64
-	if role == "client" {
-		_ = db.QueryRowContext(ctx, "SELECT id FROM clients WHERE user_id = ?", userID).Scan(&clientID)
-	}
-
-	// Persist the identity. ErrIdentityOwnedByOther means this subject is
-	// already linked to a DIFFERENT user - the login itself is a takeover
-	// attempt and must be denied (NOT best-effort).
-	if saveErr := SaveIdentity(ctx, db, userID, provider, info.Subject, info.Email, issuer); saveErr != nil {
+	ident := providerIdentity{provider, info.Subject, info.Email, issuer}
+	proofEpoch, saveErr := h.saveProviderIdentity(ctx, userID, proofEpoch, ident, linkedUID == 0, nil)
+	if saveErr != nil {
 		if errors.Is(saveErr, ErrIdentityOwnedByOther) {
 			clearCookie()
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -298,6 +297,8 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.Logger.Warn("oauth2 login: save identity", "provider", provider, "err", saveErr, "user_id", userID)
+		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		return
 	}
 
 	clearCookie()
@@ -307,7 +308,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		UserID: &userID, Action: "oauth.login.success", Entity: "auth", EntityID: email,
 		Meta: map[string]any{"provider": provider, "role": role},
 	})
-	h.finalizeLogin(ctx, w, r, userID, provider, "sso")
+	h.finalizeLoginAt(ctx, w, r, userID, proofEpoch, 0, provider, "sso")
 }
 
 // oauth2LinkIdentity adds the provider identity to an already-authenticated
@@ -315,8 +316,9 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 // guarantees are identical to the OIDC link path.
 func (h *AuthHandlers) oauth2LinkIdentity(
 	ctx context.Context, w http.ResponseWriter, r *http.Request, db *sql.DB,
-	linkUID int64, provider, issuer string, info oauth2x.UserInfo, email string,
+	sess *auth.Session, provider, issuer string, info oauth2x.UserInfo, email string,
 ) {
+	linkUID := sess.UserID
 	if !info.EmailVerified || email == "" {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &linkUID, Action: "oauth.link.denied", Entity: "user",
@@ -341,7 +343,8 @@ func (h *AuthHandlers) oauth2LinkIdentity(
 		http.Redirect(w, r, oauth2LinkReturnURL(r)+"?err=This+account+is+already+linked+to+another+user", http.StatusSeeOther)
 		return
 	}
-	if linkErr := SaveIdentity(ctx, db, linkUID, provider, info.Subject, info.Email, issuer); linkErr != nil {
+	ident := providerIdentity{provider, info.Subject, info.Email, issuer}
+	if _, linkErr := h.saveProviderIdentity(ctx, linkUID, sess.Epoch, ident, false, sess); linkErr != nil {
 		h.Logger.Error("oauth2 link save", "provider", provider, "err", linkErr, "user_id", linkUID)
 		msg := "Link+failed"
 		if errors.Is(linkErr, ErrIdentityOwnedByOther) {
@@ -356,16 +359,6 @@ func (h *AuthHandlers) oauth2LinkIdentity(
 		Meta:     map[string]any{"provider": provider, "email": info.Email},
 	})
 	http.Redirect(w, r, oauth2LinkReturnURL(r)+"?flash="+oauth2Label(provider)+"+linked", http.StatusSeeOther)
-}
-
-// LinkProvider starts a link flow for the named provider from the account page.
-func (h *OAuthIdentityHandlers) LinkProvider(w http.ResponseWriter, r *http.Request) {
-	provider := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
-	if !oauth2x.IsSupported(provider) {
-		http.NotFound(w, r)
-		return
-	}
-	http.Redirect(w, r, "/auth/"+provider+"/start?link=1", http.StatusSeeOther)
 }
 
 // oauth2LinkReturnURL picks the right account page from the session role.

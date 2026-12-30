@@ -71,7 +71,9 @@ func (h *AdminHandlers) AdminAccountUpdate(w http.ResponseWriter, r *http.Reques
 		arg = phone
 	}
 	if _, err := db.ExecContext(ctx,
-		`UPDATE users SET phone_e164 = ? WHERE id = ?`, arg, sess.UserID); err != nil {
+		`UPDATE users SET trust_generation = trust_generation +
+		 CASE WHEN sms_otp_enabled = 1 AND COALESCE(phone_e164, '') <> ? THEN 1 ELSE 0 END,
+		 phone_e164 = ? WHERE id = ?`, phone, arg, sess.UserID); err != nil {
 		redirectWithFlash(w, r, "/admin/account", "", "save failed: "+sanitizeErr(err))
 		return
 	}

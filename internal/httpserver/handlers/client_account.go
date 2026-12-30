@@ -26,6 +26,7 @@ type clientAccountData struct {
 	OIDCEnabled     bool               // true when admin has OIDC configured
 	GitHubEnabled   bool               // GitHub social-login configured + enabled
 	GoogleEnabled   bool               // Google social-login configured + enabled
+	PortalPassword  bool               // can set a missing password via OIDC
 
 	GeoBlock        clientGeoBlock // this client's geo-block page customisation
 	GeoBlockDefault clientGeoBlock // panel default shown when the client inherits
@@ -69,6 +70,7 @@ func (h *ClientHandlers) AccountPage(w http.ResponseWriter, r *http.Request) {
 	d.OIDCEnabled = oidcConfiguredInDB(ctx, db)
 	d.GitHubEnabled = oauthProviderEnabledInDB(ctx, db, "github")
 	d.GoogleEnabled = oauthProviderEnabledInDB(ctx, db, "google")
+	d.PortalPassword = d.OIDCEnabled && canSetPortalPassword(ctx, db, sess)
 	h.render(w, "account", d)
 }
 
@@ -100,7 +102,9 @@ func (h *ClientHandlers) AccountUpdate(w http.ResponseWriter, r *http.Request) {
 		arg = phone
 	}
 	if _, err := db.ExecContext(ctx,
-		`UPDATE users SET phone_e164 = ? WHERE id = ?`, arg, sess.UserID); err != nil {
+		`UPDATE users SET trust_generation = trust_generation +
+		 CASE WHEN sms_otp_enabled = 1 AND COALESCE(phone_e164, '') <> ? THEN 1 ELSE 0 END,
+		 phone_e164 = ? WHERE id = ?`, phone, arg, sess.UserID); err != nil {
 		clientRedirectFlash(w, r, "/app/account", "", "save failed: "+sanitizeErr(err))
 		return
 	}

@@ -1343,26 +1343,8 @@ func (h *ClientHandlers) TwoFAConfirm(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/2fa", "", "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
-	encSecret := secret
-	useEnc := false
-	if h.State != nil {
-		if enc, eerr := h.State.Encrypt(secret); eerr == nil {
-			encSecret = enc
-			useEnc = true
-		}
-	}
-	var totpErr error
-	if useEnc {
-		_, totpErr = tx.ExecContext(ctx,
-			"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL, totp_enabled = 1 WHERE id = ?",
-			encSecret, sess.UserID)
-	} else {
-		_, totpErr = tx.ExecContext(ctx,
-			"UPDATE users SET totp_secret = ?, totp_secret_enc = NULL, totp_enabled = 1 WHERE id = ?",
-			secret, sess.UserID)
-	}
-	if totpErr != nil {
+	defer rollbackLoginTx(tx, h.Logger)
+	if err := writeTOTPSecret(ctx, tx, h.State, sess.UserID, secret); err != nil {
 		redirectWithFlash(w, r, "/app/2fa", "", "internal error")
 		return
 	}
@@ -1400,7 +1382,10 @@ func (h *ClientHandlers) TwoFADisable(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	_, _ = db.ExecContext(ctx, "UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0 WHERE id = ?", sess.UserID)
+	if err := clearTOTPSecret(ctx, db, sess.UserID); err != nil {
+		redirectWithFlash(w, r, "/app/2fa", "", "disable failed")
+		return
+	}
 	_, _ = db.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", sess.UserID)
 	uid := sess.UserID
 	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
@@ -1512,7 +1497,7 @@ func (h *ClientHandlers) SMSOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := db.ExecContext(ctx,
-		"UPDATE users SET sms_otp_enabled = 1, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL WHERE id = ?",
+		"UPDATE users SET trust_generation = trust_generation + 1, sms_otp_enabled = 1, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL WHERE id = ?",
 		sess.UserID)
 	if err != nil {
 		redirectWithFlash(w, r, "/app/2fa", "", "Internal error.")
@@ -1536,9 +1521,12 @@ func (h *ClientHandlers) SMSOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	_, _ = db.ExecContext(ctx,
-		"UPDATE users SET sms_otp_enabled = 0, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL WHERE id = ?",
-		sess.UserID)
+	if _, err := db.ExecContext(ctx,
+		"UPDATE users SET trust_generation = trust_generation + 1, sms_otp_enabled = 0, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL WHERE id = ?",
+		sess.UserID); err != nil {
+		redirectWithFlash(w, r, "/app/2fa", "", "disable failed")
+		return
+	}
 	uid := sess.UserID
 	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

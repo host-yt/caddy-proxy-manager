@@ -101,7 +101,7 @@ func (h *ClientHandlers) EmailOTPConfirm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if _, err := db.ExecContext(ctx,
-		"UPDATE users SET email_otp_enabled = 1, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
+		"UPDATE users SET trust_generation = trust_generation + 1, email_otp_enabled = 1, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
 		sess.UserID); err != nil {
 		redirectWithFlash(w, r, "/app/2fa", "", "save failed")
 		return
@@ -124,9 +124,12 @@ func (h *ClientHandlers) EmailOTPDisable(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	_, _ = db.ExecContext(ctx,
-		"UPDATE users SET email_otp_enabled = 0, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
-		sess.UserID)
+	if _, err := db.ExecContext(ctx,
+		"UPDATE users SET trust_generation = trust_generation + 1, email_otp_enabled = 0, email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?",
+		sess.UserID); err != nil {
+		redirectWithFlash(w, r, "/app/2fa", "", "disable failed")
+		return
+	}
 	uid := sess.UserID
 	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

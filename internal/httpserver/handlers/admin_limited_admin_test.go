@@ -14,6 +14,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -163,6 +164,9 @@ func TestAuthorizePlanForClientRestrictedAdmin(t *testing.T) {
 // FINDING 3: promotion to super_admin must drop the confinement, otherwise the
 // account relogs in restricted and cannot be repaired from the scope editor.
 func TestUsersUpdatePromotionClearsConfinement(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db := openLimitedAdminDB(t)
 	h := limitedAdminHandlers(db)
 

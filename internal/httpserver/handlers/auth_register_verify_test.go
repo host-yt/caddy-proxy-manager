@@ -68,6 +68,9 @@ func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 	if fresh.Code != http.StatusSeeOther {
 		t.Fatalf("fresh registration: status %d", fresh.Code)
 	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE email = 'fresh@example.com' AND password_set = 1") != 1 {
+		t.Fatal("self-registered password marked as missing")
+	}
 }
 
 // A signup link followed after an admin suspended the pending account must
