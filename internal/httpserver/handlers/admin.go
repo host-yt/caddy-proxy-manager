@@ -2008,18 +2008,21 @@ func rollbackTx(tx *sql.Tx) {
 }
 
 // Use the unique key's collation for the base name and the numeric range
-// reserved for pool IDs, including pools created later.
+// reserved for pool IDs, including pools created later. Strip soft hyphens
+// for comparison because MariaDB's utf8mb4_unicode_ci can give them weight.
 func checkResellerPlan(ctx context.Context, tx *sql.Tx, id, rid int64) error {
 	if rid == 0 {
 		return nil
 	}
+	const softHyphen = "\u00ad"
 	var reserved, foreign bool
 	err := tx.QueryRowContext(ctx,
-		`SELECT p.name=? OR p.name BETWEEN ? AND ?,
+		`SELECT REPLACE(p.name, ?, '')=? OR REPLACE(p.name, ?, '') BETWEEN ? AND ?,
 		        EXISTS (SELECT 1 FROM services s JOIN clients c ON c.id=s.client_id
 		                WHERE s.plan_id=p.id AND (c.reseller_id IS NULL OR c.reseller_id<>p.reseller_id))
-		 FROM plans p WHERE p.id=? AND p.reseller_id=?`, internalAdminPlanName,
-		internalAdminPlanName+"-0", internalAdminPlanName+"-99999999999999999999", id, rid).Scan(&reserved, &foreign)
+		 FROM plans p WHERE p.id=? AND p.reseller_id=?`,
+		softHyphen, internalAdminPlanName, softHyphen, internalAdminPlanName+"-0",
+		internalAdminPlanName+"-99999999999999999999", id, rid).Scan(&reserved, &foreign)
 	switch {
 	case err == nil && reserved:
 		return errors.New("plan name is reserved")

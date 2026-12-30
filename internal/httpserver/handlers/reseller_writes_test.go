@@ -223,19 +223,30 @@ func TestAdminPlanNamesMySQL(t *testing.T) {
 	packageExec(t, db, "CREATE TEMPORARY TABLE services (client_id BIGINT, plan_id BIGINT)")
 	packageExec(t, db, "CREATE TEMPORARY TABLE clients (id BIGINT, reseller_id BIGINT)")
 	packageExec(t, db, "CREATE TEMPORARY TABLE plans (id BIGINT PRIMARY KEY, name VARCHAR(128) UNIQUE, reseller_id BIGINT) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci")
-	for _, name := range []string{"_admin-self", "_ADMIN-SELF", "_ádmin-self", "_ad\u00admin-self", "_ádmin-self-12"} {
+	check := func(name string) error {
+		t.Helper()
 		tx, err := db.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer rollbackTx(tx)
 		if _, err := tx.Exec("INSERT INTO plans VALUES (1,?,7)", name); err != nil {
-			rollbackTx(tx)
 			t.Fatal(err)
 		}
-		err = checkResellerPlan(context.Background(), tx, 1, 7)
-		rollbackTx(tx)
-		if err == nil || err.Error() != "plan name is reserved" {
+		return checkResellerPlan(context.Background(), tx, 1, 7)
+	}
+	for _, name := range []string{
+		"_admin-self", "_ADMIN-SELF", "_ádmin-self", "_ad\u00admin-self",
+		"_ádmin-self-12", "_ÁD\u00adMIN-SELF-\u00ad12",
+	} {
+		if err := check(name); err == nil || err.Error() != "plan name is reserved" {
 			t.Errorf("name %q: %v", name, err)
 		}
+	}
+
+	// A nonnumeric suffix stays available even with a soft hyphen in the name.
+	const allowed = "_ad\u00admin-self-team"
+	if err := check(allowed); err != nil {
+		t.Errorf("name %q: %v", allowed, err)
 	}
 }
