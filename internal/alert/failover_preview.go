@@ -9,8 +9,7 @@ import (
 )
 
 // FailoverMovableRoutes returns the ids of nodeID's routes that auto-failover
-// would move to siblingID. It runs failoverRoutesSQL, the exact query
-// tryAutoFailover uses, so the admin preview cannot drift from the real move.
+// could place on siblingID before capacity is reserved.
 func FailoverMovableRoutes(ctx context.Context, db *sql.DB, nodeID, siblingID int64) (map[int64]bool, error) {
 	rows, err := db.QueryContext(ctx, failoverRoutesSQL, nodeID, siblingID, siblingID, siblingID)
 	if err != nil {

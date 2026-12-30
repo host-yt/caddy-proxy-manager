@@ -289,16 +289,17 @@ var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 
 // Prefer warm copies in priority order, then siblings with a free slot in
 // load order. Read the full list before checking placement on the same tx.
-func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS) (int64, bool, error) {
+func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS, alertDriven bool) (int64, bool, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT n.id, a.node_id IS NOT NULL
 		   FROM caddy_nodes n
 		   LEFT JOIN route_node_assignments a ON a.node_id = n.id AND a.route_id = ?
 		  WHERE n.id <> ? AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
+		    AND (? = 0 OR n.node_group_id = ?)
 		    AND (a.node_id IS NOT NULL OR (n.node_group_id = ? AND n.current_routes < n.max_routes))
 		  ORDER BY a.node_id IS NULL,
 		           CASE WHEN a.node_id IS NULL THEN n.current_routes / GREATEST(n.max_routes,1) ELSE 0 END,
-		           n.priority DESC, n.id ASC`, routeID, fromNode, groupID)
+		           n.priority DESC, n.id ASC`, routeID, fromNode, alertDriven, groupID, groupID)
 	if err != nil {
 		return 0, false, err
 	}
@@ -319,7 +320,7 @@ func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, gro
 		return 0, false, err
 	}
 	for _, c := range candidates {
-		err := CheckRoutePlacement(ctx, tx, routeID, c.id, false, answers)
+		err := CheckRoutePlacement(ctx, tx, routeID, c.id, alertDriven, answers)
 		if errors.Is(err, ErrForeignTunnel) || errors.Is(err, ErrTunnelNotOnNode) {
 			continue
 		}
@@ -354,6 +355,15 @@ func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, gro
 // drops once the route row actually moved, so a failed move leaves both
 // counters as they were.
 func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement) (int64, error) {
+	return s.moveFailoverRoute(ctx, routeID, fromNode, groupID, plan, false)
+}
+
+// Alert failover permits a bound route when the sibling has its HA peer.
+func (s *Service) FailoverActiveRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement) (int64, error) {
+	return s.moveFailoverRoute(ctx, routeID, fromNode, groupID, plan, true)
+}
+
+func (s *Service) moveFailoverRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement, alertDriven bool) (int64, error) {
 	if plan.Err != nil {
 		return 0, plan.Err
 	}
@@ -363,15 +373,15 @@ func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID 
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers)
+	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers, alertDriven)
 	if err != nil {
 		return 0, err
 	}
 	// Conditional on the old node: a concurrent edit or drain that already
 	// moved the route must not be overwritten (rollback releases the claim).
 	res, err := tx.ExecContext(ctx,
-		`UPDATE routes SET caddy_node_id = ?, updated_at = NOW() WHERE id = ? AND caddy_node_id = ?`,
-		dest, routeID, fromNode)
+		`UPDATE routes SET caddy_node_id = ?, updated_at = NOW() WHERE id = ? AND caddy_node_id = ?
+		  AND (? = 0 OR status = 'active')`, dest, routeID, fromNode, alertDriven)
 	if err != nil {
 		return 0, fmt.Errorf("route update: %w", err)
 	}
@@ -396,7 +406,7 @@ func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID 
 		`UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?`, fromNode); err != nil {
 		return 0, fmt.Errorf("source counter: %w", err)
 	}
-	if err := s.markPushPending(ctx, tx, dest); err != nil {
+	if err := s.markPushPending(ctx, tx, fromNode, dest); err != nil {
 		return 0, fmt.Errorf("push marker: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

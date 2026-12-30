@@ -1235,6 +1235,11 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) ([]
 			return nil, fmt.Errorf("manual certs: key decryption unavailable")
 		}
 		key, derr := s.DecryptSecret(keyEnc)
+		// Rows.Err can be nil if iteration reaches EOF before database/sql
+		// observes cancellation during decryption.
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("manual certs iteration: %w", err)
+		}
 		if derr != nil || strings.TrimSpace(key) == "" || strings.TrimSpace(certPEM) == "" {
 			return nil, fmt.Errorf("manual certs: certificate or key unavailable")
 		}

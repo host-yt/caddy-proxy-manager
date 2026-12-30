@@ -36,14 +36,14 @@ func fbScopeDB(t *testing.T) *sql.DB {
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin')`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
-		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
+		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, external_reference TEXT)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
 		`CREATE TABLE route_node_assignments (route_id INTEGER, node_id INTEGER)`,
 		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER)`,
 		`INSERT INTO users (id, reseller_id, is_restricted) VALUES (1, NULL, 0), (2, NULL, 1)`,
 		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 10)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (10, NULL), (99, NULL)`,
-		`INSERT INTO services (id, client_id) VALUES (5, 10), (6, 99)`,
+		`INSERT INTO services (id, client_id, external_reference) VALUES (5, 10, 'ref5'), (6, 99, 'ref6')`,
 	} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatalf("exec %q: %v", s, err)
@@ -112,16 +112,39 @@ func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
 	if other := provision(2, "order-42", http.StatusCreated); other == first {
 		t.Fatal("reference reused across clients")
 	}
+	// A stale ID can now belong to another client with the very same reference.
+	h := &FOSSBillingHandlers{DB: admin.DB, Routes: admin.Routes}
+	for method, handler := range map[string]http.HandlerFunc{http.MethodPut: h.SuspendService, http.MethodDelete: h.DeleteService} {
+		for _, tc := range []struct {
+			id    int64
+			query string
+		}{
+			{first, "client_id=2&external_ref=order-42"}, {first, "external_ref=order-42"},
+			{first, "client_id=1"}, {first, "client_id=1&external_ref=Order-42"},
+			{1, "client_id=1&external_ref="}, {1, "client_id=1&external_ref=order-42"},
+		} {
+			rc := chi.NewRouteContext()
+			rc.URLParams.Add("id", fmt.Sprint(tc.id))
+			req := httptest.NewRequest(method, "/?"+tc.query, nil)
+			ctx := middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"})
+			rw := httptest.NewRecorder()
+			handler(rw, req.WithContext(withChi(ctx, rc)))
+			if rw.Code != http.StatusNotFound {
+				t.Fatalf("%s %+v: %d %s", method, tc, rw.Code, rw.Body.String())
+			}
+		}
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM services WHERE id IN (1,?) AND status='active'", first).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("active subscriptions=%d err=%v", count, err)
+	}
 	upper := provision(1, "Order-42", http.StatusCreated)
 	if upper == first || provision(1, "Order-42", http.StatusOK) != upper {
 		t.Fatal("case-distinct references must retry independently")
 	}
-	unreferenced := provision(1, "", http.StatusCreated)
-	if provision(1, "", http.StatusCreated) == unreferenced {
-		t.Fatal("empty references must create separate subscriptions")
-	}
+	provision(1, "", http.StatusBadRequest)
+	provision(1, "  ", http.StatusBadRequest)
 	// Older installations may already have more than one matching row.
-	packageExec(t, db, "UPDATE services SET external_reference='order-42' WHERE id=?", unreferenced)
+	packageExec(t, db, "UPDATE services SET external_reference='order-42' WHERE id=?", upper)
 	if retry := provision(1, "order-42", http.StatusOK); retry != first {
 		t.Fatalf("retry with duplicates returned service %d, want %d", retry, first)
 	}
@@ -155,7 +178,7 @@ func TestFOSSBillingProvisionServiceQuota(t *testing.T) {
 	}
 	provision(1, "new", http.StatusForbidden)
 	packageExec(t, db, "UPDATE resellers SET overselling_allowed=1 WHERE id=7")
-	provision(1, "", http.StatusForbidden)
+	provision(1, "new", http.StatusForbidden)
 
 	packageExec(t, db, "UPDATE reseller_plans SET max_services_total=0 WHERE id=9")
 	packageExec(t, db, "UPDATE resellers SET overselling_allowed=0 WHERE id=7")
@@ -182,7 +205,7 @@ func testFBServiceReferences(t *testing.T, admin *AdminHandlers) {
 	provision(1, tooLong, http.StatusBadRequest)
 
 	// Simulate older duplicate subscriptions with different lifecycle states.
-	second := provision(1, "", http.StatusCreated)
+	second := provision(1, "second", http.StatusCreated)
 	packageExec(t, db, "UPDATE services SET external_reference=? WHERE id=?", ref, second)
 	packageExec(t, db, "UPDATE services SET status='suspended' WHERE id=?", first)
 	if retry := provision(1, ref, http.StatusOK); retry != second {
@@ -272,7 +295,8 @@ func TestFOSSBillingDeleteServiceScope(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodDelete, "/api/v1/provisioning/service/"+tc.svcID, nil)
+			client := map[string]string{"5": "10", "6": "99"}[tc.svcID]
+			req := httptest.NewRequest(http.MethodDelete, "/api/v1/provisioning/service/"+tc.svcID+"?client_id="+client+"&external_ref=ref"+tc.svcID, nil)
 			rctx := chi.NewRouteContext()
 			rctx.URLParams.Add("id", tc.svcID)
 			ctx := middleware.ContextWithAPICaller(req.Context(), tc.caller)
@@ -307,7 +331,7 @@ func TestFOSSBillingSuspendAndProvisionScope(t *testing.T) {
 	}
 
 	// ProvisionService for a foreign client.
-	body := `{"client_id":99,"name":"x","backend_ip":"203.0.113.5","plan_id":1,"port_start":1,"port_end":2}`
+	body := `{"client_id":99,"name":"x","backend_ip":"203.0.113.5","plan_id":1,"port_start":1,"port_end":2,"external_ref":"order"}`
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/provisioning/service", stringReader(body))
 	req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), restricted))
 	rw = httptest.NewRecorder()

@@ -29,28 +29,52 @@ type Scheduler struct {
 
 // Run blocks until ctx done. Spawned as a goroutine from main.
 func (s *Scheduler) Run(ctx context.Context) {
-	// Reuse a single Timer instead of time.After per loop: under leader churn
-	// (Redis flapping) a fresh time.After each iteration leaks timers that the
-	// runtime can't free until they fire (up to hours away).
-	t := time.NewTimer(s.nextInterval(ctx))
+	t := time.NewTimer(0)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			// Manual backups also leave temp files when scheduling is off.
+			sweepOrphanedTemp(2 * time.Hour)
+			t.Reset(min(s.nextInterval(ctx), 30*time.Minute))
 		}
-		s.tick(ctx)
-		t.Reset(s.nextInterval(ctx))
 	}
 }
 
+// A cancelled leader leaves overdue work for its successor. Include the
+// interval so a schedule change can replace the previous deadline.
 func (s *Scheduler) nextInterval(ctx context.Context) time.Duration {
 	h := s.intervalHours(ctx)
 	if h <= 0 {
-		return 30 * time.Minute // re-check schedule setting periodically
+		return 30 * time.Minute
 	}
-	return time.Duration(h) * time.Hour
+	db := s.Service.DB()
+	if db == nil {
+		return time.Minute
+	}
+	const key = "backup.schedule_next_due"
+	interval := time.Duration(h) * time.Hour
+	var value string
+	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = ?", key).Scan(&value)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return time.Minute
+	}
+	hours, raw, _ := strings.Cut(value, ":")
+	if due, err := strconv.ParseInt(raw, 10, 64); err == nil && hours == strconv.Itoa(h) {
+		if remaining := time.Until(time.Unix(due, 0)); remaining > 0 {
+			return remaining
+		}
+		if !s.tick(ctx) {
+			return time.Minute
+		}
+	}
+	next := strconv.Itoa(h) + ":" + strconv.FormatInt(time.Now().Add(interval).Unix(), 10)
+	if _, err := db.ExecContext(ctx, store.UpsertSettingSQL(), key, next, 0); err != nil {
+		return time.Minute
+	}
+	return interval
 }
 
 func (s *Scheduler) intervalHours(ctx context.Context) int {
@@ -75,22 +99,12 @@ func (s *Scheduler) intervalHours(ctx context.Context) int {
 	return n
 }
 
-func (s *Scheduler) tick(ctx context.Context) {
-	if s.Service == nil {
-		return
-	}
-	// A backup dumps to a named temp file (HPG-014); a killed process skips
-	// its defer cleanup and leaks it. Sweep regardless of whether scheduled
-	// backups are enabled - manual/API-triggered runs can leak the same way.
-	sweepOrphanedTemp(2 * time.Hour)
-	if s.intervalHours(ctx) <= 0 {
-		return
-	}
+func (s *Scheduler) tick(ctx context.Context) bool {
 	encrypt := s.encryptByDefault(ctx)
 	dests, err := s.Service.LoadDestinations(ctx, true)
 	if err != nil {
 		s.Service.Logger.Warn("backup scheduler: load destinations", "err", err)
-		return
+		return false
 	}
 	// Fan out destinations: each gets its own 30min budget so one hung
 	// upload (e.g. an FTP stall before the OS TCP timeout) can't block the
@@ -113,6 +127,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 	wg.Wait()
 	s.pruneOldJobs(ctx)
+	return ctx.Err() == nil
 }
 
 func (s *Scheduler) encryptByDefault(ctx context.Context) bool {
@@ -146,9 +161,16 @@ func (s *Scheduler) pruneOldJobs(ctx context.Context) {
 		id, destID int64
 		key        string
 	}
+	// Keep successful artifacts until this destination has a replacement
+	// inside the retention window. A verification job produces no backup.
+	cutoff := time.Now().UTC().AddDate(0, 0, -days).Format(time.DateTime)
 	rows, err := db.QueryContext(ctx,
-		`SELECT id, destination_id, COALESCE(artifact_key, '') FROM backup_jobs
-		 WHERE created_at < (`+store.DateSubParam("DAY")+`)`, days)
+		`SELECT id, destination_id, COALESCE(artifact_key, '') FROM backup_jobs expired
+		 WHERE created_at < ?
+		   AND (status <> 'succeeded' OR COALESCE(artifact_key, '') = '' OR EXISTS (
+		       SELECT 1 FROM backup_jobs fresh WHERE fresh.destination_id = expired.destination_id
+		         AND fresh.status = 'succeeded' AND fresh.kind <> 'verification' AND fresh.artifact_key <> ''
+		         AND fresh.created_at >= ?))`, cutoff, cutoff)
 	if err != nil {
 		s.Service.Logger.Warn("backup prune: list expired jobs", "err", err)
 		return
