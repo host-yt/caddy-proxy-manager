@@ -695,7 +695,7 @@ func installAdmin(ctx context.Context, db *sql.DB, form adminForm, password stri
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var admin installstate.AdminState
 	var hash string
 	var active bool

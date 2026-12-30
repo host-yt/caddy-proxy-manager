@@ -135,7 +135,7 @@ func TestPortalMeshVisitorLimits(t *testing.T) {
 	const node, a, b = "10.66.0.2", "203.0.113.211", "203.0.113.212"
 	const email = "portal-ip@example.com"
 	ctx := context.Background()
-	var keys []string
+	keys := make([]string, 0, 6)
 	for _, ip := range []string{node, a, b} {
 		keys = append(keys, "hpg:rl:unauth-post:"+ip, "hpg:portal:fail:"+ip+":"+email)
 	}
