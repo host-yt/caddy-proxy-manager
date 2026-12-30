@@ -107,6 +107,7 @@ func TestPanelRecoveryReservesAndClears(t *testing.T) {
 	h := newLoginCSRFHandlers(t, "a")
 	h.RDB = f.rdb
 	h.Sessions = auth.NewSessionManager(h.RDB, "hpg_session", false, "lax", time.Minute)
+	h.Sessions.SetEpochSource(f.db)
 	ctx := context.Background()
 	const code = "abcd-efgh-ijkl-mnop"
 	hash, err := auth.HashPassword(code)
@@ -140,8 +141,20 @@ func TestPanelRecoveryReservesAndClears(t *testing.T) {
 			t.Fatalf("counter %q: %d %v", key, n, err)
 		}
 	}
-	if rec := submit(code); cookieNamed(rec, "hpg_session") == nil {
+	rec := submit(code)
+	cookie := cookieNamed(rec, "hpg_session")
+	if cookie == nil {
 		t.Fatalf("recovery failed: %d", rec.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/app", nil)
+	req.AddCookie(cookie)
+	defer h.Sessions.Destroy(ctx, httptest.NewRecorder(), req)
+	session, err := h.Sessions.Load(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session == nil || session.UserID != f.uid {
+		t.Fatal("recovery cookie did not load a session for the expected user")
 	}
 	if h.RDB.Exists(ctx, userKey, ticketKey, pending2FAKeyPrefix+ticket).Val() != 0 {
 		t.Fatal("successful proof left ticket or counters")
