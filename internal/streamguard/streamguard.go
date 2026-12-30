@@ -41,6 +41,14 @@ type InfraTargets struct {
 	// A control-plane service can share its address with customer backends.
 	addrPorts map[netip.AddrPort]struct{}
 	checkIP   func(netip.Addr) error
+	lookup    func(context.Context, string) ([]netip.Addr, error)
+}
+
+// WithStreamLookup lets a build share DNS answers across stream targets.
+// Each target still checks every answer against its own port and client.
+func (t InfraTargets) WithStreamLookup(lookup func(context.Context, string) ([]netip.Addr, error)) *InfraTargets {
+	t.lookup = lookup
+	return &t
 }
 
 // WithAddressCheck adds per-client policy without changing the shared deny set.
@@ -311,9 +319,13 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 		}
 		return host, nil
 	}
-	addrs, err := lookupAddrs(ctx, host)
+	lookup := t.lookup
+	if lookup == nil {
+		lookup = lookupAddrs
+	}
+	addrs, err := lookup(ctx, host)
 	if err != nil || len(addrs) == 0 {
-		return "", fmt.Errorf("host %s did not resolve", host)
+		return "", fmt.Errorf("%w: %s", ErrUnresolved, host)
 	}
 	for _, a := range addrs {
 		if t.checkIP != nil {

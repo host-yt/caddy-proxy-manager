@@ -54,6 +54,32 @@ func TestInfraPublicAddressesRequireApproval(t *testing.T) {
 	}
 }
 
+func TestScreenAndPinRetriesUnresolvedHosts(t *testing.T) {
+	var answers []netip.Addr
+	lookupErr := context.DeadlineExceeded
+	withResolver(t, func(context.Context, string) ([]netip.Addr, error) {
+		return answers, lookupErr
+	})
+	infra := testInfra(t)
+	pin := func() (string, error) {
+		return infra.ScreenAndPinAddress(t.Context(), "origin.example:8080")
+	}
+	for range 2 {
+		if got, err := pin(); got != "" || !errors.Is(err, ErrUnresolved) {
+			t.Fatalf("unresolved: got %q, %v", got, err)
+		}
+		lookupErr = nil
+	}
+	answers = []netip.Addr{netip.MustParseAddr("203.0.113.7")}
+	if _, err := pin(); err == nil || errors.Is(err, ErrUnresolved) {
+		t.Fatalf("managed address: %v", err)
+	}
+	answers = []netip.Addr{netip.MustParseAddr("198.51.100.10")}
+	if got, err := pin(); got != "198.51.100.10:8080" || err != nil {
+		t.Fatalf("recovered: got %q, %v", got, err)
+	}
+}
+
 func TestScreenAndPinAddressCanonicalPort(t *testing.T) {
 	got, err := New().ScreenAndPinAddress(t.Context(), "10.0.0.5:+80")
 	if err != nil || got != "10.0.0.5:80" {

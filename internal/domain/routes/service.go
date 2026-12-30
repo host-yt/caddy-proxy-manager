@@ -82,6 +82,7 @@ type Service struct {
 	// AutoFailoverEnabled is the ENABLE_AUTO_FAILOVER default for the
 	// failover switch; a saved failover.auto_enabled setting overrides it.
 	AutoFailoverEnabled bool
+	failoverCursor      atomic.Int64
 
 	// GeoModuleAvailable gates per-route geo blocking (caddy-maxmind-geolocation).
 	// Env GEOIP_AVAILABLE=1; same never-flip-early footgun as WAF/DNS01.
@@ -182,10 +183,11 @@ type Service struct {
 	desiredGen map[int64]uint64
 	appliedGen map[int64]uint64
 
-	// During an unfinished DNS round, remember which targets already had
-	// a turn on each node. Drift builds can overlap pushes.
-	pinMu    sync.Mutex
-	pinTried map[int64]pinRound
+	// Track DNS rounds and stream answers per node. Drift builds can
+	// overlap pushes.
+	pinMu        sync.Mutex
+	pinTried     map[int64]pinRound
+	streamRounds map[int64]streamDNSRound
 
 	// debounceMu guards debouncers.
 	debounceMu sync.Mutex
