@@ -28,7 +28,7 @@ func TestCreateRefusesUnsafePlaceholders(t *testing.T) {
 func TestRouteStateRejectsPathBraces(t *testing.T) {
 	for _, path := range []string{"/{env.X}", "/{http.request.uri}", "/a{", "/b}"} {
 		st := RouteState{Kind: "redirect", PathPrefix: path}
-		if err := (&Service{}).checkRouteState(t.Context(), 1, 7, st, routePlan{path: true}); !errors.Is(err, ErrUnsafePlaceholder) {
+		if err := checkRouteState(t.Context(), nil, 1, 7, st, routePlan{path: true}); !errors.Is(err, ErrUnsafePlaceholder) {
 			t.Errorf("path %q: got %v", path, err)
 		}
 	}

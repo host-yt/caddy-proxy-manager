@@ -212,6 +212,24 @@ func TestSetRouteProtectionIsAtomic(t *testing.T) {
 	}
 }
 
+func TestPortalUsesCurrentServiceOwner(t *testing.T) {
+	db := migratedSQLite(t)
+	baseFixture(t, db)
+	insertRoute(t, db, 10, "app.example", "", 1)
+	exec(t, db,
+		"INSERT INTO access_groups (id,name,client_id) VALUES (1,'a',1),(2,'b',2),(3,'global',NULL)",
+		"INSERT INTO access_group_members (group_id,user_id) VALUES (1,11),(2,12),(3,13)",
+		"INSERT INTO route_access_grants (route_id,group_id) VALUES (10,1),(10,2),(10,3)",
+		"UPDATE services SET client_id=2 WHERE id=1",
+	)
+	svc := New(func() *sql.DB { return db })
+	for uid, want := range map[int64]bool{11: false, 12: true, 13: true} {
+		if got, err := svc.IsAllowed(context.Background(), 10, uid); err != nil || got != want {
+			t.Errorf("user %d: allowed=%v err=%v", uid, got, err)
+		}
+	}
+}
+
 // A security write must never report success when there is no database.
 func TestSetRouteGrantsWithoutDBFails(t *testing.T) {
 	svc := New(func() *sql.DB { return nil })

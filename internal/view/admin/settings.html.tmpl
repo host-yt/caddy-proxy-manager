@@ -707,9 +707,9 @@
         <label class="r-toggle">
           <input type="checkbox" name="password_login_disabled" value="1" {{if .OIDC.PasswordLoginDisabled}}checked{{end}}>
           <span></span>
-          <strong>SSO-only mode</strong> - disable password login for all non-admin users (superadmins can always sign in with password as failsafe)
+          <strong>SSO-only mode</strong> - disable panel password login for non-admin users
         </label>
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">When enabled, the login form is hidden and only the SSO button is shown. Enable only after verifying OIDC works.</p>
+        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Verify OIDC works before enabling this mode. The access portal does not support OIDC, so this setting blocks non-admin password login there only when GitHub or Google sign-in is available. Admins can always sign in with a password.</p>
       </div>
       <div class="sm:col-span-2">
         <label class="r-toggle">

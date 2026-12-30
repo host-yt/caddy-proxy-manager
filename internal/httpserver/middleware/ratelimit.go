@@ -17,6 +17,7 @@ type RateLimitConfig struct {
 	RDB         *redis.Client
 	PerIPPerMin int    // requests allowed per source IP per minute
 	KeyPrefix   string // Redis key namespace, e.g. "hpg:rl:public"
+	GroupIPv6   bool   // share the budget within each IPv6 /64
 	// SkipFn returns true to bypass the limit for a given request
 	// (e.g. authenticated admin sessions, internal health checks).
 	SkipFn func(*http.Request) bool
@@ -42,6 +43,9 @@ func RateLimit(cfg RateLimitConfig) func(http.Handler) http.Handler {
 				return
 			}
 			ip := security.ClientIP(r)
+			if cfg.GroupIPv6 {
+				ip = security.AuthIPKey(ip)
+			}
 			key := cfg.KeyPrefix + ":" + ip
 			ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 			defer cancel()
@@ -72,6 +76,7 @@ func UnauthPostLimit(rdb *redis.Client, perMin int) func(http.Handler) http.Hand
 		RDB:         rdb,
 		PerIPPerMin: perMin,
 		KeyPrefix:   "hpg:rl:unauth-post",
+		GroupIPv6:   true,
 		SkipFn: func(r *http.Request) bool {
 			if r.Method != http.MethodPost {
 				return true
@@ -93,11 +98,8 @@ func UnauthPostLimit(rdb *redis.Client, perMin int) func(http.Handler) http.Hand
 			if SessionFromContext(r.Context()) != nil && !isPublicAuthPath(r.URL.Path) {
 				return true
 			}
-			// Mid-2FA ticket: no session yet, but per-ticket OTP cap bounds it.
-			// Only the 2FA endpoints, and only for a ticket that is live in
-			// Redis - a cookie is client-supplied, and any value used to switch
-			// the limiter off for every anonymous POST.
-			if strings.HasPrefix(r.URL.Path, "/auth/2fa") {
+			// Only delivery has its own cooldown and daily send budget.
+			if r.URL.Path == "/auth/2fa/send" {
 				if c, err := r.Cookie("hpg_2fa_pending"); err == nil && c.Value != "" && len(c.Value) <= 128 {
 					ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
 					n, err := rdb.Exists(ctx, pending2FAKeyPrefix+c.Value).Result()
