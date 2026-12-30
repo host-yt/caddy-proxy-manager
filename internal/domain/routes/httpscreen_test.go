@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,43 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
+
+type testPinFunc func(string, int) (string, error)
+
+func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin testPinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
+	return screenPinnedHTTPSet(infra, built, ids, func(host string, port int) (pinEntry, error) {
+		addr, err := pin(host, port)
+		return pinEntry{addr: addr}, err
+	})
+}
+
+func screenPinnedHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin pinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
+	ctx := context.Background()
+	out, outIDs, drops, err := screenHTTPRoutes(ctx, ctx, infra, built, ids, make([]int64, len(built)), pin, newBuildLookup(), nil)
+	if err != nil {
+		panic(err) // These fixtures have no blocking lookups or cancellation.
+	}
+	return out, outIDs, drops
+}
+
+// Exercise ownership screening independently of the node's retry schedule.
+func screenOwnedHTTPSet(ctx context.Context, infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64,
+	resolve func(context.Context, *streamguard.InfraTargets, hostLookup, *pinLookup, time.Duration) (pinEntry, error),
+	owners tunnelOwners, clients map[int64]int64,
+) ([]caddyapi.Route, []int64, []httpDrop, error) {
+	dnsCtx, cancel := context.WithTimeout(ctx, buildDNSBudget)
+	defer cancel()
+	lookup := newBuildLookup()
+	pin := func(host string, port int) (pinEntry, error) {
+		job := &pinLookup{pinTarget: pinTarget{host, port}}
+		return resolve(dnsCtx, infra, lookup, job, 0)
+	}
+	clientIDs := make([]int64, len(built))
+	for i, id := range ids {
+		clientIDs[i] = clients[id]
+	}
+	return screenHTTPRoutes(ctx, dnsCtx, infra, built, ids, clientIDs, pin, lookup, owners)
+}
 
 // noPin stands in for a resolver that is never consulted (IP-literal fixtures).
 func noPin(host string, _ int) (string, error) { return host, nil }
@@ -239,13 +277,27 @@ func TestScreenHTTPSetKeepsNamesTheNodeResolves(t *testing.T) {
 	}
 }
 
+// Exercise the real deny set and pin cache with deterministic DNS answers.
+func pinTestLookup(resolve func(context.Context, string) (string, error)) hostLookup {
+	return func(ctx context.Context, host string) ([]netip.Addr, error) {
+		addr, err := resolve(ctx, host)
+		if errors.Is(err, streamguard.ErrUnresolved) {
+			return nil, err
+		}
+		if err != nil {
+			// A refused answer must be distinct from a DNS outage.
+			addr = "127.0.0.1"
+		}
+		return []netip.Addr{netip.MustParseAddr(addr)}, nil
+	}
+}
+
 func TestHTTPPinColdCacheSkipsUnusedPrimaries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+		t.Cleanup(resetPinCache)
 		var unused, healthy atomic.Int32
-		pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, host string, port int) (string, error) {
+		lookup := pinTestLookup(func(ctx context.Context, host string) (string, error) {
 			if strings.HasPrefix(host, "unused") {
 				unused.Add(1)
 				<-ctx.Done()
@@ -254,8 +306,8 @@ func TestHTTPPinColdCacheSkipsUnusedPrimaries(t *testing.T) {
 			if host == "app.tenant.example" {
 				healthy.Add(1)
 			}
-			return fakePin(host, port)
-		}
+			return fakePin(host, 0)
+		})
 
 		const pools = 2 * pinWorkers
 		built := make([]caddyapi.Route, pools+1)
@@ -271,8 +323,8 @@ func TestHTTPPinColdCacheSkipsUnusedPrimaries(t *testing.T) {
 		built[pools] = caddyapi.Route{ID: "healthy", UpstreamIP: "app.tenant.example", UpstreamPort: 443}
 		infra := screenTestInfra(t)
 		svc := &Service{}
-		pin, _ := svc.pinner(t.Context(), 1, infra, built, owners)
-		out, _, drops := screenHTTPSet(infra, built, nil, pin)
+		pin, _ := svc.pinner(t.Context(), 1, infra, built, owners, nil, lookup)
+		out, _, drops := screenPinnedHTTPSet(infra, built, nil, pin)
 		if unused.Load() != 0 || healthy.Load() != 1 || len(drops) != 0 {
 			t.Fatalf("unused lookups=%d healthy lookups=%d drops=%d", unused.Load(), healthy.Load(), len(drops))
 		}
@@ -284,11 +336,10 @@ func TestHTTPPinColdCacheSkipsUnusedPrimaries(t *testing.T) {
 
 func TestHTTPPinFallbackAfterLastMemberRefused(t *testing.T) {
 	resetPinCache()
-	orig := pinResolve
-	t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+	t.Cleanup(resetPinCache)
 	var refused atomic.Bool
 	var fallbacks atomic.Int32
-	pinResolve = func(_ context.Context, _ *streamguard.InfraTargets, host string, port int) (string, error) {
+	lookup := pinTestLookup(func(_ context.Context, host string) (string, error) {
 		switch host {
 		case "rebound.tenant.example":
 			refused.Store(true)
@@ -298,8 +349,8 @@ func TestHTTPPinFallbackAfterLastMemberRefused(t *testing.T) {
 			}
 			fallbacks.Add(1)
 		}
-		return fakePin(host, port)
-	}
+		return fakePin(host, 0)
+	})
 	built := []caddyapi.Route{
 		{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443,
 			Upstreams: []caddyapi.Upstream{{Host: "rebound.tenant.example", Port: 8443}}},
@@ -307,8 +358,8 @@ func TestHTTPPinFallbackAfterLastMemberRefused(t *testing.T) {
 			Upstreams: []caddyapi.Upstream{{Host: "rebound.tenant.example", Port: 8443}}},
 	}
 	infra := screenTestInfra(t)
-	pin, _ := (&Service{}).pinner(t.Context(), 1, infra, built, []int64{10, 20})
-	out, _, drops := screenHTTPSet(infra, built, nil, pin)
+	pin, _ := (&Service{}).pinner(t.Context(), 1, infra, built, []int64{10, 20}, nil, lookup)
+	out, _, drops := screenPinnedHTTPSet(infra, built, nil, pin)
 	if len(drops) != 2 || fallbacks.Load() != 1 {
 		t.Fatalf("drops=%d shared fallback lookups=%d", len(drops), fallbacks.Load())
 	}
@@ -319,13 +370,92 @@ func TestHTTPPinFallbackAfterLastMemberRefused(t *testing.T) {
 	}
 }
 
+func TestHTTPPinBudgetCannotWaiveSharedOwnershipLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resetPinCache()
+		prev := tunnelLookup
+		t.Cleanup(func() {
+			tunnelLookup = prev
+			resetPinCache()
+		})
+		tunnelLookup = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		infra := screenTestInfra(t)
+		lookup := newBuildLookup()
+		ctx := t.Context()
+		phase, cancel := context.WithTimeoutCause(ctx, time.Second, errPinBudget)
+		defer cancel()
+		if _, err := pinOnce(phase, infra, lookup, "shared.example"); !errors.Is(err, streamguard.ErrUnresolved) {
+			t.Fatalf("interrupted pin: %v", err)
+		}
+		r := caddyapi.Route{ResolveNodeSide: true, UpstreamIP: "shared.example", UpstreamPort: 80}
+		owners := tunnelOwners{netip.MustParseAddr("100.96.0.7"): 10}
+		screen := screenerFor(ctx, infra, r, nil, lookup, owners, 20)
+		if _, _, err := screen(r.UpstreamIP, r.UpstreamPort, modePin); !errors.Is(err, streamguard.ErrUnresolved) {
+			t.Fatalf("node-side name reused an interrupted ownership check: %v", err)
+		}
+	})
+}
+
+func TestHTTPPinFallbackChecksEachClientDuringRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resetPinCache()
+		t.Cleanup(resetPinCache)
+		infra := screenTestInfra(t)
+		infra.Add("blocked.example")
+		peer := netip.MustParseAddr("100.96.0.7")
+		owners := tunnelOwners{peer: 10}
+		clients := []int64{10, 20, 20}
+		pool := []caddyapi.Upstream{{Host: "shared.example", Port: 443}, {Host: "blocked.example", Port: 443}}
+		built := []caddyapi.Route{
+			{UpstreamIP: "unused.example", UpstreamPort: 443, UpstreamScheme: "https", Upstreams: pool},
+			{UpstreamIP: "fallback.example", UpstreamPort: 443, UpstreamScheme: "https", Upstreams: pool},
+			{UpstreamIP: "unused.example", UpstreamPort: 443, UpstreamScheme: "http", Upstreams: pool},
+		}
+		var shared atomic.Int32
+		lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case "shared.example":
+				if shared.Add(1) > 1 {
+					return nil, streamguard.ErrUnresolved
+				}
+				return []netip.Addr{netip.MustParseAddr("10.0.0.5"), peer}, nil
+			case "fallback.example":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.6")}, nil
+			default:
+				t.Errorf("unexpected lookup of %q", host)
+				return nil, streamguard.ErrUnresolved
+			}
+		}
+		svc := &Service{}
+		for i, wantCalls := range []int32{1, 2, 2} {
+			if i == 1 {
+				time.Sleep(pinFresh)
+			}
+			ctx := t.Context()
+			pin, unfinished := svc.pinner(ctx, 1, infra, built, clients, owners, lookup)
+			out, _, drops, err := screenHTTPRoutes(ctx, ctx, infra, built, []int64{1, 2, 3}, clients, pin, lookup, owners)
+			if err != nil || unfinished || shared.Load() != wantCalls || len(drops) != 4 || !errors.Is(drops[1].cause, ErrForeignTunnel) {
+				t.Fatalf("round %d: calls=%d unfinished=%v drops=%+v err=%v", i, shared.Load(), unfinished, drops, err)
+			}
+			// HTTPS retains the name and checks both answers. HTTP dials only the safe pin.
+			if out[0].TargetRejected || len(out[0].Upstreams) != 1 || out[0].Upstreams[0].Host != "shared.example" ||
+				out[1].TargetRejected || len(out[1].Upstreams) != 0 || out[1].UpstreamIP != "10.0.0.6" ||
+				out[2].TargetRejected || len(out[2].Upstreams) != 1 || out[2].Upstreams[0].Host != "10.0.0.5" {
+				t.Fatalf("round %d: unexpected pool or fallback selection", i)
+			}
+		}
+	})
+}
+
 func TestHTTPPinFallbackDoesNotWaitForOtherClients(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+		t.Cleanup(resetPinCache)
 		start := time.Now()
-		pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, host string, port int) (string, error) {
+		lookup := pinTestLookup(func(ctx context.Context, host string) (string, error) {
 			switch host {
 			case "sso.tenant.example":
 				time.Sleep(time.Second)
@@ -343,8 +473,8 @@ func TestHTTPPinFallbackDoesNotWaitForOtherClients(t *testing.T) {
 					return "", streamguard.ErrUnresolved
 				}
 			}
-			return fakePin(host, port)
-		}
+			return fakePin(host, 0)
+		})
 		built := []caddyapi.Route{
 			{UpstreamIP: "slow.example", UpstreamPort: 443, Upstreams: make([]caddyapi.Upstream, 3*pinWorkers)},
 			{UpstreamIP: "app.tenant.example", UpstreamPort: 443, SSOProviderURL: "https://sso.tenant.example",
@@ -356,8 +486,8 @@ func TestHTTPPinFallbackDoesNotWaitForOtherClients(t *testing.T) {
 			built[0].Upstreams[i] = caddyapi.Upstream{Host: fmt.Sprintf("slow%d.example", i), Port: 443}
 		}
 		infra := screenTestInfra(t)
-		pin, unfinished := (&Service{}).pinner(t.Context(), 1, infra, built, []int64{10, 20, 30})
-		out, _, _ := screenHTTPSet(infra, built, nil, pin)
+		pin, unfinished := (&Service{}).pinner(t.Context(), 1, infra, built, []int64{10, 20, 30}, nil, lookup)
+		out, _, _ := screenPinnedHTTPSet(infra, built, nil, pin)
 		if !unfinished || time.Since(start) != pinBudget || !out[0].TargetRejected {
 			t.Fatal("only the slow pool should exhaust the shared budget")
 		}
@@ -371,16 +501,15 @@ func TestHTTPPinFallbackDoesNotWaitForOtherClients(t *testing.T) {
 func TestHTTPPinRefreshDuringUnfinishedRound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+		t.Cleanup(resetPinCache)
 		var fast atomic.Int32
-		pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, host string, _ int) (string, error) {
+		lookup := pinTestLookup(func(ctx context.Context, host string) (string, error) {
 			if host == "app.tenant.example" {
 				return fmt.Sprintf("198.51.100.%d", fast.Add(1)), nil
 			}
 			<-ctx.Done()
 			return "", streamguard.ErrUnresolved
-		}
+		})
 		built := []caddyapi.Route{
 			{UpstreamIP: "app.tenant.example", UpstreamPort: 443},
 			{UpstreamIP: "slow.example", UpstreamPort: 443, Upstreams: make([]caddyapi.Upstream, 5*pinWorkers)},
@@ -392,8 +521,8 @@ func TestHTTPPinRefreshDuringUnfinishedRound(t *testing.T) {
 		infra := screenTestInfra(t)
 		check := func(want string) {
 			t.Helper()
-			pin, unfinished := svc.pinner(t.Context(), 1, infra, built, []int64{10, 20})
-			out, _, _ := screenHTTPSet(infra, built, nil, pin)
+			pin, unfinished := svc.pinner(t.Context(), 1, infra, built, []int64{10, 20}, nil, lookup)
+			out, _, _ := screenPinnedHTTPSet(infra, built, nil, pin)
 			if !unfinished || out[0].TargetRejected || out[0].UpstreamIP != want {
 				t.Fatalf("unfinished=%v dial=%s, want %s during unfinished round", unfinished, out[0].UpstreamIP, want)
 			}
@@ -410,16 +539,15 @@ func TestHTTPPinRefreshDuringUnfinishedRound(t *testing.T) {
 func TestHTTPPinSlowRefreshesDoNotProlongRound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
-		pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, _ string, _ int) (string, error) {
+		t.Cleanup(resetPinCache)
+		lookup := pinTestLookup(func(ctx context.Context, _ string) (string, error) {
 			select {
 			case <-ctx.Done():
 				return "", streamguard.ErrUnresolved
 			case <-time.After(pinLookupTimeout - time.Millisecond):
 				return "198.51.100.10", nil
 			}
-		}
+		})
 		built := make([]caddyapi.Route, 2*pinWorkers)
 		owners := make([]int64, len(built))
 		for i := range built {
@@ -431,7 +559,7 @@ func TestHTTPPinSlowRefreshesDoNotProlongRound(t *testing.T) {
 		// Even when pins expire between retries, the round must make
 		// progress while giving previously successful clients turns.
 		for i, want := range []int{pinWorkers, pinWorkers + pinWorkers/2, len(built)} {
-			pin, unfinished := svc.pinner(t.Context(), 1, infra, built, owners)
+			pin, unfinished := svc.pinner(t.Context(), 1, infra, built, owners, nil, lookup)
 			servedCount := 0
 			for _, r := range built {
 				if _, err := pin(r.UpstreamIP, r.UpstreamPort); err == nil {
@@ -451,10 +579,9 @@ func TestHTTPPinRetriesInterruptedFallback(t *testing.T) {
 		t.Run(delay.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				resetPinCache()
-				orig := pinResolve
-				t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+				t.Cleanup(resetPinCache)
 				var members, fallbacks atomic.Int32
-				pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, host string, port int) (string, error) {
+				lookup := pinTestLookup(func(ctx context.Context, host string) (string, error) {
 					if host == "slow.example" {
 						members.Add(1)
 						<-ctx.Done()
@@ -465,9 +592,9 @@ func TestHTTPPinRetriesInterruptedFallback(t *testing.T) {
 					case <-ctx.Done():
 						return "", streamguard.ErrUnresolved
 					case <-time.After(2500 * time.Millisecond):
-						return fakePin(host, port)
+						return fakePin(host, 0)
 					}
-				}
+				})
 				svc := &Service{}
 				infra := screenTestInfra(t)
 				built := []caddyapi.Route{{
@@ -475,8 +602,8 @@ func TestHTTPPinRetriesInterruptedFallback(t *testing.T) {
 					Upstreams: []caddyapi.Upstream{{Host: "slow.example", Port: 8443}},
 				}}
 				build := func() caddyapi.Route {
-					pin, unfinished := svc.pinner(t.Context(), 1, infra, built, []int64{10})
-					out, _, _ := screenHTTPSet(infra, built, nil, pin)
+					pin, unfinished := svc.pinner(t.Context(), 1, infra, built, []int64{10}, nil, lookup)
+					out, _, _ := screenPinnedHTTPSet(infra, built, nil, pin)
 					if unfinished != out[0].TargetRejected {
 						t.Fatalf("unfinished=%v rejected=%v", unfinished, out[0].TargetRejected)
 					}
@@ -499,14 +626,15 @@ func TestHTTPPinRetriesInterruptedFallback(t *testing.T) {
 func TestHTTPPinResumesAfterBudgetExhaustion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+		t.Cleanup(resetPinCache)
 		// A refused DNS answer must not revive an older pin on the next sweep.
 		pinnedAddrs.Lock()
-		pinnedAddrs.m["slow0.example|8443"] = pinEntry{addr: "198.51.100.20", at: time.Now().Add(-time.Hour)}
+		pinnedAddrs.m["slow0.example|8443"] = pinEntry{
+			addr: "198.51.100.20", addrs: []netip.Addr{netip.MustParseAddr("198.51.100.20")}, at: time.Now().Add(-time.Hour),
+		}
 		pinnedAddrs.Unlock()
 		var slow, fallback atomic.Int32
-		pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, host string, port int) (string, error) {
+		lookup := pinTestLookup(func(ctx context.Context, host string) (string, error) {
 			if strings.HasPrefix(host, "slow") {
 				slow.Add(1)
 				if host == "slow0.example" {
@@ -519,8 +647,8 @@ func TestHTTPPinResumesAfterBudgetExhaustion(t *testing.T) {
 			if host == "app.tenant.example" {
 				fallback.Add(1)
 			}
-			return fakePin(host, port)
-		}
+			return fakePin(host, 0)
+		})
 		built := []caddyapi.Route{
 			{ID: "1", UpstreamIP: "app.tenant.example", UpstreamPort: 443,
 				Upstreams: make([]caddyapi.Upstream, 2*pinWorkers)},
@@ -534,8 +662,8 @@ func TestHTTPPinResumesAfterBudgetExhaustion(t *testing.T) {
 		build := func() []caddyapi.Route {
 			t.Helper()
 			start := time.Now()
-			pin, _ := svc.pinner(t.Context(), 1, infra, built, []int64{10, 10})
-			out, _, _ := screenHTTPSet(infra, built, nil, pin)
+			pin, _ := svc.pinner(t.Context(), 1, infra, built, []int64{10, 10}, nil, lookup)
+			out, _, _ := screenPinnedHTTPSet(infra, built, nil, pin)
 			if elapsed := time.Since(start); elapsed > pinBudget {
 				t.Fatalf("pool and fallback exceeded shared budget: %v", elapsed)
 			}
@@ -568,10 +696,9 @@ func TestHTTPPinResumesAfterBudgetExhaustion(t *testing.T) {
 func TestHTTPPinBudgetSharesWorkersAcrossClients(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+		t.Cleanup(resetPinCache)
 		var active, slow, fast atomic.Int32
-		pinResolve = func(ctx context.Context, _ *streamguard.InfraTargets, host string, _ int) (string, error) {
+		lookup := pinTestLookup(func(ctx context.Context, host string) (string, error) {
 			if active.Add(1) > pinWorkers {
 				t.Error("too many concurrent lookups")
 			}
@@ -583,7 +710,7 @@ func TestHTTPPinBudgetSharesWorkersAcrossClients(t *testing.T) {
 			slow.Add(1)
 			<-ctx.Done()
 			return "", streamguard.ErrUnresolved
-		}
+		})
 		infra := screenTestInfra(t)
 		built := []caddyapi.Route{
 			{ID: "1", UpstreamIP: "slow.example", UpstreamPort: 443,
@@ -599,8 +726,8 @@ func TestHTTPPinBudgetSharesWorkersAcrossClients(t *testing.T) {
 		}
 		svc := &Service{}
 		start := time.Now()
-		pin, _ := svc.pinner(t.Context(), 1, infra, built, []int64{10, 20})
-		out, ids, drops := screenHTTPSet(infra, built, []int64{1, 2}, pin)
+		pin, _ := svc.pinner(t.Context(), 1, infra, built, []int64{10, 20}, nil, lookup)
+		out, ids, drops := screenPinnedHTTPSet(infra, built, []int64{1, 2}, pin)
 		if elapsed := time.Since(start); elapsed > pinBudget || slow.Load() == 0 || fast.Load() != 1 {
 			t.Fatalf("elapsed=%v slow=%d fast=%d", elapsed, slow.Load(), fast.Load())
 		}
@@ -611,28 +738,28 @@ func TestHTTPPinBudgetSharesWorkersAcrossClients(t *testing.T) {
 	})
 }
 
-func pinOnce(ctx context.Context, infra *streamguard.InfraTargets, host string) (string, error) {
-	job := pinLookup{pinTarget: pinTarget{host, 443}}
-	return job.resolve(ctx, infra, nil)
+func pinOnce(ctx context.Context, infra *streamguard.InfraTargets, lookup hostLookup, host string) (pinEntry, error) {
+	job := &pinLookup{pinTarget: pinTarget{host, 443}}
+	return (&Service{}).pinHTTPTarget(ctx, infra, lookup, job, pinRetry)
 }
 
 func TestHTTPPinRetryAndBudgetFallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resetPinCache()
-		orig := pinResolve
-		t.Cleanup(func() { pinResolve = orig; resetPinCache() })
+		t.Cleanup(resetPinCache)
 		infra := screenTestInfra(t)
 		calls := 0
-		pinResolve = func(context.Context, *streamguard.InfraTargets, string, int) (string, error) {
+		lookup := pinTestLookup(func(context.Context, string) (string, error) {
 			calls++
 			if calls == 1 || calls == 4 {
 				return "198.51.100.10", nil
 			}
 			return "", streamguard.ErrUnresolved
-		}
+		})
 		pin := func(ctx context.Context, host string, want string) {
 			t.Helper()
-			got, err := pinOnce(ctx, infra, host)
+			entry, err := pinOnce(ctx, infra, lookup, host)
+			got := entry.addr
 			if (want == "" && err == nil) || (want != "" && (err != nil || got != want)) {
 				t.Fatalf("%s: got %q, %v, want %q", host, got, err, want)
 			}
@@ -664,36 +791,34 @@ func TestHTTPPinRetryAndBudgetFallback(t *testing.T) {
 // the last screened address keeps being emitted.
 func TestPinHTTPTargetFreezesLastScreenedAddress(t *testing.T) {
 	infra := screenTestInfra(t)
-	pinnedAddrs.Lock()
-	pinnedAddrs.m = map[string]pinEntry{}
-	pinnedAddrs.Unlock()
+	resetPinCache()
+	t.Cleanup(resetPinCache)
 
 	calls := 0
-	orig := pinResolve
-	pinResolve = func(_ context.Context, _ *streamguard.InfraTargets, host string, _ int) (string, error) {
+	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
 		calls++
 		if calls == 1 {
-			return "198.51.100.10", nil
+			return []netip.Addr{netip.MustParseAddr("198.51.100.10")}, nil
 		}
-		return "", fmt.Errorf("%w: %s", streamguard.ErrUnresolved, host)
+		return nil, fmt.Errorf("%w: %s", streamguard.ErrUnresolved, host)
 	}
-	t.Cleanup(func() { pinResolve = orig })
 
-	got, err := pinOnce(context.Background(), infra, "app.tenant.example")
-	if err != nil || got != "198.51.100.10" {
-		t.Fatalf("first pin: %q %v", got, err)
+	got, err := pinOnce(t.Context(), infra, lookup, "app.tenant.example")
+	if err != nil || got.addr != "198.51.100.10" {
+		t.Fatalf("first pin: %q %v", got.addr, err)
 	}
 	// Age the entry past the freshness window so the failing lookup is reached.
 	pinnedAddrs.Lock()
-	pinnedAddrs.m["app.tenant.example|443"] = pinEntry{addr: "198.51.100.10", at: time.Now().Add(-time.Hour)}
+	got.at = time.Now().Add(-time.Hour)
+	pinnedAddrs.m["app.tenant.example|443"] = got
 	pinnedAddrs.Unlock()
 
-	got, err = pinOnce(context.Background(), infra, "app.tenant.example")
-	if err != nil || got != "198.51.100.10" {
-		t.Fatalf("resolution failure must keep the screened address, got %q %v", got, err)
+	got, err = pinOnce(t.Context(), infra, lookup, "app.tenant.example")
+	if err != nil || got.addr != "198.51.100.10" || calls != 2 {
+		t.Fatalf("resolution failure must keep the screened address, got %q %v, calls=%d", got.addr, err, calls)
 	}
 	// A name with no screened address on record stays refused.
-	if _, err := pinOnce(context.Background(), infra, "never-seen.tenant.example"); err == nil {
+	if _, err := pinOnce(t.Context(), infra, lookup, "never-seen.tenant.example"); err == nil {
 		t.Error("an unknown name that does not resolve must not be authorised")
 	}
 }

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -32,7 +34,8 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, public_ip TEXT, wg_ip TEXT,
 		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
 		`CREATE TABLE settings ("key" TEXT PRIMARY KEY, value TEXT)`,
-		`CREATE TABLE services (id INTEGER PRIMARY KEY, backend_ip TEXT)`,
+		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, backend_ip TEXT)`,
+		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
 		`CREATE TABLE stream_routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
 		   protocol TEXT, listen_port INTEGER, upstream_port INTEGER, status TEXT,
 		   match_mode TEXT, match_values TEXT, share_key TEXT, lb_policy TEXT,
@@ -45,7 +48,7 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 		`INSERT INTO stream_rdp_lock (id) VALUES (1)`,
 		`INSERT INTO caddy_nodes (id, public_ip, wg_ip, api_url, public_hostname, tunnel_subnet)
 		 VALUES (1, '203.0.113.7', '10.66.0.5', 'http://10.66.0.5:2019', 'node1.example.com', '')`,
-		`INSERT INTO services (id, backend_ip) VALUES (1, '10.0.0.5')`,
+		`INSERT INTO services (id, client_id, backend_ip) VALUES (1, 1, '10.0.0.5')`,
 		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port,
 		   upstream_port, status, quarantined_at, quarantine_reason)
 		 VALUES (1, 1, 1, 'tcp', 5000, 2019, 'active', '2026-07-01 00:00:00',
@@ -74,9 +77,70 @@ func quarantineState(t *testing.T, db *sql.DB, id int64) (bool, string) {
 
 func testStreamUpdate(dest streamDestination) streamUpdate {
 	return streamUpdate{
+		NodeID: 1, ClientID: 1, Protocol: "tcp", ListenPort: 5000,
 		MatchMode: "any", LBPolicy: "round_robin",
 		ProxyProtoIn: "none", ProxyProtoOut: "none",
 		Dest: dest, ServiceBackendIP: "10.0.0.5",
+	}
+}
+
+func TestStreamTunnelOwnershipOnSaveAndRecheck(t *testing.T) {
+	db := quarantineTestDB(t)
+	ctx, logger := t.Context(), slog.Default()
+	for _, q := range []string{
+		`INSERT INTO customer_wg_peer VALUES (1, 2, '100.96.0.3'), (1, 1, '100.96.0.4'), (2, 2, '100.96.0.4')`,
+		`UPDATE stream_routes SET upstream_port = 8080, backend_ip_override = '100.96.0.3' WHERE id = 1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dest := range []streamDestination{
+		{BackendIP: "100.96.0.3", UpstreamPort: 8080},
+		{BackendIP: "100.96.0.4", UpstreamPort: 8080, Upstreams: []upstreamEntry{
+			{Address: "100.96.0.4:80", Weight: 1}, {Address: "[::ffff:100.96.0.3]:80", Weight: 1},
+		}},
+	} {
+		if err := saveStreamUpdate(ctx, db, logger, 1, testStreamUpdate(dest)); !errors.Is(err, routes.ErrForeignTunnel) {
+			t.Fatalf("save of %+v: %v", dest, err)
+		}
+		if q, _ := quarantineState(t, db, 1); !q {
+			t.Fatal("foreign destination cleared quarantine on save")
+		}
+	}
+	wantParked := func() {
+		t.Helper()
+		cleared, reason, err := recheckStreamQuarantine(ctx, db, logger, 1)
+		if err != nil || cleared || reason != routes.ErrForeignTunnel.Error() {
+			t.Fatalf("recheck cleared=%v reason=%q err=%v", cleared, reason, err)
+		}
+		if q, stored := quarantineState(t, db, 1); !q || stored != reason {
+			t.Fatalf("stored quarantine=%v reason=%q", q, stored)
+		}
+	}
+	wantParked()
+	if _, err := db.Exec(`UPDATE stream_routes SET backend_ip_override = NULL WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO stream_upstreams (stream_route_id, address, weight) VALUES (1, '100.96.0.3:80', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	wantParked()
+	// A pool replaces the foreign primary. Its member belongs to this client
+	// on node 1 even though node 2 allocated the same address to another client.
+	safe := testStreamUpdate(streamDestination{BackendIP: "100.96.0.3", UpstreamPort: 8080,
+		Upstreams: []upstreamEntry{{Address: "100.96.0.4:80", Weight: 1}}})
+	if err := saveStreamUpdate(ctx, db, logger, 1, safe); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := quarantineState(t, db, 1); q {
+		t.Fatal("safe pool did not clear quarantine")
+	}
+	if _, err := db.Exec(`UPDATE stream_routes SET quarantined_at = CURRENT_TIMESTAMP WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, reason, err := recheckStreamQuarantine(ctx, db, logger, 1); !cleared || err != nil {
+		t.Fatalf("safe pool failed recheck: %q, %v", reason, err)
 	}
 }
 

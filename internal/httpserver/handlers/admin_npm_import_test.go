@@ -15,8 +15,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
 
-// newNpmTestDB has the two tables a dry run reads: one approved node (so the
-// import is possible at all) and the routes table (for duplicate detection).
+// newNpmTestDB supplies one approved node, ownership and duplicate checks.
 func newNpmTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -29,6 +28,8 @@ func newNpmTestDB(t *testing.T) *sql.DB {
 			approved_at TIMESTAMP NULL, is_enabled INTEGER,
 			public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
+		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER)`,
+		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, domain TEXT, domain_verified INTEGER)`,
 		`INSERT INTO caddy_nodes VALUES (1, 1, CURRENT_TIMESTAMP, 1, '', '', '', '', '')`,
 		`INSERT INTO routes VALUES (1, 'taken.example', 1)`,
@@ -60,6 +61,46 @@ func findItem(items []npmImportItem, name, action string) *npmImportItem {
 		}
 	}
 	return nil
+}
+
+func TestNpmImportChecksTunnelBeforeCreatingService(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'b@b.c', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 2, 'other')`,
+		`INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip, status)
+		   VALUES (2, 1, 'other', '100.96.0.7', 'active')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandlers{
+		DB:     func() *sql.DB { return db },
+		Logger: slog.Default(),
+		Routes: &routes.Service{DB: db, Logger: slog.Default()},
+	}
+	req := httptest.NewRequest("POST", "/admin/tools/npm-import", nil)
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"}))
+	backup := npmBackup{ProxyHosts: []npmProxyHost{
+		{DomainNames: []string{"foreign.example"}, ForwardHost: "100.96.0.7", ForwardPort: 8080, Enabled: 1},
+	}}
+	for _, dryRun := range []bool{true, false} {
+		res := h.runNpmImport(req, backup, dryRun)
+		if res.Skipped != 1 || res.Imported != 0 || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], routes.ErrForeignTunnel.Error()) {
+			t.Fatalf("dry run %v: %+v", dryRun, res)
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM services").Scan(&count); err != nil || count != 1 {
+			t.Fatalf("dry run %v: services=%d, err=%v", dryRun, count, err)
+		}
+	}
+	if _, err := db.Exec("UPDATE customer_wg_peer SET client_id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if res := h.runNpmImport(req, backup, true); res.Imported != 1 {
+		t.Fatalf("self-client's own peer should pass preview: %+v", res)
+	}
 }
 
 // A dry run must report what a real import would do and write nothing.

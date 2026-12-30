@@ -9,6 +9,10 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
+func screenStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute) ([]caddyapi.StreamRoute, []streamReject) {
+	return screenOwnedStreamSet(ctx, infra, in, nil, nil)
+}
+
 func screenTestInfra(t *testing.T) *streamguard.InfraTargets {
 	t.Helper()
 	infra := streamguard.New()

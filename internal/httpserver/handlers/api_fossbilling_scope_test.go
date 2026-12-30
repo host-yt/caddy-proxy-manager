@@ -218,7 +218,11 @@ func TestFOSSBillingExactReferenceMySQL(t *testing.T) {
 	packageExec(t, db, "INSERT INTO clients VALUES (1,NULL)")
 	packageExec(t, db, "CREATE TEMPORARY TABLE plans (id BIGINT PRIMARY KEY, reseller_id BIGINT, node_group_id BIGINT)")
 	packageExec(t, db, "INSERT INTO plans VALUES (1,NULL,1)")
-	packageExec(t, db, "CREATE TEMPORARY TABLE caddy_nodes (public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)")
+	packageExec(t, db, `CREATE TEMPORARY TABLE caddy_nodes (
+		id BIGINT PRIMARY KEY, node_group_id BIGINT, public_ip TEXT, wg_ip TEXT,
+		api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT
+	)`)
+	packageExec(t, db, "CREATE TEMPORARY TABLE customer_wg_peer (node_id BIGINT, assigned_ip TEXT, client_id BIGINT)")
 	packageExec(t, db, "CREATE TEMPORARY TABLE settings (`key` VARCHAR(128), value TEXT)")
 	packageExec(t, db, `CREATE TEMPORARY TABLE audit_log (
 		user_id BIGINT, actor_type TEXT, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT
@@ -319,6 +323,42 @@ func TestFOSSBillingSuspendAndProvisionScope(t *testing.T) {
 	h.ProvisionClient(rw, req)
 	if rw.Code != http.StatusForbidden {
 		t.Fatalf("provision client: status = %d, want 403 (body %s)", rw.Code, rw.Body.String())
+	}
+}
+
+func TestRouteCreateRejectsForeignTunnelForAdminKeys(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'b@b.c', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 2, 'other')`,
+		`INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip, status)
+		   VALUES (2, 1, 'other', '100.96.0.7', 'active')`,
+		`UPDATE services SET backend_ip = '::ffff:100.96.0.7' WHERE id = 1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getDB := func() *sql.DB { return db }
+	svc := &routes.Service{DB: db, Logger: slog.Default()}
+	api := &APIHandlers{DB: getDB, Routes: svc}
+	fb := &FOSSBillingHandlers{DB: getDB, Routes: svc}
+	for path, handler := range map[string]http.HandlerFunc{
+		"/api/v1/routes":             api.RouteCreate,
+		"/api/v1/provisioning/route": fb.ProvisionRoute,
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(
+			`{"service_id":1,"domain":"new.example","upstream_port":10002}`))
+		ctx := middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"})
+		rec := httptest.NewRecorder()
+		handler(rec, req.WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "upstream target is not allowed") {
+			t.Errorf("%s: got %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM routes WHERE domain = 'new.example'").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("refused route count = %d, err = %v", n, err)
 	}
 }
 

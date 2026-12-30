@@ -4,6 +4,7 @@ package routes
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -30,7 +31,7 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 		        COALESCE(sr.proxy_proto_out,'none'),
 		        COALESCE(sr.cidr_allow,''),
 		        COALESCE(sr.cidr_deny,''),
-		        COALESCE(sr.proxy_proto_trusted,''), sr.revision
+		        COALESCE(sr.proxy_proto_trusted,''), sr.revision, sv.client_id
 		 FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
 		 WHERE sr.caddy_node_id = ? AND sr.status = 'active' AND sr.quarantined_at IS NULL
 		   AND sv.status = 'active'
@@ -40,17 +41,20 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 	}
 	defer rows.Close()
 	var out []caddyapi.StreamRoute
+	clients := map[int64]int64{}
 	for rows.Next() {
 		var r caddyapi.StreamRoute
+		var client int64
 		var matchValuesCSV, cidrAllow, cidrDeny, ppTrusted string
 		if err := rows.Scan(
 			&r.ID, &r.Protocol, &r.ListenPort, &r.UpstreamPort, &r.UpstreamIP,
 			&r.MatchMode, &matchValuesCSV, &r.LBPolicy,
 			&r.ProxyProtoIn, &r.ProxyProtoOut,
-			&cidrAllow, &cidrDeny, &ppTrusted, &r.Revision,
+			&cidrAllow, &cidrDeny, &ppTrusted, &r.Revision, &client,
 		); err != nil {
 			return nil, fmt.Errorf("stream route scan: %w", err)
 		}
+		clients[r.ID] = client
 		r.MatchValues = splitCSV(matchValuesCSV)
 		r.CIDRAllow = splitCSV(cidrAllow)
 		r.CIDRDeny = splitCSV(cidrDeny)
@@ -67,18 +71,22 @@ func (s *Service) buildStreamsForNode(ctx context.Context, nodeID int64) ([]cadd
 	if err := s.attachStreamUpstreams(ctx, out); err != nil {
 		return nil, err
 	}
-	return s.screenStreams(ctx, out)
+	owners, err := nodeTunnelOwners(ctx, s.DB, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("stream tunnel owners: %w", err)
+	}
+	return s.screenStreams(ctx, out, owners, clients)
 }
 
 // screenStreams re-validates every stream destination at emission time and
 // quarantines rows that now point at node or control-plane addresses. A deny
 // set that cannot be loaded fails the whole push closed.
-func (s *Service) screenStreams(ctx context.Context, in []caddyapi.StreamRoute) ([]caddyapi.StreamRoute, error) {
+func (s *Service) screenStreams(ctx context.Context, in []caddyapi.StreamRoute, owners tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, error) {
 	infra, err := streamguard.LoadInfraTargets(ctx, s.DB)
 	if err != nil {
 		return nil, fmt.Errorf("stream target screening unavailable: %w", err)
 	}
-	out, rejected := screenStreamSet(ctx, infra, in)
+	out, rejected := screenOwnedStreamSet(ctx, infra, in, owners, clients)
 	for _, rej := range rejected {
 		s.quarantineStream(ctx, rej.route, rej.cause)
 	}
@@ -91,9 +99,9 @@ type streamReject struct {
 	cause error
 }
 
-// screenStreamSet splits streams into emittable (destinations pinned to a
+// screenOwnedStreamSet splits streams into emittable (destinations pinned to a
 // validated literal) and rejected. Pure, so the policy is testable without a DB.
-func screenStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute) ([]caddyapi.StreamRoute, []streamReject) {
+func screenOwnedStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute, owners tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, []streamReject) {
 	out := make([]caddyapi.StreamRoute, 0, len(in))
 	var rejected []streamReject
 	// A "both" row shares tcp/udp listeners with tcp or udp rows on its port;
@@ -101,6 +109,9 @@ func screenStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []
 	owner := map[string]int64{}
 	for _, r := range in {
 		pinnedIP, perr := infra.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
+		if perr == nil && len(r.Upstreams) == 0 {
+			perr = owners.check(ctx, clients[r.ID], pinnedIP)
+		}
 		if perr != nil {
 			rejected = append(rejected, streamReject{r, perr})
 			continue
@@ -111,6 +122,14 @@ func screenStreamSet(ctx context.Context, infra *streamguard.InfraTargets, in []
 			pinned, uerr := infra.ScreenAndPinAddress(ctx, u.Address)
 			if uerr != nil {
 				bad = uerr
+				break
+			}
+			host, _, err := net.SplitHostPort(pinned)
+			if err != nil {
+				bad = err
+				break
+			}
+			if bad = owners.check(ctx, clients[r.ID], host); bad != nil {
 				break
 			}
 			r.Upstreams[i].Address = pinned

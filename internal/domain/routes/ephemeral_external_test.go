@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -29,14 +30,14 @@ func seedConsoleFixture(t *testing.T) (*Service, int64) {
 // write-time deny-set screen and the emission pin (wildcard hits pin to 203.0.113.7).
 func stubScreen(t *testing.T, fn func(context.Context, string) error) {
 	t.Helper()
-	prev, prevT, prevP := screenExternalHost, screenExternalTarget, pinResolve
+	prev, prevT, prevP := screenExternalHost, screenExternalTarget, tunnelLookup
 	screenExternalHost = fn
 	screenExternalTarget = func(context.Context, *sql.DB, string, int) error { return nil }
-	pinResolve = func(context.Context, *streamguard.InfraTargets, string, int) (string, error) {
-		return "203.0.113.7", nil
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("203.0.113.7")}, nil
 	}
 	resetPinCache()
-	t.Cleanup(func() { screenExternalHost, screenExternalTarget, pinResolve = prev, prevT, prevP; resetPinCache() })
+	t.Cleanup(func() { screenExternalHost, screenExternalTarget, tunnelLookup = prev, prevT, prevP; resetPinCache() })
 }
 
 func resetPinCache() {
@@ -234,7 +235,7 @@ func TestCheckExternalHost_WildcardScreened(t *testing.T) {
 func TestScreenHTTPSet_ExternalWildcardPinnedPublic(t *testing.T) {
 	r := caddyapi.Route{ID: "1", External: true, ExternalWildcard: true, Kind: "proxy",
 		UpstreamIP: "vps1.console.example", UpstreamPort: 443, UpstreamScheme: "https"}
-	pinTo := func(addr string) pinFunc { return func(string, int) (string, error) { return addr, nil } }
+	pinTo := func(addr string) testPinFunc { return func(string, int) (string, error) { return addr, nil } }
 
 	out, ids, drops := screenHTTPSet(streamguard.New(), []caddyapi.Route{r}, []int64{1}, pinTo("10.0.0.5"))
 	out, _ = served(t, out, ids)
@@ -253,7 +254,7 @@ func TestScreenHTTPSet_ExternalWildcardPinnedPublic(t *testing.T) {
 	}
 	r.ExternalWildcard = false
 	out, _, _ = screenHTTPSet(streamguard.New(), []caddyapi.Route{r}, []int64{1}, func(string, int) (string, error) {
-		t.Fatal("exact external origin must not be pinned")
+		t.Error("exact external origin must not be pinned")
 		return "", nil
 	})
 	if len(out) != 1 || out[0].UpstreamIP != "vps1.console.example" {
