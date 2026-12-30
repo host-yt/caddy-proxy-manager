@@ -91,15 +91,27 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	}
 	key, cose := newLegacyKey(t)
 	id := []byte("legacy-key")
-	user := &auth.WAUser{
-		ID:    7,
-		Email: "owner@example.com",
-		Creds: []webauthn.Credential{{
-			ID:              id,
-			PublicKey:       cose,
-			AttestationType: "none",
-			Authenticator:   webauthn.Authenticator{AAGUID: make([]byte, 16)},
-		}},
+	// Load the enrollment through the same path as a password challenge.
+	// A touch-only enrollment must not acquire verification on reload.
+	_, db := registerTestHandlers(t, "passkey-proof.db")
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (7, 'owner@example.com', 'unused', 'admin')")
+	packageExec(t, db, `INSERT INTO webauthn_credentials
+		(user_id, credential_id, public_key, attestation_type, aaguid, user_present, user_verified)
+		VALUES (7, ?, ?, 'none', zeroblob(16), 1, 0)`, id, cose)
+	user, err := auth.LoadWAUser(t.Context(), db, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(user.Creds) != 1 || user.Creds[0].UVInitialized {
+		t.Fatal("touch-only enrollment was marked verified")
+	}
+	packageExec(t, db, "UPDATE webauthn_credentials SET user_verified = 1 WHERE credential_id = ?", id)
+	user, err = auth.LoadWAUser(t.Context(), db, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(user.Creds) != 1 || !user.Creds[0].UVInitialized {
+		t.Fatal("lost verification at enrollment")
 	}
 	_, sd, err := wa.Lib().BeginLogin(user)
 	if err != nil {
@@ -125,6 +137,14 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	}
 	// Verify the signed assertion directly so a fixture error is visible
 	// even without Redis and cannot be mistaken for a stale password.
+	touchOnly := legacyKeyAssertion(t, key, sd.Challenge, id, 0x01)
+	unverified, err := protocol.ParseCredentialRequestResponseBytes(touchOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wa.Lib().ValidateLogin(user, got.SessionData, unverified); err == nil {
+		t.Fatal("verification at enrollment must not satisfy verification at login")
+	}
 	body := legacyKeyAssertion(t, key, sd.Challenge, id, 0x01|0x04)
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
 	if err != nil {
