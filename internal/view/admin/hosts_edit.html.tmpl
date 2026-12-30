@@ -210,7 +210,7 @@
           <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-via-peer">Backend via</label>
           <select id="hpg-via-peer" name="via_wg_peer_id" class="r-select w-full cursor-pointer">
             <option value="">Direct IP / hostname (default)</option>
-            {{range .ClientTunnels}}<option value="{{.ID}}" data-ip="{{.AssignedIP}}" {{if eq .ID $.ViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} &middot; {{.Name}} ({{.AssignedIP}})</option>{{end}}
+            {{range .ClientTunnels}}{{if .Backend}}<option value="{{.ID}}" data-ip="{{.AssignedIP}}" {{if eq .ID $.ViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} &middot; {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
           </select>
           <p class="t-caption text-muted mt-1">With tunnel: leave empty - dial peer IP, OR type an <strong>IP</strong> reachable through the tunnel, OR a <strong>container/host name</strong>. Names resolve via peer-side DNS to the peer itself, so the port must be <strong>published on the peer host</strong> (compose <code class="text-xs">ports:</code>; for <code class="text-xs">8080:80</code> use 8080). Re-run the tunnel install script to get the DNS helper.</p>
         </div>
@@ -584,7 +584,7 @@
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_via_wg_peer_id">SSO via</label>
         <select id="f-sso_via_wg_peer_id" name="sso_via_wg_peer_id" class="r-select w-full cursor-pointer">
           <option value="">Direct (public URL or local container)</option>
-          {{range .ClientTunnels}}<option value="{{.ID}}" {{if eq .ID $.SSOViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}
+          {{range .ClientTunnels}}{{if .SSO}}<option value="{{.ID}}" {{if eq .ID $.SSOViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
         </select>
         <p class="t-caption text-muted mt-1">Pick a tunnel to route the forward-auth subrequest through it. The SSO Provider URL hostname is resolved via that peer's DNS (peer IP:53). Useful when Authentik lives on another node behind WG.</p>
       </div>
@@ -1311,7 +1311,7 @@ X-Authentik-Meta-Version</pre>
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-dns_resolver_via_wg_peer_id">Resolver via WG peer</label>
         <select id="f-dns_resolver_via_wg_peer_id" name="dns_resolver_via_wg_peer_id" class="r-select w-full cursor-pointer">
           <option value="">None (use resolver IP above or OS default)</option>
-          {{range .ClientTunnels}}<option value="{{.ID}}" {{if eq .ID $.DNSResolverViaWGID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}
+          {{range .ClientTunnels}}{{if .DNS}}<option value="{{.ID}}" {{if eq .ID $.DNSResolverViaWGID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
         </select>
         <p class="t-caption text-muted mt-1">Pick a tunnel peer that runs a DNS server on its assigned IP:53. Ignored when a direct resolver IP is set above.</p>
       </div>

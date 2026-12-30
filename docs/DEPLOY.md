@@ -71,6 +71,18 @@ Stream settings:
   closes every connection.
 - Upstream weights other than 1 are refused (one line per backend, no weight).
 
+### Customer tunnel destinations
+
+Each node reserves its configured tunnel subnet even while the tunnel is
+disabled. HTTP routes and streams check peer ownership on the serving node.
+Only the self-client of an unrestricted `super_admin` outside reseller scope
+can use another client's peer. Bind an HA tunnel to use each node's local member.
+
+Review the [backend and tunnel rules](ROUTES.md#7-backend-address-pinning)
+and run the doctor's tunnel inventory before resyncing tunnel nodes. Check
+host status and quarantined streams before allocating new peers. Rebind
+references to peers on a departing node before deleting it.
+
 ### RDP on the HTTP ports (80/443)
 
 A stream with match mode **RDP (share HTTP port 80/443)** can use listen port

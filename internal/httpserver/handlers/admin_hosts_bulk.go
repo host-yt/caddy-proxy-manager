@@ -401,6 +401,14 @@ func ensureAdminServiceWithResolution(ctx context.Context, tx *sql.Tx, q *quota.
 			return 0, err
 		}
 	}
+	// Check both new and reused services. Redirects
+	// use a fixed sentinel and their bookkeeping service is never dialed.
+	if port != 0 || backendIP != "0.0.0.0" {
+		err := routes.CheckNewHostBackendTx(ctx, tx, nodeGroupID, clientID, viaWGPeerID, backendIP, resolveNodeSide)
+		if err != nil && (!resolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+			return 0, err
+		}
+	}
 	var id int64
 	err = tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ? AND node_group_id = ?
@@ -412,14 +420,6 @@ func ensureAdminServiceWithResolution(ctx context.Context, tx *sql.Tx, q *quota.
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
-	}
-	// Check before reserving quota and inserting the service. Redirects
-	// use port zero and their bookkeeping service is never dialed.
-	if port > 0 {
-		err := routes.CheckNewHostBackendTx(ctx, tx, nodeGroupID, clientID, viaWGPeerID, backendIP)
-		if err != nil && (!resolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
-			return 0, err
-		}
 	}
 	if resellerID != 0 {
 		if q == nil {

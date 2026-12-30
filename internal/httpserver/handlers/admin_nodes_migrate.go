@@ -83,7 +83,7 @@ func deleteNode(ctx context.Context, db *sql.DB, nodeID int64) (sql.Result, erro
 type nodeMove struct {
 	route, dest int64
 	binding     string
-	answers     routes.PlacementDNS
+	answers     *routes.PlacementDNS
 	replica     bool
 	anchor      bool // source is the route's caddy_node_id
 	srcRow      bool // source has a route_node_assignments row to carry over
@@ -367,7 +367,7 @@ func checkSurvivingReplica(ctx context.Context, db rowQuerier, route, src, dest 
 	    JOIN customer_wg_peer m ON m.client_id = b.client_id AND m.node_id = n.id
 	     AND m.status <> 'revoked' AND (m.id = b.id OR m.peer_group_id = b.peer_group_id)
 	   WHERE r.id = ? AND r.caddy_node_id <> ? AND b.node_id <> ?
-	     AND b.client_id = s.client_id
+	     AND (b.client_id = s.client_id OR s.client_id IN (`+routes.OperatorClientsSQL+`))
 	     AND n.tunnel_enabled = 1 AND n.is_enabled = 1 AND n.approved_at IS NOT NULL
 	     AND (r.caddy_node_id = n.id OR EXISTS (SELECT 1 FROM route_node_assignments a
 	          WHERE a.route_id = r.id AND a.node_id = n.id))`+lock, dest, route, src, src).Scan(&serving)

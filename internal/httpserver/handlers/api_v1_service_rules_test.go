@@ -70,8 +70,16 @@ func TestServiceWritersReserveTunnelRange(t *testing.T) {
 		req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"}))
 		rec := httptest.NewRecorder()
 		create(rec, req)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "backend_ip not allowed") {
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "tunnel") {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTx(tx)
+	if _, err := ensureAdminService(t.Context(), tx, nil, 1, "100.96.0.9", 80, 1, 1); err == nil {
+		t.Fatal("admin service accepted reserved address")
 	}
 }

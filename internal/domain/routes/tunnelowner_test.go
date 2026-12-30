@@ -363,7 +363,7 @@ func TestCheckHostEditTargetsScopesPeersToOwnedRoute(t *testing.T) {
 	svc := &Service{DB: db}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	targets := HostEditTargets{OtherPeerIDs: []int64{1}}
+	targets := HostEditTargets{Peers: HostEditPeers{SSO: 1}}
 	if err := svc.CheckHostEditTargets(ctx, 10, 1, targets); err != nil {
 		t.Fatalf("sibling placement affected primary-only route: %v", err)
 	}
@@ -383,7 +383,7 @@ func TestServiceTunnelOwnerCoversPlacementsAndDNS(t *testing.T) {
 		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id)
 		   VALUES (2, 'edge2', 'http://127.0.0.1:2', 2)`,
 		`INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip, status) VALUES
-		   (1, 1, 'own', '100.96.0.3', 'active'), (2, 2, 'other', '100.96.0.3', 'revoked')`,
+		   (1, 1, 'own', '100.96.0.4', 'active'), (2, 2, 'other', '100.96.0.3', 'revoked')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -424,6 +424,133 @@ func TestServiceTunnelOwnerCoversPlacementsAndDNS(t *testing.T) {
 				t.Errorf("after %s: %q foreign=%v, err=%v", tc.sql, host, foreign, err)
 			}
 		}
+	}
+}
+
+func TestServiceBackendChecksOnlyInheritingPlacements(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id)
+		   VALUES (2, 'candidate', 'http://127.0.0.1:2', 1)`,
+		`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, status) VALUES
+		   (1, 1, 1, 'bound', '100.96.0.4', 'active'),
+		   (2, 2, 1, 'other', '100.96.0.7', 'active'),
+		   (3, 1, 2, 'mine', '100.96.0.7', 'active')`,
+		`UPDATE routes SET backend_ip_override = '10.0.0.5' WHERE id IN (11, 12)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	if err := CheckServiceBackend(ctx, db, 0, 1, 1, "100.96.0.7"); err != nil {
+		t.Fatalf("provisioning with an owned candidate: %v", err)
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	calls := 0
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		calls++
+		return []netip.Addr{netip.MustParseAddr("10.0.0.8"), netip.MustParseAddr("::ffff:100.96.0.7")}, nil
+	}
+	for _, tc := range []struct {
+		change string
+		want   error
+	}{
+		{"UPDATE routes SET backend_ip_override = '' WHERE id = 10", ErrForeignTunnel},
+		{"UPDATE routes SET backend_ip_override = '10.0.0.8' WHERE id = 10", nil},
+		{"UPDATE routes SET backend_ip_override = NULL, kind = 'redirect' WHERE id = 10", nil},
+		{"UPDATE routes SET kind = 'proxy', via_wg_peer_id = 1 WHERE id = 10", nil},
+		{"UPDATE routes SET via_wg_peer_id = NULL WHERE id = 10", ErrForeignTunnel},
+		{"INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES (10, '10.0.0.8', 80, 1)", nil},
+		{"UPDATE route_upstreams SET port = 2019 WHERE route_id = 10", ErrForeignTunnel},
+		{"UPDATE route_upstreams SET port = 80, host = '100.96.0.7' WHERE route_id = 10", ErrForeignTunnel},
+		{"INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES (10, '10.0.0.9', 80, 1)", nil},
+		{"UPDATE routes SET upstream_external = 1 WHERE id = 10", ErrForeignTunnel},
+		{"UPDATE routes SET upstream_external = 0 WHERE id = 10", nil},
+		{"UPDATE route_upstreams SET enabled = 0 WHERE route_id = 10", ErrForeignTunnel},
+		{"UPDATE routes SET caddy_node_id = 2 WHERE id = 10", nil},
+		{"INSERT INTO route_node_assignments (route_id, node_id) VALUES (10, 1)", ErrForeignTunnel},
+		{"DELETE FROM route_node_assignments WHERE route_id = 10", nil},
+		{"INSERT INTO stream_routes (id, service_id, caddy_node_id, listen_port, upstream_port) VALUES (1, 1, 1, 10010, 80)", ErrForeignTunnel},
+		{"INSERT INTO stream_upstreams (stream_route_id, address) VALUES (1, '10.0.0.8:80')", ErrForeignTunnel},
+		{"UPDATE stream_routes SET backend_ip_override = '10.0.0.8' WHERE id = 1", nil},
+	} {
+		if _, err := db.Exec(tc.change); err != nil {
+			t.Fatal(err)
+		}
+		calls = 0
+		err := CheckServiceBackend(ctx, db, 1, 0, 1, "mixed.example")
+		if !errors.Is(err, tc.want) || calls != 1 {
+			t.Fatalf("%s: got %v, want %v, lookups=%d", tc.change, err, tc.want, calls)
+		}
+	}
+}
+
+func TestServiceUpdateScreensPoolOnEachCopy(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, tunnel_enabled, tunnel_subnet)
+		 VALUES (2, 'copy', 'http://10.0.0.7:2019', 1, 1, '100.96.0.0/16')`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (10, 2)`,
+		`INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip, status)
+		 VALUES (1, 1, 'mine', '100.96.0.7', 'active')`,
+		`INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES
+		 (10, 'pool.example', 80, 1), (10, '127.0.0.1', 80, 1), (10, '10.0.0.9', 80, 0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	const backend = "100.96.0.7"
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	var addrs []netip.Addr
+	calls := 0
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host != "pool.example" || db.Stats().InUse != 0 {
+			t.Fatalf("lookup of %q with %d busy connections", host, db.Stats().InUse)
+		}
+		calls++
+		return addrs, nil
+	}
+	safe := netip.MustParseAddr("10.0.0.8")
+	for _, result := range [][]netip.Addr{nil, {safe, netip.MustParseAddr("10.0.0.7")}, {safe, netip.MustParseAddr(backend)}} {
+		addrs = result
+		if _, err := PrepareServiceUpdate(ctx, db, 1, 1, backend); !errors.Is(err, ErrForeignTunnel) {
+			t.Fatalf("pool %v hid the copy's foreign fallback: %v", addrs, err)
+		}
+	}
+	addrs = []netip.Addr{safe}
+	answers, err := PrepareServiceUpdate(ctx, db, 1, 1, backend)
+	if err != nil || calls != 4 {
+		t.Fatalf("preflight: %v, calls=%d", err, calls)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := CheckServiceUpdate(ctx, tx, 1, 0, 1, backend, answers); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("UPDATE route_upstreams SET port=2019 WHERE host='pool.example'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckServiceUpdate(ctx, tx, 1, 0, 1, backend, answers); !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("changed pool hid the copy's foreign fallback: %v", err)
+	}
+	if _, err := tx.Exec("UPDATE routes SET backend_resolve_node_side=1 WHERE id=10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("UPDATE route_upstreams SET port=80, host='new.example' WHERE host='pool.example'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckServiceUpdate(ctx, tx, 1, 0, 1, backend, answers); !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("unscreened name hid the copy's foreign fallback: %v", err)
 	}
 }
 
@@ -483,9 +610,11 @@ func TestBuildStreamTunnelOwnerChecksEffectiveTargets(t *testing.T) {
 		`UPDATE services SET backend_ip = '100.96.0.3' WHERE id = 1`,
 		`INSERT INTO stream_routes (id, service_id, caddy_node_id, listen_port, upstream_port, backend_ip_override) VALUES
 		   (1, 1, 1, 10001, 80, NULL), (2, 1, 1, 10002, 80, '100.96.0.4'),
-		   (3, 1, 1, 10003, 80, NULL), (4, 1, 1, 10004, 80, '::ffff:100.96.0.3')`,
+		   (3, 1, 1, 10003, 80, NULL), (4, 1, 1, 10004, 80, '::ffff:100.96.0.3'),
+		   (5, 1, 1, 10005, 80, '100.96.0.4')`,
+		`UPDATE stream_routes SET protocol='udp' WHERE id=4`,
 		`INSERT INTO stream_upstreams (stream_route_id, address) VALUES
-		   (2, '[::ffff:100.96.0.3]:80'), (3, '100.96.0.4:80')`,
+		   (2, '[::ffff:6460:3]:80'), (3, '100.96.0.4:80')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -493,16 +622,16 @@ func TestBuildStreamTunnelOwnerChecksEffectiveTargets(t *testing.T) {
 	}
 	svc := &Service{DB: db, Logger: slog.Default()}
 	streams, err := svc.buildStreamsForNode(context.Background(), 1)
-	if err != nil || len(streams) != 1 || streams[0].ID != 3 {
-		t.Fatalf("want only the safe pool, got %+v, err %v", streams, err)
+	if err != nil || len(streams) != 1 || streams[0].ID != 5 {
+		t.Fatalf("want only the owned primary, got %+v, err %v", streams, err)
 	}
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes WHERE quarantined_at IS NOT NULL").Scan(&n); err != nil || n != 3 {
+	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes WHERE quarantined_at IS NOT NULL").Scan(&n); err != nil || n != 4 {
 		t.Fatalf("quarantines = %d, err %v", n, err)
 	}
 }
 
-func TestTunnelBindingDoesNotSelectDNSResolver(t *testing.T) {
+func TestTunnelBindingSuppliesDefaultResolverAfterPool(t *testing.T) {
 	db := lifecycleDB(t)
 	for _, q := range []string{
 		`UPDATE caddy_nodes SET tunnel_enabled = 1 WHERE id = 1`,
@@ -524,6 +653,7 @@ func TestTunnelBindingDoesNotSelectDNSResolver(t *testing.T) {
 	svc := &Service{DB: db, Logger: slog.Default()}
 	build := func() caddyapi.Route {
 		t.Helper()
+		resetPinCache()
 		built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
 		if err != nil {
 			t.Fatal(err)
@@ -531,7 +661,7 @@ func TestTunnelBindingDoesNotSelectDNSResolver(t *testing.T) {
 		return pickWP1(t, built, ids, 10)
 	}
 	answers, err := ResolveRoutePlacement(t.Context(), db, 10, false)
-	if err != nil || len(answers) != 0 {
+	if err != nil || len(answers.hosts) != 0 {
 		t.Fatalf("placement resolved the unused primary: %v, err=%v", answers, err)
 	}
 	if r := build(); r.TargetRejected || r.DNSResolverViaWGPeerIP != "" || len(r.Upstreams) != 1 || r.Upstreams[0].Host != "10.0.0.8" {
@@ -540,8 +670,8 @@ func TestTunnelBindingDoesNotSelectDNSResolver(t *testing.T) {
 	if _, err := db.Exec("UPDATE route_upstreams SET enabled = 0 WHERE route_id = 10"); err != nil {
 		t.Fatal(err)
 	}
-	if r := build(); r.TargetRejected || r.UpstreamIP != "app.internal" || r.DNSResolverViaWGPeerIP != "" {
-		t.Fatal("expected the node's default resolver")
+	if r := build(); r.TargetRejected || r.UpstreamIP != "app.internal" || r.DNSResolverViaWGPeerIP != "100.96.0.4" {
+		t.Fatal("expected the local peer as the default resolver")
 	}
 	if _, err := db.Exec("UPDATE routes SET dns_resolver_via_wg_peer_id = 1 WHERE id = 10"); err != nil {
 		t.Fatal(err)
@@ -551,7 +681,7 @@ func TestTunnelBindingDoesNotSelectDNSResolver(t *testing.T) {
 	}
 }
 
-func TestBuildTunnelOwnerChecksDynamicResolverBeforePool(t *testing.T) {
+func TestBuildTunnelOwnerChecksResolverOnlyForUnpinnedFallback(t *testing.T) {
 	db := lifecycleDB(t)
 	for _, q := range []string{
 		`UPDATE caddy_nodes SET tunnel_enabled = 1 WHERE id = 1`,
@@ -567,18 +697,29 @@ func TestBuildTunnelOwnerChecksDynamicResolverBeforePool(t *testing.T) {
 	}
 	prev := tunnelLookup
 	t.Cleanup(func() { tunnelLookup = prev })
-	answer := netip.MustParseAddr("10.0.0.8")
+	t.Cleanup(resetPinCache)
+	var answer netip.Addr
 	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		if !answer.IsValid() {
+			return nil, streamguard.ErrUnresolved
+		}
 		return []netip.Addr{answer}, nil
 	}
 	svc := &Service{DB: db, Logger: slog.Default()}
 	build := func() caddyapi.Route {
 		t.Helper()
+		resetPinCache()
 		built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return pickWP1(t, built, ids, 10)
+	}
+	if r := build(); r.TargetRejected || len(r.Upstreams) != 1 || r.DNSResolverIP != "" {
+		t.Fatal("unused resolver displaced a safe pool")
+	}
+	if _, err := db.Exec("UPDATE route_upstreams SET enabled=0 WHERE route_id=10"); err != nil {
+		t.Fatal(err)
 	}
 	if !build().TargetRejected {
 		t.Fatal("foreign resolver accepted")
@@ -593,7 +734,7 @@ func TestBuildTunnelOwnerChecksDynamicResolverBeforePool(t *testing.T) {
 	if !build().TargetRejected {
 		t.Fatal("foreign dynamic backend accepted")
 	}
-	if _, err := db.Exec("UPDATE routes SET dns_resolver_ip = NULL WHERE id = 10"); err != nil {
+	if _, err := db.Exec("UPDATE route_upstreams SET enabled=1 WHERE route_id=10"); err != nil {
 		t.Fatal(err)
 	}
 	if r := build(); r.TargetRejected || len(r.Upstreams) != 1 {
@@ -603,8 +744,8 @@ func TestBuildTunnelOwnerChecksDynamicResolverBeforePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer = netip.MustParseAddr("10.0.0.8")
-	if r := build(); r.TargetRejected || r.UpstreamIP != "dynamic.example" {
-		t.Fatal("panel answer replaced the node's default DNS")
+	if r := build(); r.TargetRejected || r.UpstreamIP != answer.String() || r.PinnedSNI != "dynamic.example" || r.DNSResolverIP != "" {
+		t.Fatal("resolvable waived backend must pin with SNI and drop its resolver")
 	}
 }
 
@@ -655,7 +796,7 @@ func TestPlacementRequiresUsableLocalTunnelMember(t *testing.T) {
 	exec(`UPDATE routes SET status='active', sso_provider_url='https://idp.internal', sso_via_wg_peer_id=1 WHERE id=11`)
 	exec(`UPDATE routes SET backend_ip_override='app.internal', backend_resolve_node_side=1,
 	      dns_resolver_via_wg_peer_id=1 WHERE id=12`)
-	answers := PlacementDNS{"app.internal": nil}
+	answers := &PlacementDNS{hosts: map[string][]netip.Addr{"app.internal": nil}}
 	check := func(want error) {
 		t.Helper()
 		for _, id := range []int64{10, 11, 12} {
@@ -677,9 +818,14 @@ func TestPlacementRequiresUsableLocalTunnelMember(t *testing.T) {
 	if dest, err := svc.failoverRoute(ctx, 11, 1, 1, plan); err != nil || dest != 2 {
 		t.Fatalf("SSO failover with active sibling: destination=%d err=%v", dest, err)
 	}
+	targets := HostEditTargets{Peers: HostEditPeers{SSO: 1}, Stored: HostEditPeers{SSO: 1}}
+	if err := svc.CheckHostEditTargets(ctx, 11, 1, targets); err != nil {
+		t.Fatalf("retaining SSO binding = %v", err)
+	}
 	// A new selection or clone must still reject the revoked base.
-	if err := svc.CheckHostEditTargets(ctx, 11, 1, HostEditTargets{OtherPeerIDs: []int64{1}}); !errors.Is(err, ErrTunnelNotOnNode) {
-		t.Fatalf("new SSO binding = %v", err)
+	targets.Peers.DNS = 1
+	if err := svc.CheckHostEditTargets(ctx, 11, 1, targets); !errors.Is(err, ErrTunnelNotOnNode) {
+		t.Fatalf("new DNS binding = %v", err)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -710,7 +856,9 @@ func TestPlacementRequiresUsablePeerForDirectAddress(t *testing.T) {
 	      VALUES (2,1,'local','100.96.0.4','active','AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=')`)
 	exec(`UPDATE services SET backend_ip='100.96.0.4' WHERE id=1`)
 	exec(`UPDATE routes SET backend_ip_override='app.internal' WHERE id=11`)
-	answers := PlacementDNS{"app.internal": {netip.MustParseAddr("10.0.0.9"), netip.MustParseAddr("::ffff:100.96.0.4")}}
+	answers := &PlacementDNS{hosts: map[string][]netip.Addr{
+		"app.internal": {netip.MustParseAddr("10.0.0.9"), netip.MustParseAddr("::ffff:100.96.0.4")},
+	}}
 	check := func(want error) {
 		t.Helper()
 		for _, id := range []int64{10, 11} {
@@ -740,7 +888,7 @@ func TestPlacementRequiresUsablePeerForDirectAddress(t *testing.T) {
 	check(ErrTunnelNotOnNode)
 }
 
-func TestFailoverSkipsPoolShadowedByDynamicResolver(t *testing.T) {
+func TestFailoverChecksPoolBeforePrimaryAndResolver(t *testing.T) {
 	db := lifecycleDB(t)
 	ctx := t.Context()
 	exec := func(q string) {
@@ -756,7 +904,7 @@ func TestFailoverSkipsPoolShadowedByDynamicResolver(t *testing.T) {
 	exec(`UPDATE routes SET backend_ip_override='app.internal', backend_resolve_node_side=1,
 	      dns_resolver_ip='10.0.0.53' WHERE id=10`)
 	exec(`INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES
-	      (10,'100.96.0.3',80,1),(10,'unused.internal',80,1)`)
+	      (10,'100.96.0.3',80,0),(10,'unused.internal',80,0)`)
 	prev := tunnelLookup
 	t.Cleanup(func() { tunnelLookup = prev })
 	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
@@ -766,7 +914,7 @@ func TestFailoverSkipsPoolShadowedByDynamicResolver(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("10.0.0.9")}, nil
 	}
 	plan := ResolveFailoverPlacements(ctx, db, []int64{10})[10]
-	if plan.Err != nil || len(plan.Answers) != 1 || len(plan.Answers["app.internal"]) != 1 {
+	if plan.Err != nil || len(plan.Answers.hosts) != 1 || len(plan.Answers.hosts["app.internal"]) != 1 {
 		t.Fatalf("dynamic placement = %+v", plan)
 	}
 	check := func(want error) {
@@ -776,28 +924,112 @@ func TestFailoverSkipsPoolShadowedByDynamicResolver(t *testing.T) {
 		}
 	}
 	check(nil)
-	plan.Answers["app.internal"] = []netip.Addr{netip.MustParseAddr("100.96.0.3")}
+	plan.Answers.hosts["app.internal"] = []netip.Addr{netip.MustParseAddr("100.96.0.3")}
 	check(ErrForeignTunnel)
-	plan.Answers["app.internal"] = []netip.Addr{netip.MustParseAddr("10.0.0.9")}
+	plan.Answers.hosts["app.internal"] = []netip.Addr{netip.MustParseAddr("10.0.0.9")}
 	exec(`INSERT INTO route_location_rules (route_id,path_glob,action,upstream_host,upstream_port)
 	      VALUES (10,'/live','proxy','100.96.0.3',80)`)
 	check(ErrForeignTunnel)
 	exec(`UPDATE route_location_rules SET action='block' WHERE route_id=10`)
 	exec(`UPDATE routes SET dns_resolver_ip='100.96.0.3' WHERE id=10`)
 	check(ErrForeignTunnel)
+	// With no panel answer, a pool on a denied port leaves the primary's
+	// explicit resolver live. A single usable member supersedes both.
+	exec(`INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES (10,'10.0.0.8',2019,1)`)
+	plan = ResolveFailoverPlacements(ctx, db, []int64{10})[10]
+	if plan.Err != nil {
+		t.Fatal(plan.Err)
+	}
+	plan.Answers.hosts["app.internal"] = nil
+	check(ErrForeignTunnel)
+	if _, err := (&Service{DB: db}).failoverRoute(ctx, 10, 1, 1, plan); !errors.Is(err, errNoFailoverPeer) {
+		t.Fatalf("failover with a rejected pool and foreign resolver: %v", err)
+	}
+	exec(`UPDATE route_upstreams SET port=80 WHERE host='10.0.0.8'`)
+	check(nil)
+	exec(`UPDATE route_upstreams SET enabled=0 WHERE host='10.0.0.8'`)
 	exec(`UPDATE routes SET dns_resolver_ip=NULL, dns_resolver_via_wg_peer_id=1 WHERE id=10`)
 	if dest, err := (&Service{DB: db}).failoverRoute(ctx, 10, 1, 1, plan); err != nil || dest != 2 {
 		t.Fatalf("peer resolver failover: destination=%d err=%v", dest, err)
 	}
 
-	// With no explicit resolver or a literal primary, the pool is live.
-	exec(`UPDATE route_upstreams SET enabled=0 WHERE host='unused.internal'`)
+	// A live pool supersedes the primary and its resolver.
+	exec(`UPDATE route_upstreams SET enabled=1 WHERE host='100.96.0.3'`)
+	check(ErrForeignTunnel)
 	exec(`UPDATE routes SET dns_resolver_via_wg_peer_id=NULL WHERE id=10`)
 	check(ErrForeignTunnel)
 	exec(`UPDATE routes SET backend_ip_override='10.0.0.9', dns_resolver_ip='10.0.0.53' WHERE id=10`)
 	check(ErrForeignTunnel)
 	exec(`UPDATE routes SET backend_ip_override='app.internal', backend_resolve_node_side=0 WHERE id=10`)
 	check(ErrForeignTunnel)
+}
+
+func TestPlacementNeedsScreenedPoolToReplaceDNSPeer(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	ctx := t.Context()
+	for _, q := range []string{
+		`UPDATE caddy_nodes SET tunnel_enabled=1, current_routes=1 WHERE id=1`,
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,health_status,max_routes,tunnel_enabled,tunnel_subnet)
+		 VALUES (2,'standby','http://10.0.0.7:2019',1,1,CURRENT_TIMESTAMP,'healthy',10,1,'100.96.0.0/16')`,
+		`INSERT INTO customer_wg_peer (id,node_id,client_id,name,assigned_ip,status)
+		 VALUES (1,1,1,'resolver','100.96.0.4','active')`,
+		`UPDATE routes SET backend_ip_override='app.internal', backend_resolve_node_side=1,
+		 dns_resolver_via_wg_peer_id=1 WHERE id=10`,
+		`INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES
+		 (10,'pool.example',80,1),(10,'127.0.0.1',80,1),(10,'10.0.0.8',80,0)`,
+		`INSERT INTO route_location_rules (route_id,path_glob,action,upstream_host,upstream_port)
+		 VALUES (10,'/live','proxy','10.0.0.9',80)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		if (host != "pool.example" && host != "app.internal") || db.Stats().InUse != 0 {
+			t.Errorf("unexpected lookup of %q with %d busy connections", host, db.Stats().InUse)
+		}
+		if host == "app.internal" {
+			return nil, errors.New("node-only name")
+		}
+		// The second answer is a managed node, so the member cannot survive.
+		return []netip.Addr{netip.MustParseAddr("10.0.0.8"), netip.MustParseAddr("10.0.0.7")}, nil
+	}
+	answers, err := ResolveRoutePlacement(ctx, db, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := ResolveFailoverPlacements(ctx, db, []int64{10})[10]
+	if plan.Err != nil {
+		t.Fatal(plan.Err)
+	}
+	svc := &Service{DB: db}
+	if _, err := svc.failoverRoute(ctx, 10, 1, 1, plan); !errors.Is(err, errNoFailoverPeer) {
+		t.Fatalf("moved with no surviving member or local DNS peer: %v", err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	check := func(node int64, want error) {
+		t.Helper()
+		if err := CheckRoutePlacement(ctx, tx, 10, node, true, answers); !errors.Is(err, want) {
+			t.Fatalf("node %d placement = %v, want %v", node, err, want)
+		}
+	}
+	check(1, nil) // the source can fall back to its resolver
+	check(2, ErrTunnelNotOnNode)
+	if _, err := tx.Exec("UPDATE route_upstreams SET enabled=1 WHERE host='10.0.0.8'"); err != nil {
+		t.Fatal(err)
+	}
+	check(2, nil)
+	if _, err := tx.Exec("UPDATE route_upstreams SET port=2019 WHERE host='10.0.0.8'"); err != nil {
+		t.Fatal(err)
+	}
+	check(2, ErrTunnelNotOnNode)
 }
 
 func TestReadPlacementMixedHostCollationsMySQL(t *testing.T) {
@@ -815,13 +1047,13 @@ func TestReadPlacementMixedHostCollationsMySQL(t *testing.T) {
 		// rejects using routes as both the source and the destination.
 		`CREATE TEMPORARY TABLE placement_routes LIKE routes`,
 		`CREATE TEMPORARY TABLE routes LIKE placement_routes`,
-		`CREATE TEMPORARY TABLE route_upstreams (route_id INT, enabled INT, host VARCHAR(255) NOT NULL)
+		`CREATE TEMPORARY TABLE route_upstreams (route_id INT, enabled INT, host VARCHAR(255) NOT NULL, port INT)
 		 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		`CREATE TEMPORARY TABLE route_location_rules (route_id INT, action VARCHAR(16), upstream_host VARCHAR(255))
 		 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`,
 		`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,backend_ip_override)
 		 VALUES (10,1,1,'route.example',80,'primary.example')`,
-		`INSERT INTO route_upstreams VALUES (10,1,'pool.example')`,
+		`INSERT INTO route_upstreams VALUES (10,1,'pool.example',8080)`,
 		`INSERT INTO route_location_rules VALUES (10,'proxy','location.example')`,
 	} {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
@@ -832,9 +1064,9 @@ func TestReadPlacementMixedHostCollationsMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	slices.Sort(p.children)
-	if p.primary != "" || !slices.Equal(p.children, []string{"location.example", "pool.example"}) {
-		t.Fatalf("primary=%q children=%v", p.primary, p.children)
+	if p.primary != "primary.example" || !slices.Equal(p.locations, []string{"location.example"}) ||
+		len(p.pool) != 1 || p.pool[0].Host != "pool.example" || p.pool[0].Port != 8080 {
+		t.Fatalf("primary=%q locations=%v pool=%v", p.primary, p.locations, p.pool)
 	}
 }
 
@@ -871,10 +1103,14 @@ func TestPlacementChecksOnlyLiveDialsBeforeTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); err != nil {
-		t.Fatalf("unresolved member or shadowed primary blocked placement: %v", err)
+	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("unresolved pool hid the foreign service fallback: %v", err)
 	}
-	answers["only.on.node"] = []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::ffff:100.96.0.3")}
+	answers.hosts["only.on.node"] = []netip.Addr{netip.MustParseAddr("10.0.0.8")}
+	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); err != nil {
+		t.Fatalf("shadowed primary blocked a screened pool: %v", err)
+	}
+	answers.hosts["only.on.node"] = []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::ffff:100.96.0.3")}
 	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); !errors.Is(err, ErrForeignTunnel) {
 		t.Fatalf("foreign second answer accepted: %v", err)
 	}
@@ -883,6 +1119,57 @@ func TestPlacementChecksOnlyLiveDialsBeforeTransaction(t *testing.T) {
 	}
 	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); !errors.Is(err, ErrForeignTunnel) {
 		t.Fatalf("live primary accepted: %v", err)
+	}
+}
+
+func TestTunnelOriginPinsSurviveInterruptedLookup(t *testing.T) {
+	ctx := t.Context()
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	const host = "origin.example"
+	safe := netip.MustParseAddr("192.0.2.15")
+	v6 := netip.MustParseAddr("2001:db8::1")
+	foreign := netip.MustParseAddr("100.96.0.7")
+	owners := &tunnelOwners{enabled: true, origins: db, peers: map[netip.Addr]int64{foreign: 2}}
+	infra := streamguard.New()
+	r := caddyapi.Route{External: true, UpstreamIP: host, UpstreamPort: 443, DNSAddressFamily: "ipv6"}
+	dnsCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	pin := func(string, int) (pinEntry, error) { return pinEntry{}, errPinBudget }
+	screen := func() (caddyapi.Route, error) {
+		t.Helper()
+		out, _, drops, err := screenHTTPRoutes(ctx, dnsCtx, infra, []caddyapi.Route{r},
+			[]int64{10}, []int64{1}, pin, newBuildLookup(), owners)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(drops) != 0 {
+			return out[0], drops[0].cause
+		}
+		return out[0], nil
+	}
+	if got, err := screen(); !got.TargetRejected || !errors.Is(err, streamguard.ErrUnresolved) {
+		t.Fatalf("interrupted lookup without a pin: %v", err)
+	}
+	if _, err := originAnswers(ctx, db, host, []netip.Addr{safe, v6}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := screen(); err != nil || got.TargetRejected || got.UpstreamIP != v6.String() || got.PinnedSNI != host {
+		t.Fatalf("restored dial=%q SNI=%q rejected=%t: %v", got.UpstreamIP, got.PinnedSNI, got.TargetRejected, err)
+	}
+	infra.Add(safe.String())
+	if got, err := screen(); !got.TargetRejected || err == nil || errors.Is(err, streamguard.ErrUnresolved) {
+		t.Fatalf("stored secondary address must pass the current deny set: %v", err)
+	}
+	if _, err := originAnswers(ctx, db, host, []netip.Addr{v6, foreign}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := screen(); !got.TargetRejected || !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("stored secondary address must pass current ownership: %v", err)
+	}
+	r.ExternalWildcard = true
+	if got, err := screen(); !got.TargetRejected || !errors.Is(err, streamguard.ErrUnresolved) {
+		t.Fatalf("wildcard origin used an exact-origin pin: %v", err)
 	}
 }
 
@@ -897,8 +1184,10 @@ func TestTunnelOriginPinsSurviveDNSOutage(t *testing.T) {
 	}
 	prev := tunnelLookup
 	t.Cleanup(func() { tunnelLookup = prev })
+	t.Cleanup(resetPinCache)
 	build := func(addrs ...netip.Addr) caddyapi.Route {
 		t.Helper()
+		resetPinCache()
 		tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
 			if len(addrs) == 0 {
 				return nil, streamguard.ErrUnresolved
@@ -921,7 +1210,279 @@ func TestTunnelOriginPinsSurviveDNSOutage(t *testing.T) {
 			t.Fatalf("origin dial=%q sni=%q rejected=%t", r.UpstreamIP, r.PinnedSNI, r.TargetRejected)
 		}
 	}
-	if !build(safe, netip.MustParseAddr("::ffff:100.96.0.7")).TargetRejected || !build().TargetRejected {
+	// A cache hit shared with another route must persist the refused answer set.
+	resetPinCache()
+	pinnedAddrs.Lock()
+	pinnedAddrs.m["origin.example|10001"] = pinEntry{addr: safe.String(), at: time.Now(),
+		addrs: []netip.Addr{safe, netip.MustParseAddr("::ffff:100.96.0.7")}}
+	pinnedAddrs.Unlock()
+	svc := &Service{DB: db, Logger: slog.Default(), ExternalUpstreamAllowlist: []string{"origin.example"}}
+	built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
+	if err != nil || !pickWP1(t, built, ids, 10).TargetRejected || !build().TargetRejected {
 		t.Fatal("reserved secondary answer must remain refused")
+	}
+	if !build(netip.MustParseAddr("100.96.0.7")).TargetRejected || !build().TargetRejected {
+		t.Fatal("reserved primary answer must remain refused")
+	}
+	for _, q := range []string{
+		"UPDATE caddy_nodes SET tunnel_enabled=0",
+		"UPDATE caddy_nodes SET tunnel_enabled=1, tunnel_subnet='broken'",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+		if r := build(safe); r.TargetRejected || r.UpstreamIP != "origin.example" {
+			t.Fatalf("unexpected pin after %s", q)
+		}
+	}
+}
+
+func TestReserveTunnelSubnetBeforeAllocation(t *testing.T) {
+	db := lifecycleDB(t)
+	ctx := context.Background()
+	svc := &Service{DB: db, Logger: slog.Default()}
+	for _, q := range []string{
+		`UPDATE caddy_nodes SET tunnel_subnet = '100.96.0.0/16' WHERE id = 1`,
+		`UPDATE services SET backend_ip = '100.96.0.7' WHERE id = 1`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, tunnel_subnet)
+		     VALUES (2, 'edge2', 'http://127.0.0.1:1', 1, '100.96.0.0/16')`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (10, 2)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(node int64, wantRejected bool) {
+		t.Helper()
+		built, ids, err := svc.buildRoutesForNode(ctx, node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pickWP1(t, built, ids, 10).TargetRejected; got != wantRejected {
+			t.Fatalf("node %d rejected = %v", node, got)
+		}
+	}
+	if bad, err := ServiceBackendIsForeignTunnel(ctx, db, 1, 1, "::ffff:100.96.0.7"); err != nil || !bad {
+		t.Fatalf("unallocated address: refused=%v err=%v", bad, err)
+	}
+	check(1, true)
+	if _, err := db.Exec(`INSERT INTO customer_wg_peer (client_id, node_id, name, assigned_ip) VALUES
+	    (2, 1, 'other', '100.96.0.7'), (1, 2, 'mine', '100.96.0.7')`); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := ServiceBackendIsForeignTunnel(ctx, db, 1, 1, "100.96.0.7"); err != nil || !bad {
+		t.Fatalf("owned replica masked foreign anchor: refused=%v err=%v", bad, err)
+	}
+	check(1, true)
+	check(2, false)
+	if _, err := db.Exec("DELETE FROM customer_wg_peer WHERE node_id=1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckServiceBackend(ctx, db, 1, 0, 1, "100.96.0.7"); !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("owned replica masked unallocated anchor: %v", err)
+	}
+	if _, err := db.Exec("UPDATE customer_wg_peer SET assigned_ip='broken' WHERE node_id=2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nodeTunnelOwners(ctx, db, 2); err == nil {
+		t.Fatal("invalid allocation ignored")
+	}
+}
+
+func TestOperatorTunnelExemptionFollowsStoredOwner(t *testing.T) {
+	db := lifecycleDB(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO users (id,email,password_hash,role) VALUES (1,'ops@example.org','x','super_admin')`,
+		`INSERT INTO clients (id,user_id,display_name) VALUES (1,1,'admin (self)')`,
+		`INSERT INTO customer_wg_peer (id,client_id,node_id,name,assigned_ip,status)
+		 VALUES (30,2,1,'client','100.96.0.3','active')`,
+		`UPDATE caddy_nodes SET tunnel_subnet='100.96.0.0/16'`,
+		`UPDATE services SET backend_ip = '100.96.0.3'`,
+		`UPDATE routes SET backend_ip_override = '100.96.0.3' WHERE id = 10`,
+		`INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port,status)
+		 VALUES (20,1,1,'tcp',5000,10001,'active')`,
+		`INSERT INTO stream_upstreams (stream_route_id,address) VALUES (20,'100.96.0.3:80')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{DB: db, Logger: slog.Default()}
+	for _, tc := range []struct {
+		change string
+		allow  bool
+	}{
+		{"UPDATE users SET role='super_admin'", true},
+		{"UPDATE clients SET reseller_id=7", false},
+		{"UPDATE clients SET reseller_id=NULL", true},
+		{"UPDATE users SET reseller_id=7", false},
+		{"UPDATE users SET reseller_id=NULL, is_restricted=1", false},
+		{"UPDATE users SET role='admin', reseller_id=7, is_restricted=0", false},
+		{"UPDATE users SET role='client', reseller_id=NULL", false},
+	} {
+		if _, err := db.Exec(tc.change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("UPDATE stream_routes SET quarantined_at=NULL"); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckServiceBackend(ctx, db, 1, 1, 1, "100.96.0.99"); !errors.Is(err, ErrForeignTunnel) {
+			t.Fatalf("%s: unassigned address: %v", tc.change, err)
+		}
+		if _, err := checkTunnelPlacement(ctx, db, 1, 30, []int64{1}, newBinding); (err == nil) != tc.allow {
+			t.Fatalf("%s: peer binding: %v", tc.change, err)
+		}
+		err := CheckServiceBackend(ctx, db, 1, 1, 1, "::ffff:100.96.0.3")
+		if (err == nil) != tc.allow || err != nil && !errors.Is(err, ErrForeignTunnel) {
+			t.Fatalf("%s: service check %v", tc.change, err)
+		}
+		built, ids, err := svc.buildRoutesForNode(ctx, 1)
+		if err != nil || pickWP1(t, built, ids, 10).TargetRejected == tc.allow {
+			t.Fatalf("%s: HTTP err=%v", tc.change, err)
+		}
+		streams, err := svc.buildStreamsForNode(ctx, 1)
+		if err != nil || (len(streams) == 1) != tc.allow {
+			t.Fatalf("%s: streams=%v err=%v", tc.change, streams, err)
+		}
+	}
+}
+
+func TestCreateBoundContainerPreservesPeerDNS(t *testing.T) {
+	db := newPushTestDB(t)
+	seedCapacityFixture(t, db, 10)
+	for _, q := range []string{
+		`UPDATE caddy_nodes SET tunnel_enabled=1, tunnel_subnet='100.96.0.0/16'`,
+		`INSERT INTO customer_wg_peer (id,client_id,node_id,name,assigned_ip,status)
+		 VALUES (30,1,1,'peer','100.96.0.3','active')`,
+		`UPDATE services SET backend_ip='app.internal.invalid'`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := tunnelLookup
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		t.Error("panel tried to resolve the peer's container name")
+		return nil, streamguard.ErrUnresolved
+	}
+	t.Cleanup(func() { tunnelLookup = prev })
+	svc := newMTLSCreateSvc(t, db)
+	ctx := context.Background()
+	id, err := svc.Create(ctx, 0, CreateInput{
+		ServiceID: 1, UpstreamPort: 10001, Domain: "bound.example", ViaWGPeerID: 30, BackendResolveNodeSide: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"UPDATE routes SET status='active'",
+		"UPDATE routes SET dns_resolver_via_wg_peer_id=NULL",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+		built, ids, err := svc.buildRoutesForNode(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := pickWP1(t, built, ids, id)
+		if r.TargetRejected || r.UpstreamIP != "app.internal.invalid" || r.DNSResolverViaWGPeerIP != "100.96.0.3" {
+			t.Fatalf("container = %q resolver = %q rejected = %t", r.UpstreamIP, r.DNSResolverViaWGPeerIP, r.TargetRejected)
+		}
+	}
+	if _, err := db.Exec(`CREATE TRIGGER revoke_member AFTER INSERT ON routes BEGIN
+		UPDATE customer_wg_peer SET status='revoked' WHERE id=30;
+	END`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(ctx, 0, CreateInput{
+		ServiceID: 1, UpstreamPort: 10002, Domain: "changed.example", ViaWGPeerID: 30, BackendResolveNodeSide: true,
+	})
+	if !errors.Is(err, ErrTunnelNotOnNode) {
+		t.Fatalf("member revoked during create: %v", err)
+	}
+}
+
+func TestCreateChecksClaimedNodeAfterCapacityFallback(t *testing.T) {
+	db := newPushTestDB(t)
+	seedCapacityFixture(t, db, 10)
+	for _, q := range []string{
+		`PRAGMA foreign_keys=OFF`,
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,max_routes)
+		 VALUES (2,'alt','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,10)`,
+		`UPDATE caddy_nodes SET priority=100 WHERE id=1`,
+		`INSERT INTO customer_wg_peer (client_id,node_id,name,assigned_ip)
+		 VALUES (1,1,'owned','100.96.0.3'),(2,2,'other','100.96.0.3')`,
+		`UPDATE services SET backend_ip='100.96.0.3'`,
+		`CREATE TRIGGER fill_primary AFTER INSERT ON routes BEGIN
+		   UPDATE caddy_nodes SET current_routes=max_routes WHERE id=1;
+		 END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := newMTLSCreateSvc(t, db).Create(context.Background(), 0, CreateInput{
+		ServiceID: 1, UpstreamPort: 10001, Domain: "fallback.example",
+	})
+	if !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("fallback to foreign peer: %v", err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM routes").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("routes after failed placement=%d err=%v", n, err)
+	}
+}
+
+func TestTunnelNodeWaiverAndMixedPool(t *testing.T) {
+	resetPinCache()
+	t.Cleanup(resetPinCache)
+	infra := streamguard.New()
+	infra.Add("10.66.0.53")
+	owners := &tunnelOwners{enabled: true, subnets: map[netip.Prefix]bool{netip.MustParsePrefix("100.96.0.0/16"): true}}
+	built := []caddyapi.Route{
+		{ResolveNodeSide: true, UpstreamIP: "gone.example", UpstreamPort: 80, DNSResolverIP: "10.66.0.53"},
+		{ResolveNodeSide: true, UpstreamIP: "gone.example", UpstreamPort: 80, DNSResolverIP: "100.96.0.53"},
+		{ResolveNodeSide: true, UpstreamIP: "app.example", UpstreamPort: 443, DNSResolverViaWGPeerIP: "10.77.0.2"},
+		{External: true, UpstreamIP: "app.example", UpstreamPort: 443, DNSAddressFamily: "ipv6"},
+		{UpstreamIP: "100.96.0.4", UpstreamScheme: "https", UpstreamPort: 443,
+			Upstreams: []caddyapi.Upstream{
+				{Host: "pool-a.example", Port: 443}, {Host: "peer.example", Port: 443}, {Host: "pool-b.example", Port: 443},
+			}},
+		{UpstreamIP: "10.0.0.9", UpstreamPort: 80, Upstreams: []caddyapi.Upstream{{Host: "peer.example", Port: 443}},
+			LocationRules: []caddyapi.LocationRule{{Path: "/one", Action: "proxy", UpstreamHost: "::ffff:6460:3", UpstreamPort: 80}, {Path: "/two", Action: "block"}}},
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "gone.example":
+			return nil, streamguard.ErrUnresolved
+		case "peer.example":
+			return []netip.Addr{netip.MustParseAddr("100.96.0.3")}, nil
+		}
+		return []netip.Addr{netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("203.0.113.8")}, nil
+	}
+	out, _, drops, err := screenOwnedHTTPSet(t.Context(), infra, built, nil, (&Service{}).pinHTTPTarget, owners, nil)
+	if err != nil || len(drops) != 4 || out[0].TargetRejected || !out[1].TargetRejected {
+		t.Fatalf("unexpected resolver decisions: %+v, %v", drops, err)
+	}
+	for _, d := range drops {
+		if !errors.Is(d.cause, ErrForeignTunnel) {
+			t.Fatalf("unexpected refusal: %v", d.cause)
+		}
+	}
+	for i, want := range []string{"203.0.113.8", "2001:db8::1"} {
+		if r := out[i+2]; r.TargetRejected || r.UpstreamIP != want || r.PinnedSNI != "app.example" || r.DNSResolverViaWGPeerIP != "" {
+			t.Fatalf("dial=%q SNI=%q, want %s and app.example", r.UpstreamIP, r.PinnedSNI, want)
+		}
+	}
+	if u := out[4].Upstreams; out[4].TargetRejected || len(u) != 2 || u[0].Host != "pool-a.example" || u[1].Host != "pool-b.example" || out[4].PinnedSNI != "" {
+		t.Fatalf("mixed TLS pool = %+v", u)
+	}
+	if r := out[5]; r.TargetRejected || len(r.Upstreams) != 0 || r.UpstreamIP != "10.0.0.9" ||
+		len(r.LocationRules) != 2 || r.LocationRules[0].Action != "block" || r.LocationRules[1].Action != "block" {
+		t.Fatal("unsafe pool member or location changed fallback policy")
 	}
 }
