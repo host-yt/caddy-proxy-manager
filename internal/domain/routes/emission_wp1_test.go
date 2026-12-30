@@ -56,6 +56,9 @@ func TestPortalProtectWithNoGrantsDenies(t *testing.T) {
 	}
 
 	// With a grant the gate is emitted normally.
+	if _, err := db.Exec("INSERT INTO access_groups (id, name, client_id) VALUES (1, 'team', 1)"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(
 		`INSERT INTO route_access_grants (route_id, group_id) VALUES (?, 1)`, id); err != nil {
 		t.Fatalf("grant: %v", err)
@@ -66,6 +69,16 @@ func TestPortalProtectWithNoGrantsDenies(t *testing.T) {
 	}
 	if r := pickWP1(t, built, ids, id); !r.PortalProtect || r.PortalDenyOnMisconfig {
 		t.Errorf("granted route must be gated, got protect=%v deny=%v", r.PortalProtect, r.PortalDenyOnMisconfig)
+	}
+	if _, err := db.Exec("UPDATE services SET client_id=2 WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	built, ids, err = svc.buildRoutesForNode(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := pickWP1(t, built, ids, id); !r.PortalDenyOnMisconfig || !r.PortalNoGrants {
+		t.Error("a previous owner's group must not count as a grant")
 	}
 }
 

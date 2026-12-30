@@ -21,7 +21,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -152,14 +151,25 @@ func clearTOTPSecret(ctx context.Context, db *sql.DB, userID int64) error {
 
 // ---- Login -------------------------------------------------------------
 
+type captchaViewData struct {
+	CaptchaEnabled  bool
+	CaptchaProvider string
+	CaptchaSiteKey  string
+}
+
+func (h *AuthHandlers) captchaView() captchaViewData {
+	if h == nil || h.Captcha == nil || !h.Captcha.Enabled() {
+		return captchaViewData{}
+	}
+	return captchaViewData{CaptchaEnabled: true, CaptchaProvider: h.Captcha.Provider(), CaptchaSiteKey: h.Captcha.SiteKey()}
+}
+
 type loginViewData struct {
+	captchaViewData
 	Email                 string
 	Error                 string
 	Flash                 string
 	LoginCSRF             string
-	CaptchaEnabled        bool
-	CaptchaProvider       string // "turnstile" | "hcaptcha" | "recaptcha"
-	CaptchaSiteKey        string
 	OIDCEnabled           bool
 	OIDCProviderName      string
 	GitHubEnabled         bool
@@ -271,9 +281,7 @@ func (h *AuthHandlers) verifyLoginCSRF(r *http.Request) bool {
 
 func (h *AuthHandlers) renderLogin(w http.ResponseWriter, r *http.Request, status int, data loginViewData) {
 	data.LoginCSRF = h.loginCSRFToken(w, r)
-	if h.Captcha != nil && h.Captcha.Enabled() {
-		data.CaptchaEnabled = true
-	}
+	data.captchaViewData = h.captchaView()
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	if h.OIDC != nil {
@@ -299,10 +307,6 @@ func (h *AuthHandlers) renderLogin(w http.ResponseWriter, r *http.Request, statu
 		data.GoogleEnabled = h.OAuth2X.Enabled(ctx, "google")
 	}
 	data.PasskeyEnabled = h.PasskeyEnabled
-	if h.Captcha != nil && h.Captcha.Enabled() {
-		data.CaptchaSiteKey = h.Captcha.SiteKey()
-		data.CaptchaProvider = h.Captcha.Provider()
-	}
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "login.html.tmpl", data); err != nil {
 		h.Logger.Error("render login", "err", err)
@@ -319,20 +323,78 @@ func (h *AuthHandlers) LoginPage(w http.ResponseWriter, r *http.Request) {
 	h.renderLogin(w, r, http.StatusOK, h.stampLogin(r, loginViewData{Flash: r.URL.Query().Get("flash"), CSPNonce: nonce, Lang: lang}))
 }
 
+func parseLoginForm(w http.ResponseWriter, r *http.Request) bool {
+	if !middleware.ParseAuthForm(w, r) {
+		return false
+	}
+	if len(r.FormValue("email")) > 254 {
+		http.Error(w, "Email too long.", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (h *AuthHandlers) captchaOK(ctx context.Context, r *http.Request) bool {
+	if h.Captcha == nil {
+		return true
+	}
+	token := firstNonEmpty(r.FormValue("cf-turnstile-response"), r.FormValue("h-captcha-response"), r.FormValue("g-recaptcha-response"))
+	return h.Captcha.Verify(ctx, token, clientIPFromReq(r)) == nil
+}
+
+func (h *AuthHandlers) checkLoginPassword(ctx context.Context, r *http.Request, email, ip, hash, password string) (int, string) {
+	if h.locked(ctx, email, ip) {
+		return http.StatusTooManyRequests, "Too many failed attempts. Try again in a few minutes."
+	}
+	if !h.captchaOK(ctx, r) {
+		return http.StatusBadRequest, "Captcha verification failed."
+	}
+	slow := (h.Captcha == nil || !h.Captcha.Enabled()) && h.emailFailCount(ctx, email) >= loginFailMaxEmail
+	return h.verifyLoginPassword(ctx, auth.PanelPasswords, email, ip, hash, password, slow)
+}
+
+// Wait before VerifyPasswordBounded acquires a password-verification slot.
+func (h *AuthHandlers) verifyLoginPassword(ctx context.Context, pool *auth.PasswordPool, email, ip, hash, password string, slow bool) (int, string) {
+	if slow {
+		select {
+		case <-ctx.Done():
+			return http.StatusServiceUnavailable, "Service unavailable."
+		case <-time.After(loginFailDelay):
+		}
+	}
+	err := pool.VerifyPasswordBounded(ctx, ip, hash, password)
+	if errors.Is(err, auth.ErrPasswordThrottled) {
+		return http.StatusTooManyRequests, "Sign-in is busy. Please try again."
+	}
+	if err != nil {
+		h.recordFail(ctx, email, ip)
+		return http.StatusUnauthorized, "Invalid email or password."
+	}
+	return 0, ""
+}
+
+func passwordLoginAllowed(ctx context.Context, db *sql.DB, role string) (bool, error) {
+	if role == "admin" {
+		return true, nil
+	}
+	var flag string
+	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1").Scan(&flag)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return flag != "1", err
+}
+
 func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !parseLoginForm(w, r) {
+		return
+	}
 	if !h.verifyLoginCSRF(r) {
 		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Error: "Your login form expired. Please try again."}))
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 	password := r.FormValue("password")
-	// Each widget posts its own token field name; read whichever is present.
-	captchaToken := firstNonEmpty(
-		r.FormValue("cf-turnstile-response"),
-		r.FormValue("h-captcha-response"),
-		r.FormValue("g-recaptcha-response"),
-	)
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
@@ -343,41 +405,13 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := security.ClientIP(r)
-	if h.locked(ctx, email, ip) {
-		h.renderLogin(w, r, http.StatusTooManyRequests, h.stampLogin(r, loginViewData{Email: email, Error: "Too many failed attempts. Try again in a few minutes."}))
-		return
-	}
-
-	// WEB-03: once an email is under a cross-IP horizontal scan (per-email fail
-	// count over threshold), force captcha for THAT email regardless of source
-	// IP - never a hard block (avoids the known-email DoS). If captcha isn't
-	// configured, fall back to a modest delay so the scan can't run at full rate.
-	emailOverThreshold := h.emailFailCount(ctx, email) >= loginFailMaxEmail
-	captchaOn := h.Captcha != nil && h.Captcha.Enabled()
-	if captchaOn || emailOverThreshold {
-		if captchaOn {
-			if err := h.Captcha.Verify(ctx, captchaToken, clientIPFromReq(r)); err != nil {
-				h.renderLogin(w, r, http.StatusBadRequest, h.stampLogin(r, loginViewData{Email: email, Error: "Captcha verification failed."}))
-				return
-			}
-		} else if emailOverThreshold {
-			// No captcha plumbing available - slow the attacker down instead.
-			time.Sleep(2 * time.Second)
-		}
-	}
-
 	db := h.DB()
 	if db == nil {
 		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: "Database not configured."}))
 		return
 	}
 
-	// SSO-only mode: block password login for non-admins when flag is set.
-	var pwdDisabled string
-	_ = db.QueryRowContext(ctx,
-		"SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1",
-	).Scan(&pwdDisabled)
-
+	identity := email
 	var (
 		userID          int64
 		hash            string
@@ -391,41 +425,35 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		proofEpoch int64
 	)
 	err := db.QueryRowContext(ctx,
-		"SELECT id, password_hash, role, is_active, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch FROM users WHERE email = ? LIMIT 1",
+		"SELECT id, email, password_hash, role, is_active, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch FROM users WHERE email = ? LIMIT 1",
 		email,
-	).Scan(&userID, &hash, &role, &isActive, &totpEnabled, &smsOTPEnabled, &emailOTPEnabled, &proofEpoch)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Equalize timing: a real account spends ~150ms in Argon2 verify, an
-		// unknown email would return in microseconds and leak account existence.
-		// Burn the same work against a fixed decoy hash before responding.
-		_ = auth.VerifyPassword(decoyPasswordHash(), password)
-		h.recordFail(ctx, email, ip)
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			Action: "login.fail", Entity: "auth", EntityID: maskEmail(email),
-			Meta: map[string]any{"reason": "unknown_email"},
-		})
-		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
-		return
-	}
-	if err != nil {
+	).Scan(&userID, &identity, &hash, &role, &isActive, &totpEnabled, &smsOTPEnabled, &emailOTPEnabled, &proofEpoch)
+	unknown := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !unknown {
 		h.Logger.Error("login query", "err", err)
 		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: "Server error."}))
 		return
 	}
-	// The password is checked before any account-specific refusal: a disabled
-	// or SSO-only account must look like a wrong password to someone who does
-	// not know it, or the distinct 403s enumerate those accounts.
-	if err := auth.VerifyPassword(hash, password); err != nil {
-		h.recordFail(ctx, email, ip)
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
-			Meta: map[string]any{"reason": "bad_password"},
-		})
-		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusUnauthorized, h.stampLogin(r, loginViewData{Email: email, Error: "Invalid email or password."}))
+	// An accent-insensitive database match must behave like a missing row.
+	if strings.ToLower(identity) != email {
+		unknown, identity, hash = true, email, ""
+	}
+	if status, msg := h.checkLoginPassword(ctx, r, identity, ip, hash, password); status != 0 {
+		if status == http.StatusUnauthorized {
+			uid, entity, reason := &userID, identity, "bad_password"
+			if unknown {
+				uid, entity, reason = nil, maskEmail(email), "unknown_email"
+			}
+			audit.Write(ctx, db, h.Logger, r, audit.Entry{
+				UserID: uid, Action: "login.fail", Entity: "auth", EntityID: entity,
+				Meta: map[string]any{"reason": reason},
+			})
+			h.Metrics.LoginEvent("fail", "password", "none")
+		}
+		h.renderLogin(w, r, status, h.stampLogin(r, loginViewData{Email: email, Error: msg}))
 		return
 	}
+	email = identity
 
 	if !isActive {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -438,7 +466,10 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// SSO-only mode: superadmins (role="admin") bypass the block as failsafe.
-	if pwdDisabled == "1" && role != "admin" {
+	if allowed, err := passwordLoginAllowed(ctx, db, role); err != nil {
+		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: "Service unavailable."}))
+		return
+	} else if !allowed {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &userID, Action: "login.fail", Entity: "auth", EntityID: email,
 			Meta: map[string]any{"reason": "password_login_disabled"},
@@ -730,7 +761,9 @@ func (h *AuthHandlers) renderTOTPRetry(w http.ResponseWriter, r *http.Request, s
 // /auth/2fa page (totp | recovery | sms | email). totp also accepts a
 // recovery code in the same field as a graceful-degradation path.
 func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	method := strings.TrimSpace(r.FormValue("method"))
 	code := strings.TrimSpace(r.FormValue("code"))
 	trustDev := r.FormValue("trust_device") == "on"
@@ -745,20 +778,8 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	ticket := pending2FATicket(r)
 
-	// Per-user 2FA hard lock, independent of the ticket. A fresh ticket mints
-	// on every password login, so ticket-only caps let an attacker who knows
-	// the password loop forever; this counter does not reset on new tickets.
-	if h.twoFALocked(ctx, pend.UserID) {
-		audit.Write(ctx, db, h.Logger, r, audit.Entry{
-			UserID: &pend.UserID, Action: "2fa.locked", Entity: "auth", EntityID: pend.Email,
-		})
-		h.consumePending2FA(r)
-		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
-		return
-	}
-
 	success := false
-	hasTOTP, hasSMS, hasEmail, _, defaultMethod := h.twoFAOptions(ctx, pend.UserID)
+	hasTOTP, hasSMS, hasEmail, hasRecovery, defaultMethod := h.twoFAOptions(ctx, pend.UserID)
 	if method == "" {
 		method = defaultMethod
 		if method == "" {
@@ -769,68 +790,94 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 	// Only a factor the user enrolled may complete the login. Without this an
 	// email or SMS code stood in for an authenticator the user relies on, so a
 	// mailbox alone was enough to pass 2FA.
-	if !twoFAMethodEnrolled(method, hasTOTP, hasSMS, hasEmail) {
+	if !twoFAMethodEnrolled(method, hasTOTP, hasSMS, hasEmail) || (method == "recovery" && !hasRecovery) {
 		h.renderTOTPRetry(w, r, http.StatusBadRequest, "That method is not enabled for this account.")
 		return
 	}
 
+	if code == "" {
+		h.renderTOTPRetry(w, r, http.StatusBadRequest, "Enter a code.")
+		return
+	}
+	var secret, otpTicket, refundID string
+	var needsMigrate bool
 	switch method {
 	case "totp":
-		secret, ok, needsMigrate := readTOTPSecret(ctx, db, h.State, pend.UserID)
+		secret, ok, needsMigrate = readTOTPSecret(ctx, db, h.State, pend.UserID)
 		if !ok {
 			h.renderTOTPRetry(w, r, http.StatusInternalServerError, "Server error.")
 			return
 		}
-		// Reject a valid code whose 30s counter was already consumed (replay);
-		// treat it exactly like an invalid code.
-		if ctr, err := auth.MatchTOTP(secret, code, time.Now()); err == nil && h.markTOTPConsumed(ctx, pend.UserID, ctr) {
-			success = true
-			if needsMigrate {
-				upgradeTOTPSecret(ctx, db, h.State, pend.UserID, secret)
-			}
-		} else if h.tryRecoveryCode(ctx, db, pend.UserID, code) {
-			success = true
-			mfaTag = "recovery"
-		}
+		fallthrough
 	case "recovery":
-		if h.tryRecoveryCode(ctx, db, pend.UserID, code) {
-			success = true
-		}
-	case "sms":
-		otpCookie, err := r.Cookie("hpg_smsotp")
-		if err != nil || otpCookie.Value == "" {
+		refundID = rand.Text()
+	case "sms", "email":
+		c, err := r.Cookie("hpg_" + method + "otp")
+		if err != nil || c.Value == "" {
 			h.renderTOTPRetry(w, r, http.StatusBadRequest, "Send a code first.")
 			return
 		}
-		cleaned := strings.ReplaceAll(code, "-", "")
-		if uid, verr := auth.VerifySMSOTP(ctx, h.RDB, otpCookie.Value, cleaned); verr == nil && uid == pend.UserID {
-			success = true
-			h.Sessions.ClearCookie(w, r, "hpg_smsotp")
-		}
-	case "email":
-		otpCookie, err := r.Cookie("hpg_emailotp")
-		if err != nil || otpCookie.Value == "" {
-			h.renderTOTPRetry(w, r, http.StatusBadRequest, "Send a code first.")
-			return
-		}
-		if uid, verr := auth.VerifyEmailOTP(ctx, h.RDB, otpCookie.Value, code); verr == nil && uid == pend.UserID {
-			success = true
-			h.Sessions.ClearCookie(w, r, "hpg_emailotp")
-		}
+		otpTicket = c.Value
 	default:
 		h.renderTOTPRetry(w, r, http.StatusBadRequest, "Unknown method.")
 		return
 	}
 
+	allowed, last := h.reserve2FA(ctx, pend.UserID, ticket, refundID)
+	if !allowed {
+		audit.Write(ctx, db, h.Logger, r, audit.Entry{
+			UserID: &pend.UserID, Action: "2fa.locked", Entity: "auth", EntityID: pend.Email,
+		})
+		h.consumePending2FA(r)
+		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+		return
+	}
+
+	switch method {
+	case "totp":
+		if ctr, err := auth.MatchTOTP(secret, code, time.Now()); err == nil && h.markTOTPConsumed(ctx, pend.UserID, ctr) {
+			success = true
+			if needsMigrate {
+				upgradeTOTPSecret(ctx, db, h.State, pend.UserID, secret)
+			}
+			break
+		}
+		fallthrough
+	case "recovery":
+		err := tryRecoveryCode(ctx, auth.PanelPasswords, security.ClientIP(r), db, pend.UserID, code)
+		if errors.Is(err, auth.ErrPasswordThrottled) {
+			h.refund2FA(pend.UserID, ticket, refundID)
+			// A timed-out request cannot reload the pending ticket.
+			h.renderTOTP(w, http.StatusTooManyRequests, h.stampTOTP(r, totpViewData{
+				Error: "Verification is busy. Please try again.", DefaultMethod: method,
+				HasTOTP: hasTOTP, HasSMS: hasSMS, HasEmail: hasEmail, HasRecovery: hasRecovery,
+			}))
+			return
+		}
+		if err == nil {
+			success = true
+			mfaTag = "recovery"
+		}
+	case "sms":
+		cleaned := strings.ReplaceAll(code, "-", "")
+		if uid, verr := auth.VerifySMSOTP(ctx, h.RDB, otpTicket, cleaned); verr == nil && uid == pend.UserID {
+			success = true
+			h.Sessions.ClearCookie(w, r, "hpg_smsotp")
+		}
+	case "email":
+		if uid, verr := auth.VerifyEmailOTP(ctx, h.RDB, otpTicket, code); verr == nil && uid == pend.UserID {
+			success = true
+			h.Sessions.ClearCookie(w, r, "hpg_emailotp")
+		}
+	}
+
 	if !success {
-		// Per-user counter (survives ticket rotation) + per-ticket cap both bump.
-		h.record2FAFail(ctx, pend.UserID)
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.fail", Entity: "auth", EntityID: pend.Email,
 			Meta: map[string]any{"method": mfaTag},
 		})
 		h.Metrics.OTPAttempt(mfaTag, "fail")
-		if h.burnAttempt(ctx, ticket) || h.twoFALocked(ctx, pend.UserID) {
+		if last {
 			h.consumePending2FA(r)
 			h.Sessions.ClearCookie(w, r, "hpg_smsotp")
 			h.Sessions.ClearCookie(w, r, "hpg_emailotp")
@@ -841,12 +888,12 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.clearAttempts(ctx, ticket)
-	h.clear2FAFails(ctx, pend.UserID) // reset per-user counter only on success
 	if !h.consumePending2FA(r) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
+	h.clearAttempts(ctx, ticket)
+	h.clear2FAFails(ctx, pend.UserID)
 	claims, ok := h.claimsForPending(ctx, w, r, pend)
 	if !ok {
 		return
@@ -866,7 +913,9 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 // `method`=sms|email. Returns 204 on success, 4xx/5xx with text body on
 // failure. Requires pending 2FA cookie (no session yet).
 func (h *AuthHandlers) TwoFASend(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	method := strings.TrimSpace(r.FormValue("method"))
 	pend, ok := h.readPending2FA(r)
 	if !ok {
@@ -916,8 +965,8 @@ func (e *otpSendError) Error() string { return e.msg }
 // an address replaced mid-login must stop receiving codes.
 func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID int64, method string) (string, error) {
 	db := h.DB()
-	if db == nil {
-		return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "db unavailable"}
+	if db == nil || h.RDB == nil {
+		return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "service unavailable"}
 	}
 	_, hasSMS, hasEmail, _, _ := h.twoFAOptions(ctx, userID)
 	if (method == "sms" && !hasSMS) || (method == "email" && !hasEmail) {
@@ -935,12 +984,9 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if h.SMS == nil {
 			return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "sms not configured"}
 		}
-		if active, retry := h.checkResendCooldown(ctx, userID, "sms"); active {
-			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("wait %ds before resending", retry), retryAfter: retry}
-		}
-		sentN, over := h.checkDailyCap(ctx, userID, "sms")
-		if over {
-			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("daily SMS limit (%d) reached", otpDailyCap)}
+		sentN, err := reserveSMS(ctx, h.RDB, userID, phone.String, false)
+		if err != nil {
+			return "", err
 		}
 		code, err := auth.GenerateSMSOTP()
 		if err != nil {
@@ -961,10 +1007,10 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 		if h.Mailer == nil {
 			return "", &otpSendError{status: http.StatusServiceUnavailable, msg: "mailer not configured"}
 		}
-		if active, retry := h.checkResendCooldown(ctx, userID, "email"); active {
+		if active, retry, _ := checkResendCooldown(ctx, h.RDB, userID, "email"); active {
 			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("wait %ds before resending", retry), retryAfter: retry}
 		}
-		if _, over := h.checkDailyCap(ctx, userID, "email"); over {
+		if n, _ := countDailySends(ctx, h.RDB, userID, "email", time.Now().UTC().Format("20060102")); n > otpDailyCap {
 			return "", &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("daily email limit (%d) reached", otpDailyCap)}
 		}
 		var email string
@@ -1001,11 +1047,7 @@ func pendViaOrPassword(p pending2FA) string {
 	return p.Via
 }
 
-// otpMaxAttempts caps how many wrong codes a single OTP ticket / pending2FA
-// challenge tolerates before we burn the ticket and force a fresh login.
-// Without this, an attacker who has a stolen password only has to brute-
-// force a 6-digit code (1e6 combos) - well within reach of the per-IP
-// rate limit when XFF was blindly trusted.
+// Panel tickets share one budget across all verification methods.
 const otpMaxAttempts = 5
 
 // otpResendCooldown enforces a server-side delay between resends so a
@@ -1016,43 +1058,61 @@ const otpResendCooldown = 60 * time.Second
 // (or our SMS bill) across multiple sessions in 24h.
 const otpDailyCap = 10
 
-// checkResendCooldown returns (true, remainingSeconds) when the user must
-// wait before resending via this method. Uses Redis NX-set with 60s TTL.
-// Fails open on Redis errors - better a duplicate SMS than a locked-out
-// user.
-func (h *AuthHandlers) checkResendCooldown(ctx context.Context, userID int64, method string) (bool, int) {
-	if h.RDB == nil {
-		return false, 0
+func checkResendCooldown(ctx context.Context, rdb *redis.Client, userID int64, method string) (bool, int, error) {
+	if rdb == nil {
+		return false, 0, errors.New("OTP store unavailable")
 	}
 	key := fmt.Sprintf("hpg:2fa:cooldown:%d:%s", userID, method)
-	ok, err := h.RDB.SetNX(ctx, key, "1", otpResendCooldown).Result()
-	if err != nil {
-		return false, 0
+	ok, err := rdb.SetNX(ctx, key, "1", otpResendCooldown).Result()
+	if err != nil || ok {
+		return false, 0, err
 	}
-	if ok {
-		return false, 0
+	ttl, _ := rdb.TTL(ctx, key).Result()
+	if ttl <= 0 {
+		ttl = otpResendCooldown
 	}
-	ttl, _ := h.RDB.TTL(ctx, key).Result()
-	if ttl < 0 {
-		return true, int(otpResendCooldown.Seconds())
-	}
-	return true, int(ttl.Seconds())
+	return true, int(ttl.Seconds()), nil
 }
 
-// checkDailyCap increments the per-(user,method,day) sent counter and
-// returns the new value + over-budget flag. Fails open on Redis errors
-// (returns 0, false) so a Redis blip doesn't lock the user out.
-func (h *AuthHandlers) checkDailyCap(ctx context.Context, userID int64, method string) (int64, bool) {
-	if h.RDB == nil {
-		return 0, false
+func countDailySends(ctx context.Context, rdb *redis.Client, userID int64, method, day string) (int64, error) {
+	if rdb == nil {
+		return 0, errors.New("OTP store unavailable")
+	}
+	key := fmt.Sprintf("hpg:2fa:sent:%d:%s:%s", userID, method, day)
+	return middleware.IncrWithTTL(ctx, rdb, key, 26*time.Hour)
+}
+
+// Login keeps best-effort delivery limits. Enrolment requires all reservations.
+func reserveSMS(ctx context.Context, rdb *redis.Client, userID int64, phone string, enrolment bool) (int64, error) {
+	unavailable := &otpSendError{status: http.StatusServiceUnavailable, msg: "SMS unavailable. Please try again later."}
+	active, retry, err := checkResendCooldown(ctx, rdb, userID, "sms")
+	if rdb == nil || (err != nil && enrolment) {
+		return 0, unavailable
+	}
+	if active {
+		return 0, &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("wait %ds before resending", retry), retryAfter: retry}
 	}
 	day := time.Now().UTC().Format("20060102")
-	key := fmt.Sprintf("hpg:2fa:sent:%d:%s:%s", userID, method, day)
-	n, err := middleware.IncrWithTTL(ctx, h.RDB, key, 26*time.Hour)
-	if err != nil {
-		return 0, false
+	n, err := countDailySends(ctx, rdb, userID, "sms", day)
+	if err != nil && enrolment {
+		return 0, unavailable
 	}
-	return n, n > otpDailyCap
+	limit := &otpSendError{status: http.StatusTooManyRequests, msg: fmt.Sprintf("daily SMS limit (%d) reached", otpDailyCap)}
+	if n > otpDailyCap {
+		return 0, limit
+	}
+	if !enrolment {
+		return n, nil
+	}
+	key := fmt.Sprintf("hpg:2fa:enrol:phone:%x:%s", sha256.Sum256([]byte(strings.TrimSpace(phone))), day)
+	sent, err := middleware.IncrWithTTL(ctx, rdb, key, 26*time.Hour)
+	if err != nil {
+		return 0, unavailable
+	}
+	if sent > otpDailyCap {
+		return 0, limit
+	}
+	return n, nil
 }
 
 // formatSMSCode renders a 6-digit OTP as "123-456" for SMS body
@@ -1064,19 +1124,74 @@ func formatSMSCode(code string) string {
 	return code[:3] + "-" + code[3:]
 }
 
-// burnAttempt records a failed OTP attempt for the given ticket. Returns
-// true when the cap has been reached; callers then delete the ticket +
-// force the user back to /auth/login. Best-effort: Redis errors fall open
-// so a Redis outage doesn't lock everyone out of TOTP forever.
-func (h *AuthHandlers) burnAttempt(ctx context.Context, key string) bool {
+// Reserve both limits in one step. A consumed panel ticket cannot start
+// another check after success clears its counters. Portal uses GETDEL instead.
+var reserve2FAScript = redis.NewScript(`
+local function count(key, ttl)
+	local value = redis.call('GET', key)
+	if not value then return 0 end
+	if redis.call('TTL', key) == -1 then redis.call('EXPIRE', key, ttl) end
+	local n = tonumber(value)
+	if not n or n < 0 then error('invalid attempt counter') end
+	return n
+end
+if KEYS[2] and redis.call('EXISTS', KEYS[3]) == 0 then return 0 end
+local user = count(KEYS[1], ARGV[1])
+local ticket = KEYS[2] and count(KEYS[2], ARGV[2]) or 0
+local userMax, ticketMax = tonumber(ARGV[3]), tonumber(ARGV[4])
+if user >= userMax or ticket >= ticketMax then return 0 end
+local function reserve(key, ttl)
+	if redis.call('INCR', key) == 1 then
+		redis.call('EXPIRE', key, ttl)
+		redis.call('DEL', key .. ':holds')
+	end
+	if ARGV[5] ~= '' then
+		redis.call('SADD', key .. ':holds', ARGV[5])
+		redis.call('PEXPIRE', key .. ':holds', redis.call('PTTL', key))
+	end
+end
+reserve(KEYS[1], ARGV[1])
+if KEYS[2] then reserve(KEYS[2], ARGV[2]) end
+if user + 1 == userMax or ticket + 1 == ticketMax then return 2 end
+return 1
+`)
+
+func (h *AuthHandlers) reserve2FA(ctx context.Context, userID int64, ticket, refundID string) (allowed, last bool) {
 	if h.RDB == nil {
-		return false
+		return false, false
 	}
-	n, err := middleware.IncrWithTTL(ctx, h.RDB, "hpg:otp:attempts:"+key, pending2FATTL)
-	if err != nil {
-		return false
+	keys := []string{h.twoFAFailKey(userID)}
+	if ticket != "" {
+		keys = append(keys, "hpg:otp:attempts:"+ticket, pending2FAKeyPrefix+ticket)
 	}
-	return n >= otpMaxAttempts
+	n, err := reserve2FAScript.Run(ctx, h.RDB, keys,
+		int(loginFailWindow/time.Second), int(pending2FATTL/time.Second), twoFAFailLimit, otpMaxAttempts, refundID).Int()
+	return err == nil && (n == 1 || n == 2), n == 2
+}
+
+// A refund belongs to one reservation. Never decrement a replacement
+// counter after success or expiry, even if Redis retries the script.
+var refund2FAScript = redis.NewScript(`
+for _, key in ipairs(KEYS) do
+	if redis.call('SREM', key .. ':holds', ARGV[1]) == 1 then
+		local n = tonumber(redis.call('GET', key) or '0')
+		if n == 1 then redis.call('DEL', key)
+		elseif n > 1 then redis.call('DECR', key) end
+	end
+end
+return 1
+`)
+
+func (h *AuthHandlers) refund2FA(userID int64, ticket, refundID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	keys := []string{h.twoFAFailKey(userID)}
+	if ticket != "" {
+		keys = append(keys, "hpg:otp:attempts:"+ticket)
+	}
+	if err := refund2FAScript.Run(ctx, h.RDB, keys, refundID).Err(); err != nil && h.Logger != nil {
+		h.Logger.Warn("refund 2FA attempt", "err", err)
+	}
 }
 
 // clearAttempts drops the per-ticket attempt counter on success.
@@ -1084,7 +1199,8 @@ func (h *AuthHandlers) clearAttempts(ctx context.Context, key string) {
 	if h.RDB == nil {
 		return
 	}
-	_ = h.RDB.Del(ctx, "hpg:otp:attempts:"+key).Err()
+	key = "hpg:otp:attempts:" + key
+	_ = h.RDB.Del(ctx, key, key+":holds").Err()
 }
 
 // pending2FATicket pulls the raw cookie value used as the attempt key.
@@ -1096,62 +1212,67 @@ func pending2FATicket(r *http.Request) string {
 	return "anon"
 }
 
-// decoyPasswordHash returns a fixed valid Argon2id encoded hash, computed
-// once, used to equalize login timing for unknown emails so the verify cost
-// can't be used as an account-enumeration oracle.
-var (
-	decoyHashOnce  sync.Once
-	decoyHashValue string
-)
+var recoveryCodePattern = regexp.MustCompile(`^[a-z2-7]{4}(-[a-z2-7]{4}){3}$`)
 
-func decoyPasswordHash() string {
-	decoyHashOnce.Do(func() {
-		// Random password we never reveal; only the ~150ms verify cost matters.
-		buf := make([]byte, 32)
-		_, _ = rand.Read(buf)
-		if hpw, err := auth.HashPassword(base64.StdEncoding.EncodeToString(buf)); err == nil {
-			decoyHashValue = hpw
-		}
-	})
-	return decoyHashValue
-}
-
-func (h *AuthHandlers) tryRecoveryCode(ctx context.Context, db *sql.DB, userID int64, code string) bool {
+func tryRecoveryCode(ctx context.Context, pool *auth.PasswordPool, ip string, db *sql.DB, userID int64, code string) error {
+	code = strings.TrimSpace(code)
+	if ctx.Err() != nil {
+		return auth.ErrPasswordThrottled
+	}
+	if !recoveryCodePattern.MatchString(code) {
+		return auth.ErrPasswordMismatch
+	}
 	rows, err := db.QueryContext(ctx,
 		"SELECT id, code_hash FROM recovery_codes WHERE user_id = ? AND used_at IS NULL", userID)
 	if err != nil {
-		return false
+		return auth.ErrPasswordThrottled
 	}
-	// Collect all hashes first, then CLOSE the rows (release the pool conn)
-	// before running Argon2. Otherwise the DB connection is pinned for up to
-	// 8 x ~150ms while we verify, multiplying conn-hold time under concurrent
-	// logins and starving the pool.
+	// Release the DB connection before waiting for a slot or running Argon2.
 	type rc struct {
 		id   int64
 		hash string
 	}
-	var codes []rc
+	codes := make([]rc, 0, 8) // Enrollment issues eight recovery codes.
 	for rows.Next() {
 		var c rc
-		if err := rows.Scan(&c.id, &c.hash); err == nil {
-			codes = append(codes, c)
+		if err = rows.Scan(&c.id, &c.hash); err != nil {
+			break
 		}
+		codes = append(codes, c)
 	}
-	rows.Close()
+	if closeErr := rows.Close(); err != nil || closeErr != nil || rows.Err() != nil { //nolint:sqlclosecheck // must be closed before the slow KDF loop
+		return auth.ErrPasswordThrottled
+	}
 
-	trimmed := strings.TrimSpace(code)
-	for _, c := range codes {
-		if err := auth.VerifyPassword(c.hash, trimmed); err == nil {
+	return pool.WithSlot(ctx, ip, func() error {
+		for _, c := range codes {
+			if ctx.Err() != nil {
+				return auth.ErrPasswordThrottled
+			}
+			err := auth.VerifyPassword(c.hash, code)
+			// Argon2 cannot be cancelled, including on the last hash.
+			if ctx.Err() != nil {
+				return auth.ErrPasswordThrottled
+			}
+			if err != nil {
+				continue
+			}
 			// Conditional claim: only one concurrent redeemer gets the row.
 			res, err := db.ExecContext(ctx, "UPDATE recovery_codes SET used_at = NOW() WHERE id = ? AND used_at IS NULL", c.id)
 			if err != nil {
-				return false
+				return auth.ErrPasswordThrottled
 			}
-			n, _ := res.RowsAffected()
-			return n == 1
+			n, err := res.RowsAffected()
+			if err != nil {
+				return auth.ErrPasswordThrottled
+			}
+			if n == 1 {
+				return nil
+			}
+			return auth.ErrPasswordMismatch
 		}
-	}
-	return false
+		return auth.ErrPasswordMismatch
+	})
 }
 
 // ---- Logout -------------------------------------------------------------
@@ -1225,6 +1346,7 @@ func (h *AuthHandlers) EndImpersonation(w http.ResponseWriter, r *http.Request) 
 // ---- Forgot / Reset -----------------------------------------------------
 
 type forgotViewData struct {
+	captchaViewData
 	Email    string
 	Flash    string
 	Error    string
@@ -1234,6 +1356,7 @@ type forgotViewData struct {
 }
 
 func (h *AuthHandlers) renderForgot(w http.ResponseWriter, status int, d forgotViewData) {
+	d.captchaViewData = h.captchaView()
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "forgot.html.tmpl", d); err != nil {
 		http.Error(w, "render failed", http.StatusInternalServerError)
@@ -1249,7 +1372,9 @@ func (h *AuthHandlers) ForgotPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 	if email == "" {
 		h.renderForgot(w, http.StatusBadRequest, h.stampForgot(r, forgotViewData{Error: "Email required."}))
@@ -1257,11 +1382,39 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
+	if !h.captchaOK(ctx, r) {
+		h.renderForgot(w, http.StatusBadRequest, h.stampForgot(r, forgotViewData{Email: email, Error: "Captcha verification failed."}))
+		return
+	}
 	db := h.DB()
 	if db == nil {
 		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Email: email, Error: "Server unavailable."}))
 		return
 	}
+	h.renderForgot(w, http.StatusOK, h.stampForgot(r, forgotViewData{Flash: "If that email exists, a reset link is on its way."}))
+
+	// Keep all account-dependent work off the response path. Copy only
+	// the request metadata used for token issuance and auditing.
+	select {
+	case resetMailSlots <- struct{}{}:
+		meta := &http.Request{RemoteAddr: r.RemoteAddr, Header: http.Header{"User-Agent": {r.UserAgent()}}}
+		base := context.WithoutCancel(r.Context())
+		go func() {
+			defer func() { <-resetMailSlots }()
+			ctx, cancel := context.WithTimeout(base, 35*time.Second)
+			defer cancel()
+			h.sendPasswordReset(ctx, db, meta, email)
+		}()
+	default:
+		if h.Logger != nil {
+			h.Logger.Warn("password reset workers busy")
+		}
+	}
+}
+
+var resetMailSlots = make(chan struct{}, 4)
+
+func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *http.Request, email string) {
 	var (
 		userID      int64
 		storedEmail string
@@ -1273,10 +1426,9 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 	// stored address only.
 	err := db.QueryRowContext(ctx, "SELECT id, email, full_name, is_active FROM users WHERE email = ?", email).
 		Scan(&userID, &storedEmail, &fullName, &isActive)
-	flash := "If that email exists, a reset link is on its way."
 	if err == nil && isActive {
-		token, terr := auth.CreateResetToken(ctx, db, userID, clientIPFromReq(r))
-		if terr == nil && h.Mailer != nil {
+		token, terr := auth.CreateResetTokenIfDue(ctx, db, userID, clientIPFromReq(r))
+		if terr == nil && token != "" && h.Mailer != nil {
 			resetURL := strings.TrimRight(h.AppURL, "/") + "/auth/reset?token=" + token
 			name := "there"
 			if fullName.Valid && fullName.String != "" {
@@ -1292,7 +1444,6 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	h.renderForgot(w, http.StatusOK, h.stampForgot(r, forgotViewData{Flash: flash}))
 }
 
 type resetViewData struct {
@@ -1324,7 +1475,9 @@ func (h *AuthHandlers) ResetPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	token := strings.TrimSpace(r.FormValue("token"))
 	password := r.FormValue("password")
 	confirm := r.FormValue("password_confirm")
@@ -1412,51 +1565,29 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 //     what 429s a single attacker; the per-email count grows but does not
 //     lock the legitimate user from a different network.
 //
-// Why both: the v1 code locked per-email only, which let any attacker who
-// knew an admin's email DoS them off the panel. The audit (P1-D-7) flagged
-// this. The fix is to gate on per-(email,IP) AND, only when an unusually
-// high per-email count appears, require a captcha - never a hard block.
+// The portal tightens the per-IP limit at the shared email threshold.
+// The email count alone must never lock a user out.
 
 const (
 	loginFailIPLimit  = 10 // hard lock after 10 fails from one IP for an email
-	loginFailMaxEmail = 50 // soft threshold: force captcha cross-IP for the email
+	loginFailMaxEmail = 50 // soft threshold across IPs
+	loginFailDelay    = 2 * time.Second
 )
 
-// twoFAFailLimit hard-locks a user's 2FA challenge after this many failed
-// codes across ALL tickets, closing the "fresh-ticket-per-login" amplification
-// where an attacker with the password loops login -> 5 guesses -> repeat.
-// Matches the spirit of loginFailIPLimit (per-IP password cap).
+// Issuing another ticket must preserve the account limit.
 const twoFAFailLimit = 10
 
-func (h *AuthHandlers) failKeyEmail(email string) string { return "hpg:login:fail:email:" + email }
+func (h *AuthHandlers) failKeyEmail(email string) string {
+	return fmt.Sprintf("hpg:login:fail:email:%x", sha256.Sum256([]byte(email)))
+}
+
 func (h *AuthHandlers) failKeyEmailIP(email, ip string) string {
-	return "hpg:login:fail:" + ip + ":" + email
+	return fmt.Sprintf("hpg:login:fail:%s:%x", security.AuthIPKey(ip), sha256.Sum256([]byte(email)))
 }
 
 // twoFAFailKey is the per-user 2FA failure counter, independent of any ticket.
 func (h *AuthHandlers) twoFAFailKey(userID int64) string {
 	return fmt.Sprintf("hpg:2fa:fail:%d", userID)
-}
-
-// record2FAFail bumps the per-user 2FA failure counter with a rolling window.
-// Called on EVERY 2FA failure (totp/webauthn/backup/sms/email). Best-effort:
-// Redis errors fall open so an outage can't lock everyone out of 2FA.
-func (h *AuthHandlers) record2FAFail(ctx context.Context, userID int64) {
-	if h.RDB == nil {
-		return
-	}
-	key := h.twoFAFailKey(userID)
-	_, _ = middleware.IncrWithTTL(ctx, h.RDB, key, loginFailWindow)
-}
-
-// twoFALocked reports whether the user is over the per-user 2FA failure
-// threshold. Checked before accepting any 2FA code, independent of the ticket.
-func (h *AuthHandlers) twoFALocked(ctx context.Context, userID int64) bool {
-	if h.RDB == nil {
-		return false
-	}
-	n, err := h.RDB.Get(ctx, h.twoFAFailKey(userID)).Int()
-	return err == nil && n >= twoFAFailLimit
 }
 
 // clear2FAFails resets the per-user 2FA counter. Called ONLY on a successful
@@ -1465,11 +1596,11 @@ func (h *AuthHandlers) clear2FAFails(ctx context.Context, userID int64) {
 	if h.RDB == nil {
 		return
 	}
-	_ = h.RDB.Del(ctx, h.twoFAFailKey(userID)).Err()
+	key := h.twoFAFailKey(userID)
+	_ = h.RDB.Del(ctx, key, key+":holds").Err()
 }
 
-// emailFailCount returns the per-email failure count (cross-IP). Used to force
-// captcha once an account is under a horizontal scan from many source IPs.
+// emailFailCount returns the shared per-email failure count across IPs.
 func (h *AuthHandlers) emailFailCount(ctx context.Context, email string) int {
 	if h.RDB == nil {
 		return 0
@@ -1497,18 +1628,18 @@ func (h *AuthHandlers) markTOTPConsumed(ctx context.Context, userID int64, count
 }
 
 func (h *AuthHandlers) locked(ctx context.Context, email, ip string) bool {
-	if h.RDB == nil {
-		return false
+	return h.emailIPFailCount(ctx, email, ip) >= loginFailIPLimit
+}
+
+func (h *AuthHandlers) emailIPFailCount(ctx context.Context, email, ip string) int {
+	if h.RDB == nil || ip == "" {
+		return 0
 	}
-	if ip != "" {
-		n, err := h.RDB.Get(ctx, h.failKeyEmailIP(email, ip)).Int()
-		if err == nil && n >= loginFailIPLimit {
-			return true
-		}
+	n, err := h.RDB.Get(ctx, h.failKeyEmailIP(email, ip)).Int()
+	if err != nil {
+		return 0
 	}
-	// Per-email is informational only; we don't hard-lock to avoid the
-	// admin-lockout-by-known-email DoS. Captcha already gates the form.
-	return false
+	return n
 }
 
 func (h *AuthHandlers) recordFail(ctx context.Context, email, ip string) {
@@ -1565,6 +1696,9 @@ func (h *AuthHandlers) issuePending2FA(ctx context.Context, userID int64, email,
 
 // issuePending2FAAt binds the ticket to the epoch proven by the credential.
 func (h *AuthHandlers) issuePending2FAAt(ctx context.Context, userID int64, email, role string, clientID, proofEpoch int64, via ...string) (string, error) {
+	if h.RDB == nil {
+		return "", errors.New("2FA store unavailable")
+	}
 	id := make([]byte, 24)
 	if _, err := rand.Read(id); err != nil {
 		return "", err
@@ -1593,7 +1727,7 @@ func (h *AuthHandlers) issuePending2FAAt(ctx context.Context, userID int64, emai
 
 func (h *AuthHandlers) readPending2FA(r *http.Request) (pending2FA, bool) {
 	c, err := r.Cookie("hpg_2fa_pending")
-	if err != nil || c.Value == "" {
+	if err != nil || c.Value == "" || h.RDB == nil {
 		return pending2FA{}, false
 	}
 	b, err := h.RDB.Get(r.Context(), pending2FAKeyPrefix+c.Value).Bytes()
@@ -2307,29 +2441,12 @@ type smsOTPViewData struct {
 // startSMSOTPChallenge generates a code, sends it via SMS, stores the hash
 // in Redis, sets a cookie, and redirects to /auth/sms-otp.
 func (h *AuthHandlers) startSMSOTPChallenge(ctx context.Context, w http.ResponseWriter, r *http.Request, db *sql.DB, userID int64, email, role string, clientID int64) error {
-	// Read user's phone number.
-	var phone sql.NullString
-	_ = db.QueryRowContext(ctx, "SELECT phone_e164 FROM users WHERE id = ?", userID).Scan(&phone)
-	if !phone.Valid || phone.String == "" {
-		return fmt.Errorf("no phone on file")
-	}
-	if h.SMS == nil {
-		return fmt.Errorf("sms sender not wired")
-	}
-	code, err := auth.GenerateSMSOTP()
-	if err != nil {
-		return err
-	}
-	// Re-issue pending2FA ticket so we know who to log in after verify.
 	pending, err := h.issuePending2FA(ctx, userID, email, role, clientID)
 	if err != nil {
 		return err
 	}
-	otpTicket, err := auth.StoreSMSOTP(ctx, h.RDB, userID, code)
+	otpTicket, err := h.sendLoginOTP(ctx, r, userID, "sms")
 	if err != nil {
-		return err
-	}
-	if err := h.SMS.Send(ctx, phone.String, fmt.Sprintf("Your Hostyt Proxy verification code: %s", code)); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -2360,7 +2477,9 @@ func (h *AuthHandlers) SMSOTPChallenge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	code := strings.TrimSpace(r.FormValue("code"))
 
 	otpCookie, err := r.Cookie("hpg_smsotp")
@@ -2377,14 +2496,10 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	// Per-user 2FA lock: independent of the ticket, blocks the fresh-ticket loop.
-	if h.twoFALocked(ctx, pend.UserID) {
-		h.consumePending2FA(r)
-		h.Sessions.ClearCookie(w, r, "hpg_smsotp")
-		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+	if code == "" {
+		http.Error(w, "Enter a code.", http.StatusBadRequest)
 		return
 	}
-
 	// Only a factor that is still enrolled may complete the login (same rule
 	// as TOTPVerify): disabling it must void codes sent before the change.
 	if _, hasSMS, _, _, _ := h.twoFAOptions(ctx, pend.UserID); !hasSMS {
@@ -2392,7 +2507,16 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=That+method+is+not+enabled+for+this+account", http.StatusSeeOther)
 		return
 	}
+
 	ticket := pending2FATicket(r)
+	allowed, last := h.reserve2FA(ctx, pend.UserID, ticket, "")
+	if !allowed {
+		h.consumePending2FA(r)
+		h.Sessions.ClearCookie(w, r, "hpg_smsotp")
+		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+		return
+	}
+
 	userID, err := auth.VerifySMSOTP(ctx, h.RDB, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
 		nonce, lang := authBase(r)
@@ -2400,12 +2524,11 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 		if db := h.DB(); db != nil {
 			d.Brand = LoadBranding(r.Context(), db)
 		}
-		h.record2FAFail(ctx, pend.UserID)
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.sms.fail", Entity: "auth", EntityID: pend.Email,
 		})
 		h.Metrics.OTPAttempt("sms", "fail")
-		if h.burnAttempt(ctx, ticket) || h.twoFALocked(ctx, pend.UserID) {
+		if last {
 			h.consumePending2FA(r)
 			h.Sessions.ClearCookie(w, r, "hpg_smsotp")
 			http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
@@ -2414,14 +2537,14 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 		h.renderSMSOTP(w, http.StatusUnauthorized, d)
 		return
 	}
-	h.clearAttempts(ctx, ticket)
-	h.clear2FAFails(ctx, pend.UserID)
 
 	// Consume both cookies.
 	if !h.consumePending2FA(r) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
+	h.clearAttempts(ctx, ticket)
+	h.clear2FAFails(ctx, pend.UserID)
 	h.Sessions.ClearCookie(w, r, "hpg_smsotp")
 
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
@@ -2514,7 +2637,9 @@ func (h *AuthHandlers) EmailOTPChallenge(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseForm()
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
 	code := strings.TrimSpace(r.FormValue("code"))
 	otpCookie, err := r.Cookie("hpg_emailotp")
 	if err != nil || otpCookie.Value == "" {
@@ -2528,11 +2653,8 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	// Per-user 2FA lock: independent of the ticket, blocks the fresh-ticket loop.
-	if h.twoFALocked(ctx, pend.UserID) {
-		h.consumePending2FA(r)
-		h.Sessions.ClearCookie(w, r, "hpg_emailotp")
-		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+	if code == "" {
+		http.Error(w, "Enter a code.", http.StatusBadRequest)
 		return
 	}
 	// Only a factor that is still enrolled may complete the login (same rule
@@ -2542,7 +2664,15 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=That+method+is+not+enabled+for+this+account", http.StatusSeeOther)
 		return
 	}
+
 	ticket := pending2FATicket(r)
+	allowed, last := h.reserve2FA(ctx, pend.UserID, ticket, "")
+	if !allowed {
+		h.consumePending2FA(r)
+		h.Sessions.ClearCookie(w, r, "hpg_emailotp")
+		http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
+		return
+	}
 	userID, err := auth.VerifyEmailOTP(ctx, h.RDB, otpCookie.Value, code)
 	if err != nil || userID != pend.UserID {
 		nonce, lang := authBase(r)
@@ -2550,12 +2680,11 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		if db := h.DB(); db != nil {
 			d.Brand = LoadBranding(r.Context(), db)
 		}
-		h.record2FAFail(ctx, pend.UserID)
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.email.fail", Entity: "auth", EntityID: pend.Email,
 		})
 		h.Metrics.OTPAttempt("email", "fail")
-		if h.burnAttempt(ctx, ticket) || h.twoFALocked(ctx, pend.UserID) {
+		if last {
 			h.consumePending2FA(r)
 			h.Sessions.ClearCookie(w, r, "hpg_emailotp")
 			http.Redirect(w, r, "/auth/login?flash=Too+many+failed+codes", http.StatusSeeOther)
@@ -2564,12 +2693,12 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		h.renderEmailOTP(w, http.StatusUnauthorized, d)
 		return
 	}
-	h.clearAttempts(ctx, ticket)
-	h.clear2FAFails(ctx, pend.UserID)
 	if !h.consumePending2FA(r) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
+	h.clearAttempts(ctx, ticket)
+	h.clear2FAFails(ctx, pend.UserID)
 	h.Sessions.ClearCookie(w, r, "hpg_emailotp")
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: &pend.UserID, Action: "2fa.email.success", Entity: "auth", EntityID: pend.Email,

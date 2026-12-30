@@ -1999,6 +1999,37 @@ func (h *AdminHandlers) PlansList(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "plans", d)
 }
 
+func rollbackTx(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		slog.Error("transaction rollback", "err", err)
+	}
+}
+
+// Use the unique key's collation for the base name and the numeric range
+// reserved for pool IDs, including pools created later. Strip soft hyphens
+// for comparison because MariaDB's utf8mb4_unicode_ci can give them weight.
+func checkResellerPlan(ctx context.Context, tx *sql.Tx, id, rid int64) error {
+	if rid == 0 {
+		return nil
+	}
+	const softHyphen = "\u00ad"
+	var reserved, foreign bool
+	err := tx.QueryRowContext(ctx,
+		`SELECT REPLACE(p.name, ?, '')=? OR REPLACE(p.name, ?, '') BETWEEN ? AND ?,
+		        EXISTS (SELECT 1 FROM services s JOIN clients c ON c.id=s.client_id
+		                WHERE s.plan_id=p.id AND (c.reseller_id IS NULL OR c.reseller_id<>p.reseller_id))
+		 FROM plans p WHERE p.id=? AND p.reseller_id=?`,
+		softHyphen, internalAdminPlanName, softHyphen, internalAdminPlanName+"-0",
+		internalAdminPlanName+"-99999999999999999999", id, rid).Scan(&reserved, &foreign)
+	switch {
+	case err == nil && reserved:
+		return errors.New("plan name is reserved")
+	case err != nil || foreign:
+		return errors.New("plan outside your scope")
+	}
+	return nil
+}
+
 // PlansUpdate edits a plan in place. Mirrors PlansCreate parsing,
 // validation, and the same field invariants (caps > 0, kind, node group).
 func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
@@ -2010,7 +2041,8 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	// Reseller-admins may edit only their own reseller's plans; platform admins any.
 	mctx, mcancel := context.WithTimeout(r.Context(), 3*time.Second)
-	manage := h.planManageable(mctx, middleware.SessionFromContext(r.Context()), id)
+	sess := middleware.SessionFromContext(r.Context())
+	manage := h.planManageable(mctx, sess, id)
 	mcancel()
 	if !manage {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -2048,10 +2080,16 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "save failed")
+		return
+	}
+	defer rollbackTx(tx)
 	// F5: a reseller editing its own plan stays inside the package bounds.
-	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 && h.Resellers != nil {
-		feats := planFeatureTokens(ssl, pathRouting, websocket, wildcard, externalProxy, rateLimit)
-		if err := h.Resellers.ValidatePlanBounds(ctx, sess.ResellerID, groupID, feats, rateLimit); err != nil {
+	if sess.ResellerID > 0 {
+		feats := planFeatureTokens(ssl, pathRouting, websocket, wildcard, externalProxy, allowEgressIP, rateLimit)
+		if err := reseller.ValidatePlanBoundsTx(ctx, tx, sess.ResellerID, groupID, feats, rateLimit); err != nil {
 			h.Logger.Warn("plan bounds check failed", "err", err)
 			redirectWithFlash(w, r, "/admin/plans", "", "plan is outside your package bounds")
 			return
@@ -2065,7 +2103,7 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 	if wgKeyRotDays > 0 {
 		wgRotDaysVal = sql.NullInt32{Int32: int32(wgKeyRotDays), Valid: true}
 	}
-	res, err := db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`UPDATE plans SET name=?, kind=?, max_domains=?, max_ports=?, ssl_enabled=?,
 		   path_routing_enabled=?, wildcard_enabled=?, websocket_enabled=?,
 		   external_proxy_enabled=?, allow_egress_ip=?, rate_limit_rpm=?, wg_key_rotation_days=?, node_group_id=?
@@ -2084,11 +2122,18 @@ func (h *AdminHandlers) PlansUpdate(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		// Either no such plan or no change; verify existence.
 		var exists int
-		_ = db.QueryRowContext(ctx, "SELECT 1 FROM plans WHERE id = ?", id).Scan(&exists)
-		if exists == 0 {
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM plans WHERE id = ?", id).Scan(&exists); err != nil {
 			redirectWithFlash(w, r, "/admin/plans", "", "plan not found")
 			return
 		}
+	}
+	if err := checkResellerPlan(ctx, tx, id, sess.ResellerID); err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", err.Error())
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "save failed")
+		return
 	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
@@ -2149,6 +2194,12 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 	if wgKeyRotDays > 0 {
 		wgRotDaysVal = sql.NullInt32{Int32: int32(wgKeyRotDays), Valid: true}
 	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "save failed")
+		return
+	}
+	defer rollbackTx(tx)
 	// A reseller-admin's plans are owned by their reseller; platform admins
 	// create global plans (reseller_id NULL).
 	var resellerCol any
@@ -2156,16 +2207,14 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 		resellerCol = planReseller
 		// F5: the plan must fit the reseller's package (pool grant, feature
 		// grants, RPM cap) and plan authoring must be enabled.
-		feats := planFeatureTokens(ssl, pathRouting, websocket, wildcard, externalProxy, rateLimit)
-		if h.Resellers != nil {
-			if err := h.Resellers.ValidatePlanBounds(ctx, planReseller, groupID, feats, rateLimit); err != nil {
-				h.Logger.Warn("plan bounds check failed", "err", err)
-				redirectWithFlash(w, r, "/admin/plans", "", "plan is outside your package bounds")
-				return
-			}
+		feats := planFeatureTokens(ssl, pathRouting, websocket, wildcard, externalProxy, allowEgressIP, rateLimit)
+		if err := reseller.ValidatePlanBoundsTx(ctx, tx, planReseller, groupID, feats, rateLimit); err != nil {
+			h.Logger.Warn("plan bounds check failed", "err", err)
+			redirectWithFlash(w, r, "/admin/plans", "", "plan is outside your package bounds")
+			return
 		}
 	}
-	res, err := db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO plans (name, kind, max_domains, max_ports, ssl_enabled, path_routing_enabled,
 		   wildcard_enabled, websocket_enabled, external_proxy_enabled, allow_egress_ip, rate_limit_rpm, wg_key_rotation_days, node_group_id, reseller_id)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2179,7 +2228,19 @@ func (h *AdminHandlers) PlansCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/plans", "", "create failed")
 		return
 	}
-	id, _ := res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "create failed")
+		return
+	}
+	if err := checkResellerPlan(ctx, tx, id, planReseller); err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", err.Error())
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, "/admin/plans", "", "save failed")
+		return
+	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "plan.create", Entity: "plan", EntityID: fmt.Sprintf("%d", id),
@@ -2197,7 +2258,8 @@ func (h *AdminHandlers) PlansDelete(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	// Reseller-admins may delete only their own reseller's plans.
 	mctx, mcancel := context.WithTimeout(r.Context(), 3*time.Second)
-	manage := h.planManageable(mctx, middleware.SessionFromContext(r.Context()), id)
+	sess := middleware.SessionFromContext(r.Context())
+	manage := h.planManageable(mctx, sess, id)
 	mcancel()
 	if !manage {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -2207,13 +2269,17 @@ func (h *AdminHandlers) PlansDelete(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// F5: plan authoring (incl. delete) is a package policy - consistent with
 	// create/update, a reseller without can_create_plans manages no plans.
-	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 && h.Resellers != nil {
+	if sess.ResellerID > 0 && h.Resellers != nil {
 		if pol, err := h.Resellers.PolicyFor(ctx, sess.ResellerID); err != nil || !pol.CanCreatePlans {
 			redirectWithFlash(w, r, "/admin/plans", "", "plan authoring is not enabled for this reseller")
 			return
 		}
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM plans WHERE id = ?", id); err != nil {
+	// SQLite installations may lack the service foreign key.
+	res, err := db.ExecContext(ctx,
+		`DELETE FROM plans WHERE id=? AND (?=0 OR reseller_id=?)
+		 AND NOT EXISTS (SELECT 1 FROM services WHERE plan_id=?)`, id, sess.ResellerID, sess.ResellerID, id)
+	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/plans", "", "plan is in use by a service")
 			return
@@ -2221,8 +2287,12 @@ func (h *AdminHandlers) PlansDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/plans", "", "delete failed")
 		return
 	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		redirectWithFlash(w, r, "/admin/plans", "", "plan is in use by a service")
+		return
+	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
-		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
+		UserID: actorUserID(sess),
 		Action: "plan.delete", Entity: "plan", EntityID: fmt.Sprintf("%d", id),
 	})
 	redirectWithFlash(w, r, "/admin/plans", "Plan deleted", "")
@@ -2983,7 +3053,8 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 	portEnd, _ := strconv.Atoi(r.FormValue("port_end"))
 	name := strings.TrimSpace(r.FormValue("name"))
 	backendIP := strings.TrimSpace(r.FormValue("backend_ip"))
-	externalRef := strings.TrimSpace(r.FormValue("external_reference"))
+	// Whitespace is significant in FOSSBilling retry keys.
+	externalRef := r.FormValue("external_reference")
 	notes := strings.TrimSpace(r.FormValue("notes"))
 	if len(notes) > 10000 {
 		notes = notes[:10000]
@@ -3019,12 +3090,13 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// IDOR guard: a restricted admin may only create services for its own tenants.
-	if !h.scopeCheckClient(ctx, middleware.SessionFromContext(r.Context()), clientID) {
+	sess := middleware.SessionFromContext(r.Context())
+	if sess == nil || !h.scopeCheckClient(ctx, sess, clientID) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: client outside your scope")
 		return
 	}
 	// A limited admin may only use global plans or the tenant reseller's plans.
-	if !h.authorizePlanForClient(ctx, middleware.SessionFromContext(r.Context()), clientID, planID) {
+	if !h.authorizePlanForClient(ctx, sess, clientID, planID) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: plan outside your scope")
 		return
 	}
@@ -3033,20 +3105,21 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "port range overlaps an existing service on this backend IP")
 		return
 	}
-	var rid int64
-	if h.Quota != nil {
-		rid, _ = h.Quota.ResellerOfClient(ctx, clientID)
-	}
 	// SQLite has one connection: everything below must go through tx.
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackTx(tx)
 	// Reseller aggregate quota: subscriptions + (without overselling) the
 	// allocated domain capacity of the attached plan.
-	if rid != 0 {
+	rid, err := reseller.LockClientPlan(ctx, tx, clientID, planID, sess.ResellerID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "forbidden: plan outside your scope")
+		return
+	}
+	if rid != 0 && h.Quota != nil {
 		if qerr := h.Quota.CanCreateService(ctx, tx, rid, planID); qerr != nil {
 			h.Logger.Warn("service quota check failed", "err", qerr)
 			redirectWithFlash(w, r, "/admin/services", "", "service quota reached or check failed")
@@ -3060,7 +3133,7 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A reseller admin places only on node groups its package grants, as on host create.
-	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
+	if sess.ResellerID > 0 {
 		if ok, gerr := resellerGrantsNodeGroup(ctx, tx, sess.ResellerID, nodeGroupID); gerr != nil || !ok {
 			redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
 			return
@@ -3119,7 +3192,8 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 	portEnd, _ := strconv.Atoi(r.FormValue("port_end"))
 	name := strings.TrimSpace(r.FormValue("name"))
 	backendIP := strings.TrimSpace(r.FormValue("backend_ip"))
-	externalRef := strings.TrimSpace(r.FormValue("external_reference"))
+	// Whitespace is significant in FOSSBilling retry keys.
+	externalRef := r.FormValue("external_reference")
 	notes := strings.TrimSpace(r.FormValue("notes"))
 	if len(notes) > 10000 {
 		notes = notes[:10000]
@@ -3157,7 +3231,9 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 	// IDOR guard: must own both the existing service and the target client (no
 	// moving a service into or out of another tenant's scope).
 	sess := middleware.SessionFromContext(r.Context())
-	if !h.scopeCheckService(ctx, sess, id) || !h.scopeCheckClient(ctx, sess, clientID) {
+	var sourceClient int64
+	if err := db.QueryRowContext(ctx, "SELECT client_id FROM services WHERE id=?", id).Scan(&sourceClient); err != nil ||
+		!h.scopeCheckClient(ctx, sess, sourceClient) || !h.scopeCheckClient(ctx, sess, clientID) {
 		redirectWithFlash(w, r, "/admin/services", "", "forbidden: outside your scope")
 		return
 	}
@@ -3177,8 +3253,20 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", "update failed: "+sanitizeErr(err))
 		return
 	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
+	defer rollbackTx(tx)
 	if _, _, err := routes.LockServicePortRange(ctx, tx, id); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "service not found")
+		return
+	}
+	if _, err := reseller.LockClientPlan(ctx, tx, clientID, planID, sess.ResellerID); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "forbidden: plan outside your scope")
+		return
+	}
+	var previousClient, sourceReseller int64
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT s.client_id, COALESCE(c.reseller_id,0) FROM services s JOIN clients c ON c.id=s.client_id
+		 WHERE s.id=?`+store.ForUpdate(), id).Scan(&previousClient, &sourceReseller); err != nil ||
+		previousClient != sourceClient || (sess.ResellerID != 0 && sess.ResellerID != sourceReseller) {
 		redirectWithFlash(w, r, "/admin/services", "", "service not found")
 		return
 	}
@@ -3221,6 +3309,14 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Error("service update", "err", err)
 		redirectWithFlash(w, r, "/admin/services", "", "update failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
+	}
+	if previousClient != clientID {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM route_access_grants WHERE route_id IN (SELECT id FROM routes WHERE service_id=?)
+			 AND group_id IN (SELECT id FROM access_groups WHERE client_id<>?)`, id, clientID); err != nil {
+			redirectWithFlash(w, r, "/admin/services", "", "update failed")
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		redirectWithFlash(w, r, "/admin/services", "", "update failed: "+sanitizeErr(err))
@@ -6214,7 +6310,7 @@ func (h *AdminHandlers) Stub(title string) http.HandlerFunc {
 }
 
 // planFeatureTokens maps plan flag fields to package feature tokens (F5).
-func planFeatureTokens(ssl, path, websocket, wildcard, external bool, rateLimitRPM int) []string {
+func planFeatureTokens(ssl, path, websocket, wildcard, external, egress bool, rateLimitRPM int) []string {
 	var f []string
 	if ssl {
 		f = append(f, "ssl")
@@ -6230,6 +6326,9 @@ func planFeatureTokens(ssl, path, websocket, wildcard, external bool, rateLimitR
 	}
 	if external {
 		f = append(f, "external")
+	}
+	if egress {
+		f = append(f, "egress")
 	}
 	if rateLimitRPM > 0 {
 		f = append(f, "rate_limit")

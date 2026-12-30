@@ -3,6 +3,7 @@ package security
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
@@ -36,4 +37,18 @@ func ClientIP(r *http.Request) string {
 	// Tolerate raw IPv6 with surrounding brackets that some proxies write.
 	host = strings.Trim(host, "[]")
 	return host
+}
+
+// AuthIPKey groups IPv6 clients by /64 for authentication limits. Keep the
+// original ClientIP for audit records and third-party verification.
+func AuthIPKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
 }

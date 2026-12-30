@@ -29,9 +29,7 @@ func testRedis(t *testing.T) *redis.Client {
 	return rdb
 }
 
-// A client-supplied hpg_2fa_pending cookie used to switch the unauthenticated
-// POST limiter off for every path. Only a live ticket, on the 2FA endpoints,
-// may be exempt now.
+// Verification shares the public POST limit even with a pending ticket.
 func TestUnauthPostLimitIgnoresForgedPending2FACookie(t *testing.T) {
 	rdb := testRedis(t)
 	ctx := context.Background()
@@ -61,6 +59,7 @@ func TestUnauthPostLimitIgnoresForgedPending2FACookie(t *testing.T) {
 		{"forged cookie on /auth/forgot", "/auth/forgot", "x", true},
 		{"live ticket off the 2FA paths", "/auth/forgot", live, true},
 		{"forged cookie on /auth/2fa", "/auth/2fa", "x", true},
+		{"live ticket on /auth/2fa", "/auth/2fa", live, true},
 		{"live ticket on /auth/2fa/send", "/auth/2fa/send", live, false},
 	}
 	for i, c := range cases {
@@ -72,6 +71,32 @@ func TestUnauthPostLimitIgnoresForgedPending2FACookie(t *testing.T) {
 		}
 		if got := last == http.StatusTooManyRequests; got != c.limited {
 			t.Errorf("%s: limited=%v, want %v (last status %d)", c.name, got, c.limited, last)
+		}
+	}
+}
+
+func TestUnauthPostLimitIPv6Prefix(t *testing.T) {
+	rdb := testRedis(t)
+	keys := []string{"hpg:rl:unauth-post:2001:db8:10::/64", "hpg:rl:unauth-post:2001:db8:10:1::/64"}
+	rdb.Del(context.Background(), keys...)
+	defer rdb.Del(context.Background(), keys...)
+	h := UnauthPostLimit(rdb, 1)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, tc := range []struct {
+		ip   string
+		want int
+	}{
+		{"2001:db8:10::1", http.StatusNoContent},
+		{"2001:db8:10::abcd", http.StatusTooManyRequests},
+		{"2001:db8:10:1::1", http.StatusNoContent},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+		r.RemoteAddr = "[" + tc.ip + "]:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.ip, rec.Code, tc.want)
 		}
 	}
 }

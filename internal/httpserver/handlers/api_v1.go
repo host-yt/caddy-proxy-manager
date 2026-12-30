@@ -109,18 +109,27 @@ func (h *APIHandlers) apiPlanAccessible(ctx context.Context, c *middleware.APICa
 	return callerReseller.Valid && callerReseller.Int64 == planReseller.Int64
 }
 
-// apiCallerReseller returns the reseller a scoped admin key belongs to, 0 for
-// platform-wide callers and plain client-scoped admins.
-func (h *APIHandlers) apiCallerReseller(ctx context.Context, q rowQuerier, c *middleware.APICaller) (int64, error) {
+func featureScopeForKey(ctx context.Context, db *sql.DB, c *middleware.APICaller, all bool) (reseller.FeatureScope, error) {
+	if all {
+		return reseller.FeatureScope{}, nil
+	}
+	scope := reseller.FeatureScope{Limited: true}
+	if c == nil {
+		return scope, errors.New("no caller")
+	}
+	err := db.QueryRowContext(ctx, "SELECT COALESCE(reseller_id,0) FROM users WHERE id=?", c.UserID).Scan(&scope.ResellerID)
+	return scope, err
+}
+
+func (h *APIHandlers) apiFeatureScope(ctx context.Context, c *middleware.APICaller) (reseller.FeatureScope, error) {
+	if c != nil && c.Role == "client" {
+		return reseller.FeatureScope{Limited: true}, nil
+	}
 	_, all, err := h.apiScope(ctx, c)
-	if err != nil || all {
-		return 0, err
+	if err != nil {
+		return reseller.FeatureScope{}, err
 	}
-	var rid sql.NullInt64
-	if err := q.QueryRowContext(ctx, "SELECT reseller_id FROM users WHERE id = ?", c.UserID).Scan(&rid); err != nil {
-		return 0, err
-	}
-	return rid.Int64, nil
+	return featureScopeForKey(ctx, h.DB(), c, all)
 }
 
 // requireGlobalAPIAdmin gates platform-global resources (plans, nodes, node
@@ -317,11 +326,8 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	var rid int64
-	if h.Quota != nil {
-		rid, _ = h.Quota.ResellerOfClient(ctx, in.ClientID)
-	}
-	callerRID, rerr := h.apiCallerReseller(ctx, db, middleware.CallerFromContext(r.Context()))
+	scope, rerr := h.apiFeatureScope(ctx, middleware.CallerFromContext(r.Context()))
+	callerRID := scope.ResellerID
 	if rerr != nil {
 		apiErr(w, http.StatusForbidden, "scope unresolved")
 		return
@@ -332,9 +338,14 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackTx(tx)
 	// Reseller aggregate quota (subscriptions + allocated domain capacity).
-	if rid != 0 {
+	rid, err := reseller.LockClientPlan(ctx, tx, in.ClientID, in.PlanID, callerRID)
+	if err != nil {
+		apiErr(w, http.StatusForbidden, "plan outside your scope")
+		return
+	}
+	if rid != 0 && h.Quota != nil {
 		if qerr := h.Quota.CanCreateService(ctx, tx, rid, in.PlanID); qerr != nil {
 			h.Logger.Warn("service quota check failed", "err", qerr)
 			apiErr(w, http.StatusForbidden, "service quota reached or check failed")
@@ -739,7 +750,15 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	scope, err := h.apiFeatureScope(ctx, c)
+	if err != nil {
+		apiErr(w, http.StatusForbidden, "scope unresolved")
+		return
+	}
 	ci := routes.CreateInput{
+		Scope:           scope,
+		EnableWAF:       boolOr(in.WAFEnabled, false),
+		EnableRate:      boolOr(in.RateLimitEnabled, false),
 		ServiceID:       in.ServiceID,
 		UpstreamPort:    in.UpstreamPort,
 		Domain:          in.Domain,
@@ -768,6 +787,8 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 	id, err := h.Routes.Create(ctx, clientID, ci)
 	if err != nil {
 		switch {
+		case errors.As(err, &reseller.ErrPlanBounds{}):
+			apiErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, routes.ErrExternalHostNotAllowed):
 			apiErr(w, http.StatusBadRequest, "upstream host not in external allowlist")
 		case errors.Is(err, routes.ErrExternalHostUnsafe):
@@ -809,6 +830,7 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 		// Gating needs the node chosen by Create; undo the route if the node
 		// cannot take the policy so a rejected request leaves nothing behind.
 		if _, uerr := h.Routes.UpdateRoute(ctx, 0, id, routes.UpdateInput{
+			Scope:                 scope,
 			UpstreamSkipTLSVerify: in.UpstreamSkipTLS,
 			WAFEnabled:            in.WAFEnabled, WAFBlocking: in.WAFBlocking, RateEnabled: in.RateLimitEnabled,
 			RateWindow: in.RateLimitWindow, RateMaxEvents: in.RateLimitMaxEvents, RateKey: in.RateLimitKey,

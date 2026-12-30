@@ -13,6 +13,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/customfields"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
 type hostsNewData struct {
@@ -302,6 +303,15 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if tenantScoped {
+		request := routes.CreateInput{
+			SSL: form.SSL, WebSocket: form.WebSocket, External: form.External, WildcardEnabled: form.WildcardEnabled,
+		}
+		if err := reseller.RequireFeatures(ctx, db, sess.ResellerID, request.RequiredFeatures()...); err != nil {
+			h.renderHostsNewErr(w, r, form, "host features are outside your package bounds")
+			return
+		}
+	}
 	clientID, err := ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 	if err != nil {
 		h.Logger.Error("admin hosts: ensure client", "err", err)
@@ -390,6 +400,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		ownerScope = clientID
 	}
 	routeID, err := h.Routes.Create(ctx, ownerScope, routes.CreateInput{
+		Scope:          reseller.FeatureScope{Limited: tenantScoped, ResellerID: sess.ResellerID},
 		ServiceID:      serviceID,
 		UpstreamPort:   port,
 		UpstreamScheme: form.UpstreamScheme,
