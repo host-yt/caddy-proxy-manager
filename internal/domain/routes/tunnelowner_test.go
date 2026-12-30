@@ -44,7 +44,7 @@ func TestBuildSharesDNSAnswersButChecksEachOwner(t *testing.T) {
 	svc := &Service{}
 	for build := 1; build <= 2; build++ {
 		out, _, drops, err := screenOwnedHTTPSet(t.Context(), streamguard.New(), built, []int64{1, 2, 3, 4},
-			svc.pinHTTPTarget, tunnelOwners{peer: 1}, map[int64]int64{1: 1, 2: 2, 3: 1, 4: 2})
+			svc.pinHTTPTarget, &tunnelOwners{peers: map[netip.Addr]int64{peer: 1}}, map[int64]int64{1: 1, 2: 2, 3: 1, 4: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,7 @@ func TestBuildDNSBudgetOnlyStopsLookups(t *testing.T) {
 		start := time.Now()
 		svc := &Service{}
 		out, ids, drops, err := screenOwnedHTTPSet(ctx, streamguard.New(), built, nil, svc.pinHTTPTarget,
-			tunnelOwners{netip.MustParseAddr("100.96.0.7"): 2}, nil)
+			&tunnelOwners{peers: map[netip.Addr]int64{netip.MustParseAddr("100.96.0.7"): 2}}, nil)
 		if elapsed := time.Since(start); elapsed != buildDNSBudget || ctx.Err() != nil || peak != buildDNSWorkers || active != 0 {
 			t.Fatalf("DNS spent %v, peak=%d active=%d, push context: %v", elapsed, peak, active, ctx.Err())
 		}
@@ -225,7 +225,7 @@ func TestMixedHTTPSPoolRechecksAllCachedAnswers(t *testing.T) {
 	check := func(owner int64, wantMembers, wantCalls int) {
 		t.Helper()
 		out, _, drops, err := screenOwnedHTTPSet(t.Context(), infra, built, []int64{1}, svc.pinHTTPTarget,
-			tunnelOwners{peer: owner}, map[int64]int64{1: 1})
+			&tunnelOwners{peers: map[netip.Addr]int64{peer: owner}}, map[int64]int64{1: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -571,5 +571,93 @@ func TestCreateTunnelOwnerRetriesChangedService(t *testing.T) {
 	}
 	if _, err := svc.Create(t.Context(), 0, in); err != nil {
 		t.Fatalf("retry with own peer: %v", err)
+	}
+}
+
+func TestPlacementChecksOnlyLiveDialsBeforeTransaction(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`UPDATE services SET backend_ip='100.96.0.3'`,
+		`UPDATE caddy_nodes SET tunnel_subnet='100.96.0.0/16', tunnel_enabled=1`,
+		`INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES
+		 (10,'only.on.node',10001,1),(10,'100.96.0.3',10002,0)`,
+		`INSERT INTO route_location_rules (route_id,path_glob,action,upstream_host,sort_order)
+		 VALUES (10,'/blocked','block','100.96.0.3',0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = old })
+	tunnelLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if db.Stats().InUse != 0 || host != "only.on.node" {
+			t.Fatalf("unexpected lookup of %q with %d connections busy", host, db.Stats().InUse)
+		}
+		return nil, errors.New("no DNS")
+	}
+	ctx := context.Background()
+	answers, err := ResolveRoutePlacement(ctx, db, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); err != nil {
+		t.Fatalf("unresolved member or shadowed primary blocked placement: %v", err)
+	}
+	answers["only.on.node"] = []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::ffff:100.96.0.3")}
+	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("foreign second answer accepted: %v", err)
+	}
+	if _, err := tx.Exec("UPDATE route_upstreams SET enabled=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRoutePlacement(ctx, tx, 10, 1, true, answers); !errors.Is(err, ErrForeignTunnel) {
+		t.Fatalf("live primary accepted: %v", err)
+	}
+}
+
+func TestTunnelOriginPinsSurviveDNSOutage(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=1, tunnel_subnet='100.96.0.0/16'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET upstream_external=1, backend_ip_override='origin.example', upstream_scheme='https' WHERE id=10"); err != nil {
+		t.Fatal(err)
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	build := func(addrs ...netip.Addr) caddyapi.Route {
+		t.Helper()
+		tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+			if len(addrs) == 0 {
+				return nil, streamguard.ErrUnresolved
+			}
+			return addrs, nil
+		}
+		svc := &Service{DB: db, Logger: slog.Default(), ExternalUpstreamAllowlist: []string{"origin.example"}}
+		built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pickWP1(t, built, ids, 10)
+	}
+	if r := build(); r.TargetRejected || r.UpstreamIP != "origin.example" {
+		t.Fatal("no prior answer for an exact origin")
+	}
+	safe := netip.MustParseAddr("192.0.2.15")
+	for _, r := range []caddyapi.Route{build(safe), build()} {
+		if r.TargetRejected || r.UpstreamIP != safe.String() || r.PinnedSNI != "origin.example" {
+			t.Fatalf("origin dial=%q sni=%q rejected=%t", r.UpstreamIP, r.PinnedSNI, r.TargetRejected)
+		}
+	}
+	if !build(safe, netip.MustParseAddr("::ffff:100.96.0.7")).TargetRejected || !build().TargetRejected {
+		t.Fatal("reserved secondary answer must remain refused")
 	}
 }

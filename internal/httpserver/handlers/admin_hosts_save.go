@@ -881,67 +881,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Cross-tenant + node-topology guard: tunnel must belong to the same
-	// client that owns the route's service AND live on the same Caddy
-	// node as the route. The second check matters because wg-tun0 only
-	// exists on the tunnel's home node - pointing a route on node A at a
-	// peer on node B would yield 502s once Caddy tries to dial the
-	// tunnel IP through a nonexistent interface.
-	if viaPeerID > 0 {
-		gctx, gcancel := context.WithTimeout(r.Context(), 2*time.Second)
-		var owns int
-		_ = h.DB().QueryRowContext(gctx,
-			`SELECT COUNT(*) FROM customer_wg_peer p
-			   JOIN routes r ON r.id = ?
-			   JOIN services s ON s.id = r.service_id
-			  WHERE p.id = ?
-			    AND p.client_id = s.client_id
-			    AND p.node_id   = r.caddy_node_id
-			    AND p.status <> 'revoked'`,
-			id, viaPeerID).Scan(&owns)
-		gcancel()
-		if owns == 0 {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected tunnel must belong to this route's client AND its assigned Caddy node")
-			return
-		}
-	}
-	if ssoViaPeerID > 0 {
-		gctx, gcancel := context.WithTimeout(r.Context(), 2*time.Second)
-		var owns int
-		_ = h.DB().QueryRowContext(gctx,
-			`SELECT COUNT(*) FROM customer_wg_peer p
-			   JOIN routes r ON r.id = ?
-			   JOIN services s ON s.id = r.service_id
-			  WHERE p.id = ?
-			    AND p.client_id = s.client_id
-			    AND p.node_id   = r.caddy_node_id
-			    AND p.status <> 'revoked'`,
-			id, ssoViaPeerID).Scan(&owns)
-		gcancel()
-		if owns == 0 {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected SSO tunnel must belong to this route's client AND its assigned Caddy node")
-			return
-		}
-	}
-	// IDOR guard: DNS resolver peer must belong to the same client/node as this route.
-	if dnsResolverViaWGID > 0 {
-		gctx, gcancel := context.WithTimeout(r.Context(), 2*time.Second)
-		var owns int
-		_ = h.DB().QueryRowContext(gctx,
-			`SELECT COUNT(*) FROM customer_wg_peer p
-			   JOIN routes r ON r.id = ?
-			   JOIN services s ON s.id = r.service_id
-			  WHERE p.id = ?
-			    AND p.client_id = s.client_id
-			    AND p.node_id   = r.caddy_node_id
-			    AND p.status <> 'revoked'`,
-			id, dnsResolverViaWGID).Scan(&owns)
-		gcancel()
-		if owns == 0 {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected DNS tunnel must belong to this route's client AND its assigned Caddy node")
-			return
-		}
-	}
 	if kind == "redirect" && redirectURL == "" {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "redirect URL required for redirect route")
 		return
@@ -1035,6 +974,13 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		newEffective = newOverride.String
 	}
 	targets := routes.HostEditTargets{PeerID: viaPeerID, ResolveNodeSide: resolveNodeSide}
+	// Validate stored bindings even when the current route does not dial them.
+	if dnsResolverViaWGID > 0 {
+		targets.OtherPeerIDs = append(targets.OtherPeerIDs, dnsResolverViaWGID)
+	}
+	if ssoViaPeerID > 0 {
+		targets.OtherPeerIDs = append(targets.OtherPeerIDs, ssoViaPeerID)
+	}
 	if kind == "proxy" {
 		// A cleared override falls back to the local peer before the service.
 		if newOverride.Valid || viaPeerID == 0 {
@@ -1051,18 +997,14 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if resolveNodeSide || external {
-			if dnsResolverViaWGID > 0 {
-				targets.OtherPeerIDs = append(targets.OtherPeerIDs, dnsResolverViaWGID)
-			} else if dnsResolverIP != "" && targets.Backend != "" && net.ParseIP(targets.Backend) == nil {
+			if dnsResolverIP != "" && targets.Backend != "" && net.ParseIP(targets.Backend) == nil {
 				targets.OtherHosts = append(targets.OtherHosts, dnsResolverIP)
 			}
 		}
 	}
 	// Redirects can still dial their SSO provider.
-	if ssoProviderURL != "" {
-		if ssoViaPeerID > 0 {
-			targets.OtherPeerIDs = append(targets.OtherPeerIDs, ssoViaPeerID)
-		} else if host, _, ok := caddyapi.SSODialTarget(caddyapi.Route{SSOProviderURL: ssoProviderURL}); ok {
+	if ssoProviderURL != "" && ssoViaPeerID == 0 {
+		if host, _, ok := caddyapi.SSODialTarget(caddyapi.Route{SSOProviderURL: ssoProviderURL}); ok {
 			targets.OtherHosts = append(targets.OtherHosts, host)
 		}
 	}

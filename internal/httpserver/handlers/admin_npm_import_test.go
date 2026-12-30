@@ -26,12 +26,12 @@ func newNpmTestDB(t *testing.T) *sql.DB {
 	stmts := []string{
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, node_group_id INTEGER,
 			approved_at TIMESTAMP NULL, is_enabled INTEGER,
-			public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
+			public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER)`,
 		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, domain TEXT, domain_verified INTEGER)`,
-		`INSERT INTO caddy_nodes VALUES (1, 1, CURRENT_TIMESTAMP, 1, '', '', '', '', '')`,
+		`INSERT INTO caddy_nodes VALUES (1, 1, CURRENT_TIMESTAMP, 1, '', '', '', '', '', 0)`,
 		`INSERT INTO routes VALUES (1, 'taken.example', 1)`,
 	}
 	for _, s := range stmts {

@@ -4,6 +4,9 @@ package routes
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -30,7 +34,7 @@ type httpDrop struct {
 // emission time, so a row stored before its target became control-plane
 // infrastructure (or stored through a path that predates the screener) is not
 // re-emitted. A deny set that cannot be loaded fails the whole push closed.
-func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []caddyapi.Route, ids, clientIDs []int64, owners tunnelOwners) ([]caddyapi.Route, []int64, []httpDrop, bool, error) {
+func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []caddyapi.Route, ids, clientIDs []int64, owners *tunnelOwners) ([]caddyapi.Route, []int64, []httpDrop, bool, error) {
 	if len(built) == 0 {
 		s.savePinRound(nodeID, nil)
 		return built, ids, nil, false, nil
@@ -41,6 +45,9 @@ func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []c
 	}
 	dnsCtx, cancel := context.WithTimeout(ctx, buildDNSBudget)
 	defer cancel()
+	if owners.active() && owners.enabled {
+		owners.origins = s.DB
+	}
 	lookup := newBuildLookup()
 	pin, unfinished := s.pinner(dnsCtx, nodeID, infra, built, clientIDs, owners, lookup)
 	outRoutes, outIDs, drops, err := screenHTTPRoutes(ctx, dnsCtx, infra, built, ids, clientIDs, pin, lookup, owners)
@@ -197,7 +204,7 @@ func activePool(r caddyapi.Route) bool {
 }
 
 // Only the lookups run concurrently. Emission keeps the original route order.
-func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.InfraTargets, built []caddyapi.Route, clientIDs []int64, owners tunnelOwners, lookup hostLookup) (pinFunc, bool) {
+func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.InfraTargets, built []caddyapi.Route, clientIDs []int64, owners *tunnelOwners, lookup hostLookup) (pinFunc, bool) {
 	s.pinMu.Lock()
 	tried := s.pinTried[nodeID]
 	s.pinMu.Unlock()
@@ -210,7 +217,7 @@ func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.I
 		if host == "" || nodeResolvesHost(built[i], host) || net.ParseIP(host) != nil {
 			return
 		}
-		if _, peer := owners[tunnelAddr(host)]; peer {
+		if owners.reserved(tunnelAddr(host)) {
 			return
 		}
 		key := pinTarget{host, port}
@@ -316,7 +323,7 @@ func (s *Service) savePinRound(nodeID int64, results map[pinTarget]*pinLookup) b
 	return completed != nil
 }
 
-func needsPrimary(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, lookup hostLookup, owners tunnelOwners, client int64) bool {
+func needsPrimary(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, lookup hostLookup, owners *tunnelOwners, client int64) bool {
 	screen := screenerFor(ctx, infra, r, pin, lookup, owners, client)
 	if screenSSO(&r, screen) != nil || screenEmitted(infra, r.UpstreamIP, r.UpstreamPort) != nil {
 		return false
@@ -463,7 +470,7 @@ func (s *Service) pinHTTPTarget(ctx context.Context, infra *streamguard.InfraTar
 // target is refused stays in the set flagged TargetRejected, so it is emitted
 // as a terminal 503 for its host/path rather than left to a broader route.
 // ids follows the same permutation as built.
-func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTargets, built []caddyapi.Route, ids, clientIDs []int64, pin pinFunc, lookup hostLookup, owners tunnelOwners) ([]caddyapi.Route, []int64, []httpDrop, error) {
+func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTargets, built []caddyapi.Route, ids, clientIDs []int64, pin pinFunc, lookup hostLookup, owners *tunnelOwners) ([]caddyapi.Route, []int64, []httpDrop, error) {
 	// Route workers only coordinate results. All routes share one target
 	// queue so a single pool can use idle workers without multiplying the limit.
 	targets := make(chan func())
@@ -588,6 +595,11 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			}
 			ups = append(ups, u)
 		}
+		if dynamic && net.ParseIP(r.UpstreamIP) != nil {
+			// A pinned dynamic backend must not activate a shadowed pool.
+			ups = nil
+			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
+		}
 		r.Upstreams = ups
 		if poolActive && len(ups) == 0 {
 			// Every member dropped: the renderer falls back to the single
@@ -654,10 +666,52 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 // Only the operator waiver covers the whole route. An allow-listed external
 // origin does not waive screening of other location and SSO targets.
 func nodeResolvesHost(r caddyapi.Route, host string) bool {
+	if r.ExternalWildcard && strings.EqualFold(host, r.UpstreamIP) {
+		return false
+	}
 	return r.ResolveNodeSide || (nodeResolves(r) && strings.EqualFold(host, strings.TrimSpace(r.UpstreamIP)))
 }
 
-func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, lookup hostLookup, owners tunnelOwners, client int64) func(host string, port int, mode screenMode) (string, string, error) {
+// Keep all exact-origin answers across restarts, including refused ones.
+// A DNS outage must not turn a known tunnel address back into a name.
+func originAnswers(ctx context.Context, db *sql.DB, host string, addrs []netip.Addr) ([]netip.Addr, error) {
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	key := fmt.Sprintf("routes.origin_pin.%x", sha256.Sum256([]byte(name)))
+	if len(addrs) > 0 {
+		raw, err := json.Marshal(addrs)
+		if err != nil {
+			return nil, err
+		}
+		_, err = db.ExecContext(ctx, store.UpsertSettingSQL(), key, string(raw), false)
+		return addrs, err
+	}
+	var raw string
+	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = ?", key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(raw), &addrs); err != nil || len(addrs) == 0 {
+		return nil, errors.New("invalid stored origin pin")
+	}
+	return addrs, nil
+}
+
+func preferredAddress(addrs []netip.Addr, ipv6 bool) string {
+	best := ""
+	for _, a := range addrs {
+		addr := a.Unmap().String()
+		same := strings.Contains(best, ":") == a.Unmap().Is6()
+		if best == "" || (same && addr < best) || (!same && a.Unmap().Is6() == ipv6) {
+			best = addr
+		}
+	}
+	return best
+}
+
+func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, lookup hostLookup, owners *tunnelOwners, client int64) func(host string, port int, mode screenMode) (string, string, error) {
 	return func(host string, port int, mode screenMode) (string, string, error) {
 		host = strings.TrimSpace(host)
 		if host == "" {
@@ -669,7 +723,7 @@ func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyap
 		}
 		// Legacy numeric peer addresses must be screened and dialed alike.
 		if a := tunnelAddr(host); a.IsValid() && net.ParseIP(host) == nil {
-			if _, peer := owners[a]; peer {
+			if owners.reserved(a) {
 				host = a.String()
 			}
 		}
@@ -678,17 +732,35 @@ func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyap
 			if err := screenEmitted(infra, host, port); err != nil {
 				return host, "", err
 			}
-			if waived && len(owners) > 0 && !tunnelAddr(host).IsValid() {
+			if waived && owners.active() && !tunnelAddr(host).IsValid() {
 				// A node-only name can fail panel DNS. A shared lookup cut
 				// short by either budget never completed its ownership check.
 				addrs, err := lookup(ctx, host)
-				if err != nil || len(addrs) == 0 {
-					if ctx.Err() != nil || errors.Is(err, errPinBudget) {
-						return host, "", streamguard.ErrUnresolved
+				if ctx.Err() != nil || errors.Is(err, errPinBudget) {
+					return host, "", streamguard.ErrUnresolved
+				}
+				primary := strings.EqualFold(host, r.UpstreamIP)
+				if owners.origins != nil && r.External && primary {
+					addrs, err = originAnswers(ctx, owners.origins, host, addrs)
+					if err != nil {
+						return host, "", err
 					}
+				}
+				if err := owners.checkAddrs(client, addrs); err != nil {
+					return host, "", err
+				}
+				if !owners.enabled || len(addrs) == 0 || (primary && r.TunnelBound && !r.External) {
 					return host, "", nil
 				}
-				return host, "", owners.checkAddrs(client, addrs)
+				for _, a := range addrs {
+					if err := screenEmitted(infra, a.Unmap().String(), port); err != nil {
+						return host, "", err
+					}
+				}
+				if mode == modeScreen {
+					return host, "", nil
+				}
+				return preferredAddress(addrs, r.DNSAddressFamily == "ipv6"), host, nil
 			}
 			return host, "", owners.checkHost(ctx, lookup, client, host)
 		}
@@ -697,8 +769,11 @@ func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyap
 			return host, "", err
 		}
 		addr := entry.addr
-		if mode == modeScreen {
+		if len(entry.addrs) > 0 {
 			err = owners.checkAddrs(client, entry.addrs)
+			if owners.active() && owners.enabled {
+				addr = preferredAddress(entry.addrs, r.DNSAddressFamily == "ipv6")
+			}
 		} else {
 			err = owners.checkHost(ctx, lookup, client, addr)
 		}

@@ -69,6 +69,19 @@ func TestAPINodeDeleteClearsReplicaNode(t *testing.T) {
 	if got := del(3); got != http.StatusOK || exists(3) || loads.Load() != 1 {
 		t.Errorf("reachable replica node: status %d, kept=%v, loads=%d; want 200, deleted, one clear", got, exists(3), loads.Load())
 	}
+	if _, err := db.Exec(`INSERT INTO customer_wg_peer (id, node_id, client_id, name, assigned_ip)
+	    VALUES (10, 4, 1, 'base', '100.96.0.4')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET via_wg_peer_id = 10 WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	if got := del(4); got != http.StatusConflict || !exists(4) {
+		t.Errorf("bound peer on another node: status %d, kept=%v", got, exists(4))
+	}
+	if _, err := db.Exec("UPDATE routes SET via_wg_peer_id = NULL WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
 	if got := del(4); got != http.StatusOK || exists(4) {
 		t.Errorf("node without routes: status %d, kept=%v; want 200 and deleted", got, exists(4))
 	}

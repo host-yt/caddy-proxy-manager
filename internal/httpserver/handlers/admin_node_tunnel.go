@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,9 @@ func tunnelEndpointForSave(endpoint string, port int) (string, error) {
 // them on the node row, and returns (token, privateKey, error). Shared
 // between first-time Enable and the explicit Rotate flow.
 func (h *AdminHandlers) applyTunnelEnableFirstTime(ctx context.Context, nodeID int64, listenPort int, endpoint, subnet, transport string, wstPort any) (string, string, string, error) {
+	if _, err := netip.ParsePrefix(subnet); err != nil {
+		return "", "", "", fmt.Errorf("invalid tunnel subnet: %w", err)
+	}
 	kp, err := wireguard.GenerateKeypair()
 	if err != nil {
 		return "", "", "", err
@@ -138,7 +142,7 @@ func (h *AdminHandlers) applyTunnelEnableFirstTime(ctx context.Context, nodeID i
 		   SET tunnel_enabled = 1, tunnel_listen_port = ?, tunnel_endpoint = ?,
 		       tunnel_subnet = ?, tunnel_transport = ?, tunnel_wstunnel_port = ?,
 		       tunnel_pubkey = ?, tunnel_privkey_e2 = ?,
-		       agent_token_hash = ?, admin_proxy_key_enc = ?, tunnel_next_octet = 2
+		       agent_token_hash = ?, admin_proxy_key_enc = ?
 		 WHERE id = ?`,
 		listenPort, endpoint, subnet, transport, wstPort, kp.PublicKey, []byte(encPriv), tokenHash, encProxyKey, nodeID)
 	if err != nil {
@@ -199,6 +203,10 @@ func (h *AdminHandlers) NodeTunnelEnable(w http.ResponseWriter, r *http.Request)
 	subnet := strings.TrimSpace(r.FormValue("subnet"))
 	if subnet == "" {
 		subnet = "100.96.0.0/16"
+	}
+	if _, err := netip.ParsePrefix(subnet); err != nil {
+		redirectWithFlash(w, r, "/admin/nodes", "", "invalid tunnel subnet, enter a CIDR prefix")
+		return
 	}
 	transport, wstPort, wstPortInt, terr := parseTransport(r)
 	if terr != nil {

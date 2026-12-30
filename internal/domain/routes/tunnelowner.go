@@ -16,7 +16,31 @@ var ErrForeignTunnel = errors.New("tunnel address does not belong to this client
 
 // The same address can be allocated independently on different nodes.
 // Zero marks conflicting allocations in the selected set of nodes.
-type tunnelOwners map[netip.Addr]int64
+type tunnelOwners struct {
+	peers   map[netip.Addr]int64
+	subnets map[netip.Prefix]bool
+	enabled bool
+	origins *sql.DB
+}
+
+func (owners *tunnelOwners) active() bool {
+	return owners != nil && (len(owners.peers) > 0 || len(owners.subnets) > 0)
+}
+
+func (owners *tunnelOwners) reserved(a netip.Addr) bool {
+	if owners == nil || !a.IsValid() {
+		return false
+	}
+	if _, ok := owners.peers[a]; ok {
+		return true
+	}
+	for prefix := range owners.subnets {
+		if prefix.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
 
 func tunnelAddr(host string) netip.Addr {
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
@@ -70,32 +94,66 @@ type tunnelQuerier interface {
 }
 
 // Revoked peers count until the node drops their allocation.
-func loadTunnelOwners(ctx context.Context, db tunnelQuerier, query string, args ...any) (tunnelOwners, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
+func loadTunnelOwners(ctx context.Context, db tunnelQuerier, query string, args ...any) (*tunnelOwners, error) {
+	rows, err := db.QueryContext(ctx, `SELECT n.tunnel_subnet, n.tunnel_enabled, p.assigned_ip, p.client_id
+		FROM caddy_nodes n LEFT JOIN customer_wg_peer p ON p.node_id = n.id WHERE `+query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	owners := tunnelOwners{}
+	owners := &tunnelOwners{peers: make(map[netip.Addr]int64), subnets: make(map[netip.Prefix]bool)}
 	for rows.Next() {
-		var ip sql.NullString
-		var client int64
-		if err := rows.Scan(&ip, &client); err != nil {
+		var ip, subnet sql.NullString
+		var enabled bool
+		var owner sql.NullInt64
+		if err := rows.Scan(&subnet, &enabled, &ip, &owner); err != nil {
 			return nil, err
 		}
+		owners.enabled = owners.enabled || enabled
+		if subnet.String != "" {
+			if p, err := netip.ParsePrefix(strings.TrimSpace(subnet.String)); err == nil {
+				if p.Addr().Is4In6() && p.Bits() >= 96 {
+					p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+				}
+				owners.subnets[p.Masked()] = true
+			}
+		}
 		if a := tunnelAddr(ip.String); a.IsValid() {
-			if prev, ok := owners[a]; ok && prev != client {
+			client := owner.Int64
+			if prev, ok := owners.peers[a]; ok && prev != client {
 				client = 0
 			}
-			owners[a] = client
+			owners.peers[a] = client
 		}
 	}
 	return owners, rows.Err()
 }
 
-func nodeTunnelOwners(ctx context.Context, db *sql.DB, nodeID int64) (tunnelOwners, error) {
-	return loadTunnelOwners(ctx, db,
-		`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id = ?`, nodeID)
+func nodeTunnelOwners(ctx context.Context, db tunnelQuerier, nodeID int64) (*tunnelOwners, error) {
+	return loadTunnelOwners(ctx, db, `n.id = ?`, nodeID)
+}
+
+// StreamTargets checks all DNS answers in the same lookup that pins the dial.
+func StreamTargets(ctx context.Context, db *sql.DB, infra *streamguard.InfraTargets, nodeID, clientID int64) (*streamguard.InfraTargets, error) {
+	owners, err := nodeTunnelOwners(ctx, db, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return owners.streamTargets(infra, clientID), nil
+}
+
+func (owners *tunnelOwners) streamTargets(infra *streamguard.InfraTargets, clientID int64) *streamguard.InfraTargets {
+	return infra.WithAddressCheck(func(a netip.Addr) error {
+		return owners.checkAddrs(clientID, []netip.Addr{a})
+	})
+}
+
+// CheckStoredTunnelAddress skips names so inventory never queries tenant DNS.
+func CheckStoredTunnelAddress(ctx context.Context, db *sql.DB, nodeID, clientID int64, host string) error {
+	if a := tunnelAddr(host); a.IsValid() {
+		return CheckNodeBackends(ctx, db, nodeID, clientID, a.String())
+	}
+	return nil
 }
 
 // CheckNodeBackends checks a stream's pinned destinations on its serving node.
@@ -124,15 +182,15 @@ func lookupTunnelHost(ctx context.Context, host string) ([]netip.Addr, error) {
 	return tunnelLookup(ctx, host)
 }
 
-func (owners tunnelOwners) check(ctx context.Context, clientID int64, host string) error {
+func (owners *tunnelOwners) check(ctx context.Context, clientID int64, host string) error {
 	return owners.checkHost(ctx, lookupTunnelHost, clientID, host)
 }
 
 // Check the actual pin when available. Names that stay names must pass for
 // every address the panel sees, even when a node also resolves them.
-func (owners tunnelOwners) checkHost(ctx context.Context, lookup hostLookup, clientID int64, host string) error {
+func (owners *tunnelOwners) checkHost(ctx context.Context, lookup hostLookup, clientID int64, host string) error {
 	host = strings.TrimSpace(host)
-	if len(owners) == 0 || host == "" {
+	if !owners.active() || host == "" {
 		return nil
 	}
 	addrs := []netip.Addr{tunnelAddr(host)}
@@ -146,9 +204,10 @@ func (owners tunnelOwners) checkHost(ctx context.Context, lookup hostLookup, cli
 	return owners.checkAddrs(clientID, addrs)
 }
 
-func (owners tunnelOwners) checkAddrs(clientID int64, addrs []netip.Addr) error {
+func (owners *tunnelOwners) checkAddrs(clientID int64, addrs []netip.Addr) error {
 	for _, a := range addrs {
-		if owner, ok := owners[a.WithZone("").Unmap()]; ok && (owner == 0 || owner != clientID) {
+		a = a.WithZone("").Unmap()
+		if owners.reserved(a) && (clientID <= 0 || owners.peers[a] != clientID) {
 			return ErrForeignTunnel
 		}
 	}
@@ -158,7 +217,7 @@ func (owners tunnelOwners) checkAddrs(clientID int64, addrs []netip.Addr) error 
 // checkTunnelPlacement returns the selected address used for override
 // deduplication. Each placement dials its own member, whose allocation can
 // conflict only with another client on that same node.
-func checkTunnelPlacement(ctx context.Context, db *sql.DB, clientID, peerID int64, nodes []int64) (string, error) {
+func checkTunnelPlacement(ctx context.Context, db tunnelQuerier, clientID, peerID int64, nodes []int64) (string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT p_base.assigned_ip, p_use.node_id, p_use.assigned_ip, other.assigned_ip
 		  FROM customer_wg_peer p_base
@@ -251,7 +310,7 @@ func (s *Service) CheckHostEditTargets(ctx context.Context, routeID, clientID in
 		return nil
 	}
 	owners, err := loadTunnelOwners(ctx, s.DB,
-		`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id IN (
+		`n.id IN (
 		   SELECT caddy_node_id FROM routes WHERE id = ?
 		   UNION SELECT node_id FROM route_node_assignments WHERE route_id = ?
 		 )`, routeID, routeID)
@@ -291,20 +350,21 @@ func CheckNewHostBackend(ctx context.Context, db *sql.DB, groupID, clientID, pee
 // CheckServiceBackend covers a prospective group as well as existing placements.
 // For a new service pass a zero serviceID. A zero groupID keeps the current group.
 func CheckServiceBackend(ctx context.Context, db tunnelQuerier, serviceID, groupID, clientID int64, host string) error {
+	return checkServiceBackend(ctx, db, serviceID, groupID, clientID, host, lookupTunnelHost)
+}
+
+func checkServiceBackend(ctx context.Context, db tunnelQuerier, serviceID, groupID, clientID int64, host string, lookup hostLookup) error {
 	if serviceID == 0 {
 		owners, err := loadTunnelOwners(ctx, db,
-			`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id IN (
-			   SELECT id FROM caddy_nodes WHERE node_group_id = ?)`, groupID)
+			`n.node_group_id = ?`, groupID)
 		if err != nil {
 			return err
 		}
-		return owners.check(ctx, clientID, host)
+		return owners.checkHost(ctx, lookup, clientID, host)
 	}
 	owners, err := loadTunnelOwners(ctx, db,
-		`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id IN (
-		   SELECT id FROM caddy_nodes WHERE node_group_id = COALESCE(NULLIF(?, 0),
-		     (SELECT node_group_id FROM services WHERE id = ?))
-		   UNION SELECT caddy_node_id FROM routes WHERE service_id = ?
+		`n.node_group_id = COALESCE(NULLIF(?, 0), (SELECT node_group_id FROM services WHERE id = ?))
+		 OR n.id IN (SELECT caddy_node_id FROM routes WHERE service_id = ?
 		   UNION SELECT rna.node_id FROM route_node_assignments rna
 		     JOIN routes r ON r.id = rna.route_id WHERE r.service_id = ?
 		   UNION SELECT caddy_node_id FROM stream_routes WHERE service_id = ?
@@ -312,7 +372,7 @@ func CheckServiceBackend(ctx context.Context, db tunnelQuerier, serviceID, group
 	if err != nil {
 		return err
 	}
-	return owners.check(ctx, clientID, host)
+	return owners.checkHost(ctx, lookup, clientID, host)
 }
 
 func ServiceBackendIsForeignTunnel(ctx context.Context, db *sql.DB, serviceID, clientID int64, backend string) (bool, error) {

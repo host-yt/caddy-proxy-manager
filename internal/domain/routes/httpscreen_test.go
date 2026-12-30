@@ -37,7 +37,7 @@ func screenPinnedHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route
 // Exercise ownership screening independently of the node's retry schedule.
 func screenOwnedHTTPSet(ctx context.Context, infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64,
 	resolve func(context.Context, *streamguard.InfraTargets, hostLookup, *pinLookup, time.Duration) (pinEntry, error),
-	owners tunnelOwners, clients map[int64]int64,
+	owners *tunnelOwners, clients map[int64]int64,
 ) ([]caddyapi.Route, []int64, []httpDrop, error) {
 	dnsCtx, cancel := context.WithTimeout(ctx, buildDNSBudget)
 	defer cancel()
@@ -391,7 +391,7 @@ func TestHTTPPinBudgetCannotWaiveSharedOwnershipLookup(t *testing.T) {
 			t.Fatalf("interrupted pin: %v", err)
 		}
 		r := caddyapi.Route{ResolveNodeSide: true, UpstreamIP: "shared.example", UpstreamPort: 80}
-		owners := tunnelOwners{netip.MustParseAddr("100.96.0.7"): 10}
+		owners := &tunnelOwners{peers: map[netip.Addr]int64{netip.MustParseAddr("100.96.0.7"): 10}}
 		screen := screenerFor(ctx, infra, r, nil, lookup, owners, 20)
 		if _, _, err := screen(r.UpstreamIP, r.UpstreamPort, modePin); !errors.Is(err, streamguard.ErrUnresolved) {
 			t.Fatalf("node-side name reused an interrupted ownership check: %v", err)
@@ -406,7 +406,7 @@ func TestHTTPPinFallbackChecksEachClientDuringRetry(t *testing.T) {
 		infra := screenTestInfra(t)
 		infra.Add("blocked.example")
 		peer := netip.MustParseAddr("100.96.0.7")
-		owners := tunnelOwners{peer: 10}
+		owners := &tunnelOwners{peers: map[netip.Addr]int64{peer: 10}}
 		clients := []int64{10, 20, 20}
 		pool := []caddyapi.Upstream{{Host: "shared.example", Port: 443}, {Host: "blocked.example", Port: 443}}
 		built := []caddyapi.Route{

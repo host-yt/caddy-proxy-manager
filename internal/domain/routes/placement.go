@@ -49,7 +49,7 @@ func planPlacement(ctx context.Context, db placementQueries, groupID, clientID, 
 
 // PlaceClone assigns a disabled draft like a new route. The source's anchor
 // may be full and its assignments may no longer reflect the group's mode.
-func (s *Service) PlaceClone(ctx context.Context, tx *sql.Tx, routeID int64) error {
+func (s *Service) PlaceClone(ctx context.Context, tx *sql.Tx, routeID int64, answers PlacementDNS) error {
 	var groupID, clientID, peerID, anchor int64
 	var domain string
 	if err := tx.QueryRowContext(ctx,
@@ -67,8 +67,16 @@ func (s *Service) PlaceClone(ctx context.Context, tx *sql.Tx, routeID int64) err
 			return err
 		}
 	}
-	_, err = s.reserveRouteNodes(ctx, tx, routeID, domain, p)
-	return err
+	nodes, err := s.reserveRouteNodes(ctx, tx, routeID, domain, p)
+	if err != nil {
+		return err
+	}
+	for _, node := range nodes {
+		if err := CheckRoutePlacement(ctx, tx, routeID, node, true, answers); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // nodePlacement returns the set of node IDs a route should be deployed to,

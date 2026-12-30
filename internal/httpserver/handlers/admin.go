@@ -1396,7 +1396,11 @@ func (h *AdminHandlers) NodesDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/nodes", "", "node still serves replicated routes and could not be cleared: "+sanitizeErr(err)+" - retry, or force-decommission an offline node")
 		return
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id = ?", id); err != nil {
+	if _, err := deleteNode(ctx, db, id); err != nil {
+		if errors.Is(err, errNodeHasRoutes) {
+			redirectWithFlash(w, r, "/admin/nodes", "", err.Error())
+			return
+		}
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/nodes", "", "node has routes; move or delete them first")
 			return
@@ -1441,7 +1445,7 @@ func (h *AdminHandlers) NodesDrain(w http.ResponseWriter, r *http.Request) {
 	// Tunneled routes stay; the disabled flag keeps AutoFailover off this node.
 	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, true)
 	if err != nil {
-		redirectWithFlash(w, r, "/admin/nodes", "", "drain aborted: "+sanitizeErr(err))
+		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("drain stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE caddy_nodes SET is_enabled = 0 WHERE id = ?`, id); err != nil {
@@ -1484,7 +1488,7 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 
 	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, false)
 	if err != nil {
-		redirectWithFlash(w, r, "/admin/nodes", "", "decommission aborted: "+sanitizeErr(err))
+		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("decommission stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
 	}
 	// Clear the node while its credential row still exists; a node that kept
@@ -1502,7 +1506,7 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if _, err := db.ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id = ?", id); err != nil {
+	if _, err := deleteNode(ctx, db, id); err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", "delete failed after route move: "+sanitizeErr(err))
 		return
 	}

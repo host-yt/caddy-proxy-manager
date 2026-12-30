@@ -266,6 +266,10 @@ var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 // drops once the route row actually moved, so a failed move leaves both
 // counters as they were.
 func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID int64) (int64, error) {
+	answers, err := ResolveRoutePlacement(ctx, s.DB, routeID, false)
+	if err != nil {
+		return 0, err
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -294,6 +298,9 @@ func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID 
 		return 0, fmt.Errorf("standby lookup: %w", err)
 	}
 
+	if err := CheckRoutePlacement(ctx, tx, routeID, dest, false, answers); err != nil {
+		return 0, err
+	}
 	// Conditional on the old node: a concurrent edit or drain that already
 	// moved the route must not be overwritten (rollback releases the claim).
 	res, err := tx.ExecContext(ctx,

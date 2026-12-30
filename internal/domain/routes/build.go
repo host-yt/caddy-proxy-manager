@@ -634,6 +634,10 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			}
 			ip, dnsResolverIP, dnsResolverPeerIP = dialIP, "", ""
 		}
+		// Older bindings can predate the explicit resolver selection.
+		if viaPeerID.Valid && resolveNodeSide && !external && !tunnelAddr(ip).IsValid() && dnsResolverIP == "" && !dnsViaPeerID.Valid {
+			dnsResolverPeerIP = tunnelResolverIP
+		}
 		backendResolver := ""
 		// lb_cookie_secret is stored encrypted at rest (SECRET-02); decrypt for
 		// the Caddy push. Legacy plaintext rows fall through unchanged.
@@ -668,6 +672,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			// Node-side resolution is the operator's explicit waiver, not
 			// something a tunnel grants: a tunnel name is dialed at the peer.
 			ResolveNodeSide:       resolveNodeSide,
+			TunnelBound:           viaPeerID.Valid,
 			UpstreamPort:          port,
 			BackendResolver:       backendResolver,
 			UpstreamScheme:        scheme,

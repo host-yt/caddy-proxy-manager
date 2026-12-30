@@ -3,6 +3,9 @@ package alert
 import (
 	"context"
 	"database/sql"
+	"errors"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 )
 
 // FailoverMovableRoutes returns the ids of nodeID's routes that auto-failover
@@ -22,5 +25,20 @@ func FailoverMovableRoutes(ctx context.Context, db *sql.DB, nodeID, siblingID in
 		}
 		out[id] = true
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for id := range out {
+		answers, err := routes.ResolveRoutePlacement(ctx, db, id, false)
+		if err != nil {
+			return nil, err
+		}
+		err = routes.CheckRoutePlacement(ctx, db, id, siblingID, true, answers)
+		if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
+			delete(out, id)
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

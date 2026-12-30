@@ -225,6 +225,11 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	//nolint:gosec // Only schema column names and fixed expressions.
 	cloneSQL := "INSERT INTO routes (" + strings.Join(insertCols, ",") + ") SELECT " +
 		strings.Join(selectExprs, ",") + " FROM routes WHERE id=?"
+	answers, err := routes.ResolveRoutePlacement(ctx, db, id, true)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
@@ -289,7 +294,7 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	if err := h.Routes.PlaceClone(ctx, tx, newID); err != nil {
+	if err := h.Routes.PlaceClone(ctx, tx, newID, answers); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}

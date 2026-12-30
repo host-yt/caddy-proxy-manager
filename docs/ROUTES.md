@@ -408,18 +408,26 @@ resolution failures for one minute. Each node build shares five seconds of
 DNS time across clients, with up to 16 concurrent lookups and three seconds
 per lookup. A later push or drift sweep can refresh expired entries.
 
-**What gets pinned.** A backend name is resolved and pinned only when the
-panel is the one dialing it and a single address will do. It is screened
-against the deny set but kept as a name - not resolved or pinned - when:
+**Customer tunnels.** Each node reserves its configured tunnel subnet, even
+while disabled. A peer address must belong to the service client on the
+serving node. An HA binding selects that client's local member. This applies
+to administrators, imports and all plans. An address inside the subnet
+without a matching allocation is refused.
 
-- the route has the "backend is resolved on the node" switch set (below),
-- the route is bound to a tunnel peer,
-- it's an operator-allowlisted External origin,
-- the route uses a custom backend resolver,
-- it's an HTTPS pool whose upstreams span more than one hostname - one TLS
-  connection carries one SNI, so pinning any of them would break the rest.
+Run the doctor's tunnel inventory before resyncing. It checks stored
+addresses and peer bindings without resolving names. Review host status
+and stream quarantine after resync. Drain and decommission can move some
+routes and report others left on the source. Rebind those routes before
+retrying. A peer referenced by any route prevents deletion of its node.
 
-**Pins live in panel memory.** If DNS fails or the budget runs out, the
+**Pinning exceptions.** HTTPS pools with multiple names retain them for TLS.
+Exact external origins and names with the node-side switch normally stay
+names. On enabled tunnel nodes with reserved addresses the panel pins
+resolvable names where possible, preferring IPv4 unless IPv6 was requested.
+It stores exact origin answers in settings and rechecks them after a restart.
+An exact origin with no known answer can still resolve on the node.
+
+**Ordinary pins live in panel memory.** If DNS fails or the budget runs out, the
 panel rechecks the last pinned address against the current deny list before
 reusing it. A restart clears the cache. Without a usable address, a failed
 primary or SSO provider produces a terminal 503 for that route and an audit
@@ -439,9 +447,10 @@ naming this switch in the error. Tick it for a name only the node can look
 up - a container name on the node's own network, or a tunnel peer name - and
 the save succeeds without the panel needing to resolve it.
 
-A route with the switch set is not resolved or pinned by the panel (see
-above): the hostname is only checked against the deny set and handed to the
-node as-is, and the node dials whatever the name resolves to on its side.
+The panel checks visible answers for tunnel ownership. A node-only name
+can still use the node's DNS. With a tunnel binding the default resolver
+for a container name is the serving node's local peer. With the switch off,
+a bound backend name dials that peer directly.
 
 Existing tunnel-bound routes were backfilled to this switch by the same
 migration, so an upgrade does not take them down.

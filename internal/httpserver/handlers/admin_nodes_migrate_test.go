@@ -292,3 +292,101 @@ func TestMigrateNodeRoutesDropsRedundantReplica(t *testing.T) {
 		t.Fatalf("p1 counter %d -> %d on a shared handoff", p1, c1)
 	}
 }
+
+func TestDecommissionKeepsBoundRoute(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, is_enabled, approved_at, max_routes)
+		   VALUES (2, 'other', 'http://127.0.0.1:2', 1, 1, CURRENT_TIMESTAMP, 10)`,
+		`INSERT INTO customer_wg_peer (id, node_id, client_id, name, assigned_ip) VALUES (10, 1, 1, 'base', '100.96.0.3')`,
+		`UPDATE routes SET via_wg_peer_id = 10, backend_ip_override = '100.96.0.3' WHERE id = 7`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default()}
+	req := httptest.NewRequest(http.MethodPost, "/?force=1", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "1")
+	rec := httptest.NewRecorder()
+	h.NodesDecommission(rec, req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "rebind+tunnel") {
+		t.Fatalf("expected binding refusal, got %q", loc)
+	}
+	if n, count := nodeLoad(t, db, 1); n != 1 || count != 1 {
+		t.Fatalf("source changed: routes=%d count=%d", n, count)
+	}
+	if _, err := deleteNode(context.Background(), db, 1); !errors.Is(err, errNodeHasRoutes) {
+		t.Fatalf("final binding check = %v", err)
+	}
+}
+
+func TestMigrationLeavesUnsafeRoutesServing(t *testing.T) {
+	for _, drain := range []bool{true, false} {
+		db := mtlsTLSEditDB(t)
+		for _, q := range []string{
+			`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,health_status,max_routes,tunnel_subnet)
+			 VALUES (2,'edge2','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,'healthy',10,'100.96.0.0/16')`,
+			`UPDATE routes SET backend_ip_override='100.96.0.3' WHERE id=7`,
+			`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,kind,status)
+			 VALUES (8,1,1,'movable.example',10002,'proxy','active')`,
+			`UPDATE caddy_nodes SET current_routes=2 WHERE id=1`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pushed := map[int64]bool{}
+		h := &AdminHandlers{ResyncNode: func(_ context.Context, id int64) error { pushed[id] = true; return nil }}
+		moved, _, err := h.migrateNodeRoutes(context.Background(), db, 1, 1, drain)
+		if moved != 1 || !errors.Is(err, errNodeHasRoutes) || !strings.Contains(err.Error(), "[7]") || !pushed[1] || !pushed[2] {
+			t.Fatalf("drain=%t moved=%d pushed=%v err=%v", drain, moved, pushed, err)
+		}
+		if n, counter := nodeLoad(t, db, 1); n != 1 || counter != 1 {
+			t.Fatalf("source routes=%d counter=%d", n, counter)
+		}
+	}
+}
+
+func TestDecommissionBoundReplicaRequiresSurvivingMember(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,max_routes,current_routes,tunnel_enabled)
+		 VALUES (2,'replica','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,10,1,1),
+		        (3,'free','http://127.0.0.1:3',1,1,CURRENT_TIMESTAMP,10,0,1)`,
+		`UPDATE caddy_nodes SET tunnel_enabled=1 WHERE id=1`,
+		`INSERT INTO customer_wg_peer (id,node_id,client_id,peer_group_id,name,assigned_ip,status)
+		 VALUES (10,1,1,'g','base','100.96.0.3','revoked'),(11,2,1,'g','copy','100.96.0.4','active')`,
+		`UPDATE routes SET via_wg_peer_id=10 WHERE id=7`,
+		`INSERT INTO route_node_assignments (route_id,node_id) VALUES (7,1),(7,2)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandlers{}
+	ctx := context.Background()
+	if moved, _, err := h.migrateNodeRoutes(ctx, db, 2, 1, false); moved != 0 || !errors.Is(err, errNodeHasRoutes) {
+		t.Fatalf("removed last usable member: moved=%d err=%v", moved, err)
+	}
+	if _, err := db.Exec("INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES (7,'192.0.2.1',10001,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, _, err := h.migrateNodeRoutes(ctx, db, 2, 1, false); moved != 0 || !errors.Is(err, errNodeHasRoutes) {
+		t.Fatalf("pool hid a revoked survivor: moved=%d err=%v", moved, err)
+	}
+	if _, err := db.Exec("UPDATE customer_wg_peer SET status='active' WHERE id=10"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, _, err := h.migrateNodeRoutes(ctx, db, 2, 1, false); err != nil || moved != 1 {
+		t.Fatalf("replica moved=%d err=%v", moved, err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM route_node_assignments WHERE route_id=7 AND node_id<>1").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("extra assignments=%d err=%v", n, err)
+	}
+	if n, counter := nodeLoad(t, db, 1); n != 1 || counter != 1 {
+		t.Fatalf("anchor routes=%d counter=%d", n, counter)
+	}
+}

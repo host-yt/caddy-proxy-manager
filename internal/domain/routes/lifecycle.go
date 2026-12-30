@@ -261,15 +261,17 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 
 	// A selected peer is already bound to this client. Its address can
 	// differ on every HA node, so only check independently dialed targets.
+	lookup := newBuildLookup()
+	var target string
 	if in.Kind != "redirect" {
-		target := backendIP
+		target = backendIP
 		if in.External {
 			target = externalHost
 		} else if sameTunnelAddr(backendIP, placement.tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
 			target = ""
 		}
 		if target != "" {
-			err := CheckServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target)
+			err := checkServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target, lookup)
 			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
 				return 0, err
 			}
@@ -453,6 +455,19 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 	assignedNodes, err := s.reserveRouteNodes(ctx, tx, routeID, domain, placement)
 	if err != nil {
 		return 0, err
+	}
+	// Capacity fallback can select a node where the same subnet has no allocation.
+	if target != "" {
+		for _, node := range assignedNodes {
+			owners, err := nodeTunnelOwners(ctx, tx, node)
+			if err != nil {
+				return 0, err
+			}
+			err = owners.checkHost(ctx, lookup, ownerClient, target)
+			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+				return 0, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

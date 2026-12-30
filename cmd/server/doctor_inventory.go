@@ -9,12 +9,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -39,6 +41,7 @@ func doctorStoredRoutesInventory(ctx context.Context, db *sql.DB) []check {
 
 	var checks []check
 	checks = append(checks, doctorStoredTargets(ctx, db, infra)...)
+	checks = append(checks, doctorTunnelTargets(ctx, db))
 	checks = append(checks, doctorStoredPlaceholders(ctx, db)...)
 	checks = append(checks, doctorStoredWAF(ctx, db)...)
 	return checks
@@ -362,4 +365,67 @@ func doctorStoredWAF(ctx context.Context, db *sql.DB) []check {
 		}
 	}
 	return []check{summarizeHits("routes: stored WAF directives", hits)}
+}
+
+// doctorTunnelTargets checks each serving node independently. Like the
+// rest of the inventory it never resolves tenant names or mutates a row.
+func doctorTunnelTargets(ctx context.Context, db *sql.DB) check {
+	const name = "routes and streams: tunnel ownership (stored addresses and peer bindings)"
+	fail := func(err error) check { return check{name, statusFail, err.Error()} }
+	rows, err := db.QueryContext(ctx, `
+		SELECT 'route', id, caddy_node_id, 0, '' FROM routes WHERE caddy_node_id IS NOT NULL
+		UNION SELECT 'route', route_id, node_id, 0, '' FROM route_node_assignments
+		UNION SELECT 'stream', sr.id, sr.caddy_node_id, s.client_id,
+		             COALESCE(NULLIF(sr.backend_ip_override,''),s.backend_ip,'')
+		        FROM stream_routes sr JOIN services s ON s.id = sr.service_id
+		        WHERE NOT EXISTS (SELECT 1 FROM stream_upstreams u WHERE u.stream_route_id = sr.id)
+		UNION SELECT 'stream upstream', sr.id, sr.caddy_node_id, s.client_id, u.address
+		        FROM stream_upstreams u JOIN stream_routes sr ON sr.id = u.stream_route_id
+		        JOIN services s ON s.id = sr.service_id
+		ORDER BY 1, 2, 3`)
+	if err != nil {
+		return fail(err)
+	}
+	defer rows.Close()
+	type target struct {
+		kind, host       string
+		id, node, client int64
+	}
+	var targets []target
+	for rows.Next() {
+		var t target
+		if err := rows.Scan(&t.kind, &t.id, &t.node, &t.client, &t.host); err != nil {
+			return fail(err)
+		}
+		targets = append(targets, t)
+	}
+	if err := rows.Err(); err != nil {
+		return fail(err)
+	}
+	var hits []string
+	count := 0
+	for _, t := range targets {
+		if t.kind == "route" {
+			err = routes.CheckRoutePlacement(ctx, db, t.id, t.node, true, nil)
+		} else {
+			if t.kind == "stream upstream" {
+				t.host, _, _ = net.SplitHostPort(t.host)
+			}
+			err = routes.CheckStoredTunnelAddress(ctx, db, t.node, t.client, t.host)
+		}
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, routes.ErrForeignTunnel) && !errors.Is(err, routes.ErrTunnelNotOnNode) {
+			return fail(err)
+		}
+		count++
+		if len(hits) < inventoryShowLimit {
+			hits = append(hits, fmt.Sprintf("%s #%d on node #%d: %s", t.kind, t.id, t.node, err))
+		}
+	}
+	if count == 0 {
+		return check{name, statusPass, "no conflicts in stored addresses or peer bindings. DNS answers were not checked"}
+	}
+	return check{name, statusWarn, fmt.Sprintf("%d conflict(s) on serving nodes. %s", count, strings.Join(hits, "; "))}
 }
