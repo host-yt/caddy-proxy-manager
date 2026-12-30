@@ -1936,7 +1936,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		// victim via a stale/shared-browser state, a forged ?link=1 start, or an
 		// IdP-session mixup - any of which would otherwise add a login path.
 		sess, _ := h.Sessions.Load(ctx, r)
-		if sess == nil || sess.UserID != linkUID || s.LinkSession == "" || sess.CSRFToken != s.LinkSession {
+		if sess == nil || sess.UserID != linkUID || !loginProofMatches(sess.CSRFToken, s.LinkSession) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				Action: "oauth.link.denied", Entity: "user", EntityID: s.LinkUserID,
 				Meta: map[string]any{"reason": "session_mismatch", "issuer": info.Issuer},

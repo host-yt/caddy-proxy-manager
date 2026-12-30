@@ -23,6 +23,11 @@ const passwordResetNotice = "Password updated. Passkeys and linked sign-ins were
 
 var errPasswordLoginDisabled = errors.New("password login is disabled")
 
+// Two missing values must never count as a matching proof.
+func loginProofMatches(expected, received string) bool {
+	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(received)) == 1
+}
+
 func loginMethodNotice(ctx context.Context, mailer *mail.Mailer, logger *slog.Logger, email, body string) {
 	if mailer == nil {
 		return
@@ -66,7 +71,7 @@ func (h *AuthHandlers) preparePortalPassword(ctx context.Context, w http.Respons
 		return false
 	}
 	password := r.PostFormValue("password")
-	if len(password) < 12 || password != r.PostFormValue("password_confirm") {
+	if len(password) < 12 || !loginProofMatches(password, r.PostFormValue("password_confirm")) {
 		clientRedirectFlash(w, r, "/app/account", "", "Enter the same password twice, using at least 12 characters.")
 		return false
 	}
@@ -164,7 +169,7 @@ func (h *AuthHandlers) finishPortalPassword(ctx context.Context, w http.Response
 // Serialize with unlink and recovery, then require the exact issuer and subject
 // still to belong to the same account. This only adds a missing password.
 func (h *AuthHandlers) setPortalPassword(ctx context.Context, sess *auth.Session, session, issuer, subject, hash string) error {
-	if sess == nil || sess.IsImpersonating() || sess.Role != "client" || session == "" || session != sess.CSRFToken || hash == "" {
+	if sess == nil || sess.IsImpersonating() || sess.Role != "client" || !loginProofMatches(sess.CSRFToken, session) || hash == "" {
 		return auth.ErrUserGone
 	}
 	tx, err := h.DB().BeginTx(ctx, nil)
@@ -179,7 +184,7 @@ func (h *AuthHandlers) setPortalPassword(ctx context.Context, sess *auth.Session
 	if err != nil {
 		return err
 	}
-	if store.Driver() == "sqlite3" && (binding == "" || binding != sess.Binding) {
+	if store.Driver() == "sqlite3" && !loginProofMatches(binding, sess.Binding) {
 		return auth.ErrUserGone
 	}
 	owner, err := linkedIdentityOwner(ctx, tx, "oidc", issuer, subject)

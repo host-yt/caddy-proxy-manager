@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -112,6 +113,37 @@ func TestPasswordLoginPolicyInTransaction(t *testing.T) {
 	}
 	if allowed, err := passwordLoginAllowed(ctx, db, "client"); err != nil || !allowed {
 		t.Fatalf("client after rollback: allowed=%v err=%v", allowed, err)
+	}
+}
+
+func TestPortalPasswordRequiresOriginalSession(t *testing.T) {
+	h, db := registerTestHandlers(t, "portal-session.db")
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, password_set, role, is_active, session_binding)
+		VALUES (42, 'client@example.test', '', 0, 'client', 1, 'binding-a')`)
+	packageExec(t, db, `INSERT INTO oauth_identities (user_id, provider, issuer, subject)
+		VALUES (42, 'oidc', 'https://idp.example.test', 'client-42')`)
+	set := func(current, original, binding string) error {
+		sess := &auth.Session{UserID: 42, Role: "client", CSRFToken: current, Binding: binding}
+		return h.setPortalPassword(t.Context(), sess, original, "https://idp.example.test", "client-42", "fixture-hash")
+	}
+	for _, tc := range []struct{ current, original, binding string }{
+		{"", "", "binding-a"},
+		{"session-a", "", "binding-a"},
+		{"session-b", "session-a", "binding-a"},
+		{"session-a", "session-a", "binding-b"},
+	} {
+		if err := set(tc.current, tc.original, tc.binding); !errors.Is(err, auth.ErrUserGone) {
+			t.Errorf("expected session rejection for %+v, got %v", tc, err)
+		}
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 0 AND password_hash = ''") != 1 {
+		t.Fatal("rejected session changed the password")
+	}
+	if err := set("session-a", "session-a", "binding-a"); err != nil {
+		t.Fatalf("original session rejected: %v", err)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 1 AND password_hash = 'fixture-hash'") != 1 {
+		t.Fatal("original session failed to set the password")
 	}
 }
 

@@ -170,7 +170,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		// be the same logged-in user - blocks linking onto a victim via a stale
 		// or forged ?link=1 start.
 		sess, _ := h.Sessions.Load(ctx, r)
-		if sess == nil || sess.UserID != linkUID || s.LinkSession == "" || sess.CSRFToken != s.LinkSession {
+		if sess == nil || sess.UserID != linkUID || !loginProofMatches(sess.CSRFToken, s.LinkSession) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				Action: "oauth.link.denied", Entity: "user", EntityID: s.LinkUserID,
 				Meta: map[string]any{"reason": "session_mismatch", "provider": provider},

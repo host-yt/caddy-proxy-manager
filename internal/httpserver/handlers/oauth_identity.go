@@ -372,7 +372,7 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 	case !fresh && owner != uid:
 		return 0, ErrIdentityOwnedByOther
 	case sess != nil:
-		if sess.UserID != uid || sess.Epoch != epoch || sess.Email != email || (store.Driver() == "sqlite3" && (binding == "" || sess.Binding != binding)) {
+		if sess.UserID != uid || sess.Epoch != epoch || sess.Email != email || (store.Driver() == "sqlite3" && !loginProofMatches(binding, sess.Binding)) {
 			return 0, auth.ErrUserGone
 		}
 	case byEmail:
