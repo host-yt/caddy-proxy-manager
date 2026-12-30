@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -24,14 +25,19 @@ func TestClientsCreateRejectsSSOOnlyInvite(t *testing.T) {
 	_, db := registerTestHandlers(t, "invite.db")
 	h := limitedAdminHandlers(db)
 	h.Mailer = &mail.Mailer{DB: db, Logger: h.Logger}
-	loginMethodExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (3, 'admin@example.test', 'x', 'admin')")
-	loginMethodExec(t, db, store.UpsertSettingSQL(), "smtp.host", "smtp.example.test", 0)
-	loginMethodExec(t, db, store.UpsertSettingSQL(), "smtp.from_email", "admin@example.test", 0)
-	loginMethodExec(t, db, store.UpsertSettingSQL(), "oidc.password_login_disabled", "1", 0)
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (?, 'admin@example.test', 'x', 'admin')", platformSess.UserID)
+	packageExec(t, db, store.UpsertSettingSQL(), "smtp.host", "smtp.example.test", 0)
+	packageExec(t, db, store.UpsertSettingSQL(), "smtp.from_email", "admin@example.test", 0)
+	packageExec(t, db, store.UpsertSettingSQL(), "oidc.password_login_disabled", "1", 0)
 
-	req := loginMethodForm("/admin/clients", url.Values{"display_name": {"Acme"}, "email": {"a@acme.test"}})
+	form := url.Values{"display_name": {"Acme"}, "email": {"a@acme.test"}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/clients", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ClientsCreate(rec, req.WithContext(middleware.ContextWithSession(req.Context(), platformSess)))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected invitation policy redirect, got status %d", rec.Code)
+	}
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "err=Client+invitations+are+unavailable") || strings.Contains(loc, "flash=") {
 		t.Fatalf("expected invitation policy warning, got %q", loc)
 	}

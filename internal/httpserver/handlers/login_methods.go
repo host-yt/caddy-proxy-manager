@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"time"
@@ -113,13 +114,21 @@ func (h *AuthHandlers) portalPasswordCallback(ctx context.Context, w http.Respon
 		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
 		return
 	}
+	h.renderPortalPasswordContinue(w, r, token)
+}
+
+var portalPasswordContinueTmpl = template.Must(template.New("portal_password_continue").Parse(`<!doctype html><html lang="en"><title>Access portal password</title>
+<meta http-equiv="refresh" content="0;url={{.}}">
+<a href="{{.}}">Continue setting your access portal password</a></html>`))
+
+func (h *AuthHandlers) renderPortalPasswordContinue(w http.ResponseWriter, r *http.Request, token string) {
 	setOnceCookie(w, r, h.Sessions, portalPasswordCookie, portalPasswordPath, token)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><title>Access portal password</title>
-<meta http-equiv="refresh" content="0;url=` + portalPasswordPath + `">
-<a href="` + portalPasswordPath + `">Continue setting your access portal password</a></html>`))
+	if err := portalPasswordContinueTmpl.Execute(w, portalPasswordPath); err != nil {
+		h.Logger.Error("render portal password continuation", "err", err)
+	}
 }
 
 // PortalPasswordContinue resumes only the password branch of a verified callback.
