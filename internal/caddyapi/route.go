@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -467,14 +469,17 @@ func buildRoute(r Route) map[string]any {
 		}
 	}
 
-	// Fail closed: a stored redirect/rewrite/header carries a placeholder the
-	// node would expand against its own disk or environment. Publishing the
-	// route would publish the leak, so serve the quarantine page instead.
+	kind := ""
 	if TenantTemplateQuarantine(r) != "" {
+		kind = "placeholder"
+	} else if r.NormalizeCIDRs() != "" {
+		kind = "cidr"
+	}
+	if kind != "" {
 		return map[string]any{
 			"@id":      "route_" + r.ID,
 			"match":    []any{match},
-			"handle":   []any{quarantineDenyHandler("placeholder")},
+			"handle":   []any{quarantineDenyHandler(kind)},
 			"terminal": true,
 		}
 	}
@@ -807,7 +812,10 @@ func buildRoute(r Route) map[string]any {
 	// the cache handler below: a cache hit short-circuits the chain, so a
 	// rate_limit emitted after it would never see repeat requests.
 	if r.RateLimitEnabled && r.RateLimitModuleAvailable {
-		window := firstNonEmpty(r.RateLimitWindow, "1m")
+		window := r.RateLimitWindow
+		if !ValidRateWindow(window) {
+			window = "1m"
+		}
 		maxEvents := r.RateLimitMaxEvents
 		if maxEvents <= 0 {
 			maxEvents = 100
@@ -1093,8 +1101,9 @@ func buildRoute(r Route) map[string]any {
 		if len(r.SSOPaths) > 0 {
 			ssoMatch["path"] = r.SSOPaths
 		}
-		if len(r.SSOHosts) > 0 {
-			ssoMatch["host"] = r.SSOHosts
+		// An invalid stored scope must leave all hosts gated.
+		if hosts, ok := NormalizeHostMatchers(r.SSOHosts); ok && len(hosts) > 0 {
+			ssoMatch["host"] = hosts
 		}
 		// In strict mode: gate all methods with no path exclusions.
 		// In permissive/document-only mode: gate only GET/HEAD page loads
@@ -1805,41 +1814,60 @@ const (
 	geoDBPath      = "/data/geoip/GeoLite2-Country.mmdb"
 )
 
-// buildGeoBlock returns a subroute handler that blocks requests from disallowed
-// countries, or nil when geo blocking is off / no countries / module absent.
-//
-// deny mode: matcher uses deny_countries=[list] (matches requests FROM those
-// countries) -> the matched request is the blocked one, so handle deny directly.
-// allow mode: matcher uses allow_countries=[list] (matches requests FROM allowed
-// countries); wrap in `not` so the handler fires for the NON-allowed set -> deny.
-// splitCIDRList parses a free-form IP/CIDR list from a textarea or comma list.
-// Splitting only on comma left newline-separated entries as one bogus "IP",
-// which made Caddy reject the whole /load with a remote_ip ParseAddr error.
-//
-// dropInvalid controls fail direction for unparseable tokens (entries are
-// normally validated at save, so this only guards legacy/raw data):
-//   - true  (allow-list bypass): drop bad tokens. Failing to bypass is safe -
-//     those IPs stay subject to the geo block (more restrictive).
-//   - false (block-list deny): keep bad tokens. A dropped deny entry would fail
-//     OPEN (let blocked traffic through); keeping it makes Caddy reject the
-//     route loudly instead, so the block is never silently lost.
-func splitCIDRList(s string, dropInvalid bool) []string {
-	var out []string
-	for _, p := range strings.FieldsFunc(s, func(r rune) bool {
+func splitCIDRList(s string) ([]string, bool) {
+	return storedRanges(strings.FieldsFunc(s, func(r rune) bool {
 		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
-	}) {
-		v := strings.TrimSpace(p)
-		if v == "" {
-			continue
-		}
-		if dropInvalid {
-			if _, _, err := net.ParseCIDR(v); err != nil && net.ParseIP(v) == nil {
+	}))
+}
+
+// storedRanges repairs zero-padded masks accepted by older writers. Only
+// bypass lists can use the valid subset when a token cannot be recovered.
+func storedRanges(tokens []string) ([]string, bool) {
+	out := make([]string, 0, len(tokens))
+	ok := true
+	for _, token := range tokens {
+		token = strings.TrimSpace(token)
+		if addr, bits, found := strings.Cut(token, "/"); found {
+			if len(bits) > 1 && bits[0] == '0' {
+				bits = strings.TrimLeft(bits, "0")
+				if bits == "" {
+					bits = "0"
+				}
+				token = addr + "/" + bits
+			}
+			if prefix, err := netip.ParsePrefix(token); err == nil {
+				out = append(out, prefix.String())
 				continue
 			}
+		} else if ip, err := netip.ParseAddr(token); err == nil && ip.Zone() == "" {
+			out = append(out, ip.String())
+			continue
 		}
-		out = append(out, v)
+		ok = false
 	}
-	return out
+	return out, ok
+}
+
+// NormalizeCIDRs leaves an invalid rule intact so repeated builds keep
+// quarantining the route until the operator corrects it.
+func (r *Route) NormalizeCIDRs() string {
+	deny, ok := storedRanges(r.AccessDeny)
+	if !ok {
+		return "invalid access deny range"
+	}
+	block, ok := splitCIDRList(r.GeoBlockCIDRs)
+	if !ok {
+		return "invalid geo block range"
+	}
+	r.AccessDeny = deny
+	r.GeoBlockCIDRs = strings.Join(block, ",")
+	if r.AccessBlockAll {
+		r.AccessAllow, _ = storedRanges(r.AccessAllow)
+	}
+	if r.MaintenanceMode {
+		r.MaintenanceAllow, _ = storedRanges(r.MaintenanceAllow)
+	}
+	return ""
 }
 
 // geoBlockResponse builds the handler returned to a geo/CIDR-blocked request.
@@ -1942,7 +1970,7 @@ func buildGeoBlock(r Route) map[string]any {
 	}
 
 	// Parse CIDR allow-list; matching IPs skip the country block.
-	allowRanges := splitCIDRList(r.GeoAllowCIDRs, true)
+	allowRanges, _ := splitCIDRList(r.GeoAllowCIDRs)
 
 	if !r.GeoModuleAvailable {
 		if !r.GeoFailClosed {
@@ -2000,15 +2028,14 @@ func buildGeoBlock(r Route) map[string]any {
 // must test the visitor address resolved through trusted_proxies (it equals
 // the peer when no trusted proxy is configured).
 func buildCIDRBlock(r Route) map[string]any {
-	ranges := splitCIDRList(r.GeoBlockCIDRs, false)
-	if len(ranges) == 0 {
+	if r.GeoBlockCIDRs == "" {
 		return nil
 	}
 	return map[string]any{
 		"handler": "subroute",
 		"routes": []any{map[string]any{
 			"match": []any{map[string]any{
-				"client_ip": map[string]any{"ranges": ranges},
+				"client_ip": map[string]any{"ranges": strings.Split(r.GeoBlockCIDRs, ",")},
 			}},
 			"handle":   []any{geoBlockResponse(r)},
 			"terminal": true,
@@ -2016,9 +2043,26 @@ func buildCIDRBlock(r Route) map[string]any {
 	}
 }
 
+func ValidRateWindow(window string) bool {
+	d, err := time.ParseDuration(window)
+	return err == nil && d > 0
+}
+
+func ValidHealthURI(uri string) bool {
+	if !strings.HasPrefix(uri, "/") {
+		return false
+	}
+	_, err := url.Parse(uri)
+	return err == nil
+}
+
+func ValidLBField(policy, field string) bool {
+	return (policy != "header" && policy != "query") || strings.TrimSpace(field) != ""
+}
+
 func buildLoadBalancing(r Route) map[string]any {
 	policy := r.LBPolicy
-	if policy == "weighted_round_robin" && !r.WeightedLBAvailable {
+	if (policy == "weighted_round_robin" && !r.WeightedLBAvailable) || !ValidLBField(policy, r.LBHeaderField) {
 		policy = "round_robin"
 	}
 	if policy == "" {
@@ -2027,13 +2071,9 @@ func buildLoadBalancing(r Route) map[string]any {
 	sel := map[string]any{"policy": policy}
 	switch policy {
 	case "header":
-		if r.LBHeaderField != "" {
-			sel["field"] = r.LBHeaderField
-		}
+		sel["field"] = r.LBHeaderField
 	case "query":
-		if r.LBHeaderField != "" {
-			sel["key"] = r.LBHeaderField
-		}
+		sel["key"] = r.LBHeaderField
 	case "random_choose":
 		// Caddy requires a sample size; 2 is the canonical power-of-two-choices.
 		sel["choose"] = 2
@@ -2077,7 +2117,7 @@ func buildLoadBalancing(r Route) map[string]any {
 // and passive checks are disabled.
 func buildHealthChecks(r Route) map[string]any {
 	active := map[string]any{}
-	if strings.TrimSpace(r.HealthURI) != "" {
+	if ValidHealthURI(r.HealthURI) {
 		active["uri"] = r.HealthURI
 		active["interval"] = secs(r.HealthIntervalSecs, 10)
 		active["timeout"] = secs(r.HealthTimeoutSecs, 5)

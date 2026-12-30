@@ -350,6 +350,24 @@ func mustJSON(r Route) string {
 	return string(b)
 }
 
+func TestStoredProxySettings(t *testing.T) {
+	for _, window := range []string{"0s", "-1m", "abc"} {
+		for _, policy := range []string{"header", "query"} {
+			r := Route{HealthURI: "/%zz", HealthPassive: true, LBPolicy: policy, LBHeaderField: " ",
+				RateLimitEnabled: true, RateLimitModuleAvailable: true, RateLimitWindow: window}
+			s := mustJSON(r)
+			if strings.Contains(s, `"active":`) || !strings.Contains(s, `"passive":`) ||
+				!strings.Contains(s, `"window":"1m"`) || !strings.Contains(s, `"policy":"round_robin"`) {
+				t.Errorf("invalid %s settings with %q: %s", policy, window, s)
+			}
+		}
+	}
+	r := Route{HealthURI: "/health?ready=1", LBPolicy: "query", LBHeaderField: "tenant"}
+	if s := mustJSON(r); !strings.Contains(s, `"uri":"/health?ready=1"`) || !strings.Contains(s, `"key":"tenant"`) {
+		t.Errorf("valid health or query settings lost: %s", s)
+	}
+}
+
 func TestBuildRouteRateLimitGated(t *testing.T) {
 	base := Route{ID: "11", Hosts: []string{"r.example.com"}, UpstreamIP: "10.0.0.5", UpstreamPort: 30000,
 		RateLimitEnabled: true, RateLimitWindow: "30s", RateLimitMaxEvents: 50, RateLimitKey: "static"}
@@ -937,34 +955,34 @@ func TestBuildGeoBlockAllowCIDRBypass(t *testing.T) {
 	}
 }
 
-// Regression: newline-separated IPs must become separate ranges, not one bogus
-// string that makes Caddy reject the whole /load. dropInvalid=true (allow-list
-// bypass) also strips unparseable tokens so a bypass typo cannot wedge the node.
-func TestSplitCIDRListLenient(t *testing.T) {
-	got := splitCIDRList("65.21.225.183\r\n45.87.172.62\n  10.0.0.0/8 , bogus, 2001:db8::1", true)
-	want := []string{"65.21.225.183", "45.87.172.62", "10.0.0.0/8", "2001:db8::1"}
-	if len(got) != len(want) {
-		t.Fatalf("want %v, got %v", want, got)
+func TestStoredCIDRRanges(t *testing.T) {
+	r := Route{
+		AccessDeny:       []string{"10.0.0.0/08"},
+		AccessBlockAll:   true,
+		AccessAllow:      []string{"192.0.2.0/024"},
+		MaintenanceMode:  true,
+		MaintenanceAllow: []string{"203.0.113.1/032"},
+		GeoBlockCIDRs:    "2001:db8::/032\r\n198.51.100.1",
+		GeoAllowCIDRs:    "bad,172.16.0.0/012",
+		GeoMode:          "deny",
+		GeoCountries:     "PL",
+		GeoFailClosed:    true,
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("range %d: want %q, got %q", i, want[i], got[i])
+	s := mustJSON(r)
+	for _, want := range []string{"10.0.0.0/8", "192.0.2.0/24", "203.0.113.1/32", "2001:db8::/32", "198.51.100.1", "172.16.0.0/12"} {
+		if !strings.Contains(s, want) || strings.Contains(s, `"bad"`) {
+			t.Errorf("invalid ranges, expected %q: %s", want, s)
 		}
 	}
-}
-
-// Block-list must NOT silently drop unparseable entries: a dropped deny rule
-// fails open. dropInvalid=false keeps the bad token so Caddy rejects the route
-// loudly instead of quietly admitting traffic the operator meant to block.
-func TestSplitCIDRListStrictKeepsInvalid(t *testing.T) {
-	got := splitCIDRList("10.0.0.0/8\nbogus", false)
-	want := []string{"10.0.0.0/8", "bogus"}
-	if len(got) != len(want) {
-		t.Fatalf("strict split must keep invalid entries: want %v, got %v", want, got)
+	if r.AccessDeny[0] != "10.0.0.0/08" {
+		t.Error("render mutated the input")
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("range %d: want %q, got %q", i, want[i], got[i])
+	for _, bad := range []Route{
+		{AccessDeny: []string{"10.0.0.0/8", "bad"}},
+		{GeoBlockCIDRs: "10.0.0.0/8\nbad"},
+	} {
+		if got := mustJSON(bad); !strings.Contains(got, "X-Hpg-Quarantine") || strings.Contains(got, "reverse_proxy") {
+			t.Errorf("invalid block must quarantine the route: %s", got)
 		}
 	}
 }
@@ -996,6 +1014,18 @@ func TestBuildMTLSRBAC_CarriesNodeToken(t *testing.T) {
 	blob, _ = json.Marshal(buildMTLSRBAC(r))
 	if strings.Contains(string(blob), "X-Hpg-Rbac-Token") {
 		t.Error("token header emitted without a token")
+	}
+}
+
+func TestStoredSSOHostScope(t *testing.T) {
+	r := Route{Hosts: []string{"app.example", "alias.example"}, SSOProviderURL: "https://sso.example",
+		SSOHosts: []string{"alias.example", "xn--z.example.com"}}
+	if s := mustJSON(r); strings.Count(s, `"host":[`) != 1 || !strings.Contains(s, "/outpost.goauthentik.io/auth/caddy") {
+		t.Errorf("invalid scope should gate both hosts: %s", s)
+	}
+	r.SSOHosts = []string{"alias.example", "ALIAS.example"}
+	if s := mustJSON(r); !strings.Contains(s, `"host":["alias.example"]`) {
+		t.Errorf("valid scope missing: %s", s)
 	}
 }
 

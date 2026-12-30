@@ -18,6 +18,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 
 	_ "modernc.org/sqlite"
 )
@@ -30,7 +31,7 @@ func fbScopeDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	for _, s := range []string{
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin')`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
@@ -244,6 +245,9 @@ func TestFOSSBillingExactReferenceMySQL(t *testing.T) {
 // TestFOSSBillingDeleteServiceScope: a restricted key may not delete another
 // tenant's service, but may still delete its own.
 func TestFOSSBillingDeleteServiceScope(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db := fbScopeDB(t)
 	h := &FOSSBillingHandlers{
 		DB:         func() *sql.DB { return db },

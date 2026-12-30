@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -160,6 +161,39 @@ func TestCompileResultIsPersisted(t *testing.T) {
 	res, _ = svc.CompileResults(ctx, []int64{id})
 	if res[id].Status != compileOK {
 		t.Errorf("repaired route still reads %q", res[id].Status)
+	}
+}
+
+func TestSQLiteStoredLongBasicAuthUsername(t *testing.T) {
+	db := migratedSQLite(t)
+	id := seedWP1(t, db, "", "")
+	// Older versions accepted names beyond the declared VARCHAR(128) width.
+	name := strings.Repeat("x", 129)
+	if _, err := db.Exec(`INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash)
+		VALUES (?, ?, 'hash')`, id, name); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &Service{DB: db, Logger: slog.Default()}
+	built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.CompileResults(t.Context(), []int64{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[id].Status != compileOK {
+		t.Errorf("unexpected compile result: %+v", res[id])
+	}
+	body, err := json.Marshal(caddyapi.BuildRoute(pickWP1(t, built, ids, id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := string(body)
+	if strings.Contains(cfg, "X-Hpg-Quarantine") || !strings.Contains(cfg, `"http_basic"`) ||
+		!strings.Contains(cfg, `"username":"`+name+`"`) || !strings.Contains(cfg, `"reverse_proxy"`) {
+		t.Errorf("route lost its basic auth account or proxy: %s", cfg)
 	}
 }
 

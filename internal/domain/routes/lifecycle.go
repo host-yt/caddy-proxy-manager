@@ -7,13 +7,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/dns"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -21,13 +22,22 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
+// LockedCAValid keeps the selected certificate stable through the route write.
+func LockedCAValid(ctx context.Context, tx *sql.Tx, id int64, pem string) bool {
+	var current string
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	return id > 0 && pem != "" && tx.QueryRowContext(ctx,
+		"SELECT cert_pem FROM mtls_cas WHERE id = ? AND status = 'active'"+store.ForUpdate(), id,
+	).Scan(&current) == nil && current == pem
+}
+
 // Create inserts a route, picks a node, runs DNS pre-check synchronously
 // (best-effort), and pushes the node config to Caddy. Returns the new
 // route id.
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
 	pathPrefix := strings.TrimSpace(in.PathPrefix)
-	if domain == "" || !validDomain(domain) || !caddyapi.ValidHostMatcher(domain) {
+	if !ValidDomain(domain) {
 		return 0, ErrInvalidDomain
 	}
 	if pathPrefix != "" {
@@ -190,6 +200,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// or as a blanket deny. Refuse here - the one choke point every create
 	// path goes through, and the point where in.SSL has settled: the external
 	// force-on and the plan gate above are the only writers of it.
+	var caPEM string
 	mtlsCAID := in.MTLSCAID
 	if !in.RequireClientCert {
 		mtlsCAID = 0 // an anchor with no enforcement is dead state
@@ -200,10 +211,9 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		// The node redirects :80 for an enforced host regardless (BuildRoute
 		// derives it); store the same so the row reads as what is served.
 		in.ForceHTTPS = true
-		var usable int
 		if err := s.DB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM mtls_cas WHERE id = ? AND status = 'active' AND COALESCE(cert_pem,'') <> ''`,
-			mtlsCAID).Scan(&usable); err != nil || usable == 0 {
+			`SELECT cert_pem FROM mtls_cas WHERE id = ? AND status = 'active'`,
+			mtlsCAID).Scan(&caPEM); err != nil || caPEM == "" {
 			return 0, ErrMTLSCAUnusable
 		}
 	}
@@ -249,6 +259,14 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if in.RequireClientCert && !LockedCAValid(ctx, tx, mtlsCAID, caPEM) {
+		return 0, ErrMTLSCAUnusable
+	}
+	// Match deleteUser: lock the client before any service lock. Recheck
+	// ownership under lock in case the service moved since placement.
+	if err := lockCreateOwner(ctx, tx, ownerClient, in.ServiceID); err != nil {
+		return 0, err
+	}
 	if err := CheckLockedPort(ctx, tx, in.ServiceID, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 	}); err != nil {
@@ -808,19 +826,44 @@ func unprovenHosts(aliases, verified string) []string {
 	return out
 }
 
+func lockCreateOwner(ctx context.Context, tx *sql.Tx, clientID, serviceID int64) error {
+	var locked int64
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM clients WHERE id = ?"+store.ForUpdate(), clientID).Scan(&locked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrServiceNotYours
+		}
+		return fmt.Errorf("lock client: %w", err)
+	}
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	err := tx.QueryRowContext(ctx, "SELECT id FROM services WHERE id = ? AND client_id = ?"+store.ForUpdate(), serviceID, clientID).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrServiceNotYours
+	}
+	return err
+}
+
 // Delete removes the route, decrements the node counter, and rebuilds the
 // node config so Caddy stops serving the domain.
 func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
-	allNodes, err := s.routeNodes(ctx, clientID, routeID)
-	if err != nil {
-		return err
-	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := s.deleteRouteTx(ctx, tx, routeID, allNodes); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	allNodes, err := routeNodes(ctx, tx, clientID, routeID)
+	if err != nil {
+		return err
+	}
+	if err := deleteRouteTx(ctx, tx, routeID, allNodes); err != nil {
+		return err
+	}
+	slots := make(nodeReleases)
+	slots.add(allNodes)
+	if _, err := slots.apply(ctx, tx); err != nil {
+		return err
+	}
+	if err := s.markPushPending(ctx, tx, allNodes...); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -832,11 +875,12 @@ func (s *Service) Delete(ctx context.Context, clientID, routeID int64) error {
 
 // routeNodes returns the primary node first, then every fan-out peer holding
 // a copy of the route, after the ownership check (clientID 0 skips it).
-func (s *Service) routeNodes(ctx context.Context, clientID, routeID int64) ([]int64, error) {
+func routeNodes(ctx context.Context, tx *sql.Tx, clientID, routeID int64) ([]int64, error) {
 	var ownerClient, nodeID int64
-	if err := s.DB.QueryRowContext(ctx,
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	if err := tx.QueryRowContext(ctx,
 		`SELECT sv.client_id, r.caddy_node_id FROM routes r
-		 JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`,
+		 JOIN services sv ON sv.id = r.service_id WHERE r.id = ?`+store.ForUpdate(),
 		routeID,
 	).Scan(&ownerClient, &nodeID); err != nil {
 		return nil, err
@@ -844,17 +888,16 @@ func (s *Service) routeNodes(ctx context.Context, clientID, routeID int64) ([]in
 	if clientID != 0 && ownerClient != clientID {
 		return nil, ErrServiceNotYours
 	}
-	fan, err := s.fanOutNodes(ctx, routeID, nodeID)
+	fan, err := lockedIDs(ctx, tx,
+		"SELECT node_id FROM route_node_assignments WHERE route_id = ? AND node_id <> ?", routeID, nodeID)
 	if err != nil {
 		return nil, err
 	}
 	return append([]int64{nodeID}, fan...), nil
 }
 
-// deleteRouteTx is the database half of a route delete: the row, the node
-// counters (allNodes from routeNodes) and the push markers. The caller commits
-// and then calls removeFromNodes.
-func (s *Service) deleteRouteTx(ctx context.Context, tx *sql.Tx, routeID int64, allNodes []int64) error {
+// The caller releases slots and marks pushes once for the whole transaction.
+func deleteRouteTx(ctx context.Context, tx *sql.Tx, routeID int64, allNodes []int64) error {
 	res, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ?", routeID)
 	if err != nil {
 		return err
@@ -863,14 +906,8 @@ func (s *Service) deleteRouteTx(ctx context.Context, tx *sql.Tx, routeID int64, 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	if err := detachWAFEvents(ctx, tx, routeID); err != nil {
+	if err := detachDeletedRoute(ctx, tx, routeID); err != nil {
 		return err
-	}
-	for _, nid := range allNodes {
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE caddy_nodes SET current_routes = GREATEST(current_routes - 1, 0) WHERE id = ?", nid); err != nil {
-			return err
-		}
 	}
 	if len(allNodes) > 1 {
 		if _, err := tx.ExecContext(ctx,
@@ -878,15 +915,47 @@ func (s *Service) deleteRouteTx(ctx context.Context, tx *sql.Tx, routeID int64, 
 			return err
 		}
 	}
-	return s.markPushPending(ctx, tx, allNodes...)
+	return nil
 }
 
-// detachWAFEvents unlinks the route's WAF history (waf_events.route_id is a
-// soft ref): SQLite reuses the highest route id, so a leftover reference would
-// show old events under whichever route gets that id next.
-func detachWAFEvents(ctx context.Context, tx *sql.Tx, routeID int64) error {
-	_, err := tx.ExecContext(ctx, "UPDATE waf_events SET route_id = NULL WHERE route_id = ?", routeID)
-	return err
+// Each route contributes one slot per distinct node. A stream-only node
+// needs a push but releases zero slots.
+type nodeReleases map[int64]int
+
+func (counts nodeReleases) add(nodes []int64) {
+	for _, id := range nodes {
+		counts[id]++
+	}
+}
+
+// Lock counters in the same order even when clients use nodes in reverse.
+func (counts nodeReleases) apply(ctx context.Context, tx *sql.Tx) ([]int64, error) {
+	ids := slices.Sorted(maps.Keys(counts))
+	for _, id := range ids {
+		if counts[id] == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE caddy_nodes SET current_routes = GREATEST(current_routes - ?, 0) WHERE id = ?", counts[id], id); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// Credentials, alias claims and certificate links belong to the deleted route only.
+func detachDeletedRoute(ctx context.Context, tx *sql.Tx, routeID int64) error {
+	for _, q := range []string{
+		"UPDATE waf_events SET route_id = NULL WHERE route_id = ?",
+		"DELETE FROM route_basic_auth_users WHERE route_id = ?",
+		"DELETE FROM route_alias_legacy_claims WHERE route_id = ?",
+		"UPDATE manual_certs SET route_id = NULL WHERE route_id = ?",
+	} {
+		if _, err := tx.ExecContext(ctx, q, routeID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // removeFromNodes pushes the removal of a deleted route to every node it was on.
@@ -935,24 +1004,13 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 		}
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx,
+	nodes, err := lockedIDs(ctx, tx,
 		"SELECT node_id FROM route_node_assignments WHERE route_id = ? AND node_id <> ?", routeID, anchor.Int64)
 	if err != nil {
 		return nil, err
 	}
-	var nodes []int64
 	if anchor.Int64 != 0 {
-		nodes = append(nodes, anchor.Int64)
-	}
-	for rows.Next() {
-		var n int64
-		if rows.Scan(&n) == nil {
-			nodes = append(nodes, n)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		nodes = append([]int64{anchor.Int64}, nodes...)
 	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM routes WHERE id = ? AND domain_verified = 0", routeID)
 	if err != nil {
@@ -964,14 +1022,13 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 	if _, err := tx.ExecContext(ctx, "DELETE FROM route_node_assignments WHERE route_id = ?", routeID); err != nil {
 		return nil, err
 	}
-	if err := detachWAFEvents(ctx, tx, routeID); err != nil {
+	if err := detachDeletedRoute(ctx, tx, routeID); err != nil {
 		return nil, err
 	}
-	for _, n := range nodes {
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE caddy_nodes SET current_routes = GREATEST(current_routes - 1, 0) WHERE id = ?", n); err != nil {
-			return nil, err
-		}
+	slots := make(nodeReleases)
+	slots.add(nodes)
+	if _, err := slots.apply(ctx, tx); err != nil {
+		return nil, err
 	}
 	if nodes == nil {
 		nodes = []int64{}

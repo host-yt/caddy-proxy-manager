@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
+	"slices"
 	"testing"
 	"time"
 )
@@ -46,6 +48,37 @@ func insertOrderRoute(t *testing.T, db *sql.DB, ctx context.Context, nodeID int6
 		_, _ = db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=1")
 	})
 	return routeID
+}
+
+func TestInvalidVerifiedAliasKeepsProtectedSubpathBeforeCatchAll(t *testing.T) {
+	db := newPushTestDB(t)
+	nodeID := seedNodeAndRoute(t, db, "http://node.invalid:2019", "app.example")
+	if _, err := db.Exec(`INSERT INTO routes
+		(service_id, caddy_node_id, domain, path_prefix, upstream_port, ssl_enabled, status,
+		 domain_verified, aliases, aliases_verified, access_deny)
+		VALUES (1, ?, 'app.example', '/secure', 8081, 0, 'active', 1,
+		        'bad..example,www.example,WWW.example,pending.example',
+		        'bad..example,www.example', '192.0.2.0/24')`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &Service{DB: db, Logger: slog.Default()}
+	built, _, err := svc.buildRoutesForNode(t.Context(), nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built) != 2 {
+		t.Fatalf("got %d routes, want both /secure and the catch-all", len(built))
+	}
+	if built[0].PathPrefix != "/secure" || built[1].PathPrefix != "" {
+		t.Fatalf("want /secure before the catch-all, got %q then %q", built[0].PathPrefix, built[1].PathPrefix)
+	}
+	if got := built[0].Hosts; !slices.Equal(got, []string{"app.example", "www.example"}) {
+		t.Errorf("protected hosts = %v, want primary and valid verified alias", got)
+	}
+	if got := built[0].AccessDeny; !slices.Equal(got, []string{"192.0.2.0/24"}) {
+		t.Errorf("protected subpath lost its deny rule: %v", got)
+	}
 }
 
 // An older catch-all (lower id, emitted first under ORDER BY r.id ASC) must not

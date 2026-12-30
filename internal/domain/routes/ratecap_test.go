@@ -65,3 +65,15 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 		t.Fatalf("not clamped: %v %q %d", r.RateLimitEnabled, r.RateLimitWindow, r.RateLimitMaxEvents)
 	}
 }
+
+func TestUpdateRejectsNonpositiveRateWindow(t *testing.T) {
+	db := migratedSQLite(t)
+	id := seedWP1(t, db, "", "")
+	svc := &Service{DB: db, Logger: slog.Default()}
+	for _, window := range []string{"0s", "-1m"} {
+		_, err := svc.UpdateRoute(context.Background(), 0, id, UpdateInput{RateWindow: &window})
+		if !errors.Is(err, ErrInvalidRouteField) {
+			t.Errorf("window %q returned %v", window, err)
+		}
+	}
+}

@@ -60,6 +60,14 @@ own plans through the panel UI, not the API); global plans stay platform-only.
 
 ---
 
+## Client deletion
+
+`DELETE /api/v1/clients/{id}` requires an admin key with access to the client.
+It removes the client login, services, routes and streams in one transaction,
+releases the routes' slots on every assigned node and queues configuration
+updates. It revokes the login's sessions. A client linked to a staff login
+returns `403`. Manage that login under Users.
+
 ## Common Response Format
 
 All responses use `Content-Type: application/json`.
@@ -533,7 +541,7 @@ Create a route.
 | `upstream_skip_tls_verify` | boolean | no | Default `false`. Skip certificate verification on the backend hop ("Ignore invalid SSL on backend"); only takes effect with `upstream_scheme=https`. `true` needs a `super_admin` key (`403` otherwise) |
 | `waf_enabled` / `waf_blocking` | boolean | no | Admin keys only. Per-route WAF; `waf_blocking=false` is detection only. `400` when the node's Caddy lacks the Coraza module |
 | `rate_limit_enabled` | boolean | no | Admin keys only. `400` when the node's Caddy lacks the rate-limit module |
-| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | no | Defaults `1m` / `100` / `{http.request.remote.host}`. `400` when faster than the service plan's `rate_limit_rpm` |
+| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | no | Defaults `1m` / `100` / `{http.request.remote.host}`. A nonempty window must be a positive Go duration. Invalid windows and rates above the plan's `rate_limit_rpm` return `400`. |
 | `upstream_url` | string | no | Admin keys only. External origin `https://host[:port][/path]` (no credentials, query or fragment). Replaces `upstream_port`; see [External and ephemeral routes](#external-and-ephemeral-routes) |
 | `strip_path_prefix` | boolean | no | Default `false`. Strip `path_prefix` before proxying; the route then matches only `path_prefix` and `path_prefix/...`. Requires `path_prefix` |
 | `ttl_seconds` | integer | no | `0` (default) = permanent. `1`-`86400`: the route is deleted automatically once it expires |
@@ -718,7 +726,7 @@ All fields are optional. Omit a field to leave it unchanged.
 | `upstream_skip_tls_verify` | boolean | Skip backend certificate verification; omitted = unchanged. Enabling needs a `super_admin` key, disabling any admin key; sending back `true` on a route that already has it is allowed |
 | `waf_enabled` / `waf_blocking` | boolean | WAF on/off and blocking vs detection; `400` when the node lacks the Coraza module |
 | `rate_limit_enabled` | boolean | `400` when the node lacks the rate-limit module |
-| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | Go duration (`1m`), 1-1000000, Caddy placeholder; `400` when faster than the service plan's `rate_limit_rpm` |
+| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | Positive Go duration (empty resets to `1m`), 1-1000000, Caddy placeholder. Invalid windows and rates above the plan's `rate_limit_rpm` return `400`. |
 
 ```json
 { "upstream_port": 30006 }

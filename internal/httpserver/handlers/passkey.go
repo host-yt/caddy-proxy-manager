@@ -146,7 +146,7 @@ func (h *PasskeyHandlers) RegisterFinish(w http.ResponseWriter, r *http.Request)
 	if name == "" {
 		name = "Passkey"
 	}
-	if _, err := auth.SaveCredential(ctx, db, sess.UserID, cred, name); err != nil {
+	if _, err := sess.SaveCredential(ctx, db, cred, name); err != nil {
 		h.Metrics.PasskeyOp("register", "save_fail")
 		http.Error(w, "save failed", http.StatusInternalServerError)
 		return

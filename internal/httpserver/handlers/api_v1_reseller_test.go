@@ -13,6 +13,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -24,11 +25,14 @@ import (
 // reseller 9. service 10 -> client 100 (own), service 20 -> client 200 (foreign).
 func openResellerAPIDB(t *testing.T) *sql.DB {
 	t.Helper()
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	for _, s := range []string{
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin')`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, display_name TEXT, reseller_id INTEGER)`,
@@ -84,13 +88,18 @@ func TestServiceDeleteRejectsForeignTenant(t *testing.T) {
 	}
 	// The foreign service must still exist.
 	var n int
-	db.QueryRow("SELECT COUNT(*) FROM services WHERE id=20").Scan(&n)
+	if err := db.QueryRow("SELECT COUNT(*) FROM services WHERE id=20").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 1 {
 		t.Fatalf("foreign service was deleted (count=%d)", n)
 	}
 	// Own service deletes fine.
 	if code := del("10"); code != http.StatusOK {
 		t.Fatalf("own service delete must be 200, got %d", code)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM services WHERE id=10") != 0 {
+		t.Fatal("own service still exists after deletion")
 	}
 }
 
