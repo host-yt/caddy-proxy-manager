@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,11 +64,16 @@ type Peer struct {
 	ActivatedAt   *time.Time
 }
 
+// PlacementCheck runs against the locked node group in the creation transaction.
+// Platform admins can place peers in any group and leave it nil.
+type PlacementCheck func(tx *sql.Tx, groupID int64) error
+
 // CreateInput is what the UI/API hands to Create.
 type CreateInput struct {
-	ClientID int64
-	NodeID   int64
-	Name     string
+	ClientID       int64
+	NodeID         int64
+	Name           string
+	CheckPlacement PlacementCheck
 }
 
 // CreateHAInput drives multi-node tunnel replication. NodeIDs lists 2+
@@ -76,9 +82,10 @@ type CreateInput struct {
 // the same customer-side keypair, so the kernel WG module picks
 // whichever node has a live handshake.
 type CreateHAInput struct {
-	ClientID int64
-	NodeIDs  []int64
-	Name     string
+	ClientID       int64
+	NodeIDs        []int64
+	Name           string
+	CheckPlacement PlacementCheck
 }
 
 // Create reserves a new tunnel slot: allocates an IP, generates a
@@ -96,12 +103,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Peer, string, err
 	}
 	if len(name) > 64 {
 		name = name[:64]
-	}
-
-	// Ensure the node has tunnel mode enabled + identity set up.
-	subnet, _, err := s.nodeTunnelConfig(ctx, in.NodeID)
-	if err != nil {
-		return Peer{}, "", err
 	}
 
 	kp, err := wireguard.GenerateKeypair()
@@ -124,10 +125,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Peer, string, err
 		return Peer{}, "", err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	ip, err := allocateIP(ctx, tx, in.NodeID, subnet)
+	ips, err := reserveIPs(ctx, tx, in.ClientID, []int64{in.NodeID}, in.CheckPlacement)
 	if err != nil {
 		return Peer{}, "", err
 	}
+	ip := ips[in.NodeID]
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO customer_wg_peer (client_id, node_id, name, pubkey, server_privkey_e2, psk_enc, assigned_ip, status)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
@@ -213,13 +215,6 @@ func (s *Service) CreateHA(ctx context.Context, in CreateHAInput) (string, []Pee
 		return "", nil, "", err
 	}
 
-	// Validate every node before writing anything.
-	subnets := make([]string, len(nodeIDs))
-	for i, nid := range nodeIDs {
-		if subnets[i], _, err = s.nodeTunnelConfig(ctx, nid); err != nil {
-			return "", nil, "", fmt.Errorf("node %d: %w", nid, err)
-		}
-	}
 	// One transaction for the whole group: a later node failing must not leave
 	// earlier peers pending with their addresses consumed.
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -228,13 +223,14 @@ func (s *Service) CreateHA(ctx context.Context, in CreateHAInput) (string, []Pee
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	ips, err := reserveIPs(ctx, tx, in.ClientID, nodeIDs, in.CheckPlacement)
+	if err != nil {
+		return "", nil, "", err
+	}
 	out := make([]Peer, 0, len(nodeIDs))
 	var firstPeerID int64
-	for i, nid := range nodeIDs {
-		ip, err := allocateIP(ctx, tx, nid, subnets[i])
-		if err != nil {
-			return "", nil, "", fmt.Errorf("node %d alloc: %w", nid, err)
-		}
+	for _, nid := range nodeIDs {
+		ip := ips[nid]
 		var encPSK any
 		if pskAllowed {
 			if encPSK, err = s.encryptNewPSK(); err != nil {
@@ -671,15 +667,11 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 	if !endpoint.Valid || !tunPub.Valid || !subnet.Valid {
 		return BootstrapResult{}, errors.New("wgpeer: node tunnel not configured")
 	}
-	// Repair endpoint missing the :port (older rows saved before validation).
-	// wg-quick rejects bare hostnames with 'Unable to find port of endpoint'.
-	endpoint.String = ensureEndpointPort(endpoint.String, listenPort.Int64)
-
-	// Extract hostname for WSS URL construction; fall back to full endpoint.
-	nodeHostname, _, splitErr := net.SplitHostPort(endpoint.String)
-	if splitErr != nil {
-		nodeHostname = endpoint.String
+	endpoint.String, err = NormalizeEndpoint(endpoint.String, listenPort.Int64)
+	if err != nil {
+		return BootstrapResult{}, fmt.Errorf("node %d: %w", nodeID, err)
 	}
+	nodeHostname, _, _ := net.SplitHostPort(endpoint.String)
 	tunnelTransport := transport.String
 	if tunnelTransport == "" {
 		tunnelTransport = "udp"
@@ -721,7 +713,10 @@ func (s *Service) ConsumeBootstrap(ctx context.Context, token string) (Bootstrap
 				return BootstrapResult{}, derr
 			}
 			hp.PresharedKey = sib
-			hp.Endpoint = ensureEndpointPort(hp.Endpoint, port.Int64)
+			hp.Endpoint, err = NormalizeEndpoint(hp.Endpoint, port.Int64)
+			if err != nil {
+				return BootstrapResult{}, fmt.Errorf("ha peer: %w", err)
+			}
 			haPeers = append(haPeers, hp)
 		}
 		if err := rows.Err(); err != nil {
@@ -875,70 +870,155 @@ func issueBootstrap(ctx context.Context, db execer, peerID int64) (string, error
 	return token, err
 }
 
-// nodeTunnelConfig returns subnet + next octet allocator hint. Errors if
-// tunnel not enabled on the node (admin must Set tunnel listener first).
-func (s *Service) nodeTunnelConfig(ctx context.Context, nodeID int64) (string, int, error) {
-	var enabled bool
-	var subnet sql.NullString
-	var nextOctet int
-	if err := s.DB.QueryRowContext(ctx,
-		`SELECT tunnel_enabled, tunnel_subnet, tunnel_next_octet FROM caddy_nodes WHERE id=?`,
-		nodeID).Scan(&enabled, &subnet, &nextOctet); err != nil {
-		return "", 0, err
+const (
+	TunnelLimitSetting = "wireguard.max_tunnels_per_client_per_node"
+	DefaultTunnelLimit = 256
+)
+
+var (
+	ErrTunnelLimit     = errors.New("tunnel limit reached for this client on this node")
+	ErrNodeUnavailable = errors.New("node not available")
+)
+
+// TunnelLimit keeps an absent or malformed setting distinct from explicit zero.
+func TunnelLimit(raw string) int {
+	n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 31)
+	if err != nil {
+		return DefaultTunnelLimit
 	}
-	if !enabled || !subnet.Valid {
-		return "", 0, errors.New("wgpeer: node tunnel not enabled")
-	}
-	return subnet.String, nextOctet, nil
+	return int(n)
 }
 
-// allocateIP picks the next free /32 from the node's tunnel subnet.
-// Uses a row-locked counter on caddy_nodes.tunnel_next_octet so two
-// concurrent Creates can't collide. Scans for gaps if the simple
-// counter has wrapped/conflicts. Runs in the caller's tx so the address is
-// only consumed if the peer insert commits.
-func allocateIP(ctx context.Context, tx *sql.Tx, nodeID int64, subnet string) (string, error) {
+// Lock every node in ID order before the first consistent read. InnoDB's
+// repeatable-read snapshot must include any creator we waited for, even on
+// the last HA node. Keep the requested order for the primary peer.
+func reserveIPs(ctx context.Context, tx *sql.Tx, clientID int64, nodeIDs []int64, check PlacementCheck) (map[int64]string, error) {
+	ids := slices.Clone(nodeIDs)
+	slices.Sort(ids)
+	type pool struct {
+		groupID int64
+		subnet  string
+		next    int
+	}
+	pools := make([]pool, len(ids))
+	for i, id := range ids {
+		err := tx.QueryRowContext(ctx,
+			`SELECT node_group_id, tunnel_subnet, tunnel_next_octet FROM caddy_nodes
+			 WHERE id=? AND tunnel_enabled=1 AND tunnel_subnet IS NOT NULL`+store.ForUpdate(), id).
+			Scan(&pools[i].groupID, &pools[i].subnet, &pools[i].next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNodeUnavailable
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if check != nil {
+		for _, p := range pools {
+			if err := check(tx, p.groupID); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	var raw string
+	err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = ?", TunnelLimitSetting).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	limit := TunnelLimit(raw)
+	ips := make(map[int64]string, len(ids))
+	for i, id := range ids {
+		if limit > 0 {
+			// Revoked rows still reserve an address under uq_node_ip.
+			var count int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM customer_wg_peer WHERE node_id=? AND client_id=?`,
+				id, clientID).Scan(&count); err != nil {
+				return nil, err
+			}
+			if count >= limit {
+				return nil, ErrTunnelLimit
+			}
+		}
+		ip, err := allocateIP(ctx, tx, id, pools[i].subnet, pools[i].next)
+		if err != nil {
+			return nil, fmt.Errorf("node %d: %w", id, err)
+		}
+		ips[id] = ip
+	}
+	return ips, nil
+}
+
+// Include addresses still referenced by a node's last loaded config in both
+// the indexed probe and the full occupancy scan.
+const heldTunnelIPs = `SELECT h.assigned_ip FROM customer_wg_ip_hold h
+	JOIN node_push_pending p ON p.node_id=h.node_id
+	WHERE h.node_id=? AND h.release_seq > p.pushed_seq`
+
+// Start at the locked counter and wrap once to reuse hard-deleted slots.
+func allocateIP(ctx context.Context, tx *sql.Tx, nodeID int64, subnet string, next int) (string, error) {
 	_, ipnet, err := net.ParseCIDR(subnet)
 	if err != nil {
 		return "", fmt.Errorf("subnet %q: %w", subnet, err)
 	}
-
-	var next int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT tunnel_next_octet FROM caddy_nodes WHERE id=?`+store.ForUpdate(), nodeID).Scan(&next); err != nil {
-		return "", err
+	ones, bits := ipnet.Mask.Size()
+	broadcast := (1 << (bits - ones)) - 1
+	if bits != 32 || broadcast <= 2 {
+		return "", errors.New("wgpeer: tunnel subnet exhausted")
 	}
-
-	for tries := 0; tries < 2000; tries++ {
-		candidate := offsetIP(ipnet, next)
-		if candidate == nil {
-			return "", errors.New("wgpeer: tunnel subnet exhausted")
-		}
-		// Skip gateway (.1) and broadcast.
-		if last := candidate.To4(); last != nil && (last[3] == 0 || last[3] == 1 || last[3] == 255) {
-			next++
+	if next < 2 || next >= broadcast {
+		next = 2
+	}
+	var used map[string]bool
+	for i := 0; i < broadcast-2; i++ {
+		offset := 2 + (next-2+i)%(broadcast-2)
+		candidate := offsetIP(ipnet, offset).To4()
+		if candidate[3] == 0 || candidate[3] == 1 || candidate[3] == 255 {
 			continue
 		}
-		// Count ALL rows regardless of status — uq_node_ip is unconditional,
-		// so a row with status='revoked' still claims its IP at the SQL level
-		// and would cause a duplicate-key error on INSERT. Allocator must
-		// match constraint scope, not business state.
-		var taken int
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM customer_wg_peer WHERE node_id=? AND assigned_ip=?`,
-			nodeID, candidate.String()).Scan(&taken); err != nil {
-			return "", err
-		}
-		if taken == 0 {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE caddy_nodes SET tunnel_next_octet=? WHERE id=?`, next+1, nodeID); err != nil {
+		ip := candidate.String()
+		if used == nil {
+			// Keep the common case an indexed lookup. On collision fetch
+			// occupancy once, even for long runs after a counter reset.
+			var taken int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT EXISTS(SELECT 1 FROM customer_wg_peer WHERE node_id=? AND assigned_ip=?)
+				 OR EXISTS(`+heldTunnelIPs+` AND h.assigned_ip=?)`,
+				nodeID, ip, nodeID, ip).Scan(&taken); err != nil {
 				return "", err
 			}
-			return candidate.String(), nil
+			if taken != 0 {
+				rows, err := tx.QueryContext(ctx,
+					`SELECT assigned_ip FROM customer_wg_peer WHERE node_id=? UNION ALL `+heldTunnelIPs, nodeID, nodeID)
+				if err != nil {
+					return "", err
+				}
+				defer rows.Close()
+				used = make(map[string]bool)
+				for rows.Next() {
+					var addr string
+					if err := rows.Scan(&addr); err != nil {
+						return "", err
+					}
+					used[addr] = true
+				}
+				if err := rows.Err(); err != nil {
+					return "", err
+				}
+			}
 		}
-		next++
+		if used[ip] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE caddy_nodes SET tunnel_next_octet=? WHERE id=?`, offset+1, nodeID); err != nil {
+			return "", err
+		}
+		return ip, nil
 	}
-	return "", errors.New("wgpeer: no free IP after 2000 tries")
+	return "", errors.New("wgpeer: tunnel subnet exhausted")
 }
 
 // offsetIP returns ipnet base + offset, or nil if outside the network.
@@ -1033,13 +1113,21 @@ func RenderConfig(r BootstrapResult) string {
 	return b.String()
 }
 
+// NormalizeEndpoint repairs legacy host-only values before validating the config line.
+func NormalizeEndpoint(endpoint string, port int64) (string, error) {
+	endpoint = ensureEndpointPort(endpoint, port)
+	if err := wireguard.ValidateCustomerEndpoint(endpoint); err != nil {
+		return "", err
+	}
+	return endpoint, nil
+}
+
 // ensureEndpointPort appends ":<port>" to endpoint if missing. wg-quick
 // refuses bare hostnames with 'Unable to find port of endpoint'. Older
 // node rows were saved without the port; this repairs them at read.
 // Bare IPv6 literals MUST be bracketed ([v6]:port) - the old contains(":")
 // heuristic mistook every IPv6 colon for a port separator.
 func ensureEndpointPort(endpoint string, port int64) string {
-	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
 		return endpoint
 	}
@@ -1052,7 +1140,7 @@ func ensureEndpointPort(endpoint string, port int64) string {
 		return endpoint
 	}
 	// No port. A bare IPv6 literal needs brackets before the appended port.
-	if ip := net.ParseIP(endpoint); ip != nil && ip.To4() == nil {
+	if ip := net.ParseIP(endpoint); ip != nil && strings.Contains(endpoint, ":") {
 		return "[" + endpoint + "]:" + portStr
 	}
 	// Already-bracketed IPv6 without a port, e.g. "[2001:db8::1]".

@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,17 +15,16 @@ import (
 // new allowance - it used to fall back to the one-hour first-report window.
 func TestBandwidthCeilingNoAllowanceWithoutElapsedTime(t *testing.T) {
 	now := time.Now()
-	pub := "ceilingtest" + now.String() // fresh key: the map outlives -count runs
-	if got := bandwidthCeiling(-135, pub, now); got != int64(bandwidthFirstReportWindow.Seconds()*maxLinkBytesPerSec) {
+	if got := bandwidthCeiling(time.Time{}, now); got != int64(bandwidthFirstReportWindow.Seconds()*maxLinkBytesPerSec) {
 		t.Fatalf("first report ceiling = %d, want the first-report window", got)
 	}
-	if got := bandwidthCeiling(-135, pub, now); got != 0 {
+	if got := bandwidthCeiling(now, now); got != 0 {
 		t.Fatalf("same-instant ceiling = %d, want 0", got)
 	}
-	if got := bandwidthCeiling(-135, pub, now.Add(-time.Second)); got != 0 {
+	if got := bandwidthCeiling(now, now.Add(-time.Second)); got != 0 {
 		t.Fatalf("earlier-timestamp ceiling = %d, want 0", got)
 	}
-	if got := bandwidthCeiling(-135, pub, now.Add(2*time.Second)); got != 2*maxLinkBytesPerSec {
+	if got := bandwidthCeiling(now, now.Add(2*time.Second)); got != 2*maxLinkBytesPerSec {
 		t.Fatalf("2s later ceiling = %d, want %d", got, 2*maxLinkBytesPerSec)
 	}
 }
@@ -68,5 +69,67 @@ func TestNodePeerStatsReportCountsDuplicatePeerOnce(t *testing.T) {
 	}
 	if cum != 1000 || !hs.Valid || hs.Time.Unix() != 1700000000 {
 		t.Fatalf("cumulative_rx=%d handshake=%v, want 1000 and 1700000000", cum, hs)
+	}
+}
+
+func TestNodePeerStatsReportIgnoresUnknownPubkeys(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := pskTestHandler(db)
+	pub := strings.Repeat("K", 43) + "="
+	if _, err := db.Exec(`UPDATE caddy_nodes SET agent_token_hash=SHA2('stats-node', 256) WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO customer_wg_peer (client_id, node_id, name, pubkey, assigned_ip)
+		VALUES (1, 1, 'peer', ?, '100.96.0.2')`, pub); err != nil {
+		t.Fatal(err)
+	}
+	var updates int
+	failLoad := true
+	setMTLSSQLHook(t, func(_ func(string) error, q string) error {
+		if failLoad && strings.Contains(q, "SELECT pubkey, id, prev_rx_bytes") {
+			return errors.New("peer counters unavailable")
+		}
+		if strings.Contains(q, "UPDATE customer_wg_peer") {
+			updates++
+		}
+		return nil
+	})
+	var body strings.Builder
+	body.WriteString(`{"stats":[`)
+	for i := range 1000 {
+		fmt.Fprintf(&body, `{"pubkey":"%044d"},`, i)
+	}
+	fmt.Fprintf(&body, `{"pubkey":"%s","rx_bytes":123}]}`, pub)
+	post := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/node/wg/stats", strings.NewReader(body.String()))
+		req.Header.Set("Authorization", "Bearer stats-node")
+		rec := httptest.NewRecorder()
+		h.NodePeerStatsReport(rec, req)
+		if rec.Code != want {
+			t.Fatalf("status=%d want=%d body=%s", rec.Code, want, rec.Body.String())
+		}
+	}
+	post(http.StatusServiceUnavailable)
+	failLoad = false
+	post(http.StatusNoContent)
+	state, ok := h.statsByNode.Load(int64(1))
+	if !ok {
+		t.Fatal("missing node stats")
+	}
+	last := state.(*nodeStats).last
+	if updates != 1 || len(last) != 1 || last[pub].IsZero() {
+		t.Fatalf("updates=%d timestamps=%d, want one known peer", updates, len(last))
+	}
+	var rx int64
+	if err := db.QueryRow("SELECT cumulative_rx_bytes FROM customer_wg_peer WHERE pubkey=?", pub).Scan(&rx); err != nil || rx != 123 {
+		t.Fatalf("rx=%d err=%v", rx, err)
+	}
+	if _, err := db.Exec("DELETE FROM customer_wg_peer WHERE pubkey=?", pub); err != nil {
+		t.Fatal(err)
+	}
+	post(http.StatusNoContent)
+	if len(last) != 0 || updates != 1 {
+		t.Fatal("deleted peer still tracked")
 	}
 }

@@ -1429,7 +1429,7 @@ These are business limits, not authorization failures - they only trigger for re
 
 These endpoints serve customer-side WireGuard tunnel setup. They are **not** under `/api/v1` and use a different authentication scheme.
 
-Authentication is via a single-shot **192-hex-char bootstrap token** sent as `Authorization: Bearer <token>`. It is never accepted from a query string: URLs end up in access logs, shell history and process listings. Tokens have a 24-hour TTL and are invalidated on first use. All endpoints are rate-limited to 10 requests per minute per source IP.
+Authentication is via a single-shot **192-hex-char bootstrap token** sent as `Authorization: Bearer <token>`. It is never accepted from a query string: URLs end up in access logs, shell history and process listings. Tokens expire after one hour or the first successful configuration download. All endpoints are rate-limited to 10 requests per minute per source IP.
 
 ---
 
@@ -1437,7 +1437,7 @@ Authentication is via a single-shot **192-hex-char bootstrap token** sent as `Au
 
 Download the WireGuard `.conf` file for a customer tunnel.
 
-The token is consumed on first call. Subsequent calls with the same token return `403`. Use the installer script endpoint instead of calling this directly. `POST` with a form field `token` is accepted too (the panel's .conf download button).
+The token is consumed on the first successful download. Subsequent calls with the same token return `403`. If a primary or HA endpoint is invalid, the panel returns `500`. Correct the endpoint and retry with the same token before it expires. `POST` with a form field `token` is accepted too (the panel's .conf download button).
 
 **Response `200`** - `text/plain` WireGuard configuration file
 
@@ -1579,6 +1579,10 @@ for agents that do not declare the header - see
 #### `POST /api/node/wg/stats`
 
 Report WireGuard peer stats parsed from `wg show <iface> dump`.
+
+The panel ignores keys outside the reporting node's peer list and counts each
+key once per report. If the panel cannot load the full peer list and counters,
+it returns `503` so the agent can retry.
 
 Supersedes `/api/node/wg/handshakes`. The panel stores reset-safe byte deltas and updates `wstunnel_healthy`, triggering a Caddy route resync on any health transition.
 
