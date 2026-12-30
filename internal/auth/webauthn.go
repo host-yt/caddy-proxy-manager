@@ -154,9 +154,6 @@ func LoadCredentialsForUser(ctx context.Context, db *sql.DB, userID int64) ([]we
 			ID:              credID,
 			PublicKey:       pub,
 			AttestationType: att,
-			// SaveCredential records user_verified at registration. Restore that
-			// history separately from the flags on the next assertion.
-			UVInitialized: uv,
 			Authenticator: webauthn.Authenticator{
 				AAGUID:    aaguid,
 				SignCount: signCount,

@@ -102,15 +102,15 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(user.Creds) != 1 || user.Creds[0].UVInitialized {
-		t.Fatal("touch-only enrollment was marked verified")
+	if len(user.Creds) != 1 || !user.Creds[0].Flags.UserPresent || user.Creds[0].Flags.UserVerified {
+		t.Fatal("touch-only enrollment must preserve presence without verification")
 	}
 	packageExec(t, db, "UPDATE webauthn_credentials SET user_verified = 1 WHERE credential_id = ?", id)
 	user, err = auth.LoadWAUser(t.Context(), db, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(user.Creds) != 1 || !user.Creds[0].UVInitialized {
+	if len(user.Creds) != 1 || !user.Creds[0].Flags.UserVerified {
 		t.Fatal("lost verification at enrollment")
 	}
 	_, sd, err := wa.Lib().BeginLogin(user)
