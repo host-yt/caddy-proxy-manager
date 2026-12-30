@@ -374,6 +374,7 @@ var (
 	// the last slot). Retrying picks a different node.
 	ErrNodeAtCapacity  = errors.New("selected Caddy node reached max_routes; retry")
 	ErrServiceNotYours = errors.New("service does not belong to caller")
+	ErrServiceChanged  = errors.New("service changed during route creation, retry")
 	ErrMaxDomains      = errors.New("plan limit reached: max domains")
 	ErrMaxPorts        = errors.New("plan limit reached: max ports")
 	// ErrExternalHostNotAllowed: the external upstream FQDN is not in the

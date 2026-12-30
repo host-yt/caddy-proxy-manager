@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -25,7 +26,7 @@ var ErrUnresolved = errors.New("host did not resolve")
 // addresses, and the control-plane mesh. port 0 means "not dialed yet"
 // (caller validates it separately) and skips only the port check.
 func (t *InfraTargets) ScreenHTTPBackend(ctx context.Context, host string, port int) error {
-	_, err := t.screenHTTP(ctx, host, port, true)
+	_, err := t.PinHTTPBackend(ctx, host, port)
 	return err
 }
 
@@ -35,7 +36,7 @@ func (t *InfraTargets) ScreenHTTPBackend(ctx context.Context, host string, port 
 // from moving an already-approved destination. Several addresses collapse to
 // the lowest one so repeated pushes stay byte-identical.
 func (t *InfraTargets) PinHTTPBackend(ctx context.Context, host string, port int) (string, error) {
-	return t.screenHTTP(ctx, host, port, true)
+	return t.PinHTTPBackendWithLookup(ctx, host, port, lookupAddrs)
 }
 
 // ScreenHTTPTargetLiteral is ScreenHTTPBackend without the DNS step: the deny
@@ -43,14 +44,14 @@ func (t *InfraTargets) PinHTTPBackend(ctx context.Context, host string, port int
 // emission for targets that must stay names (resolved on the node) and for
 // re-checking an address that was already resolved and pinned.
 func (t *InfraTargets) ScreenHTTPTargetLiteral(host string, port int) error {
-	_, err := t.screenHTTP(context.Background(), host, port, false)
+	_, err := t.PinHTTPBackendWithLookup(context.Background(), host, port, nil)
 	return err
 }
 
-// screenHTTP returns the screened dial address alongside the verdict: the
-// host itself for a literal or an unresolved screen, the chosen address for a
-// resolved name.
-func (t *InfraTargets) screenHTTP(ctx context.Context, host string, port int, resolve bool) (string, error) {
+// PinHTTPBackendWithLookup allows a build to share DNS answers while screening
+// every address against the current deny set and port. A nil lookup performs
+// only the literal checks.
+func (t *InfraTargets) PinHTTPBackendWithLookup(ctx context.Context, host string, port int, lookup func(context.Context, string) ([]netip.Addr, error)) (string, error) {
 	host = strings.TrimSpace(host)
 	if host == "" {
 		return "", nil
@@ -72,10 +73,10 @@ func (t *InfraTargets) screenHTTP(ctx context.Context, host string, port int, re
 		}
 		return host, nil
 	}
-	if !resolve {
+	if lookup == nil {
 		return host, nil
 	}
-	addrs, err := lookupAddrs(ctx, host)
+	addrs, err := lookup(ctx, host)
 	if err != nil || len(addrs) == 0 {
 		return "", fmt.Errorf("%w: %s", ErrUnresolved, host)
 	}

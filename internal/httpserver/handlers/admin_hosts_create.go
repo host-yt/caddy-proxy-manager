@@ -333,6 +333,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		form.BackendIP = peerIP
 	}
+
 	// Validate the mTLS CA up front for a readable error; Create re-checks it
 	// (it is the choke point for every create path) and refuses otherwise.
 	if form.RequireClientCert {
@@ -421,7 +422,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 
 		RequireClientCert: form.RequireClientCert,
 		MTLSCAID:          form.MTLSCAID,
-	}, h.adminServiceProvisioner(ctx, clientID, form.BackendIP, port, planID, nodeGroupID))
+	}, h.adminServiceProvisionerWithResolution(ctx, clientID, form.BackendIP, port, planID, nodeGroupID, viaWGPeerID, form.ResolveNodeSide))
 	if err != nil {
 		h.Logger.Warn("admin hosts: route create", "err", err)
 		h.renderHostsNewErr(w, r, form, "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL

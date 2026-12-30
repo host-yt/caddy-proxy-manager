@@ -11,10 +11,12 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -320,9 +322,16 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 
 // Hosts and imports both provision inside the route creation transaction.
 func (h *AdminHandlers) adminServiceProvisioner(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID int64) func(*sql.Tx) (int64, error) {
+	return h.adminServiceProvisionerWithResolution(ctx, clientID, backendIP, port, planID, nodeGroupID, 0, false)
+}
+
+func (h *AdminHandlers) adminServiceProvisionerWithResolution(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) func(*sql.Tx) (int64, error) {
 	return func(tx *sql.Tx) (int64, error) {
-		id, err := ensureAdminService(ctx, tx, h.Quota, clientID, backendIP, port, planID, nodeGroupID)
+		id, err := ensureAdminServiceWithResolution(ctx, tx, h.Quota, clientID, backendIP, port, planID, nodeGroupID, viaWGPeerID, resolveNodeSide)
 		if err != nil {
+			if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
+				return 0, err
+			}
 			h.Logger.Error("admin hosts: ensure service", "err", err)
 			return 0, errors.New("could not provision admin service")
 		}
@@ -340,6 +349,10 @@ func (h *AdminHandlers) adminServiceProvisioner(ctx context.Context, clientID in
 // service (cheap, lets the admin reuse it later). A new service counts against
 // the owning reseller's service cap, checked in the transaction that inserts it.
 func ensureAdminService(ctx context.Context, tx *sql.Tx, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+	return ensureAdminServiceWithResolution(ctx, tx, q, clientID, backendIP, port, planID, nodeGroupID, 0, false)
+}
+
+func ensureAdminServiceWithResolution(ctx context.Context, tx *sql.Tx, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) (int64, error) {
 	// Serialize first use before looking up the backend. A competing request
 	// may have committed the service while we waited for the client lock.
 	resellerID, err := reseller.LockClientPlan(ctx, tx, clientID, planID, 0)
@@ -366,6 +379,14 @@ func ensureAdminService(ctx context.Context, tx *sql.Tx, q *quota.Service, clien
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
+	}
+	// Check before reserving quota and inserting the service. Redirects
+	// use port zero and their bookkeeping service is never dialed.
+	if port > 0 {
+		err := routes.CheckNewHostBackendTx(ctx, tx, nodeGroupID, clientID, viaWGPeerID, backendIP)
+		if err != nil && (!resolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+			return 0, err
+		}
 	}
 	if resellerID != 0 {
 		if q == nil {

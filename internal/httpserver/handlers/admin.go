@@ -3139,6 +3139,10 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, clientID, backendIP); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
+		return
+	}
 
 	var extRef sql.NullString
 	if externalRef != "" {
@@ -3285,6 +3289,10 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if err := routes.CheckServiceBackend(ctx, tx, id, nodeGroupID, clientID, backendIP); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
+		return
 	}
 	var extRef sql.NullString
 	if externalRef != "" {

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -250,10 +249,6 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	if err != nil {
 		return nil, nil, false, err
 	}
-	tunnelOwners, err := nodeTunnelOwners(ctx, s.DB, nodeID)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("tunnel owners: %w", err)
-	}
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT r.id, sv.client_id, r.domain, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
 		        COALESCE(r.wildcard_enabled,0), COALESCE(r.wildcard_zone,''), r.path_prefix, r.upstream_port, r.upstream_scheme, r.upstream_skip_tls_verify,
@@ -263,11 +258,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		        -- shared service backend_ip, so editing one route doesn't
 		        -- change every sibling route that JOINs the same service.
 		        COALESCE(NULLIF(r.backend_ip_override, ''), p_use.assigned_ip, sv.backend_ip),
-		        COALESCE(p_use.assigned_ip, ''),
-		        -- Owner of a client-editable backend: the npm service's own
-		        -- backend_ip with no override and no tunnel picked.
-		        CASE WHEN pl.kind = 'npm' AND NULLIF(r.backend_ip_override, '') IS NULL
-		                  AND r.via_wg_peer_id IS NULL THEN sv.client_id END,
+		        COALESCE(p_use.assigned_ip, ''), COALESCE(p_base.assigned_ip, ''),
 		        r.kind, COALESCE(r.redirect_url,''), COALESCE(r.redirect_code,0),
 		        r.cache_enabled, r.cache_ttl_secs, COALESCE(r.cache_public,0), COALESCE(r.custom_headers,''),
 		        r.maintenance_mode, COALESCE(r.maintenance_message,''),
@@ -366,7 +357,6 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	// loop waits on a connection this very loop owns (HPG-009).
 	var pendingAudit []audit.Entry
 	notes := map[int64]compileNote{}
-	foreignPrimary := map[int64]int64{} // route -> client whose backend is foreign
 	for rows.Next() {
 		var (
 			id, clientID                   int64
@@ -381,6 +371,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			ws, fhttps, h2, h3, sslEnabled bool
 			ip                             string
 			tunnelResolverIP               string
+			basePeerIP                     string
 			kind                           string
 			redirURL                       string
 			redirCode                      int
@@ -397,7 +388,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			maintenanceAllow               string
 			customCfg                      string
 		)
-		var viaPeerID, editableBackendOwner sql.NullInt64
+		var viaPeerID sql.NullInt64
 		var resolveNodeSide bool
 		var peerStatus sql.NullString
 		var baUser, baHash string
@@ -443,7 +434,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		var dialTimeoutMs, responseHeaderTimeoutMs int
 		var clGeoAction, clGeoRedirect, clGeoTitle, clGeoMessage, clGeoLogo, clGeoBg string
 		if err := rows.Scan(&id, &clientID, &domain, &aliases, &aliasesVerified, &wildcardEnabled, &wildcardZone, &path, &port, &scheme, &skipTLS, &ws, &fhttps, &h2, &h3, &sslEnabled, &ip,
-			&tunnelResolverIP, &editableBackendOwner,
+			&tunnelResolverIP, &basePeerIP,
 			&kind, &redirURL, &redirCode, &cacheEnabled, &cacheTTL, &cachePublic, &headersJSON,
 			&maintMode, &maintMsg, &cacheVary, &accessAllow, &accessDeny,
 			&accessBlockAll, &maintenanceAllow, &customCfg,
@@ -529,13 +520,6 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 				"route_id", id, "domain", domain, "node_id", nodeID)
 			notes[id] = compileNote{compileNotEmitted, "SSO or DNS tunnel peer is not on this node"}
 			continue
-		}
-		// A client-edited backend_ip must not be another client's tunnel peer
-		// on this node: picking a tunnel explicitly is ownership-checked, and
-		// typing its address must not bypass that. Decided once the pool is
-		// known: an enabled pool replaces the single dial.
-		if kind != "redirect" && editableBackendOwner.Valid && foreignTunnelBackend(tunnelOwners, ip, editableBackendOwner.Int64) {
-			foreignPrimary[id] = editableBackendOwner.Int64
 		}
 		// Only PROVEN aliases become host matchers: an alias whose ownership was
 		// never demonstrated would otherwise intercept the real owner's traffic.
@@ -632,6 +616,11 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 				}
 				proxySecret = sec
 			}
+		}
+		// Older edits stored the selected peer's address as an override.
+		// Each HA copy needs its own local member instead.
+		if !external && sameTunnelAddr(ip, basePeerIP) {
+			ip = tunnelResolverIP
 		}
 		// A tunnel backend name is dialed at the peer address the panel
 		// screened, never at whatever the tenant's own DNS answers
@@ -858,7 +847,11 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	s.attachRBACTokens(built, ids, nodeID)
 	// Fail-closed re-screen of every dial target; must run after the upstream
 	// and location-rule attachments, which add targets of their own.
-	built, ids, drops, unfinished, err := s.screenHTTPTargets(ctx, nodeID, built, ids, clientIDs)
+	owners, err := nodeTunnelOwners(ctx, s.DB, nodeID)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("tunnel owners: %w", err)
+	}
+	built, ids, drops, unfinished, err := s.screenHTTPTargets(ctx, nodeID, built, ids, clientIDs, owners)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -867,7 +860,6 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			notes[rid] = compileNote{compileTargetRejected, d.part + ": " + d.cause.Error()}
 		}
 	}
-	built, ids = s.dropForeignPrimaries(built, ids, foreignPrimary, tunnelOwners, notes)
 	// Record why a quarantined route serves a 503.
 	for i, r := range built {
 		// A credential placeholder stored before saving it was refused is
@@ -1062,41 +1054,6 @@ func panelBaseURL(askURL string) string {
 // attachRouteUpstreams fills caddyapi.Route.Upstreams for the built routes via
 // a single IN(...) query over route_upstreams, ordered positionally so
 // weighted_round_robin weights stay aligned with the emitted dial order.
-// dropForeignPrimaries removes the routes whose primary backend is another
-// client's tunnel address unless an enabled pool, screened and free of such
-// addresses, is what the renderer dials instead. Runs after screening: a pool
-// whose members all dropped falls back to the primary.
-func (s *Service) dropForeignPrimaries(built []caddyapi.Route, ids []int64, foreign map[int64]int64,
-	owners map[netip.Addr]int64, notes map[int64]compileNote) ([]caddyapi.Route, []int64) {
-	if len(foreign) == 0 {
-		return built, ids
-	}
-	outRoutes, outIDs := built[:0], ids[:0]
-	for i, r := range built {
-		if owner, ok := foreign[ids[i]]; ok && !poolFreeOfForeignTunnels(r, owners, owner) {
-			s.Logger.Warn("skipping route whose backend is another client's tunnel", "route_id", ids[i], "hosts", r.Hosts)
-			notes[ids[i]] = compileNote{compileTargetRejected, "service backend is another client's tunnel address"}
-			continue
-		}
-		outRoutes, outIDs = append(outRoutes, r), append(outIDs, ids[i])
-	}
-	return outRoutes, outIDs
-}
-
-// poolFreeOfForeignTunnels reports whether r dials a pool instead of its
-// primary and no pool member is a tunnel address of a client other than owner.
-func poolFreeOfForeignTunnels(r caddyapi.Route, owners map[netip.Addr]int64, owner int64) bool {
-	if r.External || len(r.Upstreams) == 0 {
-		return false
-	}
-	for _, u := range r.Upstreams {
-		if foreignTunnelBackend(owners, u.Host, owner) {
-			return false
-		}
-	}
-	return true
-}
-
 func (s *Service) attachRouteUpstreams(ctx context.Context, built []caddyapi.Route, ids []int64) error {
 	if len(ids) == 0 {
 		return nil

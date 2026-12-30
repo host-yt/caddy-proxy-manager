@@ -339,6 +339,10 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		fbErr(w, http.StatusBadRequest, "plan not found")
 		return
 	}
+	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
+		fbErr(w, http.StatusBadRequest, "backend_ip not allowed")
+		return
+	}
 
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end,
@@ -423,6 +427,10 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, routes.ErrForeignTunnel):
+			fbErr(w, http.StatusBadRequest, "upstream target is not allowed")
+		case errors.Is(err, routes.ErrServiceChanged):
+			fbErr(w, http.StatusConflict, routes.ErrServiceChanged.Error())
 		case errors.As(err, &reseller.ErrPlanBounds{}):
 			fbErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, routes.ErrPortOutOfRange):

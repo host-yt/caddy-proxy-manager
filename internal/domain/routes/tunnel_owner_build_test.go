@@ -57,6 +57,13 @@ func TestBuildRoutesBindsTunnelPeerToOwnerAndNode(t *testing.T) {
 			t.Errorf("peer %d on node %d: upstream %q, want %q", tc.peer, tc.node, got, tc.want)
 		}
 	}
+	// Older edits repeated the base peer address on every HA copy.
+	if _, err := db.Exec(`UPDATE routes SET backend_ip_override = '::ffff:100.96.0.4' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := upstream(3, 2); got != "100.96.0.5" {
+		t.Errorf("stored HA override on node 2 = %q", got)
+	}
 }
 
 // The SSO tunnel peer follows the same owner and node rule: another client's

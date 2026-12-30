@@ -368,6 +368,10 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
+		apiErr(w, http.StatusBadRequest, "backend_ip not allowed")
+		return
+	}
 	var extRef sql.NullString
 	if in.ExternalReference != "" {
 		extRef = sql.NullString{String: in.ExternalReference, Valid: true}
@@ -789,8 +793,10 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusBadRequest, "upstream host not in external allowlist")
 		case errors.Is(err, routes.ErrExternalHostUnsafe):
 			apiErr(w, http.StatusBadRequest, "upstream host resolves to a non-public address")
-		case errors.Is(err, routes.ErrExternalTargetDenied):
+		case errors.Is(err, routes.ErrExternalTargetDenied), errors.Is(err, routes.ErrForeignTunnel):
 			apiErr(w, http.StatusBadRequest, "upstream target is not allowed")
+		case errors.Is(err, routes.ErrServiceChanged):
+			apiErr(w, http.StatusConflict, routes.ErrServiceChanged.Error())
 		case errors.Is(err, routes.ErrExternalNotInPlan):
 			apiErr(w, http.StatusForbidden, "plan does not permit external upstreams")
 		case errors.Is(err, routes.ErrInvalidRewrite):
