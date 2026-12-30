@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-webauthn/webauthn/protocol"
@@ -159,6 +160,34 @@ func TestOAuthUnlinkCountsOnlyConfiguredSocialLogins(t *testing.T) {
 	unlink("11", http.StatusConflict) // bumping the counter is not proof of passwordless use
 	packageExec(t, db, "UPDATE webauthn_credentials SET last_passwordless_at = NOW() WHERE credential_id = X'11'")
 	unlink("11", http.StatusNoContent)
+}
+
+func TestFinalizeLoginAtVerifiesOnlyCompletedOIDCLogin(t *testing.T) {
+	rdb := portalTestRedis(t)
+	h, db := registerTestHandlers(t, "oidc-login.db")
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", true, "lax", time.Minute)
+	h.Sessions.SetEpochSource(db)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, auth_epoch)
+		VALUES (7, 'owner@example.com', 'unused', 'admin', 2)`)
+	const loginID = "saved-settings"
+	ctx := context.WithValue(t.Context(), oidcLoginKey{}, loginID)
+	req := httptest.NewRequest(http.MethodGet, "https://panel.example/auth/oidc/callback", nil)
+	stale := httptest.NewRecorder()
+	h.finalizeLoginAt(ctx, stale, req, 7, 1, 0, "oidc", "sso")
+	if stale.Code != http.StatusSeeOther || cookieNamed(stale, "hpg_session") != nil ||
+		countRows(t, db, "SELECT COUNT(*) FROM settings WHERE `key` = 'oidc.verified_login'") != 0 {
+		t.Fatal("stale OIDC login must not create a session or verify settings")
+	}
+
+	rec := httptest.NewRecorder()
+	h.finalizeLoginAt(ctx, rec, req, 7, 2, 0, "oidc", "sso")
+	if rec.Code != http.StatusSeeOther || cookieNamed(rec, "hpg_session") == nil {
+		t.Fatalf("expected a session after OIDC login, status %d", rec.Code)
+	}
+	var verified string
+	if err := db.QueryRow("SELECT value FROM settings WHERE `key` = ?", oidcVerifiedLogin).Scan(&verified); err != nil || verified != loginID {
+		t.Fatalf("verified login = %q, want %q, err = %v", verified, loginID, err)
+	}
 }
 
 func passkeyLoginCookie(rec *httptest.ResponseRecorder) *http.Cookie {
