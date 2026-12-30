@@ -78,6 +78,11 @@ func (s *Store) Insert(ctx context.Context, e Entry) error {
 // A non-empty batchID is recorded in the same tx: a resend after a lost ack
 // returns ErrDuplicateBatch instead of counting twice.
 func (s *Store) InsertBatch(ctx context.Context, batchID string, es []Entry) error {
+	return s.insertBatch(ctx, batchID, es, nil)
+}
+
+// Remove retired routes from the batch and the caller's live publication set.
+func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bindings map[int64]string) error {
 	db := s.db()
 	if db == nil || len(es) == 0 {
 		return nil
@@ -102,14 +107,29 @@ func (s *Store) InsertBatch(ctx context.Context, batchID string, es []Entry) err
 	if err != nil {
 		return err
 	}
-	defer ins.Close()
+	defer func() { _ = ins.Close() }()
 	roll, err := tx.PrepareContext(ctx, rollupUpsertQuery())
 	if err != nil {
 		return err
 	}
-	defer roll.Close()
+	defer func() { _ = roll.Close() }()
 	routes := map[int64]bool{}
 	for _, e := range es {
+		if bindings != nil && !routes[e.RouteID] {
+			binding, ok := bindings[e.RouteID]
+			if !ok {
+				continue
+			}
+			var current string
+			err := tx.QueryRowContext(ctx, "SELECT route_binding FROM routes WHERE id = ?", e.RouteID).Scan(&current)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err != nil || current != binding {
+				delete(bindings, e.RouteID)
+				continue
+			}
+		}
 		if _, err := ins.ExecContext(ctx,
 			e.RouteID, e.TS, e.Method, RedactURI(e.URI), e.Status, e.LatencyMS, e.RemoteIP, e.UserAgent, e.BytesResp, e.BytesReq, e.Proto, e.Country, e.ASNOrg,
 		); err != nil {

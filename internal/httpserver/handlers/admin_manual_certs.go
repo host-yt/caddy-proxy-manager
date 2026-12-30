@@ -137,17 +137,19 @@ func (h *AdminHandlers) ManualCertsImport(w http.ResponseWriter, r *http.Request
 	if routeID.Valid {
 		targetRoute = routeID.Int64
 	}
-	if !h.manualCertRouteAllowed(ctx, sess, targetRoute) {
+	binding, err := h.routeBinding(ctx, targetRoute)
+	if err != nil || !h.manualCertRouteAllowed(ctx, sess, targetRoute) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
 	id, err := svc.Import(ctx, manualcerts.ImportInput{
-		Name:     name,
-		RouteID:  routeID,
-		CertPEM:  certPEM,
-		KeyPEM:   keyPEM,
-		ChainPEM: chainPEM,
+		Name:         name,
+		RouteID:      routeID,
+		RouteBinding: binding,
+		CertPEM:      certPEM,
+		KeyPEM:       keyPEM,
+		ChainPEM:     chainPEM,
 	})
 	if err != nil {
 		h.Logger.Warn("manual cert import failed", "err", err)
@@ -210,7 +212,8 @@ func (h *AdminHandlers) ManualCertsReplace(w http.ResponseWriter, r *http.Reques
 		newRoute = routeID.Int64
 	}
 	// Scoped admin must own both the cert being replaced and its (possibly new) route.
-	if !h.manualCertRouteAllowed(ctx, sess, oldRoute) ||
+	binding, err := h.routeBinding(ctx, newRoute)
+	if err != nil || !h.manualCertRouteAllowed(ctx, sess, oldRoute) ||
 		(newRoute != oldRoute && !h.manualCertRouteAllowed(ctx, sess, newRoute)) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
@@ -220,11 +223,12 @@ func (h *AdminHandlers) ManualCertsReplace(w http.ResponseWriter, r *http.Reques
 	// If Delete fails after a successful import we get a harmless duplicate row
 	// (name/CN are non-unique); log it and carry on.
 	newID, err := svc.Import(ctx, manualcerts.ImportInput{
-		Name:     name,
-		RouteID:  routeID,
-		CertPEM:  certPEM,
-		KeyPEM:   keyPEM,
-		ChainPEM: chainPEM,
+		Name:         name,
+		RouteID:      routeID,
+		RouteBinding: binding,
+		CertPEM:      certPEM,
+		KeyPEM:       keyPEM,
+		ChainPEM:     chainPEM,
 	})
 	if err != nil {
 		redirectWithFlash(w, r, page, "", "import replacement failed: "+sanitizeErr(err))

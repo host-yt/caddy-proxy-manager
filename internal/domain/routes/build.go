@@ -526,13 +526,23 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		// HostsUpdate); BuildNodeConfig emits it only with the zone's DNS-01 policy.
 		wildcardHostZone := ""
 		for _, a := range splitHostList(aliases) {
-			if wildcardEnabled && wildcardZone != "" && a == "*."+wildcardZone && proven[a] && (path == "" || path == "/") {
+			// A bad alias must not drop the primary's deny rules and let a
+			// broader sibling serve the protected path.
+			if !proven[a] || !caddyapi.ValidHostMatcher(a) {
+				continue
+			}
+			if wildcardEnabled && wildcardZone != "" && a == "*."+wildcardZone && (path == "" || path == "/") {
 				wildcardHostZone = wildcardZone
 				continue
 			}
-			if a != domain && proven[a] {
+			if a != domain {
 				hosts = append(hosts, a)
 			}
+		}
+		hosts, validHosts := caddyapi.NormalizeHostMatchers(hosts)
+		if !validHosts {
+			notes[id] = compileNote{compileNotEmitted, "invalid domain host matcher"}
+			continue
 		}
 		var vary []string
 		if cacheVary != "" {
@@ -844,8 +854,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			notes[rid] = compileNote{compileTargetRejected, d.part + ": " + d.cause.Error()}
 		}
 	}
-	// A tenant string Caddy would expand quarantines the route in BuildRoute;
-	// record the cause so the host list can say why it serves a 503.
+	// Record why a quarantined route serves a 503.
 	for i, r := range built {
 		// A credential placeholder stored before saving it was refused is
 		// emptied at render (BuildRoute) so the site keeps serving.
@@ -855,9 +864,10 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 				"route_id", ids[i], "fields", fields)
 		}
 		if reason := caddyapi.TenantTemplateQuarantine(r); reason != "" {
-			s.Logger.Error("route quarantined: unsafe placeholder in stored config",
-				"route_id", ids[i], "reason", reason)
-			notes[ids[i]] = compileNote{compileQuarantined, "unsafe placeholder: " + reason}
+			s.Logger.Error("route quarantined: invalid stored config", "route_id", ids[i], "reason", reason)
+			notes[ids[i]] = compileNote{compileQuarantined, reason}
+		} else if reason := built[i].NormalizeCIDRs(); reason != "" {
+			notes[ids[i]] = compileNote{compileQuarantined, reason}
 		} else if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig {
 			notes[ids[i]] = compileNote{compileDenied, denyReason(r)}
 		}

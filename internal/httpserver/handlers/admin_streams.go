@@ -157,13 +157,11 @@ func parseCIDRList(raw string) ([]string, error) {
 		if p == "" {
 			continue
 		}
-		if _, err := netip.ParsePrefix(p); err != nil {
-			// Fall back to net.ParseCIDR for IPv4 with host bits set.
-			if _, _, err2 := net.ParseCIDR(p); err2 != nil {
-				return nil, fmt.Errorf("invalid CIDR %q", p)
-			}
+		prefix, err := netip.ParsePrefix(p)
+		if err != nil {
+			return nil, fmt.Errorf("invalid CIDR %q", p)
 		}
-		out = append(out, p)
+		out = append(out, prefix.String())
 	}
 	return out, nil
 }

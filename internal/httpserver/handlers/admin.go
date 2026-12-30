@@ -2724,22 +2724,40 @@ func redirectStaffClient(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, "/admin/clients", "", "this client is linked to a staff account; manage it under Users")
 }
 
+func purgeDeletedLogin(ctx context.Context, sessions *auth.Manager, logger *slog.Logger, userID int64) int {
+	killed, err := sessions.MarkUserDeleted(ctx, userID)
+	if err != nil {
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Error("user delete: session revoke", "user", userID, "err", err)
+	}
+	return killed
+}
+
+// A login can own many services, all removed in one transaction.
+const userDeleteTimeout = 30 * time.Second
+
 func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
 		return
 	}
-	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), userDeleteTimeout)
 	defer cancel()
+	userID, email, err := clientLogin(ctx, db, id)
 	// Scoped admins may only delete clients they are assigned to.
 	if !h.scopeCheckClient(ctx, middleware.SessionFromContext(r.Context()), id) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
-	userID, err := clientLoginUserID(ctx, db, id)
 	if errors.Is(err, errStaffClientLogin) {
 		redirectStaffClient(w, r)
 		return
@@ -2748,11 +2766,11 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "client not found")
 		return
 	}
-	// ON DELETE CASCADE will remove the clients row when we delete the user.
-	// role='client' again in the DELETE so a concurrent promotion cannot slip in.
-	res, err := deleteWithTunnelResync(ctx, db, h.Routes, userID, userTunnelPeers,
-		"DELETE FROM users WHERE id = ? AND role = 'client'")
-	if err != nil {
+	if err := h.Routes.DeleteClient(ctx, id, userID, email); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			redirectStaffClient(w, r)
+			return
+		}
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/clients", "", "client has active services")
 			return
@@ -2760,10 +2778,7 @@ func (h *AdminHandlers) ClientsDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "delete failed")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		redirectStaffClient(w, r)
-		return
-	}
+	purgeDeletedLogin(ctx, h.Sessions, h.Logger, userID)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "client.delete", Entity: "client", EntityID: fmt.Sprintf("%d", id),
@@ -3884,12 +3899,16 @@ func (h *AdminHandlers) UsersDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no db", http.StatusServiceUnavailable)
 		return
 	}
-	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		redirectWithFlash(w, r, "/admin/users", "", "user not found")
+		return
+	}
 	if sess != nil && sess.UserID == id {
 		redirectWithFlash(w, r, "/admin/users", "", "cannot delete your own account")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
+	ctx, cancel := context.WithTimeout(r.Context(), userDeleteTimeout)
 	defer cancel()
 
 	var role, email string
@@ -3910,7 +3929,7 @@ func (h *AdminHandlers) UsersDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := deleteWithTunnelResync(ctx, db, h.Routes, id, userTunnelPeers, "DELETE FROM users WHERE id = ?"); err != nil {
+	if err := h.Routes.DeleteUser(ctx, id, role, email); err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			redirectWithFlash(w, r, "/admin/users", "", "user owns data; remove dependents first")
 			return
@@ -3918,15 +3937,7 @@ func (h *AdminHandlers) UsersDelete(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "delete failed")
 		return
 	}
-	// Kill live sessions and poison the epoch cache: the row is gone, so no
-	// session or pending 2FA ticket may validate against it again.
-	var killed int
-	if h.Sessions != nil {
-		var rerr error
-		if killed, rerr = h.Sessions.MarkUserDeleted(ctx, id); rerr != nil {
-			h.Logger.Error("user delete: session revoke", "user", id, "err", rerr)
-		}
-	}
+	killed := purgeDeletedLogin(ctx, h.Sessions, h.Logger, id)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "user.delete", Entity: "user",
 		EntityID: fmt.Sprintf("%d", id), Meta: map[string]any{"email": email, "role": role, "sessions_killed": killed},
@@ -4027,8 +4038,17 @@ func (h *AdminHandlers) UsersImpersonate(w http.ResponseWriter, r *http.Request)
 	}
 
 	adminID := sess.UserID
-	adminEmail := sess.Email
-	h.Sessions.Destroy(ctx, w, r)
+	// Email changes do not bump the epoch. Refresh the address for the same
+	// login before giving up its session, even if the numeric ID was reused.
+	var adminEmail string
+	if err := db.QueryRowContext(ctx,
+		`SELECT email FROM users WHERE id = ? AND role = 'super_admin' AND is_active = 1
+		  AND auth_epoch = ? AND COALESCE(session_binding, '') = ?`,
+		adminID, sess.Epoch, sess.Binding).Scan(&adminEmail); err != nil {
+		redirectWithFlash(w, r, "/admin/users", "", "could not verify administrator account")
+		return
+	}
+	_ = h.Sessions.Destroy(ctx, w, r) // Destroy logs Redis errors and clears the old cookie.
 	// resellerID=0/restricted=false: the effective identity is the target client
 	// (role=='client' enforced above), never the impersonating admin's scope.
 	ns := auth.NewSession{
@@ -5319,7 +5339,7 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	plain, id, prefix, err := auth.CreateAPIKey(ctx, db, sess.UserID, name, scopes)
+	plain, id, prefix, err := sess.CreateAPIKey(ctx, db, name, scopes)
 	if err != nil {
 		h.Logger.Error("api key create", "err", err)
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
