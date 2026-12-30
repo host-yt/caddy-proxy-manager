@@ -27,6 +27,8 @@ func TestClientManagementLeavesStaffLoginsAlone(t *testing.T) {
 	for _, q := range []string{
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
 		`CREATE TABLE email_verifications (user_id INTEGER)`,
+		`CREATE TABLE password_resets (user_id INTEGER, used_at DATETIME)`,
+		`INSERT INTO password_resets (user_id) VALUES (4), (5)`,
 		`CREATE TABLE idempotency_keys (user_id INTEGER)`,
 		`CREATE TABLE customer_wg_peer (client_id INTEGER, node_id INTEGER, assigned_ip TEXT)`,
 		`INSERT INTO users (id, email, role, full_name) VALUES (4, 'owner@x', 'super_admin', 'Owner')`,
@@ -96,6 +98,10 @@ func TestClientManagementLeavesStaffLoginsAlone(t *testing.T) {
 	_ = db.QueryRow(`SELECT email FROM users WHERE id = 5`).Scan(&email)
 	if email != "new@x" {
 		t.Errorf("customer email edit not applied: %q", email)
+	}
+	var pending, uid int
+	if err := db.QueryRow(`SELECT COUNT(*), MIN(user_id) FROM password_resets WHERE used_at IS NULL`).Scan(&pending, &uid); err != nil || pending != 1 || uid != 4 {
+		t.Errorf("expected only the staff reset link to remain active, got count=%d user=%d err=%v", pending, uid, err)
 	}
 	if w := do("DELETE", "/api/v1/clients/50", "", false); w.Code != http.StatusOK || bytes.Contains(w.Body.Bytes(), []byte("staff")) {
 		t.Errorf("customer delete: %d %s", w.Code, w.Body.String())

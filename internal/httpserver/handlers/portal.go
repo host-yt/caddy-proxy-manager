@@ -1158,6 +1158,8 @@ var portalLoginTmpl = template.Must(template.New("portal_login").Parse(`<!doctyp
  {{range .OAuthProviders}}
  <a class="oauth-btn" href="/hpg-portal/oauth/{{.Provider}}?back={{$.Back}}">{{.Label}}</a>
  {{end}}
+ {{else if .Error}}
+ <p class="sub">If your first OIDC sign-in retired your password, open Account in the panel to set an access portal password.</p>
  {{end}}
 </div>
 </body></html>`))

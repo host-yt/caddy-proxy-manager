@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,6 +86,64 @@ func TestLoginCaptchaPanelOnly(t *testing.T) {
 		if strings.Contains(body, "turnstile") || strings.Contains(body, "data-sitekey") {
 			t.Fatalf("portal rendered CAPTCHA: %s", body)
 		}
+	}
+}
+
+func TestPasswordLoginPolicyInTransaction(t *testing.T) {
+	_, db := registerTestHandlers(t, "password-policy.db")
+	ctx := context.Background()
+	const key = "oidc.password_login_disabled"
+	packageExec(t, db, store.UpsertSettingSQL(), key, "0", 0)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, store.UpsertSettingSQL(), key, "1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := passwordLoginAllowed(ctx, tx, "client"); err != nil || allowed {
+		t.Fatalf("client with pending SSO-only policy: allowed=%v err=%v", allowed, err)
+	}
+	if allowed, err := passwordLoginAllowed(ctx, tx, "admin"); err != nil || !allowed {
+		t.Fatalf("admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := passwordLoginAllowed(ctx, db, "client"); err != nil || !allowed {
+		t.Fatalf("client after rollback: allowed=%v err=%v", allowed, err)
+	}
+}
+
+func TestPortalPasswordRequiresOriginalSession(t *testing.T) {
+	h, db := registerTestHandlers(t, "portal-session.db")
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, password_set, role, is_active, session_binding)
+		VALUES (42, 'client@example.test', '', 0, 'client', 1, 'binding-a')`)
+	packageExec(t, db, `INSERT INTO oauth_identities (user_id, provider, issuer, subject)
+		VALUES (42, 'oidc', 'https://idp.example.test', 'client-42')`)
+	set := func(current, original, binding string) error {
+		sess := &auth.Session{UserID: 42, Role: "client", CSRFToken: current, Binding: binding}
+		return h.setPortalPassword(t.Context(), sess, original, "https://idp.example.test", "client-42", "fixture-hash")
+	}
+	for _, tc := range []struct{ current, original, binding string }{
+		{"", "", "binding-a"},
+		{"session-a", "", "binding-a"},
+		{"session-b", "session-a", "binding-a"},
+		{"session-a", "session-a", "binding-b"},
+	} {
+		if err := set(tc.current, tc.original, tc.binding); !errors.Is(err, auth.ErrUserGone) {
+			t.Errorf("expected session rejection for %+v, got %v", tc, err)
+		}
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 0 AND password_hash = ''") != 1 {
+		t.Fatal("rejected session changed the password")
+	}
+	if err := set("session-a", "session-a", "binding-a"); err != nil {
+		t.Fatalf("original session rejected: %v", err)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 1 AND password_hash = 'fixture-hash'") != 1 {
+		t.Fatal("original session failed to set the password")
 	}
 }
 
@@ -314,6 +373,39 @@ func TestPasswordThrottleResponse(t *testing.T) {
 		}
 		message = msg
 	}
+}
+
+func TestLoginMethodPasswordConfirmation(t *testing.T) {
+	f := newSMSPortalFixture(t, "confirm-method@example.com")
+	packageExec(t, f.db, "UPDATE users SET password_set = 1 WHERE id = ?", f.uid)
+	h := f.h.Auth
+	ctx := context.Background()
+	const ip = "192.0.2.87"
+	h.clearFails(ctx, f.email, ip)
+	defer h.clearFails(ctx, f.email, ip)
+	sess := &auth.Session{UserID: f.uid, Email: f.email, Role: "client", CSRFToken: "tok"}
+	confirm := func(proof string, wantOK bool, wantStatus int, wantBody string) {
+		t.Helper()
+		form := url.Values{"confirmation": {proof}}
+		req := httptest.NewRequest(http.MethodPost, "/app/passkeys/register/begin", strings.NewReader(form.Encode()))
+		req.RemoteAddr = ip + ":1234"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(middleware.ContextWithSession(req.Context(), sess))
+		rec := httptest.NewRecorder()
+		ok := h.confirmLoginMethod(req.Context(), rec, req, "passkey")
+		if ok != wantOK || rec.Code != wantStatus || rec.Body.String() != wantBody {
+			t.Errorf("confirmation returned ok=%v status=%d, expected ok=%v status=%d and fixed response body", ok, rec.Code, wantOK, wantStatus)
+		}
+	}
+
+	confirm("wrong<confirmation>", false, http.StatusUnauthorized, "Invalid email or password.\n")
+	if err := auth.PanelPasswords.WithSlot(ctx, ip, func() error {
+		confirm(portalTestPassword, false, http.StatusTooManyRequests, "Sign-in is busy. Please try again.\n")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	confirm(portalTestPassword, true, http.StatusOK, "")
 }
 
 func TestUnknownLoginCountsOnBothForms(t *testing.T) {

@@ -44,6 +44,10 @@ func TestUsersReset2FADeletesRecoveryCodes(t *testing.T) {
 	req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: id + 1, Role: "super_admin"}))
 	router.ServeHTTP(httptest.NewRecorder(), req)
 
+	var generation, epoch int64
+	if err := db.QueryRow("SELECT trust_generation, auth_epoch FROM users WHERE id = ?", id).Scan(&generation, &epoch); err != nil || generation != 1 || epoch != 0 {
+		t.Errorf("generation=%d epoch=%d err=%v", generation, epoch, err)
+	}
 	var enrolled bool
 	var codes int
 	if err := db.QueryRow(`SELECT totp_enabled OR sms_otp_enabled OR email_otp_enabled FROM users WHERE id = ?`, id).Scan(&enrolled); err != nil || enrolled {

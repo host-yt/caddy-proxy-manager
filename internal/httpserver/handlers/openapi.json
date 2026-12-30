@@ -1594,7 +1594,7 @@
         "tags": ["Clients"],
         "summary": "Update a client",
         "operationId": "clientUpdate",
-        "description": "Admins can edit clients in their scope. Resellers can edit only their own clients. Omitted fields keep their current values.",
+        "description": "Admins can edit clients in their scope. Resellers can edit only their own clients. Omitted fields keep their current values. Changing the login email invalidates outstanding reset, invite and signup links, existing sessions, API keys and trusted devices.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }

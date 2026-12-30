@@ -365,6 +365,7 @@ func (s *Server) routes() {
 		}
 		r.Get("/oidc/start", s.deps.Auth.OIDCStart)
 		r.Get("/oidc/callback", s.deps.Auth.OIDCCallback)
+		r.Get("/oidc/portal-password", s.deps.Auth.PortalPasswordContinue)
 		// Social login (GitHub, Google) alongside OIDC. Provider in the path;
 		// handlers reject unsupported slugs with 404.
 		r.Get("/{provider}/start", s.deps.Auth.OAuth2Start)
@@ -715,8 +716,8 @@ func (s *Server) routes() {
 			r.Route("/oauth-identities", func(r chi.Router) {
 				r.Get("/", s.deps.OAuthIdentity.List)
 				r.Post("/{id}/unlink", s.deps.OAuthIdentity.Unlink)
-				r.Post("/link/oidc", s.deps.OAuthIdentity.LinkOIDC)
-				r.Post("/link/{provider}", s.deps.OAuthIdentity.LinkProvider)
+				r.Post("/link/oidc", s.deps.Auth.OIDCStart)
+				r.Post("/link/{provider}", s.deps.Auth.OAuth2Start)
 			})
 		}
 		r.Get("/audit", s.deps.Admin.AuditList)
@@ -881,13 +882,14 @@ func (s *Server) routes() {
 		})
 		r.Get("/account", s.deps.Client.AccountPage)
 		r.Post("/account", s.deps.Client.AccountUpdate)
+		r.Post("/account/portal-password", s.deps.Auth.PortalPasswordStart)
 		r.Post("/geo-block", s.deps.Client.GeoBlockUpdate)
 		if s.deps.OAuthIdentity != nil {
 			r.Route("/oauth-identities", func(r chi.Router) {
 				r.Get("/", s.deps.OAuthIdentity.List)
 				r.Post("/{id}/unlink", s.deps.OAuthIdentity.Unlink)
-				r.Post("/link/oidc", s.deps.OAuthIdentity.LinkOIDC)
-				r.Post("/link/{provider}", s.deps.OAuthIdentity.LinkProvider)
+				r.Post("/link/oidc", s.deps.Auth.OIDCStart)
+				r.Post("/link/{provider}", s.deps.Auth.OAuth2Start)
 			})
 		}
 		r.Post("/status-page/toggle", s.deps.Client.StatusPageToggle)

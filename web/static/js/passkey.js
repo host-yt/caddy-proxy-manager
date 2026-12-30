@@ -105,15 +105,25 @@
 
   function doRegister(base, name){
     var scope = base.indexOf('/admin/') === 0 ? 'admin' : 'client';
-    fetch(base + '/register/begin', { method:'POST', credentials:'same-origin', headers: postHeaders() })
+    var field = document.getElementById('passkey-confirmation');
+    var body = new URLSearchParams({ confirmation: field.value });
+    field.value = '';
+    fetch(base + '/register/begin', { method:'POST', credentials:'same-origin', headers: postHeaders(), body: body })
       .then(function(r){
+        if (r.status === 202) {
+          toast('Enter the code from your email and choose Add passkey again.', 'success');
+          field.focus();
+          return null;
+        }
         if (!r.ok) return r.text().then(function(t){ throw new Error(t || ('begin failed ('+r.status+')')); });
         return r.json();
       })
       .then(function(opts){
+        if (!opts) return null;
         return navigator.credentials.create({ publicKey: reviveCreate(opts) });
       })
       .then(function(cred){
+        if (!cred) return null;
         return fetch(base + '/register/finish?name=' + encodeURIComponent(name||'Passkey'), {
           method:'POST', credentials:'same-origin',
           headers: jsonHeaders(),
@@ -121,6 +131,7 @@
         });
       })
       .then(function(r){
+        if (!r) return;
         if (!r.ok) return r.text().then(function(t){ throw new Error(t || 'finish failed'); });
         toast('Passkey added.', 'success');
         var c = document.getElementById('passkeys-list');

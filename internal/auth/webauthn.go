@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -171,8 +172,22 @@ func LoadCredentialsForUser(ctx context.Context, db *sql.DB, userID int64) ([]we
 
 // SaveCredential persists a freshly-registered credential and flips
 // users.has_passkey on. Returns the credential ID (DB autoincrement row).
-func (s *Session) SaveCredential(ctx context.Context, db *sql.DB, cred *webauthn.Credential, name string) (int64, error) {
+func (s *Session) SaveCredential(ctx context.Context, db *sql.DB, cred *webauthn.Credential, name string) (id int64, err error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, rollbackErr)
+		}
+	}()
+	// Lock the account before the insert so recovery and registration serialize.
 	where, args := sessionCondition(s.UserID, s.Epoch, s.Binding)
+	//nolint:gosec // sessionCondition selects fixed SQL and binds all session values.
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET has_passkey = 1 WHERE "+where, args...); err != nil {
+		return 0, err
+	}
 	values := []any{
 		cred.ID, cred.PublicKey, cred.AttestationType, cred.Authenticator.AAGUID,
 		cred.Authenticator.SignCount, joinTransports(cred.Transport),
@@ -180,7 +195,7 @@ func (s *Session) SaveCredential(ctx context.Context, db *sql.DB, cred *webauthn
 		cred.Flags.UserPresent, cred.Flags.UserVerified, strings.TrimSpace(name),
 	}
 	//nolint:gosec // sessionCondition selects fixed SQL and binds all session values.
-	res, err := db.ExecContext(ctx, `INSERT INTO webauthn_credentials
+	res, err := tx.ExecContext(ctx, `INSERT INTO webauthn_credentials
 		(user_id, credential_id, public_key, attestation_type, aaguid, sign_count,
 		 transports, backup_eligible, backup_state, user_present, user_verified, name)
 		SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM users WHERE `+where, append(values, args...)...)
@@ -194,13 +209,11 @@ func (s *Session) SaveCredential(ctx context.Context, db *sql.DB, cred *webauthn
 	if n != 1 {
 		return 0, ErrUserGone
 	}
-	id, err := res.LastInsertId()
+	id, err = res.LastInsertId()
 	if err != nil {
 		return 0, err
 	}
-	//nolint:gosec // Same fixed session predicate as the credential insert.
-	_, _ = db.ExecContext(ctx, "UPDATE users SET has_passkey = 1 WHERE "+where, args...)
-	return id, nil
+	return id, tx.Commit()
 }
 
 // BumpSignCount updates the stored signature counter + last_used_at after a
@@ -249,25 +262,17 @@ func FindUserByCredentialID(ctx context.Context, db *sql.DB, credID []byte) (*WA
 	return LoadWAUser(ctx, db, uid)
 }
 
-// DeleteCredential removes a single credential (admin/self). Returns the
-// users.has_passkey state after the delete so callers can audit accurately.
+// DeleteCredential removes a single credential and refreshes the account flag.
 func DeleteCredential(ctx context.Context, db *sql.DB, userID, credPK int64) error {
 	if _, err := db.ExecContext(ctx,
 		`DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?`, credPK, userID,
 	); err != nil {
 		return err
 	}
-	// Re-derive has_passkey from row count (cheaper than per-delete subquery).
-	var n int
-	_ = db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?`, userID,
-	).Scan(&n)
-	val := 0
-	if n > 0 {
-		val = 1
-	}
-	_, _ = db.ExecContext(ctx, `UPDATE users SET has_passkey = ? WHERE id = ?`, val, userID)
-	return nil
+	_, err := db.ExecContext(ctx,
+		"UPDATE users SET has_passkey = EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?) WHERE id = ?",
+		userID, userID)
+	return err
 }
 
 // NewSessionTicket returns an opaque base64url token suitable for stashing

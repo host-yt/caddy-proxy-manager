@@ -2557,7 +2557,7 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackLoginTx(tx, h.Logger)
 
 	var newEpoch int64
 	userID, err := clientLoginUserID(ctx, tx, id)
@@ -2576,8 +2576,11 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		var oldEmail string
-		_ = tx.QueryRowContext(ctx, "SELECT email FROM users WHERE id = ?", userID).Scan(&oldEmail)
+		oldEmail, err := auth.LockEmailTx(ctx, tx, userID)
+		if err != nil {
+			redirectWithFlash(w, r, "/admin/clients", "", "user lookup failed")
+			return
+		}
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE users SET email = ?, full_name = ? WHERE id = ? AND role = 'client'", email, displayName, userID); err != nil {
 			if strings.Contains(err.Error(), "Duplicate entry") {
@@ -2589,8 +2592,8 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		// A changed address voids sessions and any pending verification link
 		// sent to the old one (activation requires auth_epoch = 0).
-		if !strings.EqualFold(email, oldEmail) {
-			if newEpoch, err = auth.BumpEpochTx(ctx, tx, userID); err != nil {
+		if email != oldEmail {
+			if newEpoch, err = auth.ChangeEmailEpochTx(ctx, tx, userID); err != nil {
 				redirectWithFlash(w, r, "/admin/clients", "", "user update failed")
 				return
 			}
@@ -2602,7 +2605,6 @@ func (h *AdminHandlers) ClientsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
 	if cfErr != nil {
-		tx.Rollback() //nolint:errcheck
 		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
 		return
 	}
@@ -2689,7 +2691,20 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/clients", "", "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackLoginTx(tx, h.Logger)
+	// Invitations use password reset. Check the same client policy before
+	// creating either row and hold it through the account commit.
+	if invite {
+		allowed, err := passwordLoginAllowed(ctx, tx, "client")
+		if err != nil {
+			redirectWithFlash(w, r, "/admin/clients", "", "Could not check the password login policy. Try again.")
+			return
+		}
+		if !allowed {
+			redirectWithFlash(w, r, "/admin/clients", "", "Client invitations are unavailable while password login is disabled.")
+			return
+		}
+	}
 	// Reseller aggregate quota: cap the number of clients under the reseller.
 	if h.Quota != nil {
 		if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.ResellerID > 0 {
@@ -2718,7 +2733,6 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	cfDefs, _ := customfields.LoadDefs(ctx, db, "client")
 	cfJSON, cfErr := customfields.EncodeFromForm(cfDefs, r.Form)
 	if cfErr != nil {
-		tx.Rollback() //nolint:errcheck
 		redirectWithFlash(w, r, "/admin/clients", "", cfErr.Error())
 		return
 	}
@@ -2752,7 +2766,10 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"email": email},
 	})
 	if invite {
-		token, terr := auth.CreateResetToken(ctx, db, userID, clientIPFromReq(r))
+		token, terr := auth.CreateResetTokenIfDue(ctx, db, userID, email, clientIPFromReq(r))
+		if terr == nil && token == "" {
+			terr = auth.ErrResetTokenInvalid
+		}
 		if terr == nil {
 			terr = h.Mailer.Send(ctx, email, "Set your Hostyt Proxy password", "password_reset", map[string]any{
 				"Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": publicBaseURL(r, h.appURL()) + "/auth/reset?token=" + token,
@@ -3691,7 +3708,6 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "new password must be >= 12 chars")
 		return
 	}
-	var execErr error
 	var hash string
 	if newPass != "" {
 		var herr error
@@ -3703,24 +3719,21 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// The mutation and its epoch bump commit together: a demotion whose bump
 	// failed would leave the old privileged session valid while the UI says OK.
-	invalidating := role != curRole || !isActive || newPass != ""
 	tx, txErr := db.BeginTx(ctx, nil)
 	if txErr != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "update failed")
 		return
 	}
-	if newPass != "" {
+	oldEmail, execErr := auth.LockEmailTx(ctx, tx, id)
+	invalidating := role != curRole || !isActive || newPass != "" || email != oldEmail
+	if execErr == nil && newPass != "" {
 		_, execErr = tx.ExecContext(ctx,
 			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1 WHERE id = ?",
 			fullName, email, role, isActive, hash, id)
-	} else {
+	} else if execErr == nil {
 		_, execErr = tx.ExecContext(ctx,
 			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ? WHERE id = ?",
 			fullName, email, role, isActive, id)
-	}
-	// Reset links issued before an admin-set password must not replace it.
-	if execErr == nil && newPass != "" {
-		execErr = auth.InvalidateResetTokensTx(ctx, tx, id)
 	}
 	// Promotion to super_admin must drop the confinement in the SAME tx: the role
 	// alone would leave is_restricted/reseller_id/scope rows stamping the new
@@ -3732,10 +3745,21 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if execErr == nil && invalidating {
-		_, execErr = auth.BumpEpochTx(ctx, tx, id)
+		switch {
+		case newPass != "":
+			_, _, execErr = revokeLoginMethodsTx(ctx, tx, id, true)
+		case email != oldEmail:
+			_, execErr = auth.ChangeEmailEpochTx(ctx, tx, id)
+		default:
+			_, execErr = auth.BumpEpochTx(ctx, tx, id)
+		}
 	}
 	if execErr != nil {
-		_ = tx.Rollback()
+		rollbackLoginTx(tx, h.Logger)
+		if errors.Is(execErr, errPasswordLoginDisabled) {
+			redirectWithFlash(w, r, "/admin/users", "", "Password login is disabled for this role. Leave the password blank to keep existing sign-in methods.")
+			return
+		}
 		if strings.Contains(execErr.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/users", "", "email already exists")
 			return
@@ -3764,7 +3788,13 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 		EntityID: fmt.Sprintf("%d", id),
 		Meta:     map[string]any{"email": email, "role": role, "is_active": isActive, "sessions_killed": killed},
 	})
-	redirectWithFlash(w, r, "/admin/users", "User updated", "")
+	message := "User updated"
+	if newPass != "" {
+		middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
+		loginMethodNotice(ctx, h.Mailer, h.Logger, email, passwordResetNotice)
+		message += ". " + passwordResetNotice
+	}
+	redirectWithFlash(w, r, "/admin/users", message, "")
 }
 
 func (h *AdminHandlers) UsersCreate(w http.ResponseWriter, r *http.Request) {
@@ -4072,9 +4102,9 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackLoginTx(tx, h.Logger)
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
+		`UPDATE users SET trust_generation = trust_generation + 1, totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
 		                  sms_otp_enabled = 0, email_otp_enabled = 0
 		 WHERE id = ?`, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
@@ -5604,26 +5634,8 @@ func (h *AdminHandlers) TwoFAConfirm(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/2fa", "", "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
-	encSecret := secret
-	useEnc := false
-	if h.State != nil {
-		if enc, eerr := h.State.Encrypt(secret); eerr == nil {
-			encSecret = enc
-			useEnc = true
-		}
-	}
-	var totpErr error
-	if useEnc {
-		_, totpErr = tx.ExecContext(ctx,
-			"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL, totp_enabled = 1 WHERE id = ?",
-			encSecret, sess.UserID)
-	} else {
-		_, totpErr = tx.ExecContext(ctx,
-			"UPDATE users SET totp_secret = ?, totp_secret_enc = NULL, totp_enabled = 1 WHERE id = ?",
-			secret, sess.UserID)
-	}
-	if totpErr != nil {
+	defer rollbackLoginTx(tx, h.Logger)
+	if err := writeTOTPSecret(ctx, tx, h.State, sess.UserID, secret); err != nil {
 		redirectWithFlash(w, r, "/admin/2fa", "", "save failed")
 		return
 	}
@@ -5664,8 +5676,7 @@ func (h *AdminHandlers) TwoFADisable(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	if _, err := db.ExecContext(ctx,
-		"UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0 WHERE id = ?", sess.UserID); err != nil {
+	if err := clearTOTPSecret(ctx, db, sess.UserID); err != nil {
 		redirectWithFlash(w, r, "/admin/2fa", "", "disable failed")
 		return
 	}

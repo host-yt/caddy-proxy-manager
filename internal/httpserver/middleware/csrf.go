@@ -72,7 +72,7 @@ func VerifyCSRF(next http.Handler) http.Handler {
 			return
 		}
 		switch r.URL.Path {
-		case "/auth/register", "/auth/2fa", "/auth/2fa/send", "/auth/sms-otp", "/auth/email-otp":
+		case "/auth/register", "/auth/2fa", "/auth/2fa/send", "/auth/sms-otp", "/auth/email-otp", "/app/account/portal-password":
 			if !ParseAuthForm(w, r) {
 				return
 			}

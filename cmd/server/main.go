@@ -591,7 +591,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		logger.Warn("passkeys disabled: bad App.URL for WebAuthn RPID", "err", err)
 	} else {
 		passkeyH = &handlers.PasskeyHandlers{
-			DB: wizard.DB, RDB: rdb, Sessions: sessions, Logger: logger, WA: wa,
+			DB: wizard.DB, RDB: rdb, Sessions: sessions, Logger: logger, WA: wa, Auth: authH,
 			Metrics: mtr,
 		}
 		authH.PasskeyEnabled = true

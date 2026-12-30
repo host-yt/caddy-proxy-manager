@@ -149,8 +149,10 @@ func TestFinalizeLoginAtRejectsMovedEpoch(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-	// Sessions is nil: reaching the mint would panic, so surviving proves denial.
-	h.finalizeLoginAt(ctx, rr, req, uid, proof, "password", "none")
+	h.finalizeLoginAt(ctx, rr, req, uid, proof, 0, "password", "none")
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("stale login returned %d", rr.Code)
+	}
 
 	for _, ck := range rr.Result().Cookies() {
 		if ck.Name == "hpg_session" && ck.Value != "" {
