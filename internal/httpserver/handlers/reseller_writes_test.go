@@ -1214,7 +1214,9 @@ func TestPackageScopedPanelEditAfterServiceMove(t *testing.T) {
 			db := h.DB()
 			packageExec(t, db, "INSERT INTO clients (id,user_id) VALUES (2,2)")
 			sess := &auth.Session{UserID: 3, Role: "admin", Restricted: true}
-			handler, query := h.HostsUpdate, "s.backend_ip, r.backend_ip_override"
+			// Move before the first owner read after authorization. A move at
+			// the second read would trigger the stale-service check instead.
+			handler, query := h.HostsUpdate, "SELECT s.id, s.client_id, s.backend_ip"
 			form := baseEditForm()
 			form.Set("cache_enabled", "1")
 			if kind == "stream" {
@@ -1235,6 +1237,9 @@ func TestPackageScopedPanelEditAfterServiceMove(t *testing.T) {
 			})
 			if rec := packagePost(handler, sess, "7", form); !moved || rec.Code != http.StatusForbidden {
 				t.Fatalf("moved=%v status=%d location=%s", moved, rec.Code, rec.Header().Get("Location"))
+			}
+			if countRows(t, db, "SELECT COUNT(*) FROM services WHERE id=1 AND client_id=2") != 1 {
+				t.Fatal("service did not move to client 2")
 			}
 			if countRows(t, db, "SELECT COUNT(*) FROM routes WHERE cache_enabled=1") != 0 ||
 				countRows(t, db, "SELECT COUNT(*) FROM stream_routes WHERE listen_port=15001") != 0 {
