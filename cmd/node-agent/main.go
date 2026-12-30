@@ -108,10 +108,6 @@ type healthState struct {
 
 func (s *healthState) set(h forwardHealth) {
 	s.mu.Lock()
-	// Preserve a previously recorded setup error if this pass had none.
-	if h.LastSetupError == "" {
-		h.LastSetupError = s.h.LastSetupError
-	}
 	s.h = h
 	s.mu.Unlock()
 }
@@ -384,29 +380,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := ensureInterface(ctx, log, cfg, *dry); err != nil {
-		log.Error("interface setup failed", "err", err)
-		os.Exit(1)
-	}
-	// Firewall is its own step now: nft (defense-in-depth) and the Docker
-	// FORWARD-drop fix are independent. nft failure must not skip the
-	// Docker rule (legacy-iptables hosts have no nft but still blackhole).
-	nftErr := reconcileFirewall(ctx, log, cfg, *dry)
-	if nftErr != nil {
-		// Kernel cryptokey routing with AllowedIPs=/32 is still the
-		// primary cross-tenant block; nftables is defense in depth. We
-		// warn loudly and continue UNLESS the operator opts into
-		// hard-fail via HPG_REQUIRE_NFTABLES=1 (paranoid deploys).
-		log.Warn("nftables setup failed - kernel /32 routing still protects, but defense-in-depth disabled", "err", nftErr)
-		if os.Getenv("HPG_REQUIRE_NFTABLES") == "1" {
-			log.Error("HPG_REQUIRE_NFTABLES=1 set, aborting")
-			os.Exit(3)
-		}
-	}
-
-	// wstunnel lifecycle is tied to firewall health: the listener binds 0.0.0.0
-	// and is only safe behind the nft input-drop rule, so a failed reconcile
-	// must take it down (forced wss aborts; auto degrades to UDP).
+	// The wstunnel listener requires its own nft input allowlist.
 	var wssCancel context.CancelFunc
 	wssStart := func() {
 		if wssCancel != nil {
@@ -448,7 +422,7 @@ func main() {
 		}
 		wssStart()
 	}
-	wssReconcile(nftErr)
+	ready := reconcile(ctx, log, cfg, *dry, false, wssReconcile)
 
 	log.Info("agent up", "iface", cfg.Interface, "panel", cfg.PanelURL, "poll", cfg.PollInterval.String(),
 		"wstunnel_bind", cfg.WstunnelBindAddr)
@@ -473,8 +447,6 @@ func main() {
 
 	t := time.NewTicker(cfg.PollInterval)
 	defer t.Stop()
-	// First reconcile immediately.
-	reconcile(ctx, log, cfg, *dry)
 	// GeoIP check is throttled to ~30 min, not every 30s tick. Run once at
 	// startup so a fresh node converges quickly.
 	var lastGeoSync time.Time
@@ -486,13 +458,7 @@ func main() {
 			log.Info("shutting down")
 			return
 		case <-t.C:
-			// Re-run firewall each tick: a Docker restart/daemon reload
-			// flushes DOCKER-USER and re-breaks tunnel forwarding, so the
-			// fix must be reasserted (idempotent via iptables -C). Re-evaluate
-			// wstunnel exposure against the fresh result.
-			nftErr := reconcileFirewall(ctx, log, cfg, *dry)
-			wssReconcile(nftErr)
-			reconcile(ctx, log, cfg, *dry)
+			ready = reconcile(ctx, log, cfg, *dry, ready, wssReconcile)
 			// Throttle the GeoIP DB check independently of the fast poll tick.
 			if time.Since(lastGeoSync) >= geoSyncInterval {
 				syncGeoIP(ctx, log, cfg)
@@ -502,30 +468,74 @@ func main() {
 	}
 }
 
-// reconcileFirewall runs the full node forwarding setup as independent steps
-// and records a forwardHealth snapshot for telemetry. Steps:
-//  1. ensure net.ipv4.ip_forward=1 (best-effort)
-//  2. detect the firewall backend present (report-only)
-//  3. install nft defense-in-depth rules (may fail -> error returned)
-//  4. install Docker DOCKER-USER accept ALWAYS (decoupled from nft)
-//  5. detect forward policy-drop (nft + iptables-legacy) -> report
-//
-// Returns the nft error (if any) so the caller keeps the existing
-// require-nftables hard-fail semantics; all other steps are best-effort.
-func reconcileFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) error {
+// Check isolation before bringing up an existing interface or polling the panel.
+// The same gate runs on startup and after every host firewall reload.
+func reconcile(ctx context.Context, log *slog.Logger, c config, dry, ready bool, wssReconcile func(error)) bool {
+	if ctx.Err() != nil {
+		return ready
+	}
 	hh := forwardHealth{ListenPort: c.ListenPort}
-	hh.IPForwardEnabled = ensureIPForward(ctx, log, dry)
-	hh.FirewallBackend = detectFirewallBackend(ctx)
 	nftErr := ensureFirewall(ctx, log, c, dry)
-	hh.DockerRulesInstalled = ensureDockerUserRules(ctx, log, c.Interface, dry)
-	ensureWstunnelHostInputRule(ctx, log, c, dry)
-	hh.ForwardPolicyDropDetected = forwardPolicyDropDetected(ctx, log)
-	hh.MTU = currentTunnelMTU(c.Interface)
+	if ctx.Err() != nil {
+		return ready
+	}
 	if nftErr != nil {
 		hh.LastSetupError = nftErr.Error()
+		strict := os.Getenv("HPG_REQUIRE_NFTABLES") == "1"
+		suspended := false
+		installed := tunnelDropsInstalled(ctx, c.Interface)
+		if ctx.Err() != nil {
+			return ready
+		}
+		switch {
+		case installed:
+			log.Warn("nft update failed, existing tunnel isolation verified", "err", nftErr)
+		case !strict && os.Getenv("HPG_ALLOW_UNFILTERED_TUNNELS") == "1":
+			log.Warn("tunnel isolation unverified, relying on operator firewall", "err", nftErr)
+		default:
+			log.Error("tunnel isolation unverified, suspending peers", "err", nftErr)
+			suspendPeers(ctx, log, c)
+			suspended = true
+		}
+		if ctx.Err() != nil {
+			return ready
+		}
+		wssReconcile(nftErr)
+		if strict && !ready {
+			log.Error("HPG_REQUIRE_NFTABLES=1 set, aborting")
+			os.Exit(3)
+		}
+		if suspended {
+			health.set(hh)
+			go reportStats(ctx, log, c)
+			return false
+		}
 	}
+	if !ready {
+		if err := ensureInterface(ctx, log, c, dry); err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
+			log.Error("interface setup failed", "err", err)
+			os.Exit(1)
+		}
+	}
+	hh.IPForwardEnabled = ensureIPForward(ctx, log, dry)
+	hh.FirewallBackend = detectFirewallBackend(ctx)
+	// Docker can flush DOCKER-USER on restart.
+	hh.DockerRulesInstalled = ensureDockerUserRules(ctx, log, c.Interface, dry)
+	if nftErr == nil {
+		ensureWstunnelHostInputRule(ctx, log, c, dry)
+		if ctx.Err() != nil {
+			return ready
+		}
+		wssReconcile(nil)
+	}
+	hh.ForwardPolicyDropDetected = forwardPolicyDropDetected(ctx, log)
+	hh.MTU = currentTunnelMTU(c.Interface)
 	health.set(hh)
-	return nftErr
+	syncPeers(ctx, log, c, dry)
+	return true
 }
 
 // ensureIPForward makes sure net.ipv4.ip_forward=1; without it the kernel
@@ -691,35 +701,12 @@ func probePathMTU(ctx context.Context, host string) int {
 	return best
 }
 
-// ensureFirewall installs the nftables drop rules:
-//  1. cross-peer forwarding block (cross-tenant defense in depth)
-//  2. per-source HANDSHAKE rate limit on the listen port (ct state new only);
-//     established WG data is never limited
-//
-// Idempotent: re-runs replace the chain content atomically. We use a
-// dedicated table so we don't clash with operator rules.
-//
-// The Docker DOCKER-USER fix is NOT done here - reconcileFirewall runs it as
-// an independent step so an nft failure (or absent nft) never skips it.
+// Commit isolation first. Kernels lacking meter or MSS support must still
+// enforce both ingress drops and the WSS listener allowlist.
 func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) error {
-	tableName := "hpg_tunnel"
-	// `meter` is nftables' rate-limit primitive keyed on source IP. We limit
-	// only NEW flows (ct state new = the handshake's first packet) to 10/s
-	// burst 30 per source - enough for legit reconnects, tight enough to slow
-	// handshake floods. Established WG data is NEVER limited: a blanket per-
-	// packet cap throttled the whole tunnel to ~0.5 Mbit (removed in d08551f),
-	// and WG's kernel cryptokey routing already drops invalid packets cheaply,
-	// so the data plane needs no nft limiter. Volumetric floods are an upstream
-	// (provider/Cloudflare) concern, not a node-local pps cap.
-	// The whole replacement is ONE nft -f transaction (see tunnelNftScript):
-	// deleting the table in a separate command opened a window - and, if the
-	// rebuild failed, a lasting gap - in which tunnel peers were unfiltered.
-	script := tunnelNftScript(tableName, c.Interface, c.ListenPort)
-	// wstunnel server binds 0.0.0.0 (Caddy reaches it via the docker bridge
-	// gateway). Drop everything except loopback + the Docker bridge range so a
-	// LAN/VPC neighbour can't reach the raw WebSocket->WG path outside Caddy/TLS.
-	// Docker default + user-defined bridges live in 172.16/12; operators on a
-	// custom subnet (e.g. 10.x) widen it via HPG_WSTUNNEL_ALLOW_CIDR.
+	const tableName = "hpg_tunnel"
+	script := tunnelNftScript(tableName, c.Interface)
+	// Only Caddy's bridge and loopback need the raw WebSocket listener.
 	// Residual (a): kernel WireGuard always binds to 0.0.0.0 (`wg set listen-port`
 	// has no per-address bind). Per-source restriction is done via nft/iptables
 	// rules below; a precise listener bind is not feasible without replacing kernel WG.
@@ -738,25 +725,117 @@ func ensureFirewall(ctx context.Context, log *slog.Logger, c config, dry bool) e
 			tableName, c.WstunnelPort, allowSet)
 		log.Info("wstunnel ingress restricted", "allow", allowSet)
 	}
+	optional := tunnelOptionalNftScript(tableName, c.Interface, c.ListenPort)
 	if dry {
-		log.Info("(dry) nftables script", "script", script)
+		log.Info("(dry) nftables scripts", "isolation", script, "optional", optional)
 		return nil
 	}
+	if err := applyNft(ctx, script); err != nil {
+		return err
+	}
+	log.Info("nftables drop rule installed", "table", tableName, "iface", c.Interface)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := applyNft(ctx, optional); err != nil {
+		log.Warn("handshake rate limit and MSS clamp unavailable", "err", err)
+	}
+	return nil
+}
+
+func applyNft(ctx context.Context, script string) error {
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("nft -f: %s: %w", strings.TrimSpace(string(out)), err)
 	}
-	log.Info("nftables drop rule installed", "table", tableName, "iface", c.Interface)
 	return nil
+}
+
+// A failed atomic update can leave the previous rules intact. Check both
+// base chains in one snapshot, including the rules before each drop.
+func tunnelDropsInstalled(ctx context.Context, iface string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "nft", "list", "table", "inet", "hpg_tunnel").Output()
+	if err != nil {
+		return false
+	}
+	ingress := fmt.Sprintf("iifname %q ", iface)
+	var chain string
+	var hooked, input, forward bool
+	for _, line := range strings.Split(string(out), "\n") {
+		line, _, _ = strings.Cut(strings.TrimSpace(line), " comment ")
+		if strings.HasPrefix(line, "flags ") && strings.Contains(line, "dormant") {
+			return false
+		}
+		switch line {
+		case "chain input {", "chain forward {":
+			chain = strings.Fields(line)[1]
+			hooked = false
+		case "}":
+			chain = ""
+		case ingress + "drop":
+			if hooked && chain == "input" {
+				input = true
+			}
+			if hooked && chain == "forward" {
+				forward = true
+			}
+			chain = ""
+		case "", "ct state established,related accept", ingress + "ct state established,related accept":
+			continue
+		case ingress + "icmp type echo-request accept":
+			if chain != "input" {
+				return false
+			}
+		default:
+			if chain == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "type filter hook "+chain+" priority ") {
+				hooked = true
+				continue
+			}
+			// nft 1.1.7 prints the meter as an update to a dynamic set.
+			if chain == "input" && strings.HasSuffix(line, " } drop") &&
+				(strings.Contains(line, " meter hpg_tun_new { ") || strings.Contains(line, " add @hpg_tun_new { ")) {
+				continue
+			}
+			return false
+		}
+	}
+	return input && forward
+}
+
+// Keep peer keys and counters across a firewall outage. Returning false
+// from reconcile makes the next successful poll run ensureInterface again.
+func suspendPeers(ctx context.Context, log *slog.Logger, c config) {
+	downCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_, downErr := run(downCtx, false, "ip", "link", "set", "dev", c.Interface, "down")
+	cancel()
+	if downErr == nil || ctx.Err() != nil {
+		return
+	}
+	log.Error("cannot take tunnel down, clearing peers", "err", downErr)
+	path, err := writeTemp("[Interface]\n")
+	if err == nil {
+		defer os.Remove(path)
+		clearCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err = run(clearCtx, false, "wg", "syncconf", c.Interface, path)
+		cancel()
+	}
+	if err != nil {
+		log.Error("cannot clear peers", "err", err)
+	}
 }
 
 // tunnelNftScript builds the base hpg_tunnel table. Every legit flow over the
 // customer tunnel is opened by the node (Caddy -> peer), so peers may only
 // answer: a peer-opened flow would reach the node's LAN, containers or the
 // internet, and the peer-to-peer hop is the cross-tenant case of the same rule.
-func tunnelNftScript(table, iface, listenPort string) string {
+func tunnelNftScript(table, iface string) string {
 	// add/delete/add replaces the table atomically: the first add makes the
 	// delete valid on first install, and deleting the whole table (not
 	// `flush table`, which left the named meter behind and made the re-add
@@ -770,10 +849,17 @@ add chain inet %[1]s forward { type filter hook forward priority -10; policy acc
 add rule inet %[1]s forward ct state established,related accept comment "hpg: return traffic fast-path"
 add rule inet %[1]s forward iifname "%[2]s" drop comment "tunnel peers never open forwarded flows"
 add chain inet %[1]s input { type filter hook input priority 0; policy accept; }
-add rule inet %[1]s input udp dport %[3]s ct state new meter hpg_tun_new { ip saddr limit rate over 10/second burst 30 packets } drop comment "wg handshake rate limit"
 add rule inet %[1]s input iifname "%[2]s" ct state established,related accept comment "hpg: tunnel return traffic"
 add rule inet %[1]s input iifname "%[2]s" icmp type echo-request accept comment "hpg: tunnel ping"
 add rule inet %[1]s input iifname "%[2]s" drop comment "tunnel peers never open node connections"
+`, table, iface)
+}
+
+// Limit direct handshake attempts per source. Established data and the
+// shared loopback hop from wstunnel must never share a packet cap.
+func tunnelOptionalNftScript(table, iface, listenPort string) string {
+	return fmt.Sprintf(`
+insert rule inet %[1]s input iifname != "lo" udp dport %[3]s ct state new meter hpg_tun_new { ip saddr limit rate over 10/second burst 30 packets } drop comment "wg handshake rate limit"
 add chain inet %[1]s mangle_fwd { type filter hook forward priority -150; policy accept; }
 add rule inet %[1]s mangle_fwd oifname "%[2]s" tcp flags syn tcp option maxseg size set rt mtu comment "MSS clamp out"
 add rule inet %[1]s mangle_fwd iifname "%[2]s" tcp flags syn tcp option maxseg size set rt mtu comment "MSS clamp in"
@@ -948,10 +1034,10 @@ type peerListReply struct {
 	PSKManaged bool `json:"psk_managed"`
 }
 
-// reconcile fetches the desired peer set from the panel and applies it
+// syncPeers fetches the desired peer set from the panel and applies it
 // to wg-tun0 via `wg syncconf`. Revoked peers are removed. Handshake
 // timestamps are reported back as a best-effort observability signal.
-func reconcile(ctx context.Context, log *slog.Logger, c config, dry bool) {
+func syncPeers(ctx context.Context, log *slog.Logger, c config, dry bool) {
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	url := c.PanelURL + "/api/node/wg/peers"

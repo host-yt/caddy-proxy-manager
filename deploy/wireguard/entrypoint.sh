@@ -62,26 +62,70 @@ log "config present, bringing up $IFACE"
 # plus a content hash, because whole-second mtimes miss a rewrite within the
 # same second - and a missed rewrite can be a revoked peer that stays live.
 marker() {
-  printf '%s %s' "$(stat -c %Y "$CONF" 2>/dev/null || echo 0)" \
-    "$(sha256sum < "$CONF" 2>/dev/null || true)"
+  printf '%s %s' "$(stat -c %Y "$1" 2>/dev/null || echo 0)" \
+    "$(sha256sum < "$1" 2>/dev/null || true)"
 }
 
 # Always-clean start: if a stale interface exists from a previous run,
 # tear it down so wg-quick up can claim the name.
 ip link show "$IFACE" >/dev/null 2>&1 && wg-quick down "$CONF" || true
-# Read the marker BEFORE applying: a rewrite that lands in between then
-# differs from it and is synced on the first tick, instead of being taken
-# as already applied.
-last=$(marker)
-wg-quick up "$CONF"
+# Read the marker and hooks from the same snapshot that wg-quick applies.
+umask 077
+work=$(mktemp -d)
+active="$work/wg0.conf"
+next="$work/next.conf"
+trap 'rm -f "$active" "$next"; rmdir "$work"' EXIT
+hooks() { awk '/^(Address|PreUp|PostUp|PreDown|PostDown)[[:space:]]*=/' "$1"; }
+legacy() { grep -q '^PostUp.*-I FORWARD -i wg0 -j ACCEPT' "$1"; }
+bring_up() {
+  last=$(marker "$next")
+  if legacy "$next"; then
+    # Keep the mesh usable before the panel starts. Only replies may be
+    # forwarded until the panel supplies its published callback endpoint.
+    log "replacing legacy forwarding hooks in the working copy"
+    awk '
+      /^PostDown[[:space:]]*=/ { next }
+      /^PostUp[[:space:]]*=/ {
+        print "PreUp = while iptables -w -C FORWARD -i wg0 -j ACCEPT 2>/dev/null; do iptables -w -D FORWARD -i wg0 -j ACCEPT; done"
+        print "PreUp = while iptables -w -C FORWARD -o wg0 -j ACCEPT 2>/dev/null; do iptables -w -D FORWARD -o wg0 -j ACCEPT; done"
+        print "PreUp = iptables -w -t mangle -N HPG-WG0 2>/dev/null || iptables -w -t mangle -F HPG-WG0"
+        print "PreUp = iptables -w -t mangle -A HPG-WG0 -m conntrack --ctdir REPLY --ctstate ESTABLISHED,RELATED -j RETURN"
+        print "PreUp = iptables -w -t mangle -A HPG-WG0 -j DROP"
+        print "PreUp = iptables -w -t mangle -C FORWARD -i wg0 -j HPG-WG0 2>/dev/null || iptables -w -t mangle -I FORWARD -i wg0 -j HPG-WG0"
+        print "PostDown = iptables -w -t mangle -D FORWARD -i wg0 -j HPG-WG0"
+        print "PostDown = iptables -w -t mangle -F HPG-WG0"
+        print "PostDown = iptables -w -t mangle -X HPG-WG0"
+        next
+      }
+      { print }
+    ' "$next" > "$active"
+    rm -f "$next"
+  else
+    mv "$next" "$active"
+  fi
+  applied_hooks=$(hooks "$active")
+  wg-quick up "$active"
+  # Teardown only needs the applied hooks and address.
+  printf '[Interface]\n%s\n' "$applied_hooks" > "$active"
+}
+cp -p "$CONF" "$next"
+bring_up
 log "$IFACE up; entering watch loop"
 
-trap 'log "SIGTERM, taking $IFACE down"; wg-quick down "$CONF" || true; exit 0' TERM INT
+trap 'log "SIGTERM, taking $IFACE down"; wg-quick down "$active" || true; exit 0' TERM INT
 
 while true; do
-  # Taken before the strip below, for the same reason as at startup.
-  cur=$(marker)
-  if [ "$cur" != "$last" ]; then
+  if [ "$(marker "$CONF")" != "$last" ]; then
+    cp -p "$CONF" "$next"
+    cur=$(marker "$next")
+    # A legacy writer can still revoke peers. Strip its hooks for syncconf
+    # and keep the live firewall and address until a current render arrives.
+    if ! legacy "$next" && [ "$(hooks "$next")" != "$applied_hooks" ]; then
+      log "interface settings changed, restarting $IFACE"
+      wg-quick down "$active"
+      bring_up
+      continue
+    fi
     log "config changed, wg syncconf"
     # syncconf adds/removes peers and updates AllowedIPs without resetting
     # the interface. Setting or changing a PresharedKey is applied too;
@@ -91,12 +135,12 @@ while true; do
     # unchanged render keeps the same mtime forever, so advancing it on a
     # partial failure would mean the retry never happens and a key that was
     # supposed to be gone stays live for good.
-    if wg-quick strip "$CONF" > "$strip" && wg syncconf "$IFACE" "$strip" && clear_removed_psks "$strip"; then
+    if wg-quick strip "$next" > "$strip" && wg syncconf "$IFACE" "$strip" && clear_removed_psks "$strip"; then
       last="$cur"
     else
       log "ERR reload failed, keeping the applied marker at $last - retrying next tick"
     fi
-    rm -f "$strip"
+    rm -f "$strip" "$next"
   fi
   sleep 10
 done

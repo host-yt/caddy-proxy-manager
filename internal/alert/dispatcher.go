@@ -185,6 +185,11 @@ var volatileLabels = map[string]bool{"age_sec": true, "pct": true, "error_pct": 
 // dedupeKey builds a stable string from rule_id + labels (sorted keys) so
 // the cooldown is per-entity (e.g. "node_offline|node_id=3"), not fleet-wide.
 func dedupeKey(a Alert) string {
+	// WAF webhooks include the current host, but renaming a route must
+	// not reset its cooldown.
+	if a.RuleID == "waf_attack_surge" && a.Labels["route_id"] != "" {
+		return a.RuleID + "|route_id=" + a.Labels["route_id"]
+	}
 	keys := make([]string, 0, len(a.Labels))
 	for k := range a.Labels {
 		if !volatileLabels[k] {

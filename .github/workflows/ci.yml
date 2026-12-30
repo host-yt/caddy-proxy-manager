@@ -225,7 +225,7 @@ jobs:
         with:
           go-version: "1.27"
           cache: false  # golangci-lint-action keeps its own cache
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           only-new-issues: true
@@ -249,7 +249,7 @@ jobs:
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${{ runner.temp }}/trivy-cache:/root/.cache/trivy" \
-            aquasec/trivy:0.74.0 image \
+            aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969 image \
               --scanners vuln \
               --ignore-unfixed \
               --severity HIGH,CRITICAL \
@@ -286,7 +286,7 @@ jobs:
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${{ runner.temp }}/trivy-cache:/root/.cache/trivy" \
-            aquasec/trivy:0.74.0 image \
+            aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969 image \
               --scanners vuln \
               --ignore-unfixed \
               --severity HIGH,CRITICAL \
