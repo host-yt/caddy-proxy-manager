@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -55,8 +56,8 @@ func (h *AdminHandlers) BasicAuthAddUser(w http.ResponseWriter, r *http.Request)
 	_ = r.ParseForm()
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
-	if username == "" {
-		redirectWithFlash(w, r, editURL, "", "username is required")
+	if !caddyapi.ValidBasicAuthUsername(username) {
+		redirectWithFlash(w, r, editURL, "", "Use 1-128 characters without braces, colons or control characters for the username.")
 		return
 	}
 	if len(password) < 8 {

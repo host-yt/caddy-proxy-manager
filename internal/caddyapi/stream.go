@@ -208,19 +208,20 @@ func buildL4Server(proto string, r StreamRoute) map[string]any {
 		// The header is an unauthenticated claim, so only trusted balancers may
 		// reach the decoder; anyone else is closed on their real socket address.
 		closeAll := map[string]any{"handle": []any{map[string]any{"handler": "close"}}}
-		if len(r.ProxyProtoTrusted) == 0 {
+		trusted, ok := storedRanges(r.ProxyProtoTrusted)
+		if !ok || len(trusted) == 0 {
 			return map[string]any{"listen": []string{listenAddr}, "routes": []any{closeAll}}
 		}
 		routes = []any{
 			map[string]any{
 				"match": []any{map[string]any{
-					"not": []any{map[string]any{"remote_ip": map[string]any{"ranges": r.ProxyProtoTrusted}}},
+					"not": []any{map[string]any{"remote_ip": map[string]any{"ranges": trusted}}},
 				}},
 				"handle": closeAll["handle"],
 			},
 			map[string]any{
 				"handle": []any{
-					map[string]any{"handler": "proxy_protocol", "timeout": "5s", "allow": r.ProxyProtoTrusted},
+					map[string]any{"handler": "proxy_protocol", "timeout": "5s", "allow": trusted},
 					map[string]any{"handler": "subroute", "routes": inner},
 				},
 			},
@@ -241,16 +242,21 @@ func buildL4Server(proto string, r StreamRoute) map[string]any {
 func buildL4ACLRoutes(r StreamRoute) []any {
 	var routes []any
 	closeHandle := []any{map[string]any{"handler": "close"}}
-	if len(r.CIDRDeny) > 0 {
+	deny, denyOK := storedRanges(r.CIDRDeny)
+	allow, allowOK := storedRanges(r.CIDRAllow)
+	if !denyOK || !allowOK {
+		return []any{map[string]any{"handle": closeHandle}}
+	}
+	if len(deny) > 0 {
 		routes = append(routes, map[string]any{
-			"match":  []any{map[string]any{"remote_ip": map[string]any{"ranges": r.CIDRDeny}}},
+			"match":  []any{map[string]any{"remote_ip": map[string]any{"ranges": deny}}},
 			"handle": closeHandle,
 		})
 	}
-	if len(r.CIDRAllow) > 0 {
+	if len(allow) > 0 {
 		routes = append(routes, map[string]any{
 			"match": []any{map[string]any{
-				"not": []any{map[string]any{"remote_ip": map[string]any{"ranges": r.CIDRAllow}}},
+				"not": []any{map[string]any{"remote_ip": map[string]any{"ranges": allow}}},
 			}},
 			"handle": closeHandle,
 		})
