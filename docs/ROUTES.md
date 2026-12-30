@@ -33,8 +33,50 @@ Proof state lives in `routes.domain_verified`. Two rules follow from it:
   the result flash. `pending_ssl` is a serving status, so moving a route into it
   without proof would put an unowned hostname into the host matcher.
 
-Editing the domain of a route resets `domain_verified`, the token, the status
-and the issuance state in the same transaction as the edit.
+Tenant creates start with a pending TXT challenge. Each service can have one
+pending claim per domain and path. Creating another claim on a different
+service leaves the original route, settings and token intact. Pending claims
+still count toward service and node limits. A platform administrator can
+create a trusted route without removing pending claims.
+
+A verified host or proven alias reserves the hostname across paths against
+other tenants. A successful primary TXT proof removes competing pending
+routes for that exact domain and path, including their settings, in the same
+transaction. The verified owner can still use separate paths. Client portal
+edits to the domain or path and scoped admin form edits to the matchers
+issue a new token and reset the proof.
+
+### Upgrading older primary domains
+
+Migration 00182 reviews verified routes with empty tokens created by the time
+00121 ran. Only TLS-enabled routes in `pending_dns` or disabled by service
+suspension can require fresh TXT proof. The migration resets proof only when
+there is no recorded DNS check, certificate issuance or push and the last
+compile failed or has no recorded result. This can include old routes created
+by administrators.
+
+HTTP-only routes and routes with any recorded DNS check retain verification
+for manual review. A failed check can hide an earlier successful HTTP deployment,
+even if TLS is now enabled. Manually disabled routes also retain verification.
+Suspended routes stay disabled during the upgrade. On resume, verified
+routes return to `active` and unverified routes enter `pending_dns`.
+
+A super admin can review the migration decisions with this query. The list
+follows the lifetime of each route. Check ownership manually for retained
+routes, especially before enabling a disabled route.
+
+```sql
+SELECT l.route_id, r.domain, r.path_prefix, r.service_id, l.prior_status,
+       l.proof_reset, r.domain_verified
+  FROM route_domain_legacy_claims l JOIN routes r ON r.id = l.route_id
+ ORDER BY l.route_id;
+```
+
+For `proof_reset = 1`, publish the TXT value from the client routes list or
+admin host editor. Choose **Re-check** in the client portal or **Retry** on
+the admin hosts list. If an unverified route has no token, the first check
+creates one. Reload the page to see it. Resolve duplicate pending claims
+before downgrading past migration 00181.
 
 ---
 
@@ -526,10 +568,10 @@ really being served:
 | `push failed N/M` | Compiled cleanly, but at least one node refused or could not be reached on its last `/load`; that node still serves its previous config. |
 | `unconfirmed N/M` | Compiled cleanly; at least one node has no recorded `/load` since the upgrade that added this tracking. |
 | `compiled` | Compiled cleanly, but no enabled node serves the route. |
-| `quarantined` | The stored config no longer passes validation - a custom Caddy JSON chain (see above) or a tenant string using a placeholder outside the [allow-list](#12-tenant-placeholder-allow-list). Served as a terminal `503`. |
+| `quarantined` | An invalid custom handler chain, [placeholder](#12-tenant-placeholder-allow-list), basic auth username or deny range causes a terminal `503` on this route. |
 | `rejected` | An auth gate the operator turned on cannot be emitted - most often a portal with no group granted, or an mTLS route whose CA cannot be read. Served as a terminal `503`. |
 | `target rejected` | A backend or extra upstream failed the infrastructure/SSRF screen at emission time; that target is dropped. |
-| `not emitted` | An external upstream host is not allow-listed, or its proxy secret cannot be decrypted. The route produces no Caddy route at all. |
+| `not emitted` | The primary domain fails host matcher validation, an external upstream host is not allow-listed, or the panel cannot decrypt its proxy secret. The node omits this route. |
 | `unchecked` | No compile outcome has been recorded yet - a new install, or a route not yet re-published since the upgrade that added this tracking. Not the same as "fine". |
 
 N counts the serving nodes (anchor node plus fan-out peers) whose last `/load`
@@ -539,6 +581,27 @@ marker (`node_push_pending`), so every panel replica sees it; `[retry N]` is the
 number of failed retries. Hover the other pills for the stored reason. A route reading `active` health next
 to a `quarantined` or `rejected` publish state is not a bug to chase down -
 both are accurate at once, and the publish state is the one to act on.
+
+### Editing and republishing older routes
+
+- Client and admin edits apply the same hostname checks as creation. Publishing
+  skips invalid aliases and keeps the primary domain and other verified aliases.
+  SSO host lists collapse equivalent Unicode and punycode names. An invalid
+  stored SSO list applies the gate to all hosts while preserving method and path
+  filters.
+- New basic auth usernames must be literal names without braces, colons or control
+  characters. Stored names with unmatched braces still work. The account list
+  accepts up to 128 characters. The legacy single username accepts up to 64 bytes.
+  The account list takes precedence.
+- Enter CIDR masks without leading zeros. Existing padded masks are normalized
+  during publishing. Invalid allow-list exceptions grant no access. An invalid
+  stream ACL or active stream PROXY trust list closes that stream.
+- Health probes need a valid path. Header and query balancing require a name.
+  For older rows, the panel skips an invalid active probe, falls back to
+  round robin for a missing name and uses `1m` for an invalid rate window.
+  Passive checks and plan rate caps still apply.
+
+Correct the stored settings and save to apply them on the next push.
 
 ---
 

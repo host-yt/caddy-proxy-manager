@@ -15,17 +15,22 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // hostsR14DB is a minimal fixture for bulk actions + legacy alias review.
 func hostsR14DB(t *testing.T) *sql.DB {
 	t.Helper()
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "r14.db"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
 	for _, s := range []string{
+		`CREATE TABLE route_claim_locks (bucket INTEGER PRIMARY KEY)`,
 		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, caddy_node_id INTEGER,
 		   domain TEXT, aliases TEXT, aliases_verified TEXT, status TEXT,
 		   ssl_enabled INTEGER, domain_verified INTEGER, last_error TEXT, updated_at TEXT)`,
@@ -52,6 +57,28 @@ func hostsR14DB(t *testing.T) *sql.DB {
 		}
 	}
 	return db
+}
+
+func TestLegacyAliasApprovalRollsBackProof(t *testing.T) {
+	db := hostsR14DB(t)
+	h := hostsR14Handlers(db)
+	for _, q := range []string{
+		`UPDATE routes SET aliases='legacy.example' WHERE id=10`,
+		`INSERT INTO route_alias_legacy_claims (route_id, aliases) VALUES (10, 'legacy.example')`,
+		`CREATE TRIGGER stop_approval BEFORE UPDATE ON route_alias_legacy_claims
+		 BEGIN SELECT RAISE(ABORT, 'retry'); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.approveLegacyAliases(t.Context(), nil, 0); err == nil {
+		t.Fatal("expected approval failure")
+	}
+	var verified string
+	if err := db.QueryRow("SELECT COALESCE(aliases_verified,'') FROM routes WHERE id=10").Scan(&verified); err != nil || verified != "" {
+		t.Fatalf("failed approval left proof %q, err=%v", verified, err)
+	}
 }
 
 func hostsR14Handlers(db *sql.DB) *AdminHandlers {
@@ -140,5 +167,34 @@ func TestLegacyAliasReviewAndApprove(t *testing.T) {
 	}
 	if status != "approved" {
 		t.Errorf("claim status = %q, want approved", status)
+	}
+}
+
+func TestPlatformAliasApprovalRechecksAfterLock(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	if _, err := db.Exec("UPDATE routes SET aliases='late.example' WHERE id=7"); err != nil {
+		t.Fatal(err)
+	}
+	// The platform editor approves even unchanged, unproven aliases. Simulate
+	// a rival primary becoming visible as the editor acquires its locks.
+	locked := false
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if !locked && strings.Contains(query, "INTO route_claim_locks") {
+			locked = true
+			return exec(`INSERT INTO routes (service_id, caddy_node_id, domain, upstream_port, status, domain_verified)
+				VALUES (1, 1, 'late.example', 10002, 'active', 1)`)
+		}
+		return nil
+	})
+	form := baseEditForm()
+	form.Set("aliases", "late.example")
+	rec := postHostEditRec(h, form)
+	if !locked || !strings.Contains(rec.Body.String(), "late.example is already used by another route") {
+		t.Fatalf("missing collision after lock, status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	var got string
+	if err := db.QueryRow("SELECT COALESCE(aliases_verified,'') FROM routes WHERE id=7").Scan(&got); err != nil || got != "" {
+		t.Fatalf("conflicting alias approved: %q err=%v", got, err)
 	}
 }

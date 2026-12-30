@@ -66,7 +66,7 @@ func TestLocationRuleWritePolicyMatchesEmission(t *testing.T) {
 // HPG-SEC-006: the clone copied waf_directives verbatim, which put arbitrary
 // SecLang on a new route without passing the write-time gate.
 func TestCloneSkipsOperatorOnlyColumns(t *testing.T) {
-	for _, col := range []string{"waf_directives", "custom_config"} {
+	for _, col := range []string{"waf_directives", "custom_config", "claim_scope"} {
 		if !cloneSkipColumns[col] {
 			t.Errorf("clone must not copy %s", col)
 		}

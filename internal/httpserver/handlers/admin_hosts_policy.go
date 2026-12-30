@@ -47,8 +47,8 @@ func domainCollision(ctx context.Context, q rowQuerier, hostname string, routeID
 	if err := q.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM routes r
 		   JOIN services s ON s.id = r.service_id
-		  WHERE r.id <> ? AND r.status <> 'deleted'
-		    AND (r.domain = ? OR FIND_IN_SET(?, r.aliases) > 0)
+		  WHERE r.id <> ? AND r.status <> 'deleted' AND r.domain_verified = 1
+		    AND (r.domain = ? OR FIND_IN_SET(?, r.aliases_verified) > 0)
 		    AND s.client_id <> (SELECT s2.client_id FROM routes r2
 		                          JOIN services s2 ON s2.id = r2.service_id
 		                         WHERE r2.id = ?)`,
@@ -70,8 +70,8 @@ func aliasCollision(ctx context.Context, q rowQuerier, aliasCSV string, excludeR
 		var hit int
 		err := q.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM routes
-			 WHERE id <> ? AND status <> 'deleted'
-			   AND (domain = ? OR FIND_IN_SET(?, aliases) > 0)`,
+			 WHERE id <> ? AND status <> 'deleted' AND domain_verified = 1
+			   AND (domain = ? OR FIND_IN_SET(?, REPLACE(aliases_verified, ' ', '')) > 0)`,
 			excludeRouteID, a, a).Scan(&hit)
 		if err != nil {
 			return "", err

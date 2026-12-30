@@ -622,6 +622,8 @@ func apiRouteUpdateErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, routes.ErrRouteNotFound):
 		apiErr(w, http.StatusNotFound, "not found")
+	case errors.Is(err, routes.ErrDomainTaken):
+		apiErr(w, http.StatusConflict, "domain already mapped")
 	case errors.Is(err, routes.ErrMTLSNeedsTLS):
 		apiErr(w, http.StatusBadRequest, "cannot disable ssl_enabled while require_client_cert is set")
 	case errors.Is(err, routes.ErrServiceNotYours):
@@ -1150,15 +1152,20 @@ var errStaffClientLogin = errors.New("client is linked to a staff login; manage 
 // errStaffClientLogin too, so a caller may still edit the client's own row.
 // Shared by the v1 API and the panel (ClientsUpdate/Delete/Bulk).
 func clientLoginUserID(ctx context.Context, db rowQuerier, clientID int64) (int64, error) {
+	userID, _, err := clientLogin(ctx, db, clientID)
+	return userID, err
+}
+
+func clientLogin(ctx context.Context, db rowQuerier, clientID int64) (int64, string, error) {
 	var userID int64
-	var role string
+	var role, email string
 	err := db.QueryRowContext(ctx,
-		"SELECT u.id, u.role FROM clients c JOIN users u ON u.id = c.user_id WHERE c.id = ?", clientID,
-	).Scan(&userID, &role)
+		"SELECT u.id, u.role, u.email FROM clients c JOIN users u ON u.id = c.user_id WHERE c.id = ?", clientID,
+	).Scan(&userID, &role, &email)
 	if err == nil && role != "client" {
 		err = errStaffClientLogin
 	}
-	return userID, err
+	return userID, email, err
 }
 
 func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
@@ -1296,10 +1303,15 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusForbidden, "admin role required")
 		return
 	}
-	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		apiErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), userDeleteTimeout)
 	defer cancel()
 
+	userID, email, err := clientLogin(ctx, h.DB(), id)
 	// Scoped delete: a reseller-admin may remove only its own reseller's client,
 	// symmetric with ClientCreate/ClientGet. Unrestricted admins pass through.
 	if !h.apiAllowClient(ctx, middleware.CallerFromContext(r.Context()), id) {
@@ -1307,7 +1319,6 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := clientLoginUserID(ctx, h.DB(), id)
 	if errors.Is(err, errStaffClientLogin) {
 		apiErr(w, http.StatusForbidden, err.Error())
 		return
@@ -1316,11 +1327,11 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	// Deleting the user cascades to the clients row. The role guard repeats
-	// the check in the statement so a concurrent promotion cannot slip by.
-	res, err := deleteWithTunnelResync(ctx, h.DB(), h.Routes, userID, userTunnelPeers,
-		"DELETE FROM users WHERE id = ? AND role = 'client'")
-	if err != nil {
+	if err := h.Routes.DeleteClient(ctx, id, userID, email); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			apiErr(w, http.StatusForbidden, errStaffClientLogin.Error())
+			return
+		}
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")
 			return
@@ -1328,10 +1339,7 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		apiErr(w, http.StatusForbidden, errStaffClientLogin.Error())
-		return
-	}
+	purgeDeletedLogin(ctx, h.Sessions, h.Logger, userID)
 	uid := apiCallerID(r)
 	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 		UserID: &uid, ActorType: audit.ActorAPI, Action: "client.delete", Entity: "client",

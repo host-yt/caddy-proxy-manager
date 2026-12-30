@@ -888,7 +888,8 @@ func (s *Service) routePresenceAndHostClash(ctx context.Context, client *caddyap
 // rewritten here (it is write-only/unused; drift rebuilds from DB and the
 // incremental object is byte-identical to a /load element, so drift is unaffected).
 func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int64, op routeOp) error {
-	if !s.IncrementalPush {
+	// A delayed removal must preserve any replacement with the same ID.
+	if !s.IncrementalPush || (op == routeRemove && store.Driver() == "sqlite3") {
 		return s.pushNodeConfig(ctx, nodeID)
 	}
 	// Wildcard, mTLS and PQ-only routes drive TLS config outside the per-route

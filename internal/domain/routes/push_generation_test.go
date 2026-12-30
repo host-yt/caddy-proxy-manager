@@ -259,3 +259,66 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestPushIsolatesInvalidStoredSettings(t *testing.T) {
+	db := newPushTestDB(t)
+	node := newPoisonNode(t)
+	nodeID := seedNodeAndRoute(t, db, node.srv.URL, "good.example")
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'b@b.c', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 2, 'second')`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		 VALUES (2, 2, 'other', '10.9.9.8', 1, 65535, 1, 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO routes
+		(id, service_id, caddy_node_id, domain, upstream_port, status, domain_verified, access_deny) VALUES
+		(10, 2, ?, 'auth.example', 8081, 'active', 1, ''),
+		(11, 2, ?, 'acl.example', 8082, 'active', 1, 'poison'),
+		(12, 2, ?, 'xn--z.example.com', 8083, 'active', 1, ''),
+		(13, 2, ?, 'legacy.example', 8084, 'active', 1, '10.0.0.0/08')`,
+		nodeID, nodeID, nodeID, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash)
+		VALUES (10, '{poison}', 'hash')`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	svc := &Service{DB: db, Logger: slog.Default()}
+	if err := svc.pushNodeConfig(ctx, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	live := node.lastLoad()
+	if !strings.Contains(live, "10.9.9.9:8080") || !strings.Contains(live, "10.9.9.8:8084") ||
+		!strings.Contains(live, "10.0.0.0/8") || strings.Contains(live, "/08") ||
+		strings.Contains(live, "xn--z") || strings.Count(live, "X-Hpg-Quarantine") != 2 {
+		t.Fatalf("unexpected node config: %s", live)
+	}
+	ids := []int64{10, 11, 12}
+	res, err := svc.CompileResults(ctx, ids)
+	if err != nil || res[10].Status != compileQuarantined || res[11].Status != compileQuarantined || res[12].Status != compileNotEmitted {
+		t.Fatalf("compile results %v, error %v", res, err)
+	}
+
+	if _, err := db.Exec("UPDATE route_basic_auth_users SET username='alice' WHERE route_id=10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET access_deny='192.0.2.0/24' WHERE id=11"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET domain='fixed.example' WHERE id=12"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.pushNodeConfig(ctx, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	live = node.lastLoad()
+	if strings.Contains(live, "X-Hpg-Quarantine") || !strings.Contains(live, "fixed.example") ||
+		!strings.Contains(live, "alice") || !strings.Contains(live, "192.0.2.0/24") {
+		t.Fatalf("corrected routes missing: %s", live)
+	}
+}

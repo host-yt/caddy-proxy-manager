@@ -42,7 +42,9 @@ type Session struct {
 	// the stored epoch moves (role/scope/password/active change or delete).
 	Epoch int64 `json:"ep"`
 	// ImpersonatorEpoch does the same for the admin behind an impersonation.
-	ImpersonatorEpoch int64 `json:"imp_ep,omitempty"`
+	ImpersonatorEpoch   int64  `json:"imp_ep,omitempty"`
+	Binding             string `json:"binding,omitempty"`
+	ImpersonatorBinding string `json:"imp_binding,omitempty"`
 	// Ver is the session schema version. Load rejects anything below
 	// sessionSchemaVer so a pre-Restricted session cannot fail open.
 	Ver                int       `json:"v,omitempty"`
@@ -235,6 +237,16 @@ func (m *Manager) Create(ctx context.Context, w http.ResponseWriter, r *http.Req
 		ExpiresAt:          now.Add(m.ttl),
 		ImpersonatorUserID: ns.ImpersonatorUserID,
 		ImpersonatorEmail:  ns.ImpersonatorEmail,
+	}
+	s.Binding, err = SessionBinding(ctx, m.db, ns.UserID, ns.Epoch, ns.Email)
+	if err != nil {
+		return nil, err
+	}
+	if ns.ImpersonatorUserID > 0 {
+		s.ImpersonatorBinding, err = SessionBinding(ctx, m.db, ns.ImpersonatorUserID, ns.ImpersonatorEpoch, ns.ImpersonatorEmail)
+		if err != nil {
+			return nil, err
+		}
 	}
 	b, err := json.Marshal(s)
 	if err != nil {

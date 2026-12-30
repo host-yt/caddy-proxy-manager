@@ -19,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
@@ -727,6 +728,13 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusForbidden, "upstream_skip_tls_verify=true requires a super_admin key")
 		return
 	}
+	// Reject invalid windows before creating a route that would need cleanup.
+	if in.RateLimitWindow != nil {
+		if window := strings.TrimSpace(*in.RateLimitWindow); window != "" && !caddyapi.ValidRateWindow(window) {
+			apiErr(w, http.StatusBadRequest, "rate_limit_window must be a positive duration")
+			return
+		}
+	}
 	ci := routes.CreateInput{
 		ServiceID:       in.ServiceID,
 		UpstreamPort:    in.UpstreamPort,
@@ -890,6 +898,10 @@ func (h *APIHandlers) RouteVerifyDNS(w http.ResponseWriter, r *http.Request) {
 		clientID = rc
 	}
 	if err := h.Routes.VerifyDNS(ctx, clientID, id); err != nil {
+		if errors.Is(err, routes.ErrVerifyTokenMissing) || errors.Is(err, routes.ErrDomainTaken) {
+			apiErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		apiErr(w, http.StatusInternalServerError, "verify failed")
 		return
 	}

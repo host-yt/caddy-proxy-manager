@@ -15,6 +15,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 
 	_ "modernc.org/sqlite"
 )
@@ -27,7 +28,7 @@ func fbScopeDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	for _, s := range []string{
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin')`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
@@ -58,6 +59,9 @@ func stringReader(s string) io.Reader { return strings.NewReader(s) }
 // TestFOSSBillingDeleteServiceScope: a restricted key may not delete another
 // tenant's service, but may still delete its own.
 func TestFOSSBillingDeleteServiceScope(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db := fbScopeDB(t)
 	h := &FOSSBillingHandlers{
 		DB:         func() *sql.DB { return db },
@@ -129,5 +133,34 @@ func TestFOSSBillingSuspendAndProvisionScope(t *testing.T) {
 	h.ProvisionClient(rw, req)
 	if rw.Code != http.StatusForbidden {
 		t.Fatalf("provision client: status = %d, want 403 (body %s)", rw.Code, rw.Body.String())
+	}
+}
+
+func TestScopedProvisionRouteNeedsProof(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec(`INSERT INTO users (id, email, password_hash, role, is_restricted)
+		VALUES (2, 'admin@example.org', 'x', 'admin', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 1)"); err != nil {
+		t.Fatal(err)
+	}
+	h := &FOSSBillingHandlers{
+		DB:         func() *sql.DB { return db },
+		AdminScope: adminscope.New(func() *sql.DB { return db }),
+		Routes:     &routes.Service{DB: db, Logger: discardLoggerWP3(), BgCtx: cancelledCtxWP3()},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/provisioning/route",
+		strings.NewReader(`{"service_id":1,"domain":"pending.example","upstream_port":10002}`))
+	caller := &middleware.APICaller{UserID: 2, Role: "admin"}
+	rec := httptest.NewRecorder()
+	h.ProvisionRoute(rec, req.WithContext(middleware.ContextWithAPICaller(req.Context(), caller)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("provision: %d %s", rec.Code, rec.Body.String())
+	}
+	var pending int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM routes WHERE domain='pending.example'
+		AND domain_verified=0 AND LENGTH(verify_token)=32`).Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("pending=%d err=%v", pending, err)
 	}
 }

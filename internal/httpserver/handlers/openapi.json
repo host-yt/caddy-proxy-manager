@@ -178,7 +178,7 @@
           "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
           "waf_blocking": { "type": "boolean", "description": "Admin only. false = detection only." },
           "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
-          "rate_limit_window": { "type": "string", "example": "1m", "description": "Go duration, default 1m." },
+          "rate_limit_window": { "type": "string", "example": "1m", "description": "Stored window. Invalid or nonpositive durations default to 1m at emission, subject to the plan cap." },
           "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
           "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}" },
           "caddy_node_id": { "type": "integer", "format": "int64", "example": 1 },
@@ -814,7 +814,7 @@
         "tags": ["Routes"],
         "summary": "Create a route",
         "operationId": "routeCreate",
-        "description": "Maps a domain (+ optional path prefix) to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Caddy config is pushed asynchronously; SSL certificate provisioning may take up to a few minutes.",
+        "description": "Maps a domain (+ optional path prefix) to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Client and scoped admin keys create pending TXT claims. Different services may claim the same domain and path until verified. A verified hostname is reserved to its tenant across paths. Caddy config is pushed asynchronously after verification.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -836,7 +836,7 @@
                   "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
                   "waf_blocking": { "type": "boolean", "description": "Admin only. false = detection only." },
                   "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
-                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Go duration, default 1m." },
+                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Positive Go duration. Defaults to 1m if empty or omitted." },
                   "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
                   "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}" },
                   "upstream_url": { "type": "string", "example": "https://console.example.net/base", "description": "Admin only. External https origin (allowlisted host). Overrides upstream_port; its path is prepended upstream; Host and SNI are set to its host." },
@@ -852,10 +852,10 @@
             "description": "Route created",
             "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer", "format": "int64" } } } } }
           },
-          "400": { "description": "Invalid domain or port out of allowed range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "400": { "description": "Invalid domain, port or route settings, including a nonpositive rate limit window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Service not yours", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Domain already mapped, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Verified hostname conflict, duplicate claim on this service, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -904,7 +904,7 @@
                   "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
                   "waf_blocking": { "type": "boolean", "description": "Admin only. false = detection only." },
                   "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
-                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Go duration, default 1m." },
+                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Positive Go duration. Empty resets to 1m. Omit to keep the current window." },
                   "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
                   "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}" }
                 }
@@ -930,6 +930,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Verified hostname or duplicate claim on this service", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1063,7 +1064,7 @@
         "tags": ["Routes"],
         "summary": "Queue DNS verification",
         "operationId": "routeVerifyDNS",
-        "description": "Enqueues a background DNS check. Caddy issues a certificate once DNS resolves to the node's IP.",
+        "description": "Checks the pending TXT challenge at _hpg-verify.<domain> before checking DNS routing. Success removes competing pending routes for that domain and path. A missing token is issued on first check and displayed in the panel.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1075,6 +1076,7 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Not your route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "TXT proof missing or hostname already mapped", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1097,6 +1099,7 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Not your route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "TXT proof missing or hostname already mapped", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1624,7 +1627,7 @@
         "tags": ["Clients"],
         "summary": "Delete a client",
         "operationId": "clientDelete",
-        "description": "Admin-only. Deletes user + client rows. Fails with 409 if the client has active services.",
+        "description": "Admin-only. Deletes the client login and its services, routes and streams. Revokes sessions, releases node capacity and queues configuration updates. Staff logins must be managed under Users.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1634,7 +1637,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Client has active services", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "409": { "description": "A dependent record prevents deletion", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
@@ -1846,7 +1849,7 @@
         "tags": ["Provisioning"],
         "summary": "Provision a route",
         "operationId": "provisionRoute",
-        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service.",
+        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service. Scoped keys require DNS TXT verification.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,

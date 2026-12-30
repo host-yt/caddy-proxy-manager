@@ -106,7 +106,8 @@ type hostEditData struct {
 	LBPolicy                string
 	LBHeaderField           string // header name for "header" policy
 	LBCookieName            string // cookie name for "cookie" policy
-	LBCookieSecret          string // HMAC secret for "cookie" policy
+	HasLBCookieSecret       bool
+	ClearLBCookieSecret     bool
 	WeightedLBAvail         bool
 	LBTryDurationMs         int // total retry budget in ms (0 = default 5000)
 	LBTryIntervalMs         int // delay between retries in ms (0 = no delay)
@@ -260,6 +261,7 @@ type hostEditData struct {
 	AliasStates    []aliasHostState
 	PendingAliases int
 	VerifyToken    string
+	DomainVerified bool
 
 	CFViews []customfields.View
 
@@ -368,7 +370,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 		        COALESCE(r.upstream_external,0), COALESCE(r.upstream_host_header,''), COALESCE(r.proxy_secret_enc,''),
 		        COALESCE(r.compress_disabled,0),
 		        COALESCE(r.lb_policy,''),
-		        COALESCE(r.lb_header_field,''), COALESCE(r.lb_cookie_name,''), COALESCE(r.lb_cookie_secret,''),
+		        COALESCE(r.lb_header_field,''), COALESCE(r.lb_cookie_name,''), COALESCE(r.lb_cookie_secret,'') <> '',
 		        COALESCE(r.health_active_uri,''), COALESCE(r.health_active_interval,10), COALESCE(r.health_active_timeout,5),
 		        COALESCE(r.health_active_status,0), COALESCE(r.health_active_fails,3),
 		        COALESCE(r.health_passive_enabled,0), COALESCE(r.health_passive_fail_dur,30), COALESCE(r.health_passive_max_fail,3),
@@ -417,7 +419,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 		&extFlag, &extHostHeader, &secretEnc,
 		&d.CompressDisabled,
 		&d.LBPolicy,
-		&d.LBHeaderField, &d.LBCookieName, &d.LBCookieSecret,
+		&d.LBHeaderField, &d.LBCookieName, &d.HasLBCookieSecret,
 		&d.HealthURI, &d.HealthInterval, &d.HealthTimeout, &d.HealthStatus, &d.HealthFails,
 		&d.HealthPassive, &d.HealthFailDur, &d.HealthMaxFails,
 		&d.LBTryDurationMs, &d.LBTryIntervalMs,
@@ -457,13 +459,6 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 		if name, ver, blocked := pqBlockingNode(ctx, db, id); blocked {
 			d.NodePQCapable = false
 			d.PQBlockingNode, d.PQBlockingVersion = name, ver
-		}
-	}
-	// Decrypt lb_cookie_secret for the edit form (SECRET-02). Legacy plaintext
-	// rows (pre-encryption) fail to decrypt and fall through unchanged.
-	if d.LBCookieSecret != "" && h.Routes.DecryptSecret != nil {
-		if dec, derr := h.Routes.DecryptSecret(d.LBCookieSecret); derr == nil {
-			d.LBCookieSecret = dec
 		}
 	}
 	d.MTLSCAs = loadMTLSCAOptions(ctx, db)
@@ -592,7 +587,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 	_ = db.QueryRowContext(ctx,
 		"SELECT COALESCE(aliases_verified,'') FROM routes WHERE id = ?", id).Scan(&aliasesVerified)
 	_ = db.QueryRowContext(ctx,
-		"SELECT COALESCE(verify_token,'') FROM routes WHERE id = ?", id).Scan(&d.VerifyToken)
+		"SELECT COALESCE(verify_token,''), domain_verified FROM routes WHERE id = ?", id).Scan(&d.VerifyToken, &d.DomainVerified)
 	if d.WildcardEnabled {
 		d.WildcardIssues = h.wildcardIssues(ctx, db, id, &d)
 		d.WildcardAliasMissing = !contains(splitHostCSV(aliasesVerified), "*."+d.WildcardZone)
@@ -774,6 +769,7 @@ func submittedHostEditData(r *http.Request, rt *routes.Service) hostEditData {
 		LBPolicy:                lbPolicy,
 		LBHeaderField:           strings.TrimSpace(f("lb_header_field")),
 		LBCookieName:            strings.TrimSpace(f("lb_cookie_name")),
+		ClearLBCookieSecret:     r.PostFormValue("lb_cookie_secret_clear") == "1",
 		LBTryDurationMs:         clampInt(atoiDefault(f("lb_try_duration_ms"), 5000), 100, 300000),
 		LBTryIntervalMs:         clampInt(atoiDefault(f("lb_try_interval_ms"), 250), 0, 60000),
 		DialTimeoutMs:           clampInt(atoiDefault(f("dial_timeout_ms"), 0), 0, 300000),
@@ -859,11 +855,11 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 		d.Groups = loadHostGroups(ctx, db)
 		d.MTLSCAs = loadMTLSCAOptions(ctx, db)
 		d.ClientTunnels = loadClientTunnels(ctx, db, clientID)
-		// Header line: these come from the stored row, not the submitted form.
+		// Reload the header and whether signing is configured without fetching the secret.
 		_ = db.QueryRowContext(ctx,
-			`SELECT r.status, COALESCE(n.name,''), COALESCE(n.public_hostname,'')
+			`SELECT r.status, COALESCE(n.name,''), COALESCE(n.public_hostname,''), COALESCE(r.lb_cookie_secret,'') <> ''
 			   FROM routes r LEFT JOIN caddy_nodes n ON n.id = r.caddy_node_id WHERE r.id = ?`, id,
-		).Scan(&d.Status, &d.NodeName, &d.NodeHost)
+		).Scan(&d.Status, &d.NodeName, &d.NodeHost, &d.HasLBCookieSecret)
 		d.PortalGroups = h.portalGroupsForRoute(ctx, sess, id, clientID)
 		if tenantScoped, provOK := h.selfProvisionScope(ctx, sess); provOK && !tenantScoped {
 			d.CustomConfigEditable = true
@@ -944,7 +940,7 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 		var aliasesDB, aliasesVerified string
 		_ = db.QueryRowContext(ctx,
 			"SELECT COALESCE(aliases,''), COALESCE(aliases_verified,'') FROM routes WHERE id = ?", id).Scan(&aliasesDB, &aliasesVerified)
-		_ = db.QueryRowContext(ctx, "SELECT COALESCE(verify_token,'') FROM routes WHERE id = ?", id).Scan(&d.VerifyToken)
+		_ = db.QueryRowContext(ctx, "SELECT COALESCE(verify_token,''), domain_verified FROM routes WHERE id = ?", id).Scan(&d.VerifyToken, &d.DomainVerified)
 		provenAliases := splitHostCSV(aliasesVerified)
 		for _, a := range splitHostCSV(aliasesDB) {
 			st := aliasHostState{Host: a, Proven: contains(provenAliases, a), Wildcard: strings.HasPrefix(a, "*.")}

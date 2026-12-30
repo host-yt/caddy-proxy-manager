@@ -34,7 +34,7 @@ func TestProxyProtocolEnabled_WithAllow(t *testing.T) {
 	cfg := BuildNodeConfig(baseRoutes(), NodeSettings{
 		ACMEEmail:              "a@b.c",
 		ProxyProtocolIn:        true,
-		ProxyProtocolAllow:     "10.0.0.0/8, 203.0.113.5/32",
+		ProxyProtocolAllow:     "10.0.0.0/08, invalid, 203.0.113.5/32",
 		ProxyProtocolTimeoutMs: 5000,
 	})
 	srv0 := srv0Of(cfg)
