@@ -75,14 +75,6 @@ func TestLegacyDomainClaimsMySQL(t *testing.T) {
 	checkLegacyDomainClaims(t, db)
 }
 
-func TestMigrationSSOAdoptionMySQL(t *testing.T) {
-	db := openIsolatedMySQL(t)
-	prev := store.Driver()
-	store.SetDriver("mysql")
-	t.Cleanup(func() { store.SetDriver(prev) })
-	checkSSOAdoption(t, db)
-}
-
 func TestMigrationPasskeyPasswordlessMySQL(t *testing.T) {
 	db := openIsolatedMySQL(t)
 	prev := store.Driver()

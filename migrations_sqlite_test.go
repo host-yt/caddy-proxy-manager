@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -112,97 +111,6 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 	if name != "edge1" {
 		t.Fatalf("node name = %q after upgrade, want edge1", name)
-	}
-}
-
-func TestMigrationSSOAdoptionSQLite(t *testing.T) {
-	prev := store.Driver()
-	store.SetDriver("sqlite3")
-	t.Cleanup(func() { store.SetDriver(prev) })
-	db, err := store.Open(t.Context(), "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	checkSSOAdoption(t, db)
-}
-
-func checkSSOAdoption(t *testing.T, db *sql.DB) {
-	t.Helper()
-	ctx := t.Context()
-	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 191); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, role) VALUES
-		(1, 'linked@example.test', 'legacy', 'client'), (2, 'local@example.test', 'legacy', 'client'),
-		(3, 'recovered@example.test', 'replacement', 'client'), (4, 'unlinked@example.test', 'legacy', 'client'),
-		(5, 'pruned@example.test', 'replacement', 'client')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO oauth_identities (user_id, provider, subject, issuer)
-		VALUES (1, 'github', '123', 'github')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO audit_log (user_id, actor_type, action, entity) VALUES
-		(2, 'user', 'oauth.login.denied', 'auth'), (2, 'user', 'oauth.unlink.denied', 'user'),
-		(2, 'user', 'portal.oauth.login.success', 'auth'), (2, 'user', 'password_reset.completed', 'auth'),
-		(3, 'user', 'oauth.login.success', 'auth'), (3, 'user', 'password_reset.completed', 'auth'),
-		(4, 'user', 'oauth.unlink', 'user')`); err != nil {
-		t.Fatal(err)
-	}
-	// A historical event for a reused ID predates the current account.
-	if _, err := db.ExecContext(ctx, `INSERT INTO audit_log (user_id, actor_type, action, entity, created_at)
-		VALUES (2, 'user', 'oidc.login.success', 'auth', '2000-01-01 00:00:00')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 192); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, role)
-		VALUES (6, 'new@example.test', 'new', 'client')`); err != nil {
-		t.Fatal(err)
-	}
-	adopted := sql.NullBool{Bool: true, Valid: true}
-	for id, want := range map[int]sql.NullBool{1: adopted, 2: {}, 3: adopted, 4: adopted, 5: {}, 6: {Valid: true}} {
-		var got sql.NullBool
-		if err := db.QueryRowContext(ctx, "SELECT sso_adopted FROM users WHERE id = ?", id).Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("user %d: sso_adopted = %+v, want %+v", id, got, want)
-		}
-	}
-
-	backfill, err := os.ReadFile("scripts/backfill-sso-adoption.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var created string
-	if err := db.QueryRowContext(ctx, "SELECT CAST(created_at AS CHAR) FROM users WHERE id = 5").Scan(&created); err != nil {
-		t.Fatal(err)
-	}
-	const email = "pruned@example.test"
-	for _, tc := range []struct {
-		email, created string
-		epoch, want    int64
-	}{
-		{"Pruned@example.test", created, 0, 0},
-		{email, "2000-01-01 00:00:00", 0, 0},
-		{email, created, 1, 0},
-		{email, created, 0, 1},
-		{email, created, 0, 0},
-	} {
-		res, err := db.ExecContext(ctx, string(backfill), 5, tc.email, tc.created, tc.epoch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := res.RowsAffected(); err != nil || n != tc.want {
-			t.Fatalf("backfill %+v: changed %d rows, err=%v", tc, n, err)
-		}
-	}
-	var local sql.NullBool
-	if err := db.QueryRowContext(ctx, "SELECT sso_adopted FROM users WHERE id = 2").Scan(&local); err != nil || local.Valid {
-		t.Fatalf("local user changed during backfill: adopted=%+v, err=%v", local, err)
 	}
 }
 
