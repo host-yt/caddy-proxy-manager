@@ -23,6 +23,12 @@ import (
 // repo publishes Caddy's UNAUTHENTICATED admin API on 2019.
 var streamDeniedPorts = map[int]struct{}{2019: {}}
 
+// IsReservedPort reports whether a port is unavailable on every backend.
+func IsReservedPort(port int) bool {
+	_, reserved := streamDeniedPorts[port]
+	return reserved
+}
+
 // InfraTargets is the fail-closed deny set of control-plane and managed-node
 // addresses. It is independent of the RFC1918 backend policy, which stays
 // permissive because tenants legitimately proxy to private backends.

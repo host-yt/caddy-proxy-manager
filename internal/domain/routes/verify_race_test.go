@@ -8,6 +8,30 @@ import (
 	"time"
 )
 
+func TestAdminVerifyDisabledDraft(t *testing.T) {
+	db := lifecycleDB(t)
+	token, err := NewVerifyToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET domain_verified=0, verify_token=? WHERE id=11", token); err != nil {
+		t.Fatal(err)
+	}
+	prev := txtContains
+	t.Cleanup(func() { txtContains = prev })
+	txtContains = func(_ context.Context, name, value string) bool {
+		return name == "_hpg-verify.offbyhand.example" && value == token
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	if _, _, err := svc.VerifyDomainToken(context.Background(), 0, 11); err != nil {
+		t.Fatal(err)
+	}
+	var verified bool
+	if err := db.QueryRow("SELECT domain_verified FROM routes WHERE id=11 AND status='disabled'").Scan(&verified); err != nil || !verified {
+		t.Fatalf("expected a verified draft still awaiting explicit enable: verified=%v err=%v", verified, err)
+	}
+}
+
 // A TXT proof for the original hostname must not verify the hostname a
 // concurrent owner edit swapped in while the lookup was in flight.
 func TestVerifyDomainTokenRejectsStaleProof(t *testing.T) {

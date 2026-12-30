@@ -92,13 +92,21 @@ A white-label tenant that owns a set of clients (and optionally its own plans + 
 
 Ownership is expressed by `clients.reseller_id` / `plans.reseller_id` / `users.reseller_id` (all `NULL` = platform-direct). A reseller-admin user (`role = 'reseller'`, or a legacy `role = 'admin'` with `reseller_id` set) sees only clients owned by its own reseller - never platform-global infrastructure or another reseller's tenants.
 
+A service can use a global plan or one owned by its client's reseller. Transfer or release a client only after changing incompatible services to a global plan. A reseller cannot edit a legacy plan while another tenant uses it. Moving a service to a different client retains global and destination-client portal groups. Protected routes with no valid groups deny access.
+
 ### ResellerPlan
 
 A reseller package: the aggregate quota + resource grant tier a reseller subscribes to (analogous to a Plesk "reseller plan" or WHM "account limits"). Distinct from a `Plan`, which caps a single client `Service`. A ResellerPlan defines:
 - `max_clients`, `max_domains_total`, `max_services_total` - aggregate caps across every client/service/route owned by the subscribed reseller (`0` = unlimited)
 - `rate_limit_rpm_cap` - ceiling a reseller's own authored plans may not exceed
 - Node pool grants (`reseller_plan_node_groups`) - which node groups the reseller's services may be placed on
-- Feature grants (`reseller_plan_features`) - which route features (`ssl`, `wildcard`, `websocket`, `path`, `external`, `waf`, `geo`, `l4`, `cache`, `rate_limit`, `dns01`, `weighted_lb`) the reseller's own plans may enable
+- Feature grants (`reseller_plan_features`) - which features (`ssl`, `wildcard`, `websocket`, `path`, `external`, `waf`, `geo`, `l4`, `cache`, `rate_limit`, `dns01`, `weighted_lb`, `egress`) a package includes
+
+Host and stream creation and edits check package grants for reseller admins, scoped admins and clients, including on global service plans. Platform admins are exempt. Existing hosts and streams continue running. Edits may keep or narrow existing features. Adding a hostname, expanding a path or listener match, or changing the listener port requires grants for the expanded use. Wildcard certificates require both `wildcard` and `dns01`. A reseller needs `egress` to enable custom outbound addresses in a service plan. An absent package grants no features.
+
+The platform reserves `_admin-self` and numeric pool suffixes for self-provisioning. New internal plans support external origins. A failed host, import or stream creation rolls back any new service.
+
+Host clones require self-provisioning permission and current feature grants. A clone starts disabled with a fresh DNS challenge and reserves node capacity and, for internal proxies, a free service port. Check the port, save the hostname, verify the TXT record and enable the host. Hosts with an expiration date cannot be cloned.
 
 Package management is platform-admin only; a super_admin must grant a package before a reseller can author its own plans.
 
@@ -106,10 +114,10 @@ Package management is platform-admin only; a super_admin must grant a package be
 
 A business limit, not a security boundary - tenant isolation is a separate concern (see Roles/scoping). Enforced at three create surfaces for any client/service/route owned by a reseller with a subscribed package:
 - **Client creation** - rejected once the reseller's client count reaches `max_clients`
-- **Service creation** - rejected once the reseller's service count reaches `max_services_total`; when `overselling_allowed` is off, the new service's plan `max_domains` must also fit the package's remaining `max_domains_total` allocation (routes are then bounded by the per-plan cap, so the aggregate holds without a per-route check)
-- **Route creation** - when `overselling_allowed` is on (or for the internal `npm`-kind plans used by the flat hosts flow, whose capacity is never pre-allocated), the real route count is checked against `max_domains_total` directly
+- **Service creation** - rejected once the reseller's service count reaches `max_services_total`. When `overselling_allowed` is off, the new service's plan `max_domains` must also fit the package's remaining `max_domains_total` allocation
+- **Route creation and cloning** - the service route count is checked against the plan's `max_domains` and the reseller's total route count against `max_domains_total`
 
-A reseller with no package subscribed, or a platform-direct client (`reseller_id IS NULL`), is never limited.
+A reseller without a package and a platform-direct client (`reseller_id IS NULL`) have no aggregate quotas.
 
 ---
 

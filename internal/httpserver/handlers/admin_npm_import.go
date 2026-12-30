@@ -13,6 +13,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
 // npmBackup is the shape we parse from an NPM "Full Backup" JSON export.
@@ -295,14 +296,15 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 	if !dryRun && h.verificationResetRequired(ctx, sess, true) {
 		ownerScope = clientID
 	}
-	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, ownerScope, planID, nodeGroupID, dryRun)
-	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, ownerScope, planID, nodeGroupID, dryRun)
+	scope := reseller.FeatureScope{Limited: sess.Restricted, ResellerID: sess.ResellerID}
+	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, ownerScope, planID, nodeGroupID, dryRun, scope)
+	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, ownerScope, planID, nodeGroupID, dryRun, scope)
 	return result
 }
 
 // importProxyHosts imports (or, in a dry run, plans) every enabled proxy host.
 func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmProxyHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool) {
+	hosts []npmProxyHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
 		if ctx.Err() != nil {
@@ -342,18 +344,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			heldNote = " (disabled: recreate the access list, then enable)"
 		}
 
-		var serviceID int64
-		if !dryRun {
-			// One service per upstream backend (matches existing admin convention).
-			id, err := ensureAdminService(ctx, db, h.Quota, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
-			if err != nil {
-				result.add(kind, name, npmActionSkipped, "service create failed")
-				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", ph.ForwardHost, err))
-				continue
-			}
-			serviceID = id
-		}
-
+		provision := h.adminServiceProvisioner(ctx, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
 		for _, domain := range ph.DomainNames {
 			if domain == "" {
 				result.add(kind, "(empty)", npmActionSkipped, "empty domain name")
@@ -369,7 +360,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				continue
 			}
 			in := routes.CreateInput{
-				ServiceID:      serviceID,
+				Scope:          scope,
 				Domain:         domain,
 				UpstreamScheme: scheme,
 				UpstreamPort:   ph.ForwardPort,
@@ -380,7 +371,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				Tag:            "npm-import",
 				Disabled:       held,
 			}
-			if _, err := h.Routes.Create(ctx, ownerScope, in); err != nil {
+			if _, err := h.Routes.CreateWithService(ctx, ownerScope, in, provision); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue
@@ -393,7 +384,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 
 // importRedirects carries NPM redirection hosts over as redirect routes.
 func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmRedirectHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool) {
+	hosts []npmRedirectHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "redirect"
 	for _, rh := range hosts {
 		if ctx.Err() != nil {
@@ -434,20 +425,8 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			result.add(kind, name, npmActionManual, "has advanced_config (raw nginx) - re-express it as route settings")
 		}
 
-		var serviceID int64
-		if !dryRun {
-			// A redirect route never dials an upstream, but every route hangs
-			// off a service; key it on the redirect target so a repeated import
-			// reuses one row.
-			id, err := ensureAdminService(ctx, db, h.Quota, clientID, target, 0, planID, nodeGroupID)
-			if err != nil {
-				result.add(kind, name, npmActionSkipped, "service create failed")
-				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", target, err))
-				continue
-			}
-			serviceID = id
-		}
-
+		// Redirects never dial, so key their service on the redirect target.
+		provision := h.adminServiceProvisioner(ctx, clientID, target, 0, planID, nodeGroupID)
 		for _, domain := range rh.DomainNames {
 			if domain == "" {
 				continue
@@ -462,7 +441,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				continue
 			}
 			in := routes.CreateInput{
-				ServiceID:    serviceID,
+				Scope:        scope,
 				Domain:       domain,
 				Kind:         "redirect",
 				RedirectURL:  dest,
@@ -471,7 +450,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				ForceHTTPS:   rh.SSLForced,
 				Tag:          "npm-import",
 			}
-			if _, err := h.Routes.Create(ctx, ownerScope, in); err != nil {
+			if _, err := h.Routes.CreateWithService(ctx, ownerScope, in, provision); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue

@@ -261,7 +261,7 @@ type hostEditData struct {
 	AliasStates    []aliasHostState
 	PendingAliases int
 	VerifyToken    string
-	DomainVerified bool
+	PendingDomain  string
 
 	CFViews []customfields.View
 
@@ -586,8 +586,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 	var aliasesVerified string
 	_ = db.QueryRowContext(ctx,
 		"SELECT COALESCE(aliases_verified,'') FROM routes WHERE id = ?", id).Scan(&aliasesVerified)
-	_ = db.QueryRowContext(ctx,
-		"SELECT COALESCE(verify_token,''), domain_verified FROM routes WHERE id = ?", id).Scan(&d.VerifyToken, &d.DomainVerified)
+	d.loadDomainProof(ctx, db)
 	if d.WildcardEnabled {
 		d.WildcardIssues = h.wildcardIssues(ctx, db, id, &d)
 		d.WildcardAliasMissing = !contains(splitHostCSV(aliasesVerified), "*."+d.WildcardZone)
@@ -940,7 +939,7 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 		var aliasesDB, aliasesVerified string
 		_ = db.QueryRowContext(ctx,
 			"SELECT COALESCE(aliases,''), COALESCE(aliases_verified,'') FROM routes WHERE id = ?", id).Scan(&aliasesDB, &aliasesVerified)
-		_ = db.QueryRowContext(ctx, "SELECT COALESCE(verify_token,''), domain_verified FROM routes WHERE id = ?", id).Scan(&d.VerifyToken, &d.DomainVerified)
+		d.loadDomainProof(ctx, db)
 		provenAliases := splitHostCSV(aliasesVerified)
 		for _, a := range splitHostCSV(aliasesDB) {
 			st := aliasHostState{Host: a, Proven: contains(provenAliases, a), Wildcard: strings.HasPrefix(a, "*.")}
@@ -969,6 +968,13 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusUnprocessableEntity)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// Show the saved hostname even when a rejected edit submitted a different one.
+func (d *hostEditData) loadDomainProof(ctx context.Context, db *sql.DB) {
+	_ = db.QueryRowContext(ctx,
+		`SELECT CASE WHEN domain_verified=0 THEN domain ELSE '' END, COALESCE(verify_token,'')
+		 FROM routes WHERE id=?`, d.RouteID).Scan(&d.PendingDomain, &d.VerifyToken)
 }
 
 // loadClientTunnels returns the active WG peers for a single client,

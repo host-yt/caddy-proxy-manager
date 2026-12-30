@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,6 +21,9 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // FOSSBillingHandlers handles provisioning calls from a FOSSBilling instance.
@@ -204,6 +208,21 @@ func (h *FOSSBillingHandlers) ProvisionClient(w http.ResponseWriter, r *http.Req
 
 // ---- Service ---------------------------------------------------------------
 
+// Compare opaque references byte-for-byte even under MySQL's default collation.
+// Prefer active subscriptions, then resumable ones, breaking ties by oldest ID.
+func fbExistingService(ctx context.Context, tx *sql.Tx, clientID int64, ref string) (int64, error) {
+	var id int64
+	var status string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id, status FROM services WHERE client_id = ? AND HEX(external_reference) = HEX(?)
+		 ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'suspended' THEN 1 ELSE 2 END, id
+		 LIMIT 1`, clientID, ref).Scan(&id, &status)
+	if err == nil && status == "terminated" {
+		return 0, routes.ErrServiceTerminated
+	}
+	return id, err
+}
+
 // ProvisionService creates a service record and assigns a plan to a client.
 // FOSSBilling sends: client_id, name, backend_ip, plan_id, port_start, port_end, [external_ref].
 func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +255,11 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		fbErr(w, http.StatusBadRequest, "port range invalid")
 		return
 	}
+	// Match VARCHAR(128) so permissive MySQL cannot truncate the retry key.
+	if utf8.RuneCountInString(in.ExternalRef) > 128 {
+		fbErr(w, http.StatusBadRequest, "external_ref must be at most 128 characters")
+		return
+	}
 
 	db := h.DB()
 	if db == nil {
@@ -257,19 +281,66 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	scope, err := featureScopeForKey(ctx, h.DB(), middleware.CallerFromContext(r.Context()), h.fbUnrestricted(ctx, r))
+	if err != nil {
+		fbErr(w, http.StatusForbidden, "scope unresolved")
+		return
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		fbErr(w, http.StatusInternalServerError, "service insert failed")
+		return
+	}
+	defer rollbackTx(tx)
+	rid, err := reseller.LockClientPlan(ctx, tx, in.ClientID, in.PlanID, scope.ResellerID)
+	if err != nil {
+		fbErr(w, http.StatusForbidden, "plan outside your scope")
+		return
+	}
+	// A retry lookup establishes MySQL's repeatable-read snapshot. Lock the
+	// reseller first so quota counts see other clients' committed creates.
+	// Without a reference, CanCreateService takes this lock before any reads.
+	if rid != 0 && in.ExternalRef != "" {
+		var locked int64
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			"SELECT id FROM resellers WHERE id=?"+store.ForUpdate(), rid).Scan(&locked); err != nil {
+			fbErr(w, http.StatusInternalServerError, "reseller lookup failed")
+			return
+		}
+	}
+	// The client lock serializes retries.
+	var extRef sql.NullString
+	if in.ExternalRef != "" {
+		existingID, err := fbExistingService(ctx, tx, in.ClientID, in.ExternalRef)
+		switch {
+		case err == nil:
+			fbJSON(w, http.StatusOK, map[string]any{"service_id": existingID})
+			return
+		case errors.Is(err, routes.ErrServiceTerminated):
+			fbErr(w, http.StatusConflict, "service for this external_ref is terminated")
+			return
+		case !errors.Is(err, sql.ErrNoRows):
+			fbErr(w, http.StatusInternalServerError, "service lookup failed")
+			return
+		}
+		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
+	}
+	if rid != 0 {
+		q := quota.Service{DB: h.DB}
+		if err := q.CanCreateService(ctx, tx, rid, in.PlanID); err != nil {
+			fbErr(w, http.StatusForbidden, "service quota reached or check failed")
+			return
+		}
+	}
 	var nodeGroupID int64
-	if err := db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT node_group_id FROM plans WHERE id = ?", in.PlanID,
 	).Scan(&nodeGroupID); err != nil {
 		fbErr(w, http.StatusBadRequest, "plan not found")
 		return
 	}
 
-	var extRef sql.NullString
-	if in.ExternalRef != "" {
-		extRef = sql.NullString{String: in.ExternalRef, Valid: true}
-	}
-	res, err := db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end,
 		   plan_id, node_group_id, status, external_reference)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
@@ -279,7 +350,11 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		fbErr(w, http.StatusInternalServerError, "service insert failed")
 		return
 	}
-	svcID, _ := res.LastInsertId()
+	svcID, err := res.LastInsertId()
+	if err != nil || tx.Commit() != nil {
+		fbErr(w, http.StatusInternalServerError, "service insert failed")
+		return
+	}
 
 	uid := apiCallerID(r)
 	audit.Write(ctx, db, nil, r, audit.Entry{
@@ -320,8 +395,9 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
+	unrestricted := h.fbUnrestricted(ctx, r)
 	var ownerScope int64
-	if !h.fbUnrestricted(ctx, r) {
+	if !unrestricted {
 		db := h.DB()
 		if db == nil || db.QueryRowContext(ctx, "SELECT client_id FROM services WHERE id = ?", in.ServiceID).Scan(&ownerScope) != nil ||
 			ownerScope == 0 || !h.fbAllowClient(ctx, r, ownerScope) {
@@ -329,7 +405,14 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+
+	scope, err := featureScopeForKey(ctx, h.DB(), middleware.CallerFromContext(r.Context()), unrestricted)
+	if err != nil {
+		fbErr(w, http.StatusForbidden, "scope unresolved")
+		return
+	}
 	id, err := h.Routes.Create(ctx, ownerScope, routes.CreateInput{
+		Scope:        scope,
 		ServiceID:    in.ServiceID,
 		UpstreamPort: in.UpstreamPort,
 		Domain:       in.Domain,
@@ -340,12 +423,16 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	})
 	if err != nil {
 		switch {
+		case errors.As(err, &reseller.ErrPlanBounds{}):
+			fbErr(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, routes.ErrPortOutOfRange):
 			fbErr(w, http.StatusBadRequest, "port out of range")
 		case errors.Is(err, routes.ErrPortInUse):
 			fbErr(w, http.StatusConflict, "port already in use by another route")
 		case errors.Is(err, routes.ErrInvalidDomain):
 			fbErr(w, http.StatusBadRequest, "invalid domain")
+		case errors.Is(err, routes.ErrUnsafePlaceholder):
+			fbErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, routes.ErrDomainTaken):
 			fbErr(w, http.StatusConflict, "domain already mapped")
 		case errors.Is(err, routes.ErrNoNodeFound):

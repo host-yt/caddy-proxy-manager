@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -138,23 +139,33 @@ func (h *AdminHandlers) HostsToggle(w http.ResponseWriter, r *http.Request) {
 
 func chiURLParamHosts(r *http.Request, key string) string { return chi.URLParam(r, key) }
 
-// cloneSkipColumns are the route columns a clone never copies: auto-generated
-// values, per-route hostnames/ownership proof, and the two node-operator
-// fields (custom_config, waf_directives) whose write is super_admin-gated - a
-// clone must not be a way around that gate.
+// cloneSkipColumns excludes generated values, lifecycle state, hostnames
+// and ownership proof. Cloning must also respect the super_admin gate on
+// custom_config and waf_directives.
 var cloneSkipColumns = map[string]bool{
 	"id": true, "created_at": true, "updated_at": true, "route_binding": true,
+	"disabled_reason": true, "expires_at": true,
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
 	"custom_config": true, "waf_directives": true,
+	"waf_quarantined_at": true, "waf_quarantine_reason": true, "waf_quarantine_fingerprint": true,
 	"aliases": true, "aliases_verified": true,
-	"domain_verified": true, "verify_token": true, "claim_scope": true,
+	"domain_verified": true, "verify_token": true, "upstream_port": true, "claim_scope": true,
 }
 
-// HostsClone copies an existing route row into a new inactive clone.
-// Uses information_schema to build a dynamic INSERT so future column additions don't require handler changes.
+// Release the schema query's connection before starting the clone transaction.
+func cloneRouteColumns(ctx context.Context, db *sql.DB) (cols []string, err error) {
+	rows, err := db.QueryContext(ctx, "SELECT * FROM routes WHERE 1=0")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close(), rows.Err()) }()
+	return rows.Columns()
+}
+
+// HostsClone copies a route into a disabled draft.
 func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
-	if h.DB() == nil {
-		http.Error(w, "no db", http.StatusServiceUnavailable)
+	if h.DB() == nil || h.Routes == nil {
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
 		return
 	}
 	sess := middleware.SessionFromContext(r.Context())
@@ -162,34 +173,30 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	// Scoped admins may only clone routes within their assigned clients.
-	if !h.scopeCheckRoute(ctx, sess, id) {
+	tenant, ok := h.selfProvisionScope(ctx, sess)
+	if !ok || !h.scopeCheckRoute(ctx, sess, id) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
-	// Verify route exists and fetch its domain for the audit entry.
 	var domain string
-	if err := db.QueryRowContext(ctx, "SELECT domain FROM routes WHERE id=?", id).Scan(&domain); err != nil {
+	var serviceID, clientID int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT r.domain, r.service_id, s.client_id FROM routes r JOIN services s ON s.id=r.service_id
+		 WHERE r.id=?`, id).Scan(&domain, &serviceID, &clientID); err != nil {
 		http.NotFound(w, r)
 		return
 	}
 
-	// Discover columns at runtime so the clone stays correct after migrations.
-	colRows, err := db.QueryContext(ctx,
-		`SELECT COLUMN_NAME FROM information_schema.COLUMNS
-		 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='routes'
-		 ORDER BY ORDINAL_POSITION`)
+	allCols, err := cloneRouteColumns(ctx, db)
 	if err != nil {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
-	defer func() { _ = colRows.Close() }()
-	var allCols []string
-	for colRows.Next() {
-		var c string
-		_ = colRows.Scan(&c)
-		allCols = append(allCols, c)
+	token, err := routes.NewVerifyToken()
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: could not generate verification token")
+		return
 	}
 
 	// Columns excluded from the copy (auto-generated or intentionally reset).
@@ -197,11 +204,13 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	// Columns where the cloned value differs from the source.
 	override := map[string]string{
 		"domain":           `CONCAT('clone-of-', domain)`,
-		"status":           `'inactive'`,
+		"status":           `'disabled'`,
 		"maintenance_mode": `0`,
 	}
 	insertCols := make([]string, 0, len(allCols))
 	selectExprs := make([]string, 0, len(allCols))
+	insertCols = append(insertCols, "verify_token", "upstream_port")
+	selectExprs = append(selectExprs, "?", "?")
 	for _, c := range allCols {
 		if skip[c] {
 			continue
@@ -213,6 +222,7 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 			selectExprs = append(selectExprs, c)
 		}
 	}
+	//nolint:gosec // Only schema column names and fixed expressions.
 	cloneSQL := "INSERT INTO routes (" + strings.Join(insertCols, ",") + ") SELECT " +
 		strings.Join(selectExprs, ",") + " FROM routes WHERE id=?"
 	tx, err := db.BeginTx(ctx, nil)
@@ -220,23 +230,46 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
-	// The copied port must still be inside the service range, checked under the
-	// same service lock a range change takes.
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) && h.Logger != nil {
+			h.Logger.Warn("clone rollback failed", "err", err)
+		}
+	}()
+	rid, err := h.Routes.CheckDomainQuotas(ctx, tx, serviceID, clientID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	if tenant && rid != sess.ResellerID {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	// CheckDomainQuotas locks the service first, matching the lock order for edits.
 	var st routes.RouteState
-	var serviceID, nodeID int64
-	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
-	if err := tx.QueryRowContext(ctx,
-		"SELECT service_id, caddy_node_id, COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port FROM routes WHERE id=?"+store.ForUpdate(), id,
-	).Scan(&serviceID, &nodeID, &st.Kind, &st.External, &st.UpstreamPort); err != nil {
+	var ephemeral bool
+	var ssoPaths, publicPaths string
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port, expires_at IS NOT NULL,
+		        COALESCE(path_prefix,''), COALESCE(sso_paths,''), COALESCE(portal_public_paths,'')
+		 FROM routes WHERE id=? AND service_id=?`+store.ForUpdate(), id, serviceID,
+	).Scan(&st.Kind, &st.External, &st.UpstreamPort, &ephemeral, &st.PathPrefix, &ssoPaths, &publicPaths); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	if err := routes.CheckLockedPort(ctx, tx, serviceID, st); err != nil {
+	if ephemeral {
+		redirectWithFlash(w, r, "/admin/hosts", "", "Hosts with an expiration date cannot be cloned.")
+		return
+	}
+	if !caddyapi.ValidPathMatcher(st.PathPrefix) || !caddyapi.ValidPathMatcher(ssoPaths) || !caddyapi.ValidPathMatcher(publicPaths) {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+routes.ErrUnsafePlaceholder.Error())
+		return
+	}
+	port, err := routes.ClonePort(ctx, tx, serviceID, st)
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	res, err := tx.ExecContext(ctx, cloneSQL, id)
+	res, err := tx.ExecContext(ctx, cloneSQL, token, port, id) //nolint:gosec // Schema columns and fixed expressions.
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
@@ -246,17 +279,17 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed")
 		return
 	}
-	claim, err := tx.ExecContext(ctx,
-		"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes", nodeID)
-	if err != nil {
+	if tenant {
+		if err := routes.CheckClonedFeatures(ctx, tx, newID, rid); err != nil {
+			redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+			return
+		}
+	}
+	if err := routes.DetachRetiredRouteID(ctx, tx, newID); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	if n, err := claim.RowsAffected(); err != nil || n != 1 {
-		redirectWithFlash(w, r, "/admin/hosts", "", routes.ErrNodeAtCapacity.Error())
-		return
-	}
-	if err := routes.DetachRetiredRouteID(ctx, tx, newID); err != nil {
+	if err := h.Routes.PlaceClone(ctx, tx, newID); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
@@ -269,7 +302,7 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		EntityID: itoa64(newID),
 		Meta:     map[string]any{"source_id": id, "domain": "clone-of-" + domain},
 	})
-	redirectWithFlash(w, r, fmt.Sprintf("/admin/hosts/%d/edit", newID), "Route cloned - update domain + activate.", "")
+	redirectWithFlash(w, r, fmt.Sprintf("/admin/hosts/%d/edit", newID), "Draft cloned. Check the upstream port, save the domain, then verify and enable the host.", "")
 }
 
 // HostsToggleMaintenance flips maintenance_mode for a single route and resyncs Caddy.
@@ -749,7 +782,10 @@ func (h *AdminHandlers) HostsRetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if err := h.Routes.VerifyDNS(ctx, 0, id); err != nil {
+	if err := h.Routes.VerifyDNS(ctx, 0, id); errors.Is(err, routes.ErrVerifyTokenMissing) {
+		redirectWithFlash(w, r, "/admin/hosts/"+itoa64(id)+"/edit", "", "Domain not verified. Publish the TXT record shown on the host and retry.")
+		return
+	} else if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "retry failed: "+sanitizeErr(err))
 		return
 	}

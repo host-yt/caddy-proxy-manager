@@ -3,9 +3,12 @@ package reseller
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // openDB builds the minimal schema the Store touches (resellers + reseller_id
@@ -26,6 +29,7 @@ func openDB(t *testing.T) func() *sql.DB {
 		`INSERT INTO reseller_plans (name) VALUES ('Unlimited')`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
+		`CREATE TABLE services (client_id INTEGER, plan_id INTEGER)`,
 		`CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE, password_hash TEXT,
 			password_set INTEGER, role TEXT, full_name TEXT, is_active INTEGER, reseller_id INTEGER,
 			is_restricted INTEGER DEFAULT 0, auth_epoch INTEGER DEFAULT 0)`,
@@ -99,6 +103,33 @@ func TestCreateWithOwnerAtomic(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(*) FROM resellers`).Scan(&after)
 	if after != before {
 		t.Fatalf("orphan reseller left behind: %d -> %d", before, after)
+	}
+}
+
+func TestTransferRequiresCompatiblePlan(t *testing.T) {
+	db := openDB(t)
+	s := New(db)
+	ctx := context.Background()
+	a, b := int64(7), int64(8)
+	if err := s.AssignClient(ctx, 100, &a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db().Exec("UPDATE plans SET reseller_id=7; INSERT INTO services VALUES (100,200)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, dst := range []*int64{&b, nil} {
+		if err := s.AssignClient(ctx, 100, dst); !errors.Is(err, ErrForeignPlan) {
+			t.Fatalf("transfer: %v", err)
+		}
+		if ids, err := s.ClientIDs(ctx, a); err != nil || len(ids) != 1 {
+			t.Fatalf("ownership changed: %v, %v", ids, err)
+		}
+	}
+	if _, err := db().Exec("UPDATE plans SET reseller_id=NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AssignClient(ctx, 100, &b); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -177,6 +208,9 @@ func TestDeleteResetsOwnership(t *testing.T) {
 }
 
 func TestValidatePlanBounds(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	dbf := openDB(t)
 	db := dbf()
 	for _, q := range []string{

@@ -23,6 +23,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/accesslog"
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/deployment"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
@@ -30,6 +31,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
@@ -1000,7 +1002,7 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(newPath, "/") {
 			newPath = "/" + newPath
 		}
-		if strings.Contains(newPath, "..") {
+		if strings.Contains(newPath, "..") || !caddyapi.ValidPathMatcher(newPath) {
 			redirectWithFlash(w, r, editURL, "", "invalid path prefix")
 			return
 		}
@@ -1072,7 +1074,7 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, editURL, "", "update failed")
 		return
 	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
+	defer rollbackTx(tx)
 	// Re-check the port under the service lock: a concurrent range change may
 	// have narrowed the service since the unlocked read above.
 	if ls, le, lerr := routes.LockServicePortRange(ctx, tx, serviceID); lerr != nil {
@@ -1080,6 +1082,11 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if newPort < ls || newPort > le {
 		redirectWithFlash(w, r, editURL, "", fmt.Sprintf("port must be in range %d-%d", ls, le))
+		return
+	}
+	features, err := routes.LockFeatures(ctx, tx, reseller.FeatureScope{Limited: true, ClientID: clientID}, serviceID, id)
+	if err != nil {
+		redirectWithFlash(w, r, editURL, "", "update failed")
 		return
 	}
 	if domainChanged {
@@ -1111,6 +1118,10 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, editURL, "", "update failed")
 		return
 	}
+	if err := features.Check(ctx, tx, id); err != nil {
+		redirectWithFlash(w, r, editURL, "", mapRouteErr(err))
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		redirectWithFlash(w, r, editURL, "", "update failed")
 		return
@@ -1140,6 +1151,8 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 
 func mapRouteErr(err error) string {
 	switch {
+	case errors.Is(err, routes.ErrUnsafePlaceholder), errors.As(err, &reseller.ErrPlanBounds{}):
+		return err.Error()
 	case errors.Is(err, routes.ErrPortOutOfRange):
 		return "Port is outside your allowed range."
 	case errors.Is(err, routes.ErrPortInUse):

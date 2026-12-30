@@ -18,6 +18,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -42,8 +43,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Needed up front: a validation failure anywhere below re-renders the edit
 	// form, which needs this route's owning client to reload its reference data.
 	var ownerClientID int64
-	_ = h.DB().QueryRowContext(r.Context(),
-		`SELECT s.client_id FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = ?`, id).Scan(&ownerClientID)
+	if err := h.DB().QueryRowContext(r.Context(),
+		`SELECT s.client_id FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = ?`, id).Scan(&ownerClientID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	_ = r.ParseForm()
 	domain := strings.TrimSpace(strings.ToLower(r.FormValue("domain")))
 	pathPrefix := strings.TrimSpace(r.FormValue("path_prefix"))
@@ -532,7 +536,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "maintenance_allow", "maintenance allow: "+sanitizeErr(errMA))
 		return
 	}
-	ssoPaths := sanitizePathList(r.FormValue("sso_paths"))
+	ssoPaths, pathErr := sanitizePathList(r.FormValue("sso_paths"))
+	if pathErr != nil {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "sso_paths", pathErr.Error())
+		return
+	}
 	ssoHosts, errHosts := sanitizeHostList(r.FormValue("sso_hosts"))
 	if errHosts != nil {
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "sso_hosts", errHosts.Error())
@@ -542,7 +550,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Built-in portal toggle + selected group IDs.
 	portalProtect := r.FormValue("portal_protect") == "1"
 	// Empty = no exceptions; every protected request hits the verifier.
-	portalPublicPathsVal := sanitizePathList(r.FormValue("portal_public_paths"))
+	portalPublicPathsVal, pathErr := sanitizePathList(r.FormValue("portal_public_paths"))
+	if pathErr != nil {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "portal_public_paths", pathErr.Error())
+		return
+	}
 	var portalGroupIDs []int64
 	for _, v := range r.Form["portal_group_ids"] {
 		if gid, perr := strconv.ParseInt(v, 10, 64); perr == nil && gid > 0 {
@@ -662,7 +674,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(pathPrefix, "/") {
 			pathPrefix = "/" + pathPrefix
 		}
-		if strings.Contains(pathPrefix, "..") {
+		if strings.Contains(pathPrefix, "..") || !caddyapi.ValidPathMatcher(pathPrefix) {
 			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "path_prefix", "invalid path prefix")
 			return
 		}
@@ -1099,14 +1111,20 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Scope resolution may query the DB. Do it before taking the writer connection.
-	needsProof := h.verificationResetRequired(ctx, sess, true)
+	_, all, scopeOK := h.adminClientScope(ctx, sess)
+	if !scopeOK || sess == nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	scope := reseller.FeatureScope{Limited: !all, ResellerID: sess.ResellerID, ClientID: ownerClientID}
+	needsProof := !all
 	tx, txErr := h.DB().BeginTx(ctx, nil)
 	if txErr != nil {
 		h.Logger.Warn("host update: begin tx", "id", id, "err", txErr)
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 		return
 	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
+	defer rollbackTx(tx)
 
 	if requireClientCert && !routes.LockedCAValid(ctx, tx, mtlsCAID, caPEM) {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected mTLS CA is not active - upload a certificate first")
@@ -1115,7 +1133,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// The port check above ran unlocked; a concurrent range change could have
 	// narrowed the service since.
-	if err := routes.CheckLockedPort(ctx, tx, serviceID, routes.RouteState{
+	if err := routes.CheckLockedPort(ctx, tx, serviceID, id, routes.RouteState{
 		Kind: kind, External: external, UpstreamPort: port,
 	}); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", sanitizeErr(err))
@@ -1138,10 +1156,12 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Reject a stale matcher before applying any part of this save. The lock
 	// also keeps alias proofs current through either UPDATE branch below.
 	var liveDomain, livePath, liveAliases, liveVerified string
+	var verified, hasToken bool
 	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
-		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,''), COALESCE(aliases_verified,'')
+		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,''), COALESCE(aliases_verified,''),
+		        domain_verified, COALESCE(verify_token,'') <> ''
 		   FROM routes WHERE id=? AND service_id=?`+store.ForUpdate(), id, serviceID,
-	).Scan(&liveDomain, &livePath, &liveAliases, &liveVerified); err != nil ||
+	).Scan(&liveDomain, &livePath, &liveAliases, &liveVerified, &verified, &hasToken); err != nil ||
 		liveDomain != oldDomain || livePath != oldPath || liveAliases != oldAliases {
 		redirectWithFlash(w, r, editPath, "", "route changed during edit, reload and retry")
 		return
@@ -1153,17 +1173,19 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if clash != "" {
-			_ = tx.Rollback() // Rendering the form needs the SQLite connection.
+			rollbackTx(tx) // Rendering the form needs the SQLite connection.
 			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "aliases", "alias "+clash+" is already used by another route")
 			return
 		}
 	}
 
-	// A matcher change re-arms ownership proof for every non-platform caller:
-	// otherwise a scoped admin re-points a verified route at a victim hostname
-	// and the next resync serves it. Reset rides the same tx as the edit so no
-	// resync window ever sees the new domain still flagged verified.
-	resetVerification := matcherChanged && needsProof
+	features, featureErr := routes.LockFeatures(ctx, tx, scope, serviceID, id)
+	if featureErr != nil {
+		redirectWithFlash(w, r, editPath, "", "update failed")
+		return
+	}
+	// Unverified drafts need a fresh challenge on rename, even for platform admins.
+	resetVerification := (matcherChanged && needsProof) || (!verified && (matcherChanged || !hasToken))
 	// Aliases carry their own proof. Only a full platform admin is trusted to
 	// name a hostname outright; for anyone else a newly added alias stays
 	// unproven, so it is neither emitted nor eligible for a certificate.
@@ -1381,13 +1403,55 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if resetVerification {
 		if _, rerr := tx.ExecContext(ctx,
-			`UPDATE routes SET domain_verified=0, verify_token=?, status='pending_dns',
+			`UPDATE routes SET domain_verified=0, verify_token=?,
+			        status=CASE WHEN status='disabled' THEN 'disabled' ELSE 'pending_dns' END,
 			        ssl_issued_at=NULL, last_error='domain ownership not verified'
 			 WHERE id=?`, verifyToken, id); rerr != nil {
 			h.Logger.Warn("host update: verification reset", "id", id, "err", rerr)
 			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 			return
 		}
+	}
+	// Location rules and weighted upstreams share the host's feature check.
+	{
+		_, e1 := tx.ExecContext(ctx, `DELETE FROM route_upstreams WHERE route_id = ?`, id)
+		var e2 error
+		for i, u := range newUpstreams {
+			enInt := 0
+			if u.Enabled {
+				enInt = 1
+			}
+			// Per-upstream passive health columns are left at their defaults:
+			// stock Caddy cannot honor them, so the UI no longer sets them.
+			if _, e2 = tx.ExecContext(ctx,
+				`INSERT INTO route_upstreams
+				 (route_id, host, port, weight, max_requests, enabled, sort_order)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				id, u.Host, u.Port, u.Weight, u.MaxRequests, enInt, i); e2 != nil {
+				break
+			}
+		}
+		_, e3 := tx.ExecContext(ctx, `DELETE FROM route_location_rules WHERE route_id = ?`, id)
+		var e4 error
+		for i, rule := range newLocationRules {
+			if _, e4 = tx.ExecContext(ctx,
+				`INSERT INTO route_location_rules
+				 (route_id, sort_order, path_glob, action, upstream_scheme, upstream_host, upstream_port, redirect_url, redirect_code, rewrite_uri)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				id, i, rule.Path, rule.Action, rule.UpstreamScheme, nullableString(rule.UpstreamHost), nullableInt(rule.UpstreamPort),
+				nullableString(rule.RedirectURL), rule.RedirectCode, nullableString(rule.RewriteURI)); e4 != nil {
+				break
+			}
+		}
+		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
+			h.Logger.Warn("host child rules rewrite failed", "id", id, "err", firstErr(e1, e2, e3, e4))
+			redirectWithFlash(w, r, editPath, "", "update failed")
+			return
+		}
+	}
+	if err := features.Check(ctx, tx, id); err != nil {
+		redirectWithFlash(w, r, editPath, "", sanitizeErr(err))
+		return
 	}
 	if cerr := tx.Commit(); cerr != nil {
 		if strings.Contains(cerr.Error(), "Duplicate entry") {
@@ -1434,45 +1498,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			EntityID: itoa64(id),
 			Meta:     map[string]any{"enabled": requireClientCert},
 		})
-	}
-	// Rewrite child collections atomically (DELETE+INSERT in a tx) so a partial
-	// failure can't leave an empty upstream pool or half-applied location rules.
-	if tx, txErr := h.DB().BeginTx(ctx, nil); txErr == nil {
-		_, e1 := tx.ExecContext(ctx, `DELETE FROM route_upstreams WHERE route_id = ?`, id)
-		var e2 error
-		for i, u := range newUpstreams {
-			enInt := 0
-			if u.Enabled {
-				enInt = 1
-			}
-			// Per-upstream passive health columns are left at their defaults:
-			// stock Caddy cannot honor them, so the UI no longer sets them.
-			if _, e2 = tx.ExecContext(ctx,
-				`INSERT INTO route_upstreams
-				 (route_id, host, port, weight, max_requests, enabled, sort_order)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				id, u.Host, u.Port, u.Weight, u.MaxRequests, enInt, i); e2 != nil {
-				break
-			}
-		}
-		_, e3 := tx.ExecContext(ctx, `DELETE FROM route_location_rules WHERE route_id = ?`, id)
-		var e4 error
-		for i, rule := range newLocationRules {
-			if _, e4 = tx.ExecContext(ctx,
-				`INSERT INTO route_location_rules
-				 (route_id, sort_order, path_glob, action, upstream_scheme, upstream_host, upstream_port, redirect_url, redirect_code, rewrite_uri)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				id, i, rule.Path, rule.Action, rule.UpstreamScheme, nullableString(rule.UpstreamHost), nullableInt(rule.UpstreamPort),
-				nullableString(rule.RedirectURL), rule.RedirectCode, nullableString(rule.RewriteURI)); e4 != nil {
-				break
-			}
-		}
-		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-			_ = tx.Rollback()
-			h.Logger.Warn("host child rules rewrite failed", "id", id, "err", firstErr(e1, e2, e3, e4))
-		} else {
-			_ = tx.Commit()
-		}
 	}
 	// DNS steering: additive UPDATE (like portal_protect below) so a failure
 	// here can't roll back the rest of the host edit. Other roles never see the

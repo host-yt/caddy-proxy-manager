@@ -430,6 +430,20 @@ func BuildRoute(r Route) map[string]any {
 	return withStreamCloseDelay(buildRoute(r))
 }
 
+// RoutePathMatchers returns the paths served by a prefix, or nil for all paths.
+func RoutePathMatchers(prefix string, external, strip bool) []string {
+	if prefix == "" {
+		return nil
+	}
+	// Compare grants and scope deny routes using the same literal stored path.
+	prefix = pathBraceEscaper.Replace(prefix)
+	// A stripped prefix must end on a segment boundary: /tok never /tokX.
+	if p := strings.TrimSuffix(prefix, "/"); external && strip && p != "" {
+		return []string{p, p + "/*"}
+	}
+	return []string{prefix + "*"}
+}
+
 func buildRoute(r Route) map[string]any {
 	r, _ = StripTenantCredentialPlaceholders(r)
 	// mTLS is a property of the TLS handshake, and srv0 also listens on :80.
@@ -441,12 +455,8 @@ func buildRoute(r Route) map[string]any {
 		r.ForceHTTPS = true
 	}
 	match := map[string]any{"host": r.Hosts}
-	if r.PathPrefix != "" {
-		match["path"] = []string{r.PathPrefix + "*"}
-		// A stripped prefix must end on a segment boundary: /tok never /tokX.
-		if p := strings.TrimSuffix(r.PathPrefix, "/"); r.External && r.StripPathPrefix && p != "" {
-			match["path"] = []string{p, p + "/*"}
-		}
+	if paths := RoutePathMatchers(r.PathPrefix, r.External, r.StripPathPrefix); len(paths) > 0 {
+		match["path"] = paths
 	}
 
 	// Fail closed: a stored custom chain the allow-list rejects may have been
@@ -992,7 +1002,8 @@ func buildRoute(r Route) map[string]any {
 		hr := map[string]any{
 			"match": map[string]any{"status_code": []int{2}},
 		}
-		if h := ssoCopyHeadersHandle(r.SSOCopyHeaders); h != nil {
+		h, strip := ssoCopyHeadersHandle(r.SSOCopyHeaders)
+		if h != nil {
 			hr["routes"] = []any{
 				map[string]any{"handle": h},
 			}
@@ -1091,7 +1102,7 @@ func buildRoute(r Route) map[string]any {
 		// Per-route SSO scope: narrow the gate to specific paths and/or
 		// hosts. Both filters AND with the static/XHR negation above.
 		if len(r.SSOPaths) > 0 {
-			ssoMatch["path"] = r.SSOPaths
+			ssoMatch["path"] = literalPathMatchers(r.SSOPaths)
 		}
 		// An invalid stored scope must leave all hosts gated.
 		if hosts, ok := NormalizeHostMatchers(r.SSOHosts); ok && len(hosts) > 0 {
@@ -1107,6 +1118,13 @@ func buildRoute(r Route) map[string]any {
 		var ssoMatchers []any
 		if !r.SSOStrictMode {
 			ssoMatchers = []any{ssoMatch}
+		}
+		// Only the IdP may supply identity headers, even outside the gate's scope.
+		if len(strip) > 0 {
+			handlers = append(handlers, map[string]any{
+				"handler": "headers",
+				"request": map[string]any{"delete": strip},
+			})
 		}
 		handlers = append(handlers, forwardAuthGate(fwd, "/outpost.goauthentik.io/auth/caddy", ssoMatchers))
 	}
@@ -1624,11 +1642,9 @@ func SSODialTarget(r Route) (host string, port int, ok bool) {
 	return h, n, true
 }
 
-// ValidHeaderName reports whether s is an RFC 9110 field-name token. Copy
-// header names are emitted as header keys and inside a replacer placeholder,
-// so anything else (braces included) is dropped.
+// ValidHeaderName requires a field-name token without Caddy delete wildcards.
 func ValidHeaderName(s string) bool {
-	if s == "" {
+	if s == "" || strings.HasPrefix(s, "*") || strings.HasSuffix(s, "*") {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -1706,7 +1722,7 @@ func buildLocationSubroute(r Route, defaultPrimary map[string]any, fallbackPre [
 }
 
 func buildLocationRuleRoute(rule LocationRule, defaultPrimary map[string]any) (map[string]any, bool) {
-	paths := locationPathMatchers(rule.Path)
+	paths := locationPathMatchers(pathBraceEscaper.Replace(rule.Path))
 	if len(paths) == 0 {
 		return nil, false
 	}
@@ -2161,26 +2177,29 @@ func msDur(n, defMs int) string {
 	return itoa(n) + "ms"
 }
 
-// ssoCopyHeadersHandle returns the JSON form Caddy accepts for copying
-// selected IdP auth-response headers into the upstream request.
-func ssoCopyHeadersHandle(hdrs []string) []any {
+// Keep credentials available for the IdP and the application's own auth.
+func ssoCopyHeadersHandle(hdrs []string) ([]any, []string) {
 	set := map[string]any{}
+	strip := make([]string, 0, len(hdrs))
 	for _, h := range hdrs {
 		k := strings.TrimSpace(h)
 		if !ValidHeaderName(k) {
 			continue
 		}
 		set[k] = []string{"{http.reverse_proxy.header." + k + "}"}
+		if !strings.EqualFold(k, "Authorization") && !strings.EqualFold(k, "Cookie") {
+			strip = append(strip, k)
+		}
 	}
 	if len(set) == 0 {
-		return nil
+		return nil, nil
 	}
 	return []any{
 		map[string]any{
 			"handler": "headers",
 			"request": map[string]any{"set": set},
 		},
-	}
+	}, strip
 }
 
 // portalCookieName is the panel's access-portal session cookie
@@ -2300,7 +2319,7 @@ func buildPortalForwardAuth(r Route) []any {
 			// Gate everything except the declared public paths...
 			map[string]any{
 				"method": []string{"GET", "HEAD"},
-				"not":    []any{map[string]any{"path": r.PortalPublicPaths}},
+				"not":    []any{map[string]any{"path": literalPathMatchers(r.PortalPublicPaths)}},
 			},
 			// ...and, since matcher sets OR, gate every unsafe method even
 			// there: a POST under /assets/* is a handler, not a subresource.

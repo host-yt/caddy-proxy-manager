@@ -13,6 +13,8 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -281,34 +283,51 @@ func ensureAdminClient(ctx context.Context, db *sql.DB, userID, resellerID int64
 // in the supplied node_group on first call. The plan is kind=npm with
 // no caps so admin hosts never trip plan limits.
 func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64, error) {
-	// Plans are keyed by (name, node_group_id). Without the group filter,
-	// the first call wins and subsequent groups silently inherit the wrong
-	// node_group - services then get placed against routes the wrong
-	// caddy node owns and the resync loop fights itself.
-	// Platform-owned rows only: a reseller-authored plan under this name would
-	// otherwise hand its settings (SSL off, ...) to every admin-created host.
-	// Such a row now makes the INSERT below fail (plans.name is unique)
-	// instead of being adopted.
-	var id int64
-	err := db.QueryRowContext(ctx,
-		"SELECT id FROM plans WHERE name = ? AND node_group_id = ? AND reseller_id IS NULL LIMIT 1",
-		internalAdminPlanName, nodeGroupID).Scan(&id)
-	if err == nil {
+	// The name is unique across pools. Keep the original name where possible.
+	for _, name := range []string{internalAdminPlanName, internalAdminPlanName + "-" + strconv.FormatInt(nodeGroupID, 10)} {
+		var id int64
+		var stored string
+		lookup := func() error {
+			return db.QueryRowContext(ctx,
+				"SELECT id, name FROM plans WHERE name=? AND node_group_id=? AND reseller_id IS NULL",
+				name, nodeGroupID).Scan(&id, &stored)
+		}
+		if err := lookup(); err == nil {
+			if stored == name {
+				return id, nil
+			}
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		res, err := db.ExecContext(ctx,
+			`INSERT INTO plans (name, kind, max_domains, max_ports, ssl_enabled,
+			   path_routing_enabled, wildcard_enabled, websocket_enabled, external_proxy_enabled, node_group_id)
+			 VALUES (?, 'npm', 1000000, 1000000, 1, 1, 1, 1, 1, ?)`, name, nodeGroupID)
+		if err == nil {
+			return res.LastInsertId()
+		}
+		// A concurrent first use may have won the insert.
+		if lookup() == nil && stored == name {
+			return id, nil
+		}
+		if !strings.Contains(err.Error(), "Duplicate entry") && !strings.Contains(err.Error(), "UNIQUE constraint") {
+			return 0, err
+		}
+	}
+	return 0, errors.New("admin plan name unavailable")
+}
+
+// Hosts and imports both provision inside the route creation transaction.
+func (h *AdminHandlers) adminServiceProvisioner(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID int64) func(*sql.Tx) (int64, error) {
+	return func(tx *sql.Tx) (int64, error) {
+		id, err := ensureAdminService(ctx, tx, h.Quota, clientID, backendIP, port, planID, nodeGroupID)
+		if err != nil {
+			h.Logger.Error("admin hosts: ensure service", "err", err)
+			return 0, errors.New("could not provision admin service")
+		}
 		return id, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
-	}
-	res, err := db.ExecContext(ctx,
-		`INSERT INTO plans (name, kind, max_domains, max_ports, ssl_enabled,
-		   path_routing_enabled, wildcard_enabled, websocket_enabled, node_group_id)
-		 VALUES (?, 'npm', 1000000, 1000000, 1, 1, 1, 1, ?)`,
-		internalAdminPlanName, nodeGroupID)
-	if err != nil {
-		return 0, err
-	}
-	id, _ = res.LastInsertId()
-	return id, nil
 }
 
 // ensureAdminService finds or creates a services row keyed on
@@ -320,12 +339,27 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 // new services on demand; deleting the last route does not GC the
 // service (cheap, lets the admin reuse it later). A new service counts against
 // the owning reseller's service cap, checked in the transaction that inserts it.
-func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+func ensureAdminService(ctx context.Context, tx *sql.Tx, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+	// Serialize first use before looking up the backend. A competing request
+	// may have committed the service while we waited for the client lock.
+	resellerID, err := reseller.LockClientPlan(ctx, tx, clientID, planID, 0)
+	if err != nil {
+		return 0, err
+	}
+	// Lock the owner even on reuse, before any consistent read establishes
+	// the MySQL snapshot used for the initial route's aggregate quota.
+	if resellerID != 0 {
+		var locked int64
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			"SELECT id FROM resellers WHERE id=?"+store.ForUpdate(), resellerID).Scan(&locked); err != nil {
+			return 0, err
+		}
+	}
 	var id int64
-	err := db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ? AND node_group_id = ?
 		   AND (? <= 0 OR (allowed_port_start <= ? AND allowed_port_end >= ?))
-		 ORDER BY id LIMIT 1`,
+		 ORDER BY id LIMIT 1`+store.ForUpdate(),
 		clientID, backendIP, nodeGroupID, port, port, port).Scan(&id)
 	if err == nil {
 		return id, nil
@@ -333,17 +367,11 @@ func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clien
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
-	var resellerID sql.NullInt64
-	if err := tx.QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id = ?", clientID).Scan(&resellerID); err != nil {
-		return 0, err
-	}
-	if resellerID.Valid {
-		if err := q.CanCreateService(ctx, tx, resellerID.Int64, planID); err != nil {
+	if resellerID != 0 {
+		if q == nil {
+			q = &quota.Service{}
+		}
+		if err := q.CanCreateService(ctx, tx, resellerID, planID); err != nil {
 			return 0, err
 		}
 	}
@@ -355,6 +383,5 @@ func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clien
 	if err != nil {
 		return 0, err
 	}
-	id, _ = res.LastInsertId()
-	return id, tx.Commit()
+	return res.LastInsertId()
 }
