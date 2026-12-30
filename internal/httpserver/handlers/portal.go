@@ -69,7 +69,8 @@ const (
 // portalSession is the Redis-stored record keyed by a random id in the cookie.
 type portalSession struct {
 	Host      string `json:"h"`
-	LoginPath string `json:"p,omitempty"` // protected path for sign-in after logout, without query data
+	LoginPath string `json:"p,omitempty"` // escaped path for sign-in after logout, without query data
+	NamedID   int64  `json:"r,omitempty"` // additional route validated at sign-in
 	UserID    int64  `json:"u"`
 	Email     string `json:"e"`
 	Username  string `json:"n"` // full_name, used for X-Forwarded-User
@@ -187,7 +188,7 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	host := portalRequestHost(r)
 	db := h.DB()
 	if db == nil || h.Portal == nil {
-		h.denyVerify(w, r, host, 0, 0, "no_backend")
+		h.denyVerify(w, r, host, 0)
 		return
 	}
 	// Resource identity, not host identity: several routes can share a host
@@ -195,15 +196,16 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	path, ok := portalRequestPath(r)
 	if !ok {
 		// No trusted URI => the call did not come through the emitted gate.
-		h.denyVerify(w, r, host, 0, 0, "no_route_identity")
+		h.denyVerify(w, r, host, 0)
 		return
 	}
 	routeID, protect, err := h.Portal.RouteForRequest(ctx, host, path)
 	if err != nil || routeID == 0 {
 		// Unknown, ambiguous, or unreadable: deny (fail closed).
-		h.denyVerify(w, r, host, 0, 0, "unknown_route")
+		h.denyVerify(w, r, host, 0)
 		return
 	}
+	var namedID int64
 	var guarded []int64
 	if protect {
 		guarded = append(guarded, routeID)
@@ -216,16 +218,13 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	// live cannot be checked, so it denies: a stale gate must not fall through
 	// to a public sibling.
 	if id, perr := strconv.ParseInt(r.Header.Get(caddyapi.PortalRouteHeader), 10, 64); perr == nil && id > 0 && id != routeID {
-		named, nerr := h.Portal.RouteProtected(ctx, id)
-		if errors.Is(nerr, portal.ErrNoRoute) {
-			h.denyVerify(w, r, host, id, 0, "unknown_route")
-			return
-		}
+		named, nerr := h.Portal.RouteProtected(ctx, id, host)
 		if nerr != nil {
-			h.denyVerify(w, r, host, id, 0, "lookup_error")
+			h.denyVerify(w, r, host, 0)
 			return
 		}
 		if named {
+			namedID = id
 			guarded = append(guarded, id)
 		}
 	}
@@ -236,14 +235,14 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := h.loadPortalSession(ctx, r)
 	if sess == nil {
-		h.denyVerify(w, r, host, guarded[0], 0, "no_session")
+		h.denyVerify(w, r, host, namedID)
 		return
 	}
 	for _, routeID := range guarded {
 		allowed, aerr := h.Portal.IsAllowed(ctx, routeID, sess.UserID)
 		if aerr != nil {
 			// Query error => deny.
-			h.denyVerify(w, r, host, routeID, sess.UserID, "lookup_error")
+			h.denyVerify(w, r, host, namedID)
 			return
 		}
 		if !allowed {
@@ -252,7 +251,7 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 				Entity: "route", EntityID: itoa64(routeID),
 				Meta: map[string]any{"host": host, "email": sess.Email},
 			})
-			h.denyVerify(w, r, host, routeID, sess.UserID, "not_member")
+			h.denyVerify(w, r, host, namedID)
 			return
 		}
 	}
@@ -266,11 +265,30 @@ func (h *PortalHandlers) Verify(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// denyVerify redirects browsers to the login page with a validated same-host
-// "back" param. Caddy passes the 302 through to the client. (Deny audit for
-// not_member is written by the caller; this only handles the redirect.)
-func (h *PortalHandlers) denyVerify(w http.ResponseWriter, r *http.Request, host string, routeID, userID int64, reason string) {
-	http.Redirect(w, r, portalLoginURL(portalOriginalURL(r)), http.StatusFound)
+const portalGatePrefix = "hpg:portal:gate:"
+
+type portalGate struct {
+	Host, Back string
+	RouteID    int64
+}
+
+// A browser-supplied route ID cannot establish that a public path passed a gate.
+func (h *PortalHandlers) denyVerify(w http.ResponseWriter, r *http.Request, host string, namedID int64) {
+	h.redirectToPortalGate(w, r, portalGate{host, portalOriginalURL(r), namedID}, http.StatusFound)
+}
+
+func (h *PortalHandlers) redirectToPortalGate(w http.ResponseWriter, r *http.Request, g portalGate, status int) {
+	login := portalLoginURL(g.Back)
+	if g.RouteID != 0 && h.RDB != nil {
+		ticket := rand.Text()
+		data, _ := json.Marshal(g)
+		if err := h.RDB.Set(r.Context(), portalGatePrefix+ticket, data, 20*time.Minute).Err(); err != nil {
+			http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+			return
+		}
+		login += "&gate=" + ticket
+	}
+	http.Redirect(w, r, login, status)
 }
 
 // portalOAuthProvider is the minimal provider info passed to the login template.
@@ -286,6 +304,7 @@ type portalViewData struct {
 	Host           string
 	CSPNonce       string
 	CSRFToken      string
+	Gate           string
 	OAuthProviders []portalOAuthProvider
 }
 
@@ -295,7 +314,6 @@ func (h *PortalHandlers) LoginPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	back := portalSafeBack(q.Get("back"), host)
 	d := portalViewData{Back: back, Host: host, Error: portalOAuthErrors[q.Get("oauth_error")]}
-	d.OAuthProviders = h.loadPortalOAuthProviders(r.Context())
 	h.renderLogin(w, r, http.StatusOK, d)
 }
 
@@ -387,17 +405,22 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email = identity
-	if allowed, err := passwordLoginAllowed(ctx, db, role); err != nil {
+	if allowed, err := portalPasswordAllowed(ctx, db, role, h.OAuth2X); err != nil {
 		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
 		return
-	} else if !allowed && len(h.loadPortalOAuthProviders(ctx)) > 0 {
-		// The portal has no OIDC flow, so it needs an OAuth alternative.
+	} else if !allowed {
 		h.auditPortalLogin(ctx, r, &userID, "portal.login.fail", email, host, "password_login_disabled")
 		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Password login disabled - use SSO.", Back: back, Host: host})
 		return
 	}
 
-	if !h.portalLoginAllowed(ctx, host, back, userID) {
+	gate := r.FormValue("gate")
+	target, expired := h.authorizePortalLogin(ctx, host, back, gate, userID)
+	if expired {
+		restartPortalVerification(w, r, back)
+		return
+	}
+	if target == nil {
 		h.auditPortalLogin(ctx, r, &userID, "portal.access.deny", email, host, "not_member")
 		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Your account is not authorized for this application.", Back: back, Host: host})
 		return
@@ -411,17 +434,17 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	// Any enrolled factor gates the session, same rule as the panel login.
 	if totpEnabled || smsEnabled || mailEnabled {
-		if err := h.startPortal2FA(ctx, w, r, userID, proofEpoch, email, fullName.String, back, host, rememberMe); err != nil {
+		if err := h.startPortal2FA(ctx, w, r, userID, proofEpoch, email, fullName.String, back, host, gate, rememberMe); err != nil {
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
 			return
 		}
 		h.Auth.clearFails(ctx, email, ip)
-		redirectPortal2FA(w, r, back, "")
+		redirectPortal2FA(w, r, back, gate, "")
 		return
 	}
 
 	h.Auth.clearFails(ctx, email, ip)
-	if err := h.createPortalSession(ctx, w, host, back, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, *target, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not create session.", Back: back, Host: host})
 		return
 	}
@@ -449,6 +472,7 @@ type portal2FAState struct {
 	Username   string `json:"n"`
 	Back       string `json:"b"`
 	Host       string `json:"h"`
+	Gate       string `json:"gate,omitempty"`
 	RememberMe bool   `json:"r"`
 	Attempts   int    `json:"a,omitempty"`
 	ExpiresAt  int64  `json:"x,omitempty"` // unix seconds; do not extend TTL on bad code
@@ -458,14 +482,14 @@ type portal2FAState struct {
 }
 
 func (h *PortalHandlers) startPortal2FA(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	userID, proofEpoch int64, email, username, back, host string, rememberMe bool) error {
+	userID, proofEpoch int64, email, username, back, host, gate string, rememberMe bool) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(raw)
 	st := portal2FAState{
-		UserID: userID, Epoch: proofEpoch, Email: email, Username: username, Back: back, Host: host, RememberMe: rememberMe,
+		UserID: userID, Epoch: proofEpoch, Email: email, Username: username, Back: back, Host: host, Gate: gate, RememberMe: rememberMe,
 		ExpiresAt: time.Now().Add(portal2FATTR).Unix(),
 	}
 	b, _ := json.Marshal(st)
@@ -483,6 +507,7 @@ type portal2FAViewData struct {
 	CSPNonce    string
 	Host        string
 	Back        string
+	Gate        string
 	Error       string
 	CSRFToken   string
 	Method      string // factor this form verifies
@@ -512,11 +537,14 @@ func (h *PortalHandlers) loadPortal2FA(ctx context.Context, r *http.Request) (st
 
 // The browser carries a fallback for when the Redis challenge has expired.
 // Only the challenge itself supplies the destination for a successful login.
-func redirectPortal2FA(w http.ResponseWriter, r *http.Request, back, method string) {
+func redirectPortal2FA(w http.ResponseWriter, r *http.Request, back, gate, method string) {
 	const path = "/hpg-portal/2fa"
 	q := url.Values{}
 	if back != "/" {
 		q.Set("back", back)
+	}
+	if gate != "" {
+		q.Set("gate", gate)
 	}
 	switch method {
 	case "sms":
@@ -531,25 +559,56 @@ func redirectPortal2FA(w http.ResponseWriter, r *http.Request, back, method stri
 	http.Redirect(w, r, path+"?"+q.Encode(), http.StatusSeeOther)
 }
 
-func (h *PortalHandlers) portalRetryBack(r *http.Request) string {
-	host := portalRequestHost(r)
-	back := portalSafeBack(r.FormValue("back"), host)
-	if back != "/" && h.protectedPortalRoute(r.Context(), host, back) == 0 {
-		return "/"
+// Only Caddy can re-establish which named route guards the original URL.
+// The browser's fallback is a redirect destination, never a grant.
+func restartPortalVerification(w http.ResponseWriter, _ *http.Request, back string) {
+	target := portalBackURL(back)
+	// Fix the leading slash and preserve the rest of the validated path exactly.
+	// http.Redirect would clean interior slashes before Caddy rechecks the route.
+	location := "/" + strings.TrimLeft(target.EscapedPath(), "/")
+	if target.RawQuery != "" {
+		location += "?" + target.RawQuery
 	}
-	return back
+	w.Header().Set("Location", location)
+	w.WriteHeader(http.StatusSeeOther)
 }
 
-func redirectPortalLogin(w http.ResponseWriter, r *http.Request, back string) {
+func (h *PortalHandlers) portalRetryBack(r *http.Request) (string, bool) {
+	host := portalRequestHost(r)
+	back := portalSafeBack(r.FormValue("back"), host)
+	gate := r.FormValue("gate")
+	if back == "/" && gate == "" {
+		return back, false
+	}
+	routes, expired := h.portalLoginRoutes(r.Context(), host, back, gate)
+	if routes == nil && !expired {
+		return "/", false
+	}
+	return back, expired
+}
+
+func (h *PortalHandlers) retryPortalLogin(w http.ResponseWriter, r *http.Request) {
+	back, expired := h.portalRetryBack(r)
+	if expired {
+		restartPortalVerification(w, r, back)
+		return
+	}
+	redirectPortalLogin(w, r, back, r.FormValue("gate"))
+}
+
+func redirectPortalLogin(w http.ResponseWriter, r *http.Request, back, gate string) {
 	q := url.Values{}
 	q.Set("back", back)
+	if gate != "" {
+		q.Set("gate", gate)
+	}
 	http.Redirect(w, r, portalLoginPath+"?"+q.Encode(), http.StatusSeeOther)
 }
 
 // portal2FAView fills the enrolled-factor picker for the challenge, selecting want
 // when it is enrolled and otherwise the panel's default factor.
 func (h *PortalHandlers) portal2FAView(ctx context.Context, st *portal2FAState, want string) portal2FAViewData {
-	d := portal2FAViewData{Host: st.Host, Back: st.Back}
+	d := portal2FAViewData{Host: st.Host, Back: st.Back, Gate: st.Gate}
 	if h.Auth == nil {
 		return d
 	}
@@ -572,7 +631,7 @@ func (h *PortalHandlers) portal2FAView(ctx context.Context, st *portal2FAState, 
 func (h *PortalHandlers) Portal2FAPage(w http.ResponseWriter, r *http.Request) {
 	_, st := h.loadPortal2FA(r.Context(), r)
 	if st == nil {
-		redirectPortalLogin(w, r, h.portalRetryBack(r))
+		h.retryPortalLogin(w, r)
 		return
 	}
 	d := h.portal2FAView(r.Context(), st, r.URL.Query().Get("m"))
@@ -590,7 +649,12 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	nonce, st := h.loadPortal2FA(ctx, r)
 	if st == nil {
-		redirectPortalLogin(w, r, h.portalRetryBack(r))
+		h.retryPortalLogin(w, r)
+		return
+	}
+	if h.portalGateExpired(ctx, st.Gate) {
+		h.clearPortal2FACookie(w)
+		restartPortalVerification(w, r, st.Back)
 		return
 	}
 	method := r.FormValue("method")
@@ -621,7 +685,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	remaining := time.Until(time.Unix(st.ExpiresAt, 0))
 	if remaining <= 0 {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, st.Back)
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	}
 	st.OTPMethod, st.OTPTicket = method, ticket
@@ -629,7 +693,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	kept, err := h.RDB.SetXX(ctx, portal2FARedisPfx+nonce, b, remaining).Result()
 	if err == nil && !kept {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, st.Back)
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	}
 	if err != nil {
@@ -637,7 +701,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		h.render2FA(w, r, http.StatusInternalServerError, d)
 		return
 	}
-	redirectPortal2FA(w, r, st.Back, method)
+	redirectPortal2FA(w, r, st.Back, st.Gate, method)
 }
 
 // verifyPortal2FA runs after checking enrolment and reserving an attempt.
@@ -684,13 +748,20 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	}
 	host := portalRequestHost(r)
 	if !h.verifyPortalCSRF(r) {
-		h.render2FA(w, r, http.StatusForbidden, portal2FAViewData{Host: host, Back: h.portalRetryBack(r), Error: "Session expired. Please try again."})
+		d := portal2FAViewData{Host: host, Error: "Session expired. Please try again."}
+		if _, st := h.loadPortal2FA(r.Context(), r); st != nil {
+			d.Back, d.Gate = st.Back, st.Gate
+		} else {
+			d.Back, _ = h.portalRetryBack(r)
+			d.Gate = r.FormValue("gate")
+		}
+		h.render2FA(w, r, http.StatusForbidden, d)
 		return
 	}
 
 	c, err := r.Cookie(portal2FACookie)
 	if err != nil || c.Value == "" || h.Auth == nil || h.RDB == nil {
-		redirectPortalLogin(w, r, h.portalRetryBack(r))
+		h.retryPortalLogin(w, r)
 		return
 	}
 	nonce := c.Value
@@ -702,14 +773,19 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	var st portal2FAState
 	if err != nil || json.Unmarshal(raw, &st) != nil || st.Host == "" || st.Host != host {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, h.portalRetryBack(r))
+		h.retryPortalLogin(w, r)
 		return
 	}
-	// ExpiresAt is the absolute bound; a record that outlived its Redis TTL
-	// (or lost it) must not complete a login.
-	if !time.Now().Before(time.Unix(st.ExpiresAt, 0)) || !h.portalLoginAllowed(ctx, host, st.Back, st.UserID) {
+	target, expired := h.authorizePortalLogin(ctx, host, st.Back, st.Gate, st.UserID)
+	if expired {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, st.Back)
+		restartPortalVerification(w, r, st.Back)
+		return
+	}
+	// A challenge that outlived its Redis TTL must still expire at ExpiresAt.
+	if target == nil || !time.Now().Before(time.Unix(st.ExpiresAt, 0)) {
+		h.clearPortal2FACookie(w)
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	}
 
@@ -717,12 +793,12 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	method := strings.TrimSpace(r.FormValue("method"))
 	db := h.DB()
 	if db == nil {
-		h.render2FA(w, r, http.StatusServiceUnavailable, portal2FAViewData{Host: host, Back: st.Back, Error: "Service unavailable."})
+		h.render2FA(w, r, http.StatusServiceUnavailable, portal2FAViewData{Host: host, Back: st.Back, Gate: st.Gate, Error: "Service unavailable."})
 		return
 	}
 	if st.Attempts >= portal2FAMaxAttempts {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, st.Back)
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	}
 	d := h.portal2FAView(ctx, &st, method)
@@ -745,7 +821,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	allowed, last := h.Auth.reserve2FA(ctx, st.UserID, "", refundID)
 	if !allowed {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, st.Back)
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	}
 
@@ -765,7 +841,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		if last || st.Attempts >= portal2FAMaxAttempts {
 			// Consumed by GetDel above; do not re-mint. Force re-login.
 			h.clearPortal2FACookie(w)
-			redirectPortalLogin(w, r, st.Back)
+			redirectPortalLogin(w, r, st.Back, st.Gate)
 			return
 		}
 		d.Error = "Invalid code. Try again."
@@ -775,11 +851,11 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 
 	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
-	if err := h.createPortalSession(ctx, w, host, st.Back, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
-		redirectPortalLogin(w, r, st.Back)
+	if err := h.createPortalSession(ctx, w, *target, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	} else if err != nil {
-		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Back: st.Back, Error: "Could not create session."})
+		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Back: st.Back, Gate: st.Gate, Error: "Could not create session."})
 		return
 	}
 	h.auditPortalLogin(ctx, r, &st.UserID, "portal.login.success", st.Email, st.Host, "")
@@ -798,7 +874,7 @@ func (h *PortalHandlers) retryPortal2FA(w http.ResponseWriter, r *http.Request, 
 	b, err := json.Marshal(st)
 	if err != nil || remaining <= 0 || h.RDB.Set(ctx, portal2FARedisPfx+nonce, b, remaining).Err() != nil {
 		h.clearPortal2FACookie(w)
-		redirectPortalLogin(w, r, st.Back)
+		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure and SameSite follow the deployment settings
@@ -816,6 +892,11 @@ func (h *PortalHandlers) clearPortal2FACookie(w http.ResponseWriter) {
 }
 
 func (h *PortalHandlers) render2FA(w http.ResponseWriter, r *http.Request, status int, d portal2FAViewData) {
+	if h.portalGateExpired(r.Context(), d.Gate) {
+		h.clearPortal2FACookie(w)
+		restartPortalVerification(w, r, d.Back)
+		return
+	}
 	d.CSPNonce = middleware.CSPNonce(r.Context())
 	d.CSRFToken = h.issuePortalCSRF(w)
 	var buf bytes.Buffer
@@ -853,6 +934,7 @@ var portal2FATmpl = template.Must(template.New("portal_2fa").Parse(`<!doctype ht
  <form method="POST" action="/hpg-portal/2fa/send">
   <input type="hidden" name="back" value="{{.Back}}">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  {{if .Gate}}<input type="hidden" name="gate" value="{{.Gate}}">{{end}}
   <input type="hidden" name="method" value="{{.Method}}">
   <button type="submit" class="alt">{{if .Sent}}Resend code{{else}}Send code by {{if eq .Method "sms"}}SMS{{else}}email{{end}}{{end}}</button>
  </form>
@@ -861,6 +943,7 @@ var portal2FATmpl = template.Must(template.New("portal_2fa").Parse(`<!doctype ht
  <form method="POST" action="/hpg-portal/2fa">
   <input type="hidden" name="back" value="{{.Back}}">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  {{if .Gate}}<input type="hidden" name="gate" value="{{.Gate}}">{{end}}
   <input type="hidden" name="method" value="{{.Method}}">
   <label for="code">{{if eq .Method "totp"}}Authenticator code{{else if eq .Method "recovery"}}Recovery code{{else}}Code we sent you{{end}}</label>
   <input id="code" name="code" type="text" autocomplete="one-time-code" autofocus required maxlength="32">
@@ -868,12 +951,12 @@ var portal2FATmpl = template.Must(template.New("portal_2fa").Parse(`<!doctype ht
  </form>
  {{end}}
  <div class="alts">
-  {{if and .HasTOTP (ne .Method "totp")}}<a href="/hpg-portal/2fa?m=totp&amp;back={{.Back}}">Use authenticator app</a>{{end}}
-  {{if and .HasSMS (ne .Method "sms")}}<a href="/hpg-portal/2fa?m=sms&amp;back={{.Back}}">Use SMS</a>{{end}}
-  {{if and .HasEmail (ne .Method "email")}}<a href="/hpg-portal/2fa?m=email&amp;back={{.Back}}">Use email</a>{{end}}
-  {{if and .HasRecovery (ne .Method "recovery")}}<a href="/hpg-portal/2fa?m=recovery&amp;back={{.Back}}">Use a recovery code</a>{{end}}
+  {{if and .HasTOTP (ne .Method "totp")}}<a href="/hpg-portal/2fa?m=totp&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use authenticator app</a>{{end}}
+  {{if and .HasSMS (ne .Method "sms")}}<a href="/hpg-portal/2fa?m=sms&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use SMS</a>{{end}}
+  {{if and .HasEmail (ne .Method "email")}}<a href="/hpg-portal/2fa?m=email&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use email</a>{{end}}
+  {{if and .HasRecovery (ne .Method "recovery")}}<a href="/hpg-portal/2fa?m=recovery&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use a recovery code</a>{{end}}
  </div>
- <a href="/hpg-portal/login?back={{.Back}}">Back to sign in</a>
+ <a href="/hpg-portal/login?back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Back to sign in</a>
 </div>
 </body></html>`))
 
@@ -912,16 +995,18 @@ func (h *PortalHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 		h.LogoutConfirm(w, r)
 		return
 	}
-	back := "/"
+	host := portalRequestHost(r)
+	target := portalGate{Host: host, Back: "/"}
 	if c, err := r.Cookie(portalCookie); err == nil && c.Value != "" && h.RDB != nil {
 		raw, err := h.RDB.GetDel(r.Context(), portalSessPrefix+c.Value).Bytes()
 		var s portalSession
-		host := portalRequestHost(r)
 		if err == nil && json.Unmarshal(raw, &s) == nil && s.Ver == portalSessionVer &&
 			s.Host == host && host != "" && time.Now().Before(s.ExpiresAt) {
-			path := portalSafeBack(s.LoginPath, host)
-			if path != "/" && h.protectedPortalRoute(r.Context(), host, path) != 0 {
-				back = path
+			// A session can outlive its gate. Recheck both routes before issuing
+			// a fresh ticket bound to the saved path, even for a public root.
+			saved := portalGate{host, portalSafeBack(s.LoginPath, host), s.NamedID}
+			if saved.Back == s.LoginPath && h.portalProtectedRoutes(r.Context(), saved) != nil {
+				target = saved
 			}
 		}
 	}
@@ -929,7 +1014,7 @@ func (h *PortalHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 		Name: portalCookie, Value: "", Path: "/", HttpOnly: true,
 		Secure: h.Secure, SameSite: h.SameSite, MaxAge: -1,
 	})
-	redirectPortalLogin(w, r, back)
+	h.redirectToPortalGate(w, r, target, http.StatusSeeOther)
 }
 
 // portalLogoutTmpl mirrors portalLoginTmpl's minimal self-contained style.
@@ -957,31 +1042,89 @@ var portalLogoutTmpl = template.Must(template.New("portal_logout").Parse(`<!doct
 // errPortalProofStale: the account's auth_epoch moved since the login proof.
 var errPortalProofStale = errors.New("portal: login proof revoked")
 
-func (h *PortalHandlers) protectedPortalRoute(ctx context.Context, host, back string) int64 {
-	if h.Portal == nil {
-		return 0
-	}
-	id, protected, err := h.Portal.RouteForRequest(ctx, host, portalPathOf(back))
-	if err != nil || !protected || id <= 0 {
-		return 0
-	}
-	return id
+type portalRouteSet struct {
+	target portalGate
+	ids    []int64
 }
 
-func (h *PortalHandlers) portalLoginAllowed(ctx context.Context, host, back string, userID int64) bool {
-	id := h.protectedPortalRoute(ctx, host, back)
-	if id == 0 {
+// Forms can be rendered before authorization, including after a failed POST.
+func (h *PortalHandlers) portalGateExpired(ctx context.Context, gate string) bool {
+	if gate == "" || h.RDB == nil {
 		return false
 	}
-	allowed, err := h.Portal.IsAllowed(ctx, id, userID)
-	return err == nil && allowed
+	n, err := h.RDB.Exists(ctx, portalGatePrefix+gate).Result()
+	return err == nil && n == 0
+}
+
+// Only a missing ticket needs fresh verification. A mismatched ticket,
+// unavailable store or revoked route still denies access.
+func (h *PortalHandlers) portalLoginRoutes(ctx context.Context, host, back, gate string) (routes *portalRouteSet, expired bool) {
+	if gate == "" {
+		return h.portalProtectedRoutes(ctx, portalGate{Host: host, Back: back}), false
+	}
+	if h.RDB == nil {
+		return nil, false
+	}
+	data, err := h.RDB.Get(ctx, portalGatePrefix+gate).Bytes()
+	if err != nil {
+		return nil, errors.Is(err, redis.Nil)
+	}
+	var g portalGate
+	if json.Unmarshal(data, &g) != nil || g.Host != host || g.Back != back || g.RouteID <= 0 {
+		return nil, false
+	}
+	return h.portalProtectedRoutes(ctx, g), false
+}
+
+func (h *PortalHandlers) portalProtectedRoutes(ctx context.Context, g portalGate) *portalRouteSet {
+	if h.Portal == nil {
+		return nil
+	}
+	// Match the decoded path used by Verify, keeping the gate and redirects escaped.
+	path, err := url.PathUnescape(portalPathOf(g.Back))
+	if err != nil {
+		return nil
+	}
+	id, protected, err := h.Portal.RouteForRequest(ctx, g.Host, path)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	var routes []int64
+	if protected {
+		routes = append(routes, id)
+	}
+	if g.RouteID != 0 {
+		if live, err := h.Portal.RouteProtected(ctx, g.RouteID, g.Host); err != nil || !live {
+			return nil
+		}
+		if g.RouteID != id {
+			routes = append(routes, g.RouteID)
+		}
+	}
+	if len(routes) == 0 {
+		return nil
+	}
+	return &portalRouteSet{target: g, ids: routes}
+}
+
+func (h *PortalHandlers) authorizePortalLogin(ctx context.Context, host, back, gate string, userID int64) (target *portalGate, expired bool) {
+	routes, expired := h.portalLoginRoutes(ctx, host, back, gate)
+	if routes == nil {
+		return nil, expired
+	}
+	for _, id := range routes.ids {
+		if allowed, err := h.Portal.IsAllowed(ctx, id, userID); err != nil || !allowed {
+			return nil, false
+		}
+	}
+	return &routes.target, false
 }
 
 // createPortalSession mints a session for a login proof taken at proofEpoch.
 // The session is stamped with that epoch, not a fresh read, so a revocation
 // after the proof (password reset, suspension) also voids the new session.
-func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, host, back string, userID, proofEpoch int64, email, username string, rememberMe bool) error {
-	if host == "" || h.RDB == nil {
+func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, target portalGate, userID, proofEpoch int64, email, username string, rememberMe bool) error {
+	if target.Host == "" || h.RDB == nil {
 		return errors.New("portal session unavailable")
 	}
 	idb := make([]byte, 32)
@@ -1007,7 +1150,8 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 		ttl = 30 * 24 * time.Hour
 	}
 	s := portalSession{
-		Host: host, LoginPath: portalPathOf(back), UserID: userID, Email: email, Username: username,
+		Host: target.Host, LoginPath: portalPathOf(target.Back), NamedID: target.RouteID,
+		UserID: userID, Email: email, Username: username,
 		Epoch: proofEpoch, Binding: binding, Ver: portalSessionVer,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
@@ -1078,8 +1222,7 @@ func portalRequestPath(r *http.Request) (string, bool) {
 	return u.Path, true
 }
 
-// portalPathOf strips the query from an already-validated same-host "back"
-// target, giving the path the login-time authorization pre-check applies to.
+// portalPathOf strips the query without decoding escaped path delimiters.
 func portalPathOf(back string) string {
 	path, _, _ := strings.Cut(back, "?")
 	return path
@@ -1113,6 +1256,13 @@ func portalHostURL(host, path string, secure bool) string {
 // scheme, host, backslash, or protocol-relative form is rejected to "/". This
 // is the load-bearing security check for the login handshake.
 func portalSafeBack(raw, host string) string {
+	target := portalBackURL(raw)
+	return target.RequestURI()
+}
+
+// Build a fresh URL containing only the fields needed for an origin-form request.
+func portalBackURL(raw string) url.URL {
+	root := url.URL{Path: "/"}
 	raw = strings.TrimSpace(raw)
 	if len(raw) > portalMaxBackLen {
 		// A long query must not turn a protected path into a public root.
@@ -1120,61 +1270,83 @@ func portalSafeBack(raw, host string) string {
 		raw = portalPathOf(raw)
 	}
 	if raw == "" || len(raw) > portalMaxBackLen {
-		return "/"
+		return root
 	}
 	// Reject protocol-relative ("//evil") and backslash tricks outright.
-	if strings.HasPrefix(raw, "//") || strings.Contains(raw, "\\") {
-		return "/"
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.Contains(raw, "\\") {
+		return root
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "/"
+		return root
 	}
 	// Must be a path-only reference: no scheme, no host (same-origin only).
 	if u.IsAbs() || u.Host != "" || u.Scheme != "" {
-		return "/"
+		return root
 	}
 	// u.Path is decoded: "/%2F/evil.com" becomes "//evil.com", which browsers
 	// follow cross-origin, so re-check the decoded form.
 	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
-		return "/"
+		return root
 	}
-	// The output is decoded and gets validated again on later legs (OAuth
-	// state, handoff). Browsers drop tab/CR/LF from a Location, so a decoded
-	// "/\t/evil.com" would become "//evil.com": refuse control characters.
+	// Browsers can drop tab/CR/LF from a Location. Reject decoded controls.
 	if strings.ContainsFunc(u.Path, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
-		return "/"
+		return root
 	}
-	out := u.Path
-	if u.RawQuery != "" {
-		out += "?" + u.RawQuery
+	// Every login stage validates the same escaped path. Decoding it here
+	// would turn %25 into a bare percent and %3F into a query delimiter.
+	pathLen := len(u.EscapedPath())
+	if pathLen > portalMaxBackLen {
+		return root
 	}
-	return out
+	target := url.URL{Path: u.Path, RawPath: u.RawPath}
+	if pathLen+1+len(u.RawQuery) <= portalMaxBackLen {
+		target.RawQuery = u.RawQuery
+	}
+	return target
 }
 
-// loadPortalOAuthProviders returns enabled OAuth providers for the login page.
-func (h *PortalHandlers) loadPortalOAuthProviders(ctx context.Context) []portalOAuthProvider {
-	if h.OAuth2X == nil {
-		return nil
+// The portal has no OIDC flow, so disabling passwords requires a usable alternative.
+func portalPasswordAllowed(ctx context.Context, db *sql.DB, role string, social *oauth2x.Service) (bool, error) {
+	if allowed, err := passwordLoginAllowed(ctx, db, role); allowed || err != nil {
+		return allowed, err
+	}
+	providers, err := portalOAuthProviders(ctx, db, social)
+	return len(providers) == 0, err
+}
+
+func portalOAuthProviders(ctx context.Context, db *sql.DB, social *oauth2x.Service) ([]portalOAuthProvider, error) {
+	if social == nil || db == nil {
+		return nil, nil
 	}
 	slugs := []string{oauth2x.ProviderGitHub, oauth2x.ProviderGoogle}
 	var out []portalOAuthProvider
 	for _, s := range slugs {
-		if h.OAuth2X.Enabled(ctx, s) {
+		ready, err := social.LoginConfigured(ctx, db, s)
+		if err != nil {
+			return nil, err
+		}
+		if ready {
 			out = append(out, portalOAuthProvider{Provider: s, Label: FormatProviderLabel(s)})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // renderLogin writes the portal login page. Inline-template (no panel layout)
 // since it is served on the customer host; CSP nonce is applied to the form.
 func (h *PortalHandlers) renderLogin(w http.ResponseWriter, r *http.Request, status int, d portalViewData) {
+	if d.Gate == "" {
+		d.Gate = r.FormValue("gate")
+	}
+	if h.portalGateExpired(r.Context(), d.Gate) {
+		restartPortalVerification(w, r, d.Back)
+		return
+	}
 	d.CSPNonce = middleware.CSPNonce(r.Context())
 	d.CSRFToken = h.issuePortalCSRF(w)
-	// Populate OAuth buttons on every render (including error re-renders).
-	if d.OAuthProviders == nil {
-		d.OAuthProviders = h.loadPortalOAuthProviders(r.Context())
+	if h.OAuth2X != nil && h.DB != nil {
+		d.OAuthProviders, _ = portalOAuthProviders(r.Context(), h.DB(), h.OAuth2X)
 	}
 	var buf bytes.Buffer
 	if err := portalLoginTmpl.Execute(&buf, d); err != nil {
@@ -1213,6 +1385,7 @@ var portalLoginTmpl = template.Must(template.New("portal_login").Parse(`<!doctyp
  <p class="sub">{{.Host}}</p>
  {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
  <form method="POST" action="/hpg-portal/login">
+  {{if .Gate}}<input type="hidden" name="gate" value="{{.Gate}}">{{end}}
   <input type="hidden" name="back" value="{{.Back}}">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
   <label for="email">Email</label>
@@ -1228,7 +1401,7 @@ var portalLoginTmpl = template.Must(template.New("portal_login").Parse(`<!doctyp
  {{if .OAuthProviders}}
  <div class="divider">or continue with</div>
  {{range .OAuthProviders}}
- <a class="oauth-btn" href="/hpg-portal/oauth/{{.Provider}}?back={{$.Back}}">{{.Label}}</a>
+ <a class="oauth-btn" href="/hpg-portal/oauth/{{.Provider}}?back={{$.Back}}{{if $.Gate}}&amp;gate={{$.Gate}}{{end}}">{{.Label}}</a>
  {{end}}
  {{else if .Error}}
  <p class="sub">If your first OIDC sign-in retired your password, open Account in the panel to set an access portal password.</p>

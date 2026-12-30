@@ -942,11 +942,18 @@ func TestFailoverChecksPoolBeforePrimaryAndResolver(t *testing.T) {
 	}
 	plan.Answers.hosts["app.internal"] = nil
 	check(ErrForeignTunnel)
+	reserved := FailoverReservations{}
+	if ok, err := reserved.CanMove(ctx, db, 10, 1, 1, plan.Answers); err != nil || ok || len(reserved) != 0 {
+		t.Fatalf("preview with a rejected pool: movable=%v reservations=%v err=%v", ok, reserved, err)
+	}
 	if _, err := (&Service{DB: db}).failoverRoute(ctx, 10, 1, 1, plan); !errors.Is(err, errNoFailoverPeer) {
 		t.Fatalf("failover with a rejected pool and foreign resolver: %v", err)
 	}
 	exec(`UPDATE route_upstreams SET port=80 WHERE host='10.0.0.8'`)
 	check(nil)
+	if ok, err := reserved.CanMove(ctx, db, 10, 1, 1, plan.Answers); err != nil || !ok || reserved[2] != 1 {
+		t.Fatalf("preview with a usable pool: movable=%v reservations=%v err=%v", ok, reserved, err)
+	}
 	exec(`UPDATE route_upstreams SET enabled=0 WHERE host='10.0.0.8'`)
 	exec(`UPDATE routes SET dns_resolver_ip=NULL, dns_resolver_via_wg_peer_id=1 WHERE id=10`)
 	if dest, err := (&Service{DB: db}).failoverRoute(ctx, 10, 1, 1, plan); err != nil || dest != 2 {

@@ -22,7 +22,7 @@ func provisionTestDB(t *testing.T, withClients bool) *sql.DB {
 	t.Cleanup(func() { db.Close() })
 	stmts := []string{
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT, password_set INTEGER,
-			role TEXT, full_name TEXT, is_active INTEGER, email_verified INTEGER)`,
+			role TEXT, full_name TEXT, is_active INTEGER, email_verified INTEGER, sso_adopted INTEGER)`,
 		`CREATE TABLE oauth_identities (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, provider TEXT NOT NULL,
 			subject TEXT NOT NULL, email TEXT, issuer TEXT NOT NULL DEFAULT '', UNIQUE (provider, issuer, subject))`,
 	}
@@ -53,7 +53,7 @@ func TestProvisionSSOUserCreatesClientRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE email_verified = 1") != 1 {
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE email_verified = 1 AND sso_adopted = 1") != 1 {
 		t.Fatal("verified provider address was not recorded")
 	}
 	if n := countRows(t, db, "SELECT COUNT(*) FROM clients WHERE user_id = "+itoa64(uid)); n != 1 {

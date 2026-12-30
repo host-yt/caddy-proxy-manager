@@ -134,6 +134,7 @@ resp=${resp//$'\r'/}
 
 node_id=$(echo "$resp" | jq -r '.node_id')
 node_name=$(echo "$resp" | jq -r '.node_name')
+fingerprint=$(jq -r '.fingerprint // ""' <<<"$resp")
 wg_addr=$(echo "$resp" | jq -r '.wireguard.interface_address')
 wg_priv=$(echo "$resp" | jq -r '.wireguard.private_key')
 peer_pub=$(echo "$resp" | jq -r '.wireguard.peer.public_key')
@@ -199,6 +200,14 @@ systemctl enable --now wg-quick@wg0 || {
   warn "systemctl failed - trying wg-quick directly"
   wg-quick up wg0
 }
+
+# Approval must identify the key actually loaded on this host.
+installed_pub=$(wg show wg0 public-key) || die "could not read the installed wg0 public key"
+[[ "$installed_pub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "invalid installed wg0 public key"
+installed_fingerprint=${installed_pub:0:16}
+if [[ -n "$fingerprint" && "$fingerprint" != "$installed_fingerprint" ]]; then
+  die "installed wg0 fingerprint differs from the manager response - do not approve this node"
+fi
 
 # 4. Write Caddy compose + Caddyfile -------------------------------------
 mkdir -p "$INSTALL_DIR/admin"
@@ -273,7 +282,8 @@ if [[ -n "$manager_note" ]]; then
   warn "Until you complete that step the manager will not be able to reach this node's Admin API."
 fi
 echo
-log "Open the admin UI, verify the node fingerprint and approve the node."
+echo "  WG public-key fingerprint: ${installed_fingerprint}"
+log "Open the admin UI and approve the node only if the fingerprint matches."
 echo
 warn "This node's Caddy Admin API is unauthenticated and reachable from the whole"
 warn "control-plane mesh. Close it (docs/MULTI_NODE.md section 12):"

@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
+	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -46,7 +47,7 @@ func rollbackLoginTx(tx *sql.Tx, logger *slog.Logger) {
 
 // Both retired passwords and random provisioning hashes have password_set = 0.
 // The portal still accepts passwords in SSO-only mode when it has no social login.
-func canSetPortalPassword(ctx context.Context, db *sql.DB, sess *auth.Session) bool {
+func canSetPortalPassword(ctx context.Context, db *sql.DB, sess *auth.Session, social *oauth2x.Service) bool {
 	if sess == nil || sess.IsImpersonating() || sess.Role != "client" || sess.CSRFToken == "" || db == nil {
 		return false
 	}
@@ -57,13 +58,13 @@ func canSetPortalPassword(ctx context.Context, db *sql.DB, sess *auth.Session) b
 		sess.UserID, sess.Epoch).Scan(&one); err != nil {
 		return false
 	}
-	allowed, err := passwordLoginAllowed(ctx, db, sess.Role)
-	return err == nil && (allowed || (!oauthProviderEnabledInDB(ctx, db, "github") && !oauthProviderEnabledInDB(ctx, db, "google")))
+	allowed, err := portalPasswordAllowed(ctx, db, sess.Role, social)
+	return err == nil && allowed
 }
 
 func (h *AuthHandlers) preparePortalPassword(ctx context.Context, w http.ResponseWriter, r *http.Request, payload map[string]string) bool {
 	sess := middleware.SessionFromContext(r.Context())
-	if r.Method != http.MethodPost || !canSetPortalPassword(ctx, h.DB(), sess) {
+	if r.Method != http.MethodPost || !canSetPortalPassword(ctx, h.DB(), sess, h.OAuth2X) {
 		http.Error(w, "Password setup unavailable.", http.StatusForbidden)
 		return false
 	}

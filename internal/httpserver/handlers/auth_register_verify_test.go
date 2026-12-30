@@ -361,7 +361,19 @@ func TestVerifyEmailRequiresOriginalDestination(t *testing.T) {
 			t.Fatal("accepted a link without a matching address")
 		}
 	}
-	fresh := signupToken(t, h, 7, "new@example.com")
+	packageExec(t, db, store.UpsertSettingSQL(), "auth.allow_self_registration", "0", 0)
+	page := httptest.NewRecorder()
+	h.LoginPage(page, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	if !strings.Contains(page.Body.String(), `href="/auth/forgot?verify=1"`) {
+		t.Fatal("no renewal path with closed registration")
+	}
+	dst, fresh, err := h.mailboxTokenIfDue(t.Context(), db, "new@example.com")
+	if err != nil || dst != "new@example.com" || fresh == "" || strings.HasPrefix(fresh, mailboxTokenPrefix) {
+		t.Fatalf("signup renewal with closed registration: %q, %v", dst, err)
+	}
+	if _, retry, err := h.mailboxTokenIfDue(t.Context(), db, dst); err != nil || retry != "" {
+		t.Fatalf("renewal cooldown: %v", err)
+	}
 	confirmSignup(h, fresh, "chosen-password")
 	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE is_active = 1 AND email_verified = 1") != 1 {
 		t.Fatal("fresh link failed")

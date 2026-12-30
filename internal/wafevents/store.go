@@ -125,6 +125,27 @@ func (s *Store) InsertIfNew(ctx context.Context, e Event, key string) (bool, err
 	return true, nil
 }
 
+// Group unmatched hosts by source so a release on another node cannot
+// quarantine this node's events. A normal ingest batch has one source.
+func loadReleaseHistory(ctx context.Context, tx *sql.Tx, events []Event) (map[int64]accesslog.RouteOwnership, error) {
+	hosts := make(map[int64][]string)
+	for i := range events {
+		e := &events[i]
+		if e.RouteBinding == nil && e.NodeID.Valid && e.RouteHost != "" {
+			hosts[e.NodeID.Int64] = append(hosts[e.NodeID.Int64], e.RouteHost)
+		}
+	}
+	history := make(map[int64]accesslog.RouteOwnership, len(hosts))
+	for nodeID, names := range hosts {
+		releases, err := accesslog.LoadNodeReleases(ctx, tx, nodeID, names)
+		if err != nil {
+			return nil, err
+		}
+		history[nodeID] = releases
+	}
+	return history, nil
+}
+
 // InsertBatchIfNew is InsertIfNew for a whole batch in ONE transaction: one
 // commit (fsync) total instead of one per event, which blew the 30s ingest
 // budget at 500 events. The shared tx keeps ledger row + event insert atomic
@@ -155,7 +176,16 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 		return nil, err
 	}
 	defer ins.Close()
-	ownership, err := accesslog.LoadRouteOwnership(ctx, tx, len(events), func(i int) string { return events[i].RouteHost })
+	ownership, err := accesslog.LoadRouteOwnership(ctx, tx, len(events), func(i int) string {
+		if events[i].RouteBinding == nil {
+			return ""
+		}
+		return events[i].RouteHost
+	})
+	if err != nil {
+		return nil, err
+	}
+	history, err := loadReleaseHistory(ctx, tx, events)
 	if err != nil {
 		return nil, err
 	}
@@ -180,16 +210,26 @@ func (s *Store) InsertBatchIfNew(ctx context.Context, events []Event, keys, lega
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue // already ingested: drop the replay
 		}
-		if e := events[i]; e.RouteBinding != nil {
+		e := events[i]
+		var quarantine bool
+		if e.RouteBinding != nil {
 			ok, err := ownership.Accept(ctx, tx, e.RouteID.Int64, *e.RouteBinding, e.RouteHost, e.RoutePath, e.TS)
 			if err != nil {
 				return nil, err
 			}
-			if !ok {
-				continue
-			}
+			quarantine = !ok
+		} else if e.NodeID.Valid {
+			quarantine = history[e.NodeID.Int64].Released(e.RouteHost, e.RoutePath, e.TS)
 		}
-		if _, err := ins.ExecContext(ctx, events[i].insertArgs()...); err != nil {
+		if quarantine {
+			e.URI = accesslog.RedactURI(e.URI)
+			e.RouteID = sql.NullInt64{}
+			if err := accesslog.Quarantine(ctx, tx, "waf", e.NodeID.Int64, keys[i], e.Host, e); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if _, err := ins.ExecContext(ctx, e.insertArgs()...); err != nil {
 			return nil, err
 		}
 		inserted[i] = true

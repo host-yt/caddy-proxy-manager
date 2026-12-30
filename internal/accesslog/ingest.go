@@ -94,10 +94,8 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the node's own routes once per batch. A node that serves nothing
-	// (or an index we cannot load) has nothing to attribute: drop the batch
-	// instead of falling back to a global domain lookup, which is exactly the
-	// cross-node/cross-tenant poisoning path this replaces.
+	// Only the node's current routes can receive tenant-visible records.
+	// A node with no current routes can still have a backlog to quarantine.
 	if h.ResolveRoutes == nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
@@ -152,7 +150,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			bindings[entry.id] = entry.binding
 		}
 	}
-	err = h.Store.insertBatch(ctx, hex.EncodeToString(hash.Sum(nil)), batch, bindings)
+	err = h.Store.insertBatch(ctx, hex.EncodeToString(hash.Sum(nil)), batch, bindings, nodeID)
 	if errors.Is(err, ErrDuplicateBatch) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -197,10 +195,14 @@ func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 	}
 	// Attribute against the authenticated node's own routes, honouring path
 	// routing: several routes may share a domain on different path prefixes.
-	routeID, ok := idx.Resolve(host, line.Request.URI)
-	if !ok {
+	normalized := NormalizeHost(host)
+	if entries, found := idx[normalized]; normalized == "" || (found && entries == nil) {
+		// The panel's reserved self-route must never match historical wildcards.
 		return Entry{}, false
 	}
+	// Keep unmatched lines unattributed until the replay transaction can
+	// check whether this node previously served the host and path.
+	routeID, _ := idx.Resolve(host, line.Request.URI)
 	// As for WAF events, cap at receipt time. Compare before converting to
 	// int64 so even far-future dates cannot overflow Unix nanoseconds.
 	// ServeHTTP hashes the original body, so a replay keeps its batch ID.
@@ -230,7 +232,7 @@ func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 
 	return Entry{
 		RouteID:   routeID,
-		host:      NormalizeHost(host),
+		host:      normalized,
 		TS:        ts,
 		Method:    truncUTF8(line.Request.Method, 16),
 		URI:       truncUTF8(RedactURI(line.Request.URI), 2048),

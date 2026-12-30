@@ -380,6 +380,7 @@ type providerIdentity struct {
 
 var (
 	errLocalEmailUnverified = errors.New("local email unverified")
+	errProviderLinkRequired = errors.New("provider requires explicit account linking")
 	errProviderOTPRequired  = errors.New("provider login requires local 2FA")
 	errProviderMismatch     = errors.New("different identity already linked")
 	errProviderPasskey      = errors.New("provider login requires a passkey")
@@ -398,7 +399,15 @@ func (h *AuthHandlers) prepareProviderLogin(ctx context.Context, w http.Response
 		return 0, false
 	}
 	if errors.Is(err, errProviderPasskey) {
-		h.promptPasskey(ctx, w, r, role, nil)
+		claims, err := loadSessionClaims(ctx, h.DB(), uid)
+		if err == nil && (claims.Epoch != epoch || claims.Role != role) {
+			err = auth.ErrUserGone
+		}
+		if err != nil {
+			h.denyStaleLogin(w, r, err)
+			return 0, false
+		}
+		h.promptPasskey(ctx, w, r, claims, ident.provider)
 		return 0, false
 	}
 	if errors.Is(err, errProviderOTPRequired) {
@@ -413,6 +422,8 @@ func (h *AuthHandlers) prepareProviderLogin(ctx context.Context, w http.Response
 	switch {
 	case errors.Is(err, errLocalEmailUnverified):
 		reason, flash = "local_email_unverified", "Verify+your+email+before+signing+in+with+SSO"
+	case errors.Is(err, errProviderLinkRequired):
+		reason, flash = "account_link_required", "Sign+in+with+an+existing+method+and+link+this+provider+in+Account"
 	case errors.Is(err, errProviderMismatch):
 		reason, flash = "subject_issuer_mismatch", "Sign+in+with+the+previously+linked+identity"
 	case errors.Is(err, ErrIdentityOwnedByOther):
@@ -447,9 +458,10 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 	defer rollbackLoginTx(tx, h.Logger)
 	var email, role, binding string
 	var verified bool
+	var adopted sql.NullBool
 	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
-	err = tx.QueryRowContext(ctx, "SELECT email, role, email_verified, COALESCE(session_binding,'') FROM users WHERE id = ? AND is_active = 1 AND auth_epoch = ?"+store.ForUpdate(), uid, epoch).
-		Scan(&email, &role, &verified, &binding)
+	err = tx.QueryRowContext(ctx, "SELECT email, role, email_verified, sso_adopted, COALESCE(session_binding,'') FROM users WHERE id = ? AND is_active = 1 AND auth_epoch = ?"+store.ForUpdate(), uid, epoch).
+		Scan(&email, &role, &verified, &adopted, &binding)
 	if err != nil {
 		return 0, err
 	}
@@ -507,7 +519,13 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 				}
 			}
 		}
-		adopt = role == "client" && total == 0
+		if role == "client" && total == 0 {
+			// A legacy account may have recovered and lost all evidence of SSO.
+			if !adopted.Valid {
+				return 0, errProviderLinkRequired
+			}
+			adopt = !adopted.Bool
+		}
 	}
 	if adopt {
 		// Older rows may have been marked verified before mailbox confirmation existed.
@@ -527,6 +545,11 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 		}
 		epoch, _, err = revokeLoginMethodsTx(ctx, tx, uid, false)
 		if err != nil {
+			return 0, err
+		}
+	}
+	if !adopted.Bool {
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET sso_adopted = 1 WHERE id = ?", uid); err != nil {
 			return 0, err
 		}
 	}
@@ -588,8 +611,8 @@ func provisionSSOUser(ctx context.Context, db *sql.DB, email, role, fullName str
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO users (email, password_hash, password_set, role, full_name, is_active, email_verified)
-		 VALUES (?, ?, 0, ?, ?, 1, ?)`,
+		`INSERT INTO users (email, password_hash, password_set, role, full_name, is_active, email_verified, sso_adopted)
+		 VALUES (?, ?, 0, ?, ?, 1, ?, 1)`,
 		email, dummyHash, role, fullName, emailVerified)
 	if err != nil {
 		return 0, err

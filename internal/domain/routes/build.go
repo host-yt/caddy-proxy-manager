@@ -518,8 +518,9 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64, "node_id", nodeID)
 			continue
 		}
-		// SSO always needs its selected peer. Only an internal proxy pool
-		// can replace the primary backend and its resolver.
+		// Each copy needs its selected SSO peer. A missing DNS peer matters
+		// only when the node resolves the primary, which a screened internal
+		// pool can replace.
 		missingResolver := dnsViaPeerID.Valid && dnsResolverIP == "" && dnsResolverPeerIP == "" && (resolveNodeSide || upstreamExternal)
 		if (ssoProviderURL != "" && ssoViaPeerID.Valid && ssoResolverIP == "") ||
 			(missingResolver && (upstreamExternal || kind == "redirect")) {

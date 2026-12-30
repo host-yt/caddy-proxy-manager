@@ -325,17 +325,18 @@ var (
 // RouteProtected reports the portal flag of the route a gate names by id,
 // requiring the same live state RouteForRequest does. ErrNoRoute when the
 // route is gone or not live.
-func (s *Service) RouteProtected(ctx context.Context, routeID int64) (bool, error) {
+func (s *Service) RouteProtected(ctx context.Context, routeID int64, host string) (bool, error) {
 	db := s.db()
 	if db == nil {
 		return false, errors.New("portal: no db")
 	}
 	var protect bool
+	var domain, aliases, verified string
 	err := db.QueryRowContext(ctx,
-		`SELECT COALESCE(portal_protect,0) FROM routes
+		`SELECT COALESCE(portal_protect,0), domain, COALESCE(aliases,''), COALESCE(aliases_verified,'') FROM routes
 		  WHERE id = ? AND COALESCE(domain_verified,0) = 1
-		    AND status IN ('dns_ok','active','pending_ssl')`, routeID).Scan(&protect)
-	if errors.Is(err, sql.ErrNoRows) {
+		    AND status IN ('dns_ok','active','pending_ssl')`, routeID).Scan(&protect, &domain, &aliases, &verified)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hostServedBy(host, domain, aliases, verified)) {
 		return false, ErrNoRoute
 	}
 	return protect, err

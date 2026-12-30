@@ -42,6 +42,7 @@ services:
       APP_ENV: ${APP_ENV:-production}
       HPG_DISPLAY_TZ: ${HPG_DISPLAY_TZ:-UTC}
       APP_URL: ${APP_URL}
+      HPG_TELEMETRY_DRAINED: "${HPG_TELEMETRY_DRAINED:-0}"
       APP_PORT: ${APP_PORT:-8080}
       APP_BIND: ${APP_BIND:-0.0.0.0:8080}
       APP_SECRET: ${APP_SECRET:?APP_SECRET must be set (openssl rand -hex 32)}
@@ -250,6 +251,7 @@ services:
       HPG_WG_LISTEN_PORT: ${HPG_WG_LISTEN_PORT:-51821}
       HPG_WG_INTERFACE: ${HPG_WG_INTERFACE:-wg-tun0}
       HPG_POLL_INTERVAL: ${HPG_POLL_INTERVAL:-30s}
+      HPG_REQUIRE_NFTABLES: "${HPG_REQUIRE_NFTABLES:-0}"
       HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: ${HPG_TUNNEL_TRANSPORT:-auto}
       HPG_WSTUNNEL_PORT: ${HPG_WSTUNNEL_PORT:-51823}
@@ -269,7 +271,7 @@ services:
       # Persists forward offsets across restarts (must be writable).
       - node_agent_state:/var/lib/hpg-node-agent
     healthcheck:
-      test: ["CMD", "pgrep", "hpg-node-agent"]
+      test: ["CMD-SHELL", 'pgrep hpg-node-agent && (test "$$HPG_TUNNEL_READINESS" != 1 || test -f /run/hpg-tunnel-ready)']
       interval: 30s
       timeout: 5s
       retries: 3

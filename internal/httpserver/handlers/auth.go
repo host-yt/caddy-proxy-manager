@@ -601,7 +601,7 @@ func (h *AuthHandlers) finalizeLoginAt(ctx context.Context, w http.ResponseWrite
 		h.denyStaleLogin(w, r, auth.ErrUserGone)
 		return
 	}
-	if via == "password" && mfa == "none" && h.requirePasskey(ctx, w, r, c.UserID, c.Role, &c) {
+	if via == "password" && mfa == "none" && h.requirePasskey(ctx, w, r, c, via) {
 		return
 	}
 	loginID, _ := ctx.Value(oidcLoginKey{}).(string)
@@ -620,6 +620,16 @@ func (h *AuthHandlers) denyStaleLogin(w http.ResponseWriter, r *http.Request, er
 	}
 }
 
+func recordOIDCLogin(ctx context.Context, db *sql.DB, logger *slog.Logger, via, oidcLoginID string) {
+	// Token exchange alone is insufficient. A denied or pending login must
+	// never authorize disabling password sign-in.
+	if via == "oidc" && oidcLoginID != "" {
+		if _, err := db.ExecContext(ctx, store.UpsertSettingSQL(), oidcVerifiedLogin, oidcLoginID, 0); err != nil {
+			logger.Warn("record successful OIDC login", "err", err)
+		}
+	}
+}
+
 func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	c sessionClaims, via, mfa, oidcLoginID string) {
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(c)); err != nil {
@@ -628,13 +638,7 @@ func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseW
 		return
 	}
 	db := h.DB()
-	// Token exchange alone is insufficient. A denied or pending login must
-	// never authorize disabling password sign-in.
-	if via == "oidc" && oidcLoginID != "" {
-		if _, err := db.ExecContext(ctx, store.UpsertSettingSQL(), oidcVerifiedLogin, oidcLoginID, 0); err != nil {
-			h.Logger.Warn("record successful OIDC login", "err", err)
-		}
-	}
+	recordOIDCLogin(ctx, db, h.Logger, via, oidcLoginID)
 	_, _ = db.ExecContext(ctx, "UPDATE users SET last_login_at = NOW() WHERE id = ?", c.UserID)
 	action := "login.success"
 	if via == "sso" {
@@ -662,8 +666,8 @@ func hasLoginPasskey(ctx context.Context, db rowQuerier, uid int64) (bool, error
 }
 
 // Password and jump sign-ins reach this point only after ruling out OTP.
-func (h *AuthHandlers) requirePasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, uid int64, role string, passwordProof *sessionClaims) bool {
-	if !middleware.Admin2FARole(role) || h.Admin2FARequired == nil {
+func (h *AuthHandlers) requirePasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, proof sessionClaims, via string) bool {
+	if !middleware.Admin2FARole(proof.Role) || h.Admin2FARequired == nil {
 		return false
 	}
 	required, err := h.Admin2FARequired()
@@ -679,24 +683,24 @@ func (h *AuthHandlers) requirePasskey(ctx context.Context, w http.ResponseWriter
 		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
 		return true
 	}
-	enrolled, err := hasLoginPasskey(ctx, db, uid)
+	enrolled, err := hasLoginPasskey(ctx, db, proof.UserID)
 	if err != nil {
 		http.Error(w, "2FA status unavailable, retry shortly", http.StatusServiceUnavailable)
 		return true
 	}
 	if enrolled {
-		h.promptPasskey(ctx, w, r, role, passwordProof)
+		h.promptPasskey(ctx, w, r, proof, via)
 	}
 	return enrolled
 }
 
-func (h *AuthHandlers) promptPasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, role string, passwordProof *sessionClaims) {
+func (h *AuthHandlers) promptPasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, proof sessionClaims, via string) {
 	db := h.DB()
 	if db == nil {
 		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	allowed, err := passwordLoginAllowed(ctx, db, role)
+	allowed, err := passwordLoginAllowed(ctx, db, proof.Role)
 	if err != nil {
 		http.Error(w, "Sign-in policy unavailable, retry shortly", http.StatusServiceUnavailable)
 		return
@@ -705,10 +709,10 @@ func (h *AuthHandlers) promptPasskey(ctx context.Context, w http.ResponseWriter,
 		Error:           "Sign in with a passkey that verifies your PIN or biometrics. If unavailable, use a linked sign-in or contact your administrator.",
 		PasskeyRecovery: allowed,
 	}
-	if passwordProof != nil && h.Passkeys != nil && h.Passkeys.WA != nil {
-		opts, err := h.Passkeys.beginPasswordChallenge(ctx, db, w, *passwordProof)
+	if h.Passkeys != nil && h.Passkeys.WA != nil {
+		opts, err := h.Passkeys.beginAccountChallenge(ctx, db, w, proof, via)
 		if err != nil {
-			h.Logger.Error("start passkey challenge", "err", err, "user_id", passwordProof.UserID)
+			h.Logger.Error("start passkey challenge", "err", err, "user_id", proof.UserID)
 		} else {
 			data.Error = "Use your passkey or security key and verify with your PIN or biometrics to finish signing in."
 			data.PasskeyRequest = opts
@@ -1491,12 +1495,11 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 	if verify {
 		flash = "If your account needs verification, check your email for a link."
 	}
-	h.renderForgot(w, http.StatusOK, h.stampForgot(r, forgotViewData{Flash: flash}))
-
 	// Keep all account-dependent work off the response path. Copy only
 	// the request metadata used for token issuance and auditing.
 	select {
 	case resetMailSlots <- struct{}{}:
+		h.renderForgot(w, http.StatusOK, h.stampForgot(r, forgotViewData{Flash: flash}))
 		meta := &http.Request{RemoteAddr: r.RemoteAddr, Header: http.Header{"User-Agent": {r.UserAgent()}}}
 		base := context.WithoutCancel(r.Context())
 		go func() {
@@ -1510,9 +1513,8 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			h.sendPasswordReset(ctx, db, meta, email)
 		}()
 	default:
-		if h.Logger != nil {
-			h.Logger.Warn("password reset workers busy")
-		}
+		w.Header().Set("Retry-After", "30")
+		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Error: "Email delivery is busy. Please try again in 30 seconds."}))
 	}
 }
 
@@ -2489,9 +2491,6 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.requirePasskey(ctx, w, r, userID, role, nil) {
-		return
-	}
 	claims, cerr := loadSessionClaims(ctx, db, userID)
 	if cerr == nil && (claims.Epoch != epoch || claims.Role != role) {
 		cerr = auth.ErrUserGone
@@ -2499,6 +2498,9 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	if cerr != nil {
 		h.Logger.Error("sso_jump: claim load", "err", cerr)
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if h.requirePasskey(ctx, w, r, claims, "sso") {
 		return
 	}
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(claims)); err != nil {

@@ -10,6 +10,10 @@ import (
 )
 
 func TestAgentComposeForwardsTunnelOverride(t *testing.T) {
+	image, err := os.ReadFile("deploy/node-agent/Dockerfile")
+	if err != nil || !strings.Contains(string(image), "\nENV HPG_TUNNEL_READINESS=1\n") {
+		t.Fatalf("agent image must advertise tunnel readiness support: %v", err)
+	}
 	for _, path := range []string{
 		"deploy/docker-compose.yml", "deploy/docker-compose.lite.yml",
 		"deploy/portainer-external-db.yml", "deploy/node-agent/docker-compose.example.yml",
@@ -23,6 +27,9 @@ func TestAgentComposeForwardsTunnelOverride(t *testing.T) {
 		env, _, _ = strings.Cut(env, "\n    volumes:")
 		if !found || !strings.Contains(env, `      HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"`) {
 			t.Errorf("%s: missing agent tunnel override with safe default", path)
+		}
+		if !strings.Contains(agent, `pgrep hpg-node-agent && (test "$$HPG_TUNNEL_READINESS" != 1 || test -f /run/hpg-tunnel-ready)`) {
+			t.Errorf("%s: require the readiness marker only on supporting images", path)
 		}
 		if strings.Contains(path, "docker-compose.example") {
 			continue
@@ -240,6 +247,8 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 		"quote in admin listen":        `"admin_listen":"10.66.0.5\"\n    privileged: true\n    x: \""`,
 		"brace in acme email":          `"acme_email":"a@b.c }\n:9999 {"`,
 		"clean":                        `"acme_email":"a@b.c"`,
+		"wrong fingerprint":            `"acme_email":"a@b.c"`,
+		"legacy":                       `"acme_email":"a@b.c"`,
 		"live":                         `"acme_email":"a@b.c"`,
 		"existing":                     `"acme_email":"a@b.c"`,
 		"concurrent":                   `"acme_email":"a@b.c"`,
@@ -251,7 +260,7 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 			if err := os.Mkdir(bin, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			resp := `{"node_id":7,"node_name":"n1","wireguard":{"interface_address":"10.66.0.5/24",` +
+			resp := `{"node_id":7,"node_name":"n1","fingerprint":"aGVsbG8gd29ybGQg","wireguard":{"interface_address":"10.66.0.5/24",` +
 				`"private_key":"k","peer":{"public_key":"p","endpoint":"m:51820","allowed_ips":"10.66.0.1/32",` +
 				`"persistent_keepalive":25}},"caddy":{"admin_listen":"10.66.0.5:2019",` +
 				`"ask_endpoint_url":"http://app:8080/internal/ask","acme_email":"a@b.c"}}`
@@ -264,7 +273,7 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 			fakes := map[string]string{
 				"id":        "#!/bin/sh\necho 0\n",
 				"curl":      "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n200' '" + strings.ReplaceAll(resp, "'", `'\''`) + "'\n",
-				"wg":        "#!/bin/sh\nexit 1\n",
+				"wg":        "#!/bin/sh\n[ \"$*\" = 'show wg0 public-key' ] || exit 1\necho aGVsbG8gd29ybGQgaGVsbG8gd29ybGQgMTIzNDU2Nzg=\n",
 				"wg-quick":  "#!/bin/sh\nexit 0\n",
 				"docker":    "#!/bin/sh\nexit 0\n",
 				"systemctl": "#!/bin/sh\nexit 0\n",
@@ -275,6 +284,10 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch name {
+			case "legacy":
+				fakes["curl"] = strings.Replace(fakes["curl"], `"fingerprint":"aGVsbG8gd29ybGQg",`, "", 1)
+			case "wrong fingerprint":
+				fakes["curl"] = strings.Replace(fakes["curl"], "aGVsbG8gd29ybGQg", "other", 1)
 			case "live":
 				fakes["wg"] = "#!/bin/sh\nexit 0\n"
 			case "existing":
@@ -319,7 +332,16 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 					t.Fatalf("bad key left a partial config: %v\n%s", err, out)
 				}
 				return
-			case "clean":
+			case "wrong fingerprint":
+				if err == nil || !strings.Contains(string(out), "fingerprint differs") || strings.Contains(string(out), "Open the admin UI") {
+					t.Fatalf("mismatched fingerprint: %v\n%s", err, out)
+				}
+				return
+			case "clean", "legacy":
+				before, _, found := strings.Cut(string(out), "Open the admin UI")
+				if !found || !strings.Contains(before, "WG public-key fingerprint: aGVsbG8gd29ybGQg") {
+					t.Fatalf("missing fingerprint before approval:\n%s", out)
+				}
 				if err != nil || !strings.Contains(string(data), "PrivateKey = k") {
 					t.Fatalf("clean response refused:\n%s", out)
 				}

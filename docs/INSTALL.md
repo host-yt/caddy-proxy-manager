@@ -384,6 +384,56 @@ Expected: `HTTP/2 200` (or `301` redirect to HTTPS). A `526` or certificate erro
 
 ## 6. Upgrade
 
+**Panel OAuth and OIDC deployments upgrading through migration 192** should
+pause sign-ins on all replicas before restarting. Back up the database.
+Migration 192 marks users with a provider link or retained evidence of prior
+panel SSO use. Recovery and unlinking can remove the last link. If no evidence
+remains, migration 192 leaves the account's SSO history unknown. An email
+match alone cannot retire that client's credentials. The client can sign in
+with an existing method and confirm the provider under **Account → Linked
+login providers**. Check that clients have a working sign-in method before
+enforcing SSO-only mode.
+
+After startup migrations finish, you can optionally review these accounts
+before reopening sign-ins.
+
+```sql
+SELECT id, email, CAST(created_at AS CHAR) AS created, auth_epoch
+  FROM users
+ WHERE role = 'client' AND sso_adopted IS NULL
+   AND NOT EXISTS (SELECT 1 FROM oauth_identities WHERE user_id = users.id);
+```
+
+Confirm prior **panel** OAuth or OIDC use for the same account against an
+archived audit log or a backup containing the provider link. A password reset,
+portal login or matching email alone is insufficient. Leave unconfirmed rows
+unchanged so the client can confirm the link in Account. For each confirmed
+account, run [the backfill](../scripts/backfill-sso-adoption.sql) in a
+transaction, binding the four returned values in order. Verify one row changed
+and `sso_adopted = 1` for that ID before committing. Otherwise roll back and
+recheck the account. Record the evidence and IDs in the upgrade log.
+
+**FOSSBilling deployments must complete the adapter upgrade and reference backfill
+before upgrading the panel.** Pause provisioning, suspend and delete hooks,
+including queued retries. Coordinate the cutover with the billing operator.
+
+1. Match each subscription to its panel client and service IDs. Check all services
+   within each client for duplicate references, including suspended and terminated
+   services. Reconcile collisions against billing records. A provisioning retry
+   can select the wrong service when two references match.
+2. Preserve unique, valid references exactly as stored. Assign a stable, nonblank
+   reference (up to 128 characters) to each missing or conflicting mapping so
+   every reference is unique within its client. Update the adapter's records and
+   set `external_reference` with `PATCH /api/v1/services/{id}` on the matched
+   service. Verify each stored value, including case and spaces. Reprovisioning
+   can create a duplicate.
+3. Confirm the adapter sends `external_ref` on service creation and URL-encodes
+   the reconciled values (`client_id` and `external_ref`) on suspend and delete.
+   Update queued requests too. Verify a retry returns the original service ID
+   and exercise both lifecycle hooks on a disposable subscription in staging.
+   Resume hooks only after all collisions are resolved and both sides use
+   the [updated API](API.md).
+
 Pull the latest images and restart:
 
 ```bash

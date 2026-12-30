@@ -306,14 +306,15 @@ func TestPortalSessionBoundToProofEpoch(t *testing.T) {
 
 	// Direct issuance (password-only and OAuth paths) with a stale proof epoch.
 	rec := httptest.NewRecorder()
-	if err := f.h.createPortalSession(ctx, rec, "app.example", "/", f.uid, 0, f.email, "S", false); err != errPortalProofStale {
+	target := portalGate{Host: "app.example", Back: "/"}
+	if err := f.h.createPortalSession(ctx, rec, target, f.uid, 0, f.email, "S", false); err != errPortalProofStale {
 		t.Fatalf("stale proof: err = %v, want errPortalProofStale", err)
 	}
 	if cookieNamed(rec, portalCookie) != nil {
 		t.Fatal("stale proof set a session cookie")
 	}
 	rec = httptest.NewRecorder()
-	if err := f.h.createPortalSession(ctx, rec, "app.example", "/", f.uid, 1, f.email, "S", false); err != nil {
+	if err := f.h.createPortalSession(ctx, rec, target, f.uid, 1, f.email, "S", false); err != nil {
 		t.Fatalf("current proof: %v", err)
 	}
 	if cookieNamed(rec, portalCookie) == nil {
@@ -344,9 +345,81 @@ func TestPortal2FARedirect(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/hpg-portal/2fa/send", nil)
-		redirectPortal2FA(rec, req, tc.back, tc.method)
+		redirectPortal2FA(rec, req, tc.back, "", tc.method)
 		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != tc.want {
 			t.Errorf("method %q, back %q: got %d %q, want 303 %q", tc.method, tc.back, rec.Code, got, tc.want)
+		}
+	}
+}
+
+func TestPortal2FANamedGateRetry(t *testing.T) {
+	f := newSMSPortalFixture(t, "switch@example.com")
+	packageExec(t, f.db, "UPDATE routes SET portal_protect = 0 WHERE id = 10")
+	packageExec(t, f.db, "INSERT INTO route_access_grants (route_id, group_id) VALUES (11, 1)")
+	packageExec(t, f.db, "UPDATE users SET totp_enabled = 1, email_otp_enabled = 1 WHERE id = ?", f.uid)
+	packageExec(t, f.db, "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, 'unused')", f.uid)
+
+	// The path resolves to the public root. Only the named gate protects it.
+	const back = "/public/100%25?x=1&y=2"
+	req := verifyRequest(back)
+	rec := httptest.NewRecorder()
+	f.h.denyVerify(rec, req, "app.example", 11)
+	login, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || login.Query().Get("gate") == "" {
+		t.Fatalf("missing gate: %s", rec.Header().Get("Location"))
+	}
+	gate := login.Query().Get("gate")
+	defer f.rdb.Del(t.Context(), portalGatePrefix+gate)
+	rec = httptest.NewRecorder()
+	f.h.LoginSubmit(rec, portalPost(portalLoginPath, url.Values{
+		"email": {f.email}, "password": {portalTestPassword}, "back": {back}, "gate": {gate},
+	}))
+	challenge := cookieNamed(rec, portal2FACookie)
+	if challenge == nil {
+		t.Fatalf("missing challenge: %d", rec.Code)
+	}
+	defer f.rdb.Del(t.Context(), portal2FARedisPfx+challenge.Value)
+
+	// A rejected POST must keep the challenge's destination on the sign-in link.
+	bad := portalPost("/hpg-portal/2fa", url.Values{"gate": {"wrong"}}, challenge)
+	bad.Header.Del("Cookie")
+	bad.AddCookie(challenge)
+	rec = httptest.NewRecorder()
+	f.h.Portal2FASubmit(rec, bad)
+	if rec.Code != http.StatusForbidden || !strings.Contains(html.UnescapeString(rec.Body.String()), "gate="+gate) {
+		t.Fatal("CSRF error lost the sign-in ticket")
+	}
+
+	var links []string
+	for _, current := range []string{"totp", "sms"} {
+		page := httptest.NewRequest(http.MethodGet, "https://app.example/hpg-portal/2fa?m="+current, nil)
+		page.AddCookie(challenge)
+		rec = httptest.NewRecorder()
+		f.h.Portal2FAPage(rec, page)
+		body := html.UnescapeString(rec.Body.String())
+		for _, method := range []string{"totp", "sms", "email", "recovery"} {
+			if method == current {
+				continue
+			}
+			prefix := "/hpg-portal/2fa?m=" + method
+			_, rest, found := strings.Cut(body, `href="`+prefix)
+			if !found {
+				t.Fatalf("missing %s link on %s page", method, current)
+			}
+			suffix, _, _ := strings.Cut(rest, `"`)
+			links = append(links, prefix+suffix)
+		}
+	}
+	if err := f.rdb.Del(t.Context(), portal2FARedisPfx+challenge.Value).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range links {
+		page := httptest.NewRequest(http.MethodGet, "https://app.example"+link, nil)
+		page.AddCookie(challenge)
+		rec = httptest.NewRecorder()
+		f.h.Portal2FAPage(rec, page)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != login.String() {
+			t.Errorf("expired switch %q: got %d %q", link, rec.Code, rec.Header().Get("Location"))
 		}
 	}
 }
