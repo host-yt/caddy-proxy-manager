@@ -65,12 +65,23 @@ func TestHostRevocationQueuesEveryServingNode(t *testing.T) {
 				t.Fatalf("status = %d, want 303", rec.Code)
 			}
 
-			// The handler queues in the background; give it a bounded moment.
-			want := []int64{1, 2}
-			var got []int64
-			for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && !slices.Equal(got, want); time.Sleep(25 * time.Millisecond) {
-				got = queuedPushNodes(t, db)
+			// Both markers can appear before the immediate anchor resync writes
+			// to SQLite. Wait for its final retry update against the offline node
+			// before checking the full queue and tearing down the database.
+			var settled bool
+			for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+				if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM node_push_pending WHERE node_id = 1 AND attempts > 0)`).Scan(&settled); err != nil {
+					t.Fatal(err)
+				}
+				if settled {
+					break
+				}
 			}
+			if !settled {
+				t.Error("anchor resync did not record a retry")
+			}
+			want := []int64{1, 2}
+			got := queuedPushNodes(t, db)
 			if !slices.Equal(got, want) {
 				t.Errorf("queued nodes = %v, want anchor 1 and replica 2 only", got)
 			}

@@ -415,7 +415,7 @@ var (
 // FQDN: allowlisted, and a wildcard-only hit must resolve to public addresses.
 func (s *Service) CheckExternalHost(ctx context.Context, host string) error {
 	host = strings.ToLower(strings.TrimSpace(host))
-	exact, wild := s.externalHostMatch(host)
+	exact, wild := s.externalHostMatch(host, s.dbAllowlist())
 	if !exact && (!wild || !validDomain(host)) {
 		return ErrExternalHostNotAllowed
 	}
@@ -431,7 +431,7 @@ func (s *Service) CheckExternalHost(ctx context.Context, host string) error {
 // externalHostMatch reports an exact allowlist hit, or a hit via a "*.zone"
 // entry. A wildcard covers subdomains only, never the zone itself or an IP
 // literal; callers screen wildcard hits for private addresses (SSRF).
-func (s *Service) externalHostMatch(host string) (exact, wild bool) {
+func (s *Service) externalHostMatch(host string, dbHosts map[string]struct{}) (exact, wild bool) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
 		return false, false
@@ -440,7 +440,7 @@ func (s *Service) externalHostMatch(host string) (exact, wild bool) {
 	for _, a := range s.ExternalUpstreamAllowlist {
 		entries = append(entries, strings.ToLower(strings.TrimSpace(a)))
 	}
-	for a := range s.dbAllowlist() {
+	for a := range dbHosts {
 		entries = append(entries, a)
 	}
 	for _, a := range entries {
