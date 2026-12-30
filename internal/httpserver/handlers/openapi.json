@@ -34,7 +34,7 @@
     },
     {
       "name": "Routes",
-      "description": "Domain → upstream-port mappings. Caddy config is pushed asynchronously. DNS verification and SSL are queued background jobs."
+      "description": "Domain → upstream-port mappings. Caddy config is pushed asynchronously. Backend DNS lookups share a five-second budget per node build. On resolution failure the panel rechecks the last pinned address, or refuses that target if no safe pin exists. DNS verification and SSL are queued background jobs."
     },
     {
       "name": "Nodes",
@@ -257,7 +257,7 @@
         "properties": {
           "id": { "type": "integer", "format": "int64", "example": 1 },
           "name": { "type": "string", "example": "ams-node-01" },
-          "api_url": { "type": "string", "example": "http://10.8.0.2:2019" },
+          "api_url": { "type": "string", "example": "http://10.8.0.2:2021" },
           "public_hostname": { "type": "string", "example": "ams01.proxy.example.com" },
           "public_ip": { "type": "string", "format": "ipv4", "example": "185.10.20.30" },
           "node_group_id": { "type": "integer", "format": "int64", "example": 1 },
@@ -1146,7 +1146,7 @@
                 "required": ["name", "api_url", "node_group_id", "max_routes"],
                 "properties": {
                   "name": { "type": "string", "example": "ams-node-01" },
-                  "api_url": { "type": "string", "example": "http://10.8.0.2:2019" },
+                  "api_url": { "type": "string", "example": "http://10.8.0.2:2021", "description": "For remote nodes use the node-agent proxy port (default 2021). Registering a direct remote URL requires HPG_ALLOW_UNAUTHENTICATED_NODE_ADMIN=1. Pushes to that URL require the per-node allowance even after key issuance." },
                   "public_hostname": { "type": "string", "example": "ams01.proxy.example.com" },
                   "public_ip": { "type": "string", "format": "ipv4", "example": "185.10.20.30" },
                   "node_group_id": { "type": "integer", "format": "int64", "example": 1 },

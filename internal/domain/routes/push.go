@@ -399,14 +399,8 @@ func (s *Service) Resync(ctx context.Context, nodeID int64) error {
 
 // NodeClient returns the admin-API client for a node.
 //
-// Authenticated transport is the default posture (SEC-002). A node whose agent
-// fronts the Caddy admin API has a key in caddy_nodes.admin_proxy_key_enc and
-// the panel presents it as a bearer token. A node without one is reached
-// directly ONLY where there is no network to authenticate over (loopback, unix
-// socket, the manager's own compose bridge) or where an operator has opted that
-// single node into the legacy path. Anything else - including a key that will
-// not decrypt, or a node that has not been approved - gets a client that refuses to talk, so the push fails instead
-// of silently dropping to an unauthenticated control plane.
+// Tunnel setup issues a key before the operator changes the admin URL.
+// A direct remote endpoint still needs its own allowance and never gets the key.
 func (s *Service) NodeClient(ctx context.Context, nodeID int64, apiURL string) *caddyapi.Client {
 	return s.nodeClient(ctx, nodeID, apiURL, true)
 }
@@ -417,14 +411,12 @@ func (s *Service) NodeClient(ctx context.Context, nodeID int64, apiURL string) *
 // approved, e.g. one enabled without approval before 1.14.0 that still
 // serves a config it was pushed back then.
 func (s *Service) nodeClient(ctx context.Context, nodeID int64, apiURL string, requireApproval bool) *caddyapi.Client {
-	key, allowPlain, err := s.nodeAdminAuth(ctx, nodeID, requireApproval)
+	key, allowPlain, err := s.nodeAdminAuth(ctx, nodeID, apiURL, requireApproval)
 	switch {
 	case err != nil:
 		return caddyapi.NewBlocked(apiURL, err)
-	case key != "":
-		return caddyapi.NewAuthed(apiURL, key)
 	case !security.UnauthenticatedNodeAdminURL(apiURL):
-		return caddyapi.New(apiURL)
+		return caddyapi.NewAuthed(apiURL, key)
 	case allowPlain:
 		if s.Logger != nil {
 			s.Logger.Warn("node reached over an unauthenticated Caddy admin API (per-node legacy allowance)",
@@ -433,7 +425,7 @@ func (s *Service) nodeClient(ctx context.Context, nodeID int64, apiURL string, r
 		return caddyapi.New(apiURL)
 	default:
 		return caddyapi.NewBlocked(apiURL, fmt.Errorf(
-			"node %d has no admin-proxy key and %s is not an authenticated admin endpoint: "+
+			"node %d admin transport unavailable: %s is not an authenticated admin endpoint: "+
 				"run the node-agent admin proxy and repoint the node at it (docs/MULTI_NODE.md), "+
 				"or set caddy_nodes.allow_unauthenticated_admin=1 for this node to keep the legacy path",
 			nodeID, apiURL))
@@ -445,7 +437,7 @@ func (s *Service) nodeClient(ctx context.Context, nodeID int64, apiURL string, r
 // degrading to an unauthenticated client on a crypto error is the exact defect
 // SEC-002 names. Anything else unknown reports no key and no allowance, which
 // NodeClient resolves fail-closed for a remote endpoint.
-func (s *Service) nodeAdminAuth(ctx context.Context, nodeID int64, requireApproval bool) (key string, allowPlain bool, err error) {
+func (s *Service) nodeAdminAuth(ctx context.Context, nodeID int64, apiURL string, requireApproval bool) (key string, allowPlain bool, err error) {
 	if s.DB == nil || nodeID <= 0 {
 		return "", false, nil
 	}
@@ -478,15 +470,19 @@ func (s *Service) nodeAdminAuth(ctx context.Context, nodeID int64, requireApprov
 		return "", false, fmt.Errorf("node %d admin-proxy key could not be decrypted "+
 			"(wrong APP_SECRET or a corrupted row): %w", nodeID, derr)
 	}
-	if allow {
-		// The node is authenticated now; the legacy allowance only invites a
-		// silent downgrade if the key ever stops decrypting.
+	if k == "" {
+		return "", false, fmt.Errorf("node %d admin-proxy key is empty", nodeID)
+	}
+	if allow && !security.UnauthenticatedNodeAdminURL(apiURL) {
+		// A concurrent edit may have changed the endpoint or rotated the key.
 		if _, uerr := s.DB.ExecContext(c,
-			"UPDATE caddy_nodes SET allow_unauthenticated_admin = 0 WHERE id = ?", nodeID); uerr != nil && s.Logger != nil {
+			"UPDATE caddy_nodes SET allow_unauthenticated_admin = 0 WHERE id = ? AND api_url = ? AND admin_proxy_key_enc = ?",
+			nodeID, apiURL, enc.String); uerr != nil && s.Logger != nil {
 			s.Logger.Warn("could not clear the legacy admin allowance", "node_id", nodeID, "err", uerr)
 		}
+		allow = false
 	}
-	return k, false, nil
+	return k, allow, nil
 }
 
 // nodePush is the built, ready-to-Load config for one node plus the data
@@ -499,8 +495,9 @@ type nodePush struct {
 	// settings is kept so the node config can be re-rendered from a modified
 	// route set without a second DB pass (see isolateWAFFailure).
 	settings caddyapi.NodeSettings
-	// pendingSeq is the push marker's seq read before the build (outbox.go).
-	pendingSeq int64
+	// The snapshot owns its DNS status even when a drift build overlaps.
+	unfinishedPins bool
+	pendingSeq     int64 // marker read before the build, or its scheduled retry
 }
 
 // render re-renders this node's config from a modified route set.
@@ -511,7 +508,7 @@ func (np *nodePush) render(built []caddyapi.Route) map[string]any {
 // buildNodePush renders the full Caddy config for a node from DB. Read-only;
 // holds no lock.
 func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, error) {
-	built, routeIDs, err := s.buildRoutesForNode(ctx, nodeID)
+	built, routeIDs, unfinished, err := s.buildRoutesWithPinStatus(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +639,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		ProxyProtocolTimeoutMs:   proxyProtoTimeoutMs,
 		ManualCerts:              s.buildManualCertsForNode(ctx, nodeID),
 	}
-	np := &nodePush{built: built, routeIDs: routeIDs, apiURL: apiURL, settings: settings}
+	np := &nodePush{built: built, routeIDs: routeIDs, apiURL: apiURL, settings: settings, unfinishedPins: unfinished}
 	np.cfg = np.render(built)
 	return np, nil
 }
@@ -676,7 +673,8 @@ func (s *Service) logModuleGaps(nodeID int64, built []caddyapi.Route, st caddyap
 // loadNodeConfig POSTs the full config (/load) and records the per-route drift
 // fingerprint. The caller MUST hold the per-node lock.
 func (s *Service) loadNodeConfig(ctx context.Context, nodeID int64, np *nodePush) error {
-	seq := np.pendingSeq
+	snapshot := np
+	seq := snapshot.pendingSeq
 	s.logModuleGaps(nodeID, np.built, np.settings)
 	client := s.NodeClient(ctx, nodeID, np.apiURL)
 	if err := client.Load(ctx, np.cfg); err != nil {
@@ -704,7 +702,11 @@ func (s *Service) loadNodeConfig(ctx context.Context, nodeID int64, np *nodePush
 	}
 	pushHash := hashRoutes(np.built)
 	s.recordNodeApply(ctx, nodeID, pushHash, nil)
-	s.settlePending(ctx, nodeID, seq, nil)
+	if snapshot.unfinishedPins {
+		snapshot.pendingSeq = s.retainPinRetry(ctx, nodeID, seq)
+	} else {
+		s.settlePending(ctx, nodeID, seq, nil)
+	}
 	if err := s.markRoutesPushed(ctx, np.routeIDs, pushHash); err != nil {
 		// The /load already succeeded - the config IS live. This bookkeeping
 		// failure only means last_pushed_at/hash may now lag reality, so log
@@ -846,7 +848,9 @@ func (s *Service) pushNodeConfig(ctx context.Context, nodeID int64) error {
 		// The generation is replica-local; the durable marker seq is shared. A
 		// change committed on another replica after this snapshot was built
 		// bumps seq even while its push is waiting for the publish lock.
-		if s.currentGen(nodeID) == gen && s.pendingSeq(ctx, nodeID) == seq {
+		// Compare against the snapshot's updated seq so its own DNS retry
+		// respects backoff instead of triggering an immediate rebuild.
+		if s.currentGen(nodeID) == gen && s.pendingSeq(ctx, nodeID) == np.pendingSeq {
 			return nil
 		}
 		// A change landed while we were pushing: rebuild rather than leave the

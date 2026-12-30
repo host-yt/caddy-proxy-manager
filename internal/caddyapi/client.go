@@ -49,6 +49,10 @@ func NewBlocked(adminURL string, reason error) *Client {
 	return c
 }
 
+// BlockedReason returns the local transport error that prevents any request,
+// or nil if the client can attempt to contact the node.
+func (c *Client) BlockedReason() error { return c.blocked }
+
 func New(adminURL string) *Client {
 	base, hc := AdminHTTPClient(adminURL, 10*time.Second)
 	return &Client{base: base, hc: hc}

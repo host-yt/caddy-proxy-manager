@@ -90,12 +90,42 @@ func TestNodeClient_LegacyPathIsPerNode(t *testing.T) {
 	}
 }
 
-// A key that decrypts clears the legacy allowance: keeping it would leave a
-// silent downgrade waiting for the next crypto failure.
+func TestNodeClient_KeyRequiresProxyEndpoint(t *testing.T) {
+	t.Setenv("HPG_ADMIN_PROXY_PORTS", "2021,8443")
+	const raw = "http://10.66.0.2:2019"
+	for _, tc := range []struct {
+		url     string
+		allow   bool
+		blocked bool
+	}{
+		{raw, false, true},
+		{raw, true, false},
+		{"https://edge.example:2020", false, true},
+		{"http://10.66.0.2:2021", false, false},
+		{"https://edge.example:8443", false, false},
+	} {
+		s := seedAuthNode(t, tc.url, "enc", tc.allow, func(string) (string, error) { return "key", nil })
+		client := s.NodeClient(t.Context(), 1, tc.url)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := client.Load(ctx, map[string]any{})
+		if blockedByGuard(err) != tc.blocked || (!tc.blocked && !errors.Is(err, context.Canceled)) {
+			t.Errorf("%s allow=%v: %v", tc.url, tc.allow, err)
+		}
+		var allow bool
+		if err := s.DB.QueryRow("SELECT allow_unauthenticated_admin FROM caddy_nodes WHERE id = 1").Scan(&allow); err != nil {
+			t.Fatal(err)
+		}
+		if allow != tc.allow {
+			t.Errorf("%s allowance changed to %v", tc.url, allow)
+		}
+	}
+}
+
 func TestNodeClient_SuccessfulKeyClearsLegacyAllowance(t *testing.T) {
 	s := seedAuthNode(t, "http://10.66.0.2:2021", "enc", true,
 		func(string) (string, error) { return "a-real-admin-proxy-key-32-chars-ok", nil })
-	if _, allow, err := s.nodeAdminAuth(context.Background(), 1, true); err != nil || allow {
+	if _, allow, err := s.nodeAdminAuth(context.Background(), 1, "http://10.66.0.2:2021", true); err != nil || allow {
 		t.Fatalf("nodeAdminAuth = allow %v, err %v; want an authenticated node", allow, err)
 	}
 	var allow bool

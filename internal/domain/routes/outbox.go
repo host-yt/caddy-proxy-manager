@@ -85,12 +85,49 @@ func (s *Service) pendingSeq(ctx context.Context, nodeID int64) int64 {
 	return seq
 }
 
+// retainPinRetry leaves one marker on the normal capped backoff. Boot and
+// drift pushes may have no outstanding request. Advance the sequence only
+// for a marker we create, so the generation loop still detects newer writes.
+func (s *Service) retainPinRetry(ctx context.Context, nodeID, seq int64) int64 {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	now := outboxNow()
+	due := now.Add(pendingBackoffBase)
+	var result sql.Result
+	var err error
+	if seq == 0 {
+		result, err = s.DB.ExecContext(ctx, store.InsertOrIgnore()+
+			` INTO node_push_pending (node_id, seq, requested_at, next_attempt_at) VALUES (?, 1, ?, ?)`, nodeID, now, due)
+	} else {
+		result, err = s.DB.ExecContext(ctx,
+			`UPDATE node_push_pending SET seq = seq + 1, requested_at = ?, next_attempt_at = ?
+			  WHERE node_id = ? AND seq = ? AND pushed_seq = ?`, now, due, nodeID, seq, seq)
+	}
+	if err == nil {
+		var changed int64
+		changed, err = result.RowsAffected()
+		if changed == 1 {
+			seq++
+		}
+	}
+	if err != nil && s.Logger != nil {
+		s.Logger.Warn("DNS retry marker not written", "node_id", nodeID, "err", err)
+	}
+	s.settlePending(ctx, nodeID, seq, errPinBudget)
+	return seq
+}
+
 // settlePending records that the snapshot built at seq is live (pushed_seq only
 // moves forward), or backs the next drain attempt off when the push failed.
 func (s *Service) settlePending(ctx context.Context, nodeID, seq int64, pushErr error) {
-	if s.DB == nil {
+	// Sequences start at 1. A push cancelled before reading its marker has
+	// nothing to settle and must not reopen the DB under a detached context.
+	if s.DB == nil || seq == 0 {
 		return
 	}
+	// A push timeout still needs to record backoff for its own snapshot.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
 	var err error
 	if pushErr == nil {
 		_, err = s.DB.ExecContext(ctx,
@@ -100,7 +137,7 @@ func (s *Service) settlePending(ctx context.Context, nodeID, seq int64, pushErr 
 	} else {
 		var attempts int
 		if s.DB.QueryRowContext(ctx,
-			`SELECT attempts FROM node_push_pending WHERE node_id = ? AND seq > pushed_seq`, nodeID).Scan(&attempts) != nil {
+			`SELECT attempts FROM node_push_pending WHERE node_id = ? AND seq = ? AND seq > pushed_seq`, nodeID, seq).Scan(&attempts) != nil {
 			return // nothing pending: the caller (drift, boot push) retries on its own
 		}
 		attempts++
@@ -113,8 +150,9 @@ func (s *Service) settlePending(ctx context.Context, nodeID, seq int64, pushErr 
 			msg = strings.ToValidUTF8(msg[:maxApplyErrLen], "")
 		}
 		_, err = s.DB.ExecContext(ctx,
-			`UPDATE node_push_pending SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE node_id = ?`,
-			attempts, msg, outboxNow().Add(backoff), nodeID)
+			`UPDATE node_push_pending SET attempts = ?, last_error = ?, next_attempt_at = ?
+			  WHERE node_id = ? AND seq = ? AND seq > pushed_seq AND attempts = ?`,
+			attempts, msg, outboxNow().Add(backoff), nodeID, seq, attempts-1)
 	}
 	if err != nil && s.Logger != nil {
 		s.Logger.Warn("push marker not settled", "node_id", nodeID, "err", err)

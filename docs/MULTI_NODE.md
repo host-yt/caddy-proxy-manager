@@ -17,7 +17,8 @@ WireGuard mesh:
 - Caddy's Admin API is published on the node's host loopback only, and the
   node-agent fronts it with an authenticated proxy on the node's WG IP
   (`:2021`) - see Section 12. Legacy nodes that publish `<wg-ip>:2019:2019`
-  directly still work, but `server doctor` warns about them.
+  directly require a per-node allowance for pushes. `server doctor` warns
+  about them.
 - All `/load`, `/config`, `/reverse_proxy` and metrics calls from the manager
   travel over the encrypted WG tunnel, not over the public internet.
 - Public traffic (HTTP/HTTPS) arrives at the node directly; WG carries
@@ -64,7 +65,7 @@ Internet
 +---------------------------------------------------------------+
 
 Control-plane flows (all inside WG tunnel):
-  Manager → 10.66.0.2:2019  Caddy Admin API  (config push, /load)
+  Manager → 10.66.0.2:2021  Node-agent admin proxy (config push, /load)
   Manager → 10.66.0.2:2019  Prometheus /metrics scrape
   10.66.0.2 → 10.66.0.1:8080  /internal/ask  (On-Demand TLS gate)
   10.66.0.2 → 10.66.0.1:8080  node-agent stats POST
@@ -259,7 +260,9 @@ Until approved, the node receives no route placements and is excluded from the
 load-balancer scheduler. This prevents a stolen join token from immediately
 carrying customer traffic.
 
-5. After approval, click **Resync** to push the first Caddy config.
+5. After approval, follow [Section 12](#12-authenticating-the-nodes-admin-api)
+   to enable the tunnel, start the admin proxy and change the node's API URL.
+   Saving the new URL schedules the first config push.
 
 ---
 
@@ -404,7 +407,7 @@ Creates `/opt/hostyt-node/Caddyfile.bootstrap`:
 ```
 
 This bootstrap config is superseded as soon as the manager pushes the first
-JSON config via `/load` to `http://10.66.0.3:2019`.
+JSON config via `/load` through the node-agent proxy at `http://10.66.0.3:2021`.
 
 ### Step 5 - Start Caddy
 
@@ -767,7 +770,8 @@ was still holding. Revoked peers in the group are left alone.
 ### Node is approved but receives no routes / domains return 503
 
 1. The bootstrap Caddyfile is still active - the manager has not pushed a JSON
-   config yet. Click **Resync** on the node in the admin UI.
+   config yet. Verify that the API URL points to the running node-agent proxy
+   (Section 12), then click **Resync** on the node in the admin UI.
 2. If resync fails, check the manager application logs for the error. Common
    causes: WG tunnel down, Caddy Admin API returning 4xx/5xx, or a malformed
    JSON config (check the `caddyapi` logs).
@@ -999,9 +1003,10 @@ Registration and pushing are two separate gates:
   (`caddy_nodes.allow_unauthenticated_admin`). It is off for every node
   registered from this version on; nodes that had no key when the column was
   added were grandfathered on so an upgrade does not stop a fleet mid-flight.
-  The panel clears the box by itself on the first push where the node's key
-  works. A node with neither a working key nor that box ticked is refused, and
-  the push fails with the node named.
+  A direct remote URL needs this allowance even after **Enable tunnel** or
+  **Rotate** issues a key. Neither action changes the URL. The panel sends
+  no bearer key to a direct remote URL. It clears the allowance when it
+  selects the proxy URL with a decryptable key, before contacting the proxy.
 - `HPG_ADMIN_PROXY_PORTS` (comma-separated) declares the port(s) this
   deployment runs the admin proxy on when it is not `2021`, so a node
   registered on that port counts as the authenticated path.
@@ -1023,7 +1028,8 @@ panel's own access to the node and rotate it if it leaks.
 
 ### Migrating a node
 
-Order matters: the panel must be able to reach the node at every step.
+Plan a brief interruption when recreating Caddy. Finish the port change
+before saving the proxy URL so the scheduled push can reach Caddy.
 
 1. **Get the key.** In the panel, open the node's tunnel modal and click
    **Enable tunnel** (or **Rotate** if the node already has agent credentials).
@@ -1042,15 +1048,15 @@ Order matters: the panel must be able to reach the node at every step.
    a config error rather than starting something that only looks authenticated
    (a key under 32 characters, or a wildcard bind, is refused).
 
-3. **Point the panel at the agent.** Edit the node in `/admin/nodes` and set its
-   API URL to `http://10.66.0.2:2021`. Pushes now carry the key.
-
-4. **Close the direct port.** In the node's compose, change the `caddy`
+3. **Close the direct port.** In the node's compose, change the `caddy`
    service's mapping from `"10.66.0.2:2019:2019"` to `"127.0.0.1:2019:2019"`
-   and restart Caddy. Leave `admin 0.0.0.0:2019` in the Caddyfile: that is the
+   and run `docker compose up -d caddy`. Leave `admin 0.0.0.0:2019` in the Caddyfile: that is the
    *container's* namespace, and the host-networked agent reaches the published
    loopback port. Binding `127.0.0.1` inside the container would hide the admin
    API from the agent too.
+
+4. **Point the panel at the agent.** Edit the node in `/admin/nodes` and set its
+   API URL to `http://10.66.0.2:2021`. Saving schedules a push with the key.
 
 5. **Verify.** `docker compose exec app /app/server doctor` should still report
    the node's admin API as reachable, and a **Resync** from the panel should
@@ -1067,10 +1073,8 @@ Order matters: the panel must be able to reach the node at every step.
   `server doctor` reports it. Rotate to re-issue.
 - Rotating agent credentials issues a new admin-proxy key; update the agent's
   environment in the same pass or the panel will start getting 401s from it.
-- A node that has not been migrated keeps working only while its per-node
-  allowance is on (nodes present at upgrade were grandfathered). There is no
-  fleet-wide flag day, but there is no fleet-wide switch either: the allowance
-  is per node and clears itself once that node's key works.
+- To keep the stored direct URL when editing the per-node allowance,
+  leave the API URL field blank.
 
 ### Moving a node off the TCP admin port
 
