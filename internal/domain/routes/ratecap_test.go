@@ -39,7 +39,8 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 	if _, err := db.Exec(`UPDATE plans SET rate_limit_rpm = 60 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{DB: db, Logger: slog.Default(), RateLimitModuleAvailable: true,
+	// Queue the port edit's push so it can't race the manual builds on SQLite.
+	svc := &Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000, RateLimitModuleAvailable: true,
 		PanelInternalHost: "panel", PanelInternalPort: 8080}
 	ctx := context.Background()
 
@@ -56,6 +57,12 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 	port := 8081
 	if _, err := svc.UpdateRoute(ctx, 0, id, UpdateInput{UpstreamPort: &port}); err != nil {
 		t.Fatalf("port-only update of an over-cap route: %v", err)
+	}
+	svc.debounceMu.Lock()
+	timer := svc.debouncers[1]
+	svc.debounceMu.Unlock()
+	if timer == nil || !timer.Stop() {
+		t.Fatal("expected a pending push for node 1 after the port-only update")
 	}
 	built, _, err := svc.buildRoutesForNode(ctx, 1)
 	if err != nil || len(built) != 1 {
