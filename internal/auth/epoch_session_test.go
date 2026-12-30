@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // fakeRedis is an in-memory sessionRedis that can be told to fail specific
@@ -244,8 +246,60 @@ func TestDestroyAllForUser_DeleteFailureReportedAndSessionUnusable(t *testing.T)
 	}
 }
 
-// Destroy reports a failed Redis delete (so logout can bump the epoch) and still
-// clears the cookie.
+func TestLogoutDeleteFailureRevokesSessionsOnly(t *testing.T) {
+	defer SetHMACKey(HMACKey)
+	SetHMACKey([]byte("logout-test"))
+	defer store.SetDriver(store.Driver())
+	for _, driver := range []string{"sqlite3", "mysql"} {
+		t.Run(driver, func(t *testing.T) {
+			store.SetDriver(driver)
+			ctx := t.Context()
+			db := newAPIKeyTestDB(t)
+			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN session_binding TEXT;
+				ALTER TABLE users ADD COLUMN email TEXT DEFAULT 'user@example.test'`); err != nil {
+				t.Fatal(err)
+			}
+			token, uid := newTestKey(t, db, "admin", 3)
+			f := newFakeRedis()
+			m := testManager(f)
+			m.SetEpochSource(db)
+			login := func() (*http.Request, *Session) {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				r := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+				if _, err := m.Create(ctx, rec, r, NewSession{UserID: uid, Role: "admin", Email: "user@example.test", Epoch: 3}); err != nil {
+					t.Fatal(err)
+				}
+				r.AddCookie(rec.Result().Cookies()[0])
+				s, err := m.Load(ctx, r)
+				if err != nil || s == nil {
+					t.Fatalf("load new session: %v", err)
+				}
+				return r, s
+			}
+			req, s := login()
+			other, otherSession := login()
+			if err := m.Logout(ctx, httptest.NewRecorder(), other, otherSession); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := m.Load(ctx, req); err != nil || got == nil {
+				t.Fatalf("normal logout affected another session: %v", err)
+			}
+			f.delErr = errors.New("delete unavailable")
+			if err := m.Logout(ctx, httptest.NewRecorder(), req, s); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := m.Load(ctx, req); err != nil || got != nil {
+				t.Fatalf("old session still valid or failed to check: %v", err)
+			}
+			if got, _, _, _, err := VerifyAPIKey(ctx, db, token, ""); err != nil || got != uid {
+				t.Fatalf("key after logout: user %d, err %v", got, err)
+			}
+			login()
+		})
+	}
+}
+
 func TestDestroyReportsDeleteFailureAndClearsCookie(t *testing.T) {
 	f := newFakeRedis()
 	m := testManager(f)

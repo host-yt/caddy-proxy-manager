@@ -422,7 +422,7 @@ just `wireguard` with `--profile mesh up -d --no-deps wireguard` using the
 existing project's Compose files and `.env`. Expect a brief interruption to
 the mesh while `wg0` restarts.
 
-> **If you run more than one `app` replica: this must be a non-rolling cutover, not a rolling deploy.**
+> **Upgrading from before v1.4.4 with multiple `app` replicas requires a non-rolling cutover.**
 > An old `app` binary ignores the `Restricted`/`Epoch` session fields a confined admin's session
 > carries. If a rolling deploy leaves an old replica up while new sessions are minted, a
 > restricted/reseller admin can hit that old replica and be treated as an unrestricted platform
@@ -438,11 +438,14 @@ the mesh while `wg0` restarts.
 >
 > Single-replica deploys are unaffected - there is no old replica to race.
 
-### Upgrades after this one: the generation fence
+### Rolling upgrades from v1.4.4 onward
 
-From this release on, every `app` replica heartbeats its session-schema *generation* into Redis
-(`hpg:fleet:<gen>:<id>`, 20s TTL) and both `/readyz` and the request path use it. The fence is
-**ordered, not symmetric**:
+Each `app` replica publishes its fleet generation to Redis (`hpg:fleet:<gen>:<id>`, 20s TTL).
+The generation can change independently of the session schema. Generation 3 adds
+challenge-specific passkey tickets and keeps session schema 2. It can finish sign-ins
+started on generation 2. Generation 2 cannot finish sign-ins started on generation 3.
+
+Both `/readyz` and the request path use the generation fence.
 
 - A replica **advertises** its generation only while its own serving prerequisites pass (DB
   reachable, Redis reachable, install state sane) **and it demonstrably owns its HTTP listener**:
@@ -457,9 +460,9 @@ From this release on, every `app` replica heartbeats its session-schema *generat
   shutdown instead of waiting for the load balancer to notice `/readyz`. Expect old containers to
   exit shortly after the first healthy new replica publishes - remove them rather than leaving a
   restart policy to loop them.
-- So during a rolling upgrade the *new* replicas go ready as soon as they are healthy and the *old*
-  ones drain. Traffic is never served by the more lenient binary, and there is always at least one
-  ready replica as long as one replica is healthy.
+- Older replicas detect a new generation on a readiness check or their next heartbeat (every
+  8s). To avoid passkey retries during that interval, wait for the old replicas to drain
+  before routing traffic to the new ones.
 - A replica that cannot write its heartbeat (Redis down, read-only replica, wiped keyspace) stays
   **unready**. If `/readyz` reports `cluster-generation: fail` on every replica, check Redis
   write availability first. `serving: fail` in `/readyz` means this process does not own a working

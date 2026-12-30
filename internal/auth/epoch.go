@@ -128,16 +128,19 @@ func (m *Manager) epochValid(ctx context.Context, s *Session) (bool, error) {
 	return true, nil
 }
 
-// SessionBinding gives each SQLite account a stable identity even when two
-// rows share an ID and creation second. Concurrent logins keep the first value.
+// SQLite needs a binding from the first login because account IDs can be
+// reused. MySQL can keep the empty binding until the first session revocation.
 func SessionBinding(ctx context.Context, db *sql.DB, userID, epoch int64, email string) (string, error) {
-	if store.Driver() != "sqlite3" {
-		return "", nil
-	}
 	if db == nil {
 		return "", errors.New("auth: no epoch source wired")
 	}
 	var binding string
+	if store.Driver() != "sqlite3" {
+		err := db.QueryRowContext(ctx,
+			"SELECT COALESCE(session_binding, '') FROM users WHERE id = ? AND auth_epoch = ? AND is_active = 1",
+			userID, epoch).Scan(&binding)
+		return binding, err
+	}
 	err := db.QueryRowContext(ctx,
 		`UPDATE users SET session_binding = COALESCE(session_binding, hex(randomblob(16)))
 		  WHERE id = ? AND auth_epoch = ? AND is_active = 1 AND email = ? COLLATE NOCASE
@@ -148,13 +151,11 @@ func SessionBinding(ctx context.Context, db *sql.DB, userID, epoch int64, email 
 // Credential writes repeat the session check in the statement that stores
 // the credential, since the account may change after the request starts.
 func sessionCondition(userID, epoch int64, binding string) (string, []any) {
-	q := "id = ? AND auth_epoch = ? AND is_active = 1"
-	args := []any{userID, epoch}
+	q := "id = ? AND auth_epoch = ? AND is_active = 1 AND COALESCE(session_binding, '') = ?"
 	if store.Driver() == "sqlite3" {
-		q += " AND session_binding = ? AND session_binding <> ''"
-		args = append(args, binding)
+		q += " AND session_binding <> ''"
 	}
-	return q, args
+	return q, []any{userID, epoch, binding}
 }
 
 // SessionValid distinguishes a revoked identity from a transient read error

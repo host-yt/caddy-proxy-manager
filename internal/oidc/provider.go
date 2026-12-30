@@ -6,17 +6,22 @@ package oidc
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	goOIDC "github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/oauth2"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
@@ -39,16 +44,17 @@ type Config struct {
 	// other way (e.g. corporate Authentik tied to AD/LDAP — emails are
 	// authoritative, IdP just doesn't bother emitting the claim).
 	AllowUnverifiedEmail bool
+	// LoginID binds start, token exchange and successful sign-in to the same settings.
+	LoginID string `json:"-"`
 }
 
-// Service caches the parsed OIDC provider per (issuer, client_id) pair
+// Service caches the parsed OIDC provider and OAuth client per configuration
 // to avoid re-fetching the discovery document on every login.
 type Service struct {
 	DB    *sql.DB
 	State *installstate.Manager
 
 	mu        sync.Mutex
-	cacheKey  string
 	provider  *goOIDC.Provider
 	oauthCfg  *oauth2.Config
 	loadedCfg Config
@@ -56,7 +62,7 @@ type Service struct {
 }
 
 // CurrentConfig loads (or returns cached) settings + provider.
-// Refreshes cache when issuer/client_id changes or after 5 minutes.
+// Refreshes cache when login settings change or after 5 minutes.
 func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *goOIDC.Provider, error) {
 	cfg, err := s.loadConfig(ctx)
 	if err != nil {
@@ -65,13 +71,12 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 	if !cfg.Enabled || cfg.Issuer == "" || cfg.ClientID == "" {
 		return cfg, nil, nil, errors.New("oidc not configured")
 	}
-	key := cfg.Issuer + "|" + cfg.ClientID
 	// Fast path: serve a warm cache under the lock, then release it. We must
 	// NOT hold s.mu across the discovery fetch below - a slow/hung IdP would
 	// otherwise serialize every concurrent login behind one mutex for the full
 	// SafeHTTPClient timeout.
 	s.mu.Lock()
-	if s.cacheKey == key && time.Since(s.cacheTime) < 5*time.Minute && s.provider != nil {
+	if s.loadedCfg == cfg && time.Since(s.cacheTime) < 5*time.Minute && s.provider != nil {
 		oc, p := s.oauthCfg, s.provider
 		s.mu.Unlock()
 		return cfg, oc, p, nil
@@ -98,11 +103,9 @@ func (s *Service) currentConfig(ctx context.Context) (Config, *oauth2.Config, *g
 		Endpoint:     p.Endpoint(),
 		Scopes:       resolveScopes(cfg.Scopes),
 	}
-	// Store under the lock. A concurrent caller may have populated the cache
-	// while we fetched; that's fine - both computed an equivalent provider and
-	// last writer wins.
+	// The next reader checks the full configuration even if another replica
+	// changed settings while discovery was in flight.
 	s.mu.Lock()
-	s.cacheKey = key
 	s.provider = p
 	s.oauthCfg = oc
 	s.loadedCfg = cfg
@@ -200,11 +203,20 @@ type UserInfo struct {
 
 // Exchange completes the OIDC flow: exchanges code for tokens (with PKCE
 // verifier), verifies the ID token signature + nonce, returns user info.
-func (s *Service) Exchange(ctx context.Context, code, expectedNonce, verifier string) (UserInfo, error) {
-	_, oc, p, err := s.currentConfig(ctx)
+func (s *Service) Exchange(ctx context.Context, code, expectedNonce, verifier, startID string) (UserInfo, Config, error) {
+	cfg, oc, p, err := s.currentConfig(ctx)
 	if err != nil {
-		return UserInfo{}, err
+		return UserInfo{}, Config{}, err
 	}
+	// Older replicas issued state without an ID. Those logins cannot verify settings.
+	if startID != "" && startID != cfg.LoginID {
+		return UserInfo{}, Config{}, errors.New("OIDC settings changed, please sign in again")
+	}
+	info, err := exchange(ctx, oc, p, code, expectedNonce, verifier)
+	return info, cfg, err
+}
+
+func exchange(ctx context.Context, oc *oauth2.Config, p *goOIDC.Provider, code, expectedNonce, verifier string) (UserInfo, error) {
 	// The discovered token_endpoint may differ from the issuer host, so the
 	// POST carrying the client secret goes through the same SSRF + https guard.
 	tokCtx := goOIDC.ClientContext(ctx, httpClient())
@@ -255,11 +267,22 @@ func (s *Service) Exchange(ctx context.Context, code, expectedNonce, verifier st
 
 // loadConfig reads OIDC settings from the `settings` table.
 func (s *Service) loadConfig(ctx context.Context) (Config, error) {
-	c := Config{ProviderName: "OIDC", DefaultRole: "support", AutoProvision: false}
 	if s.DB == nil {
-		return c, nil
+		return Config{ProviderName: "OIDC", DefaultRole: "support"}, nil
 	}
-	rows, err := s.DB.QueryContext(ctx,
+	return s.ConfigFrom(ctx, s.DB)
+}
+
+// ErrSecretUnavailable prevents an unreadable secret from becoming a public client.
+var ErrSecretUnavailable = errors.New("OIDC client secret unavailable")
+
+// ConfigFrom reads the same configuration inside login-method and settings transactions.
+func (s *Service) ConfigFrom(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (Config, error) {
+	c := Config{ProviderName: "OIDC", DefaultRole: "support"}
+	var storedSecret string
+	rows, err := db.QueryContext(ctx,
 		"SELECT `key`, value, is_encrypted FROM settings WHERE `key` LIKE 'oidc.%'")
 	if err != nil {
 		return c, err
@@ -269,13 +292,18 @@ func (s *Service) loadConfig(ctx context.Context) (Config, error) {
 		var k, v string
 		var enc bool
 		if err := rows.Scan(&k, &v, &enc); err != nil {
-			continue
+			return Config{}, err
 		}
-		if enc && s.State != nil {
-			if dec, derr := s.State.Decrypt(v); derr == nil {
-				v = dec
-			} else {
-				v = ""
+		if k == "oidc.client_secret" && v != "" {
+			storedSecret = strconv.FormatBool(enc) + ":" + v
+		}
+		if enc && v != "" {
+			if s.State == nil {
+				return Config{}, ErrSecretUnavailable
+			}
+			v, err = s.State.Decrypt(v)
+			if err != nil {
+				return Config{}, ErrSecretUnavailable
 			}
 		}
 		switch k {
@@ -305,9 +333,22 @@ func (s *Service) loadConfig(ctx context.Context) (Config, error) {
 			c.AllowUnverifiedEmail = v == "1"
 		}
 	}
-	// Normalize issuer: trim trailing slash variants so admin can paste
-	// "https://idp/app/o/hostyt/" or without and discovery still works.
+	if err := rows.Err(); err != nil {
+		return Config{}, err
+	}
 	c.Issuer = strings.TrimRight(c.Issuer, " \t\r\n")
+	// Hash the stored secret envelope, never its decrypted contents. The display
+	// label and spelling of default scopes do not affect authentication.
+	login := c
+	login.ProviderName = ""
+	login.ClientSecret = storedSecret
+	login.Scopes = strings.Join(resolveScopes(c.Scopes), " ")
+	data, err := json.Marshal(login)
+	if err != nil {
+		return Config{}, err
+	}
+	sum := sha256.Sum256(data)
+	c.LoginID = base64.RawURLEncoding.EncodeToString(sum[:])
 	return c, nil
 }
 
@@ -330,9 +371,7 @@ func resolveScopes(s string) []string {
 	return fields
 }
 
-// TestDiscovery probes the issuer's discovery + JWKS endpoints without
-// performing a login. Returns the discovered endpoint URLs on success so
-// the admin can sanity-check what they configured.
+// DiscoveryProbe holds the endpoint URLs advertised by an OIDC issuer.
 type DiscoveryProbe struct {
 	Issuer        string `json:"issuer"`
 	AuthEndpoint  string `json:"authorization_endpoint"`
@@ -341,10 +380,13 @@ type DiscoveryProbe struct {
 	UserInfoURL   string `json:"userinfo_endpoint,omitempty"`
 }
 
-// TestDiscovery validates the issuer URL (SSRF guard) then runs OIDC
-// discovery + JWKS fetch using SafeHTTPClient. Read-only; never mutates
-// the cache. Intended for the Settings → OIDC "Test discovery" button.
+// TestDiscovery checks discovery metadata and signing keys before enabling
+// SSO-only mode or reporting success in Settings. It does not exchange tokens.
 func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryProbe, error) {
+	return probeDiscovery(ctx, issuer, httpClient())
+}
+
+func probeDiscovery(ctx context.Context, issuer string, client *http.Client) (DiscoveryProbe, error) {
 	var p DiscoveryProbe
 	issuer = strings.TrimSpace(issuer)
 	if issuer == "" {
@@ -353,32 +395,79 @@ func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryPr
 	if err := validateIssuer(issuer); err != nil {
 		return p, err
 	}
-	dctx := goOIDC.ClientContext(ctx, httpClient())
-	prov, err := goOIDC.NewProvider(dctx, issuer)
+	prov, err := goOIDC.NewProvider(goOIDC.ClientContext(ctx, client), issuer)
 	if err != nil {
 		return p, fmt.Errorf("discovery failed: %w", err)
 	}
-	var claims struct {
-		Issuer        string `json:"issuer"`
-		AuthEndpoint  string `json:"authorization_endpoint"`
-		TokenEndpoint string `json:"token_endpoint"`
-		JWKSURI       string `json:"jwks_uri"`
-		UserInfoURL   string `json:"userinfo_endpoint"`
-	}
-	if err := prov.Claims(&claims); err != nil {
+	if err := prov.Claims(&p); err != nil {
 		return p, fmt.Errorf("decode discovery claims: %w", err)
-	}
-	p = DiscoveryProbe{
-		Issuer:        claims.Issuer,
-		AuthEndpoint:  claims.AuthEndpoint,
-		TokenEndpoint: claims.TokenEndpoint,
-		JWKSURI:       claims.JWKSURI,
-		UserInfoURL:   claims.UserInfoURL,
 	}
 	if p.AuthEndpoint == "" || p.TokenEndpoint == "" || p.JWKSURI == "" {
 		return p, errors.New("discovery missing required endpoint(s)")
 	}
+	for _, ep := range []struct {
+		name, raw  string
+		serverSide bool
+	}{
+		{"authorization_endpoint", p.AuthEndpoint, false},
+		{"token_endpoint", p.TokenEndpoint, true},
+		{"jwks_uri", p.JWKSURI, true},
+	} {
+		u, err := url.Parse(ep.raw)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
+			return p, fmt.Errorf("invalid HTTPS URL for %s", ep.name)
+		}
+		if port := u.Port(); port != "" {
+			if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+				return p, fmt.Errorf("invalid port for %s", ep.name)
+			}
+		}
+		if err := security.ValidateOutboundURL(u); err != nil {
+			return p, fmt.Errorf("%s rejected: %w", ep.name, err)
+		}
+		// The browser follows the authorization redirect. The panel must
+		// be able to dial both other hosts under SafeHTTPClient's IP rules.
+		if ep.serverSide {
+			if err := security.ValidateOutboundHost(ctx, u.Hostname()); err != nil {
+				return p, fmt.Errorf("%s rejected: %w", ep.name, err)
+			}
+		}
+	}
+	// NewProvider defers fetching keys until the first ID token arrives.
+	if err := probeSigningKeys(ctx, client, p.JWKSURI); err != nil {
+		return p, fmt.Errorf("jwks_uri: %w", err)
+	}
 	return p, nil
+}
+
+func probeSigningKeys(ctx context.Context, client *http.Client, uri string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
+	}
+	// Read through EOF under oidcTransport's decoded body limit, as go-oidc does.
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	var keys jose.JSONWebKeySet
+	if err := json.Unmarshal(body, &keys); err != nil {
+		return fmt.Errorf("decode signing keys: %w", err)
+	}
+	for _, key := range keys.Keys {
+		if key.Valid() && key.IsPublic() && (key.Use == "" || key.Use == "sig") {
+			return nil
+		}
+	}
+	return errors.New("no public signing key")
 }
 
 // InvalidateCache clears the in-memory provider cache so the next login
@@ -386,7 +475,7 @@ func (s *Service) TestDiscovery(ctx context.Context, issuer string) (DiscoveryPr
 func (s *Service) InvalidateCache() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cacheKey = ""
+	s.loadedCfg = Config{}
 	s.provider = nil
 	s.oauthCfg = nil
 	s.cacheTime = time.Time{}

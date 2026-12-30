@@ -594,7 +594,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 			DB: wizard.DB, RDB: rdb, Sessions: sessions, Logger: logger, WA: wa, Auth: authH,
 			Metrics: mtr,
 		}
-		authH.PasskeyEnabled = true
+		authH.Passkeys = passkeyH
 	}
 	askH := &handlers.AskHandler{
 		DB:          wizard.DB,
@@ -951,6 +951,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 			AdminScope: adminscope.New(wizard.DB),
 		},
 		OAuthIdentity: &handlers.OAuthIdentityHandlers{
+			Auth:   authH,
 			DB:     wizard.DB,
 			Logger: logger,
 		},

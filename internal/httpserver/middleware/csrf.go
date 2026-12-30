@@ -15,6 +15,12 @@ func ParseAuthForm(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Form too large.", http.StatusRequestEntityTooLarge)
 		return false
 	}
+	return parseLimitedForm(w, r, limit)
+}
+
+// ParseForm can populate a partial PostForm and return nil on a later call.
+// Reject the first error before any handler can act on that partial selection.
+func parseLimitedForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -77,8 +83,9 @@ func VerifyCSRF(next http.Handler) http.Handler {
 				return
 			}
 		default:
-			r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-			_ = r.ParseForm()
+			if !parseLimitedForm(w, r, 8<<20) {
+				return
+			}
 		}
 
 		got := r.Header.Get("X-CSRF-Token")
@@ -87,6 +94,14 @@ func VerifyCSRF(next http.Handler) http.Handler {
 		}
 		// Constant-time compare keeps timing oracles from leaking partial token bytes.
 		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRFToken)) != 1 {
+			// A different tab can sign in while the authenticator is open.
+			// Only a same-origin passkey fetch may learn the current token.
+			// Reject this POST before the single-use ticket is consumed.
+			if got == "" && r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") == "same-origin" &&
+				(r.URL.Path == "/auth/passkey/login/begin" || r.URL.Path == "/auth/passkey/login/finish") {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-CSRF-Token", sess.CSRFToken)
+			}
 			http.Error(w, "CSRF token mismatch", http.StatusForbidden)
 			return
 		}

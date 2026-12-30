@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
@@ -66,11 +67,10 @@ type AuthHandlers struct {
 	// alongside OIDC. nil disables their start/callback routes.
 	OAuth2X *oauth2x.Service
 	SMS     *sms.Sender
-	// PasskeyEnabled controls the "Sign in with passkey" button visibility
-	// on /auth/login. Wired from main.go when the WebAuthn service is
-	// available (App.URL valid).
-	PasskeyEnabled bool
-	AppURL         string
+	// Passkeys is nil when WebAuthn is unavailable.
+	Passkeys         *PasskeyHandlers
+	AppURL           string
+	Admin2FARequired func() (bool, error)
 	// Metrics (nil-safe) - emits login/OTP/session counters.
 	Metrics *obs.Metrics
 	// State is the installstate manager used for AES-GCM encryption of
@@ -176,7 +176,9 @@ type loginViewData struct {
 	GitHubEnabled         bool
 	GoogleEnabled         bool
 	PasswordLoginDisabled bool
+	PasskeyRecovery       bool
 	PasskeyEnabled        bool
+	PasskeyRequest        *protocol.CredentialAssertion
 	CSPNonce              string
 	Lang                  string
 	Brand                 Branding
@@ -308,7 +310,7 @@ func (h *AuthHandlers) renderLogin(w http.ResponseWriter, r *http.Request, statu
 		data.GitHubEnabled = h.OAuth2X.Enabled(ctx, "github")
 		data.GoogleEnabled = h.OAuth2X.Enabled(ctx, "google")
 	}
-	data.PasskeyEnabled = h.PasskeyEnabled
+	data.PasskeyEnabled = h.Passkeys != nil && h.Passkeys.WA != nil
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "login.html.tmpl", data); err != nil {
 		h.Logger.Error("render login", "err", err)
@@ -376,7 +378,8 @@ func (h *AuthHandlers) verifyLoginPassword(ctx context.Context, pool *auth.Passw
 }
 
 func passwordLoginAllowed(ctx context.Context, db rowQuerier, role string) (bool, error) {
-	if role == "admin" {
+	// Both administrator roles need emergency access during an SSO outage.
+	if role == "admin" || role == "super_admin" {
 		return true, nil
 	}
 	const policySQL = "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1"
@@ -474,7 +477,6 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// SSO-only mode: superadmins (role="admin") bypass the block as failsafe.
 	if allowed, err := passwordLoginAllowed(ctx, db, role); err != nil {
 		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: "Service unavailable."}))
 		return
@@ -599,7 +601,11 @@ func (h *AuthHandlers) finalizeLoginAt(ctx context.Context, w http.ResponseWrite
 		h.denyStaleLogin(w, r, auth.ErrUserGone)
 		return
 	}
-	h.finalizeLoginClaims(ctx, w, r, c, via, mfa)
+	if via == "password" && mfa == "none" && h.requirePasskey(ctx, w, r, c.UserID, c.Role, &c) {
+		return
+	}
+	loginID, _ := ctx.Value(oidcLoginKey{}).(string)
+	h.finalizeLoginClaims(ctx, w, r, c, via, mfa, loginID)
 }
 
 // denyStaleLogin ends a login whose user vanished, was disabled, or could not
@@ -615,13 +621,20 @@ func (h *AuthHandlers) denyStaleLogin(w http.ResponseWriter, r *http.Request, er
 }
 
 func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	c sessionClaims, via, mfa string) {
+	c sessionClaims, via, mfa, oidcLoginID string) {
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(c)); err != nil {
 		h.Logger.Error("session create", "err", err)
 		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: c.Email, Error: "Could not create session."}))
 		return
 	}
 	db := h.DB()
+	// Token exchange alone is insufficient. A denied or pending login must
+	// never authorize disabling password sign-in.
+	if via == "oidc" && oidcLoginID != "" {
+		if _, err := db.ExecContext(ctx, store.UpsertSettingSQL(), oidcVerifiedLogin, oidcLoginID, 0); err != nil {
+			h.Logger.Warn("record successful OIDC login", "err", err)
+		}
+	}
 	_, _ = db.ExecContext(ctx, "UPDATE users SET last_login_at = NOW() WHERE id = ?", c.UserID)
 	action := "login.success"
 	if via == "sso" {
@@ -639,6 +652,70 @@ func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseW
 		dest = "/app"
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// Check the credentials themselves because older accounts can have a stale flag.
+func hasLoginPasskey(ctx context.Context, db rowQuerier, uid int64) (bool, error) {
+	var enrolled bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?)", uid).Scan(&enrolled)
+	return enrolled, err
+}
+
+// Password and jump sign-ins reach this point only after ruling out OTP.
+func (h *AuthHandlers) requirePasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, uid int64, role string, passwordProof *sessionClaims) bool {
+	if !middleware.Admin2FARole(role) || h.Admin2FARequired == nil {
+		return false
+	}
+	required, err := h.Admin2FARequired()
+	if err != nil {
+		http.Error(w, "2FA policy unavailable, retry shortly", http.StatusServiceUnavailable)
+		return true
+	}
+	if !required {
+		return false
+	}
+	db := h.DB()
+	if db == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return true
+	}
+	enrolled, err := hasLoginPasskey(ctx, db, uid)
+	if err != nil {
+		http.Error(w, "2FA status unavailable, retry shortly", http.StatusServiceUnavailable)
+		return true
+	}
+	if enrolled {
+		h.promptPasskey(ctx, w, r, role, passwordProof)
+	}
+	return enrolled
+}
+
+func (h *AuthHandlers) promptPasskey(ctx context.Context, w http.ResponseWriter, r *http.Request, role string, passwordProof *sessionClaims) {
+	db := h.DB()
+	if db == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	allowed, err := passwordLoginAllowed(ctx, db, role)
+	if err != nil {
+		http.Error(w, "Sign-in policy unavailable, retry shortly", http.StatusServiceUnavailable)
+		return
+	}
+	data := loginViewData{
+		Error:           "Sign in with a passkey that verifies your PIN or biometrics. If unavailable, use a linked sign-in or contact your administrator.",
+		PasskeyRecovery: allowed,
+	}
+	if passwordProof != nil && h.Passkeys != nil && h.Passkeys.WA != nil {
+		opts, err := h.Passkeys.beginPasswordChallenge(ctx, db, w, *passwordProof)
+		if err != nil {
+			h.Logger.Error("start passkey challenge", "err", err, "user_id", passwordProof.UserID)
+		} else {
+			data.Error = "Use your passkey or security key and verify with your PIN or biometrics to finish signing in."
+			data.PasskeyRequest = opts
+			w.Header().Set("Cache-Control", "no-store")
+		}
+	}
+	h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, data))
 }
 
 // Email matches and jump links must fail closed if enrollment cannot be read.
@@ -927,7 +1004,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if trustDev {
 		h.issueTrustCookie(w, r, pend.UserID, pend.Epoch, pend.Generation)
 	}
-	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), mfaTag)
+	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), mfaTag, pend.OIDCLoginID)
 }
 
 // TwoFASend dispatches an OTP code for the picker page. POST form field
@@ -1301,21 +1378,17 @@ func tryRecoveryCode(ctx context.Context, pool *auth.PasswordPool, ip string, db
 func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	db := h.DB()
-	var uid int64
-	if db != nil {
-		if sess, _ := h.Sessions.Load(ctx, r); sess != nil {
-			uid = sess.UserID
-			audit.Write(ctx, db, h.Logger, r, audit.Entry{
-				UserID: &uid, Action: "logout", Entity: "auth", EntityID: sess.Email,
-			})
-		}
+	sess := middleware.SessionFromContext(ctx)
+	if sess == nil {
+		sess, _ = h.Sessions.Load(ctx, r)
 	}
-	// The session key could not be deleted: bump the durable auth epoch so it
-	// stays dead once Redis returns, at the cost of the user's other sessions.
-	if err := h.Sessions.Destroy(ctx, w, r); err != nil && uid > 0 && db != nil {
-		if _, berr := h.Sessions.BumpEpoch(ctx, db, uid); berr != nil {
-			h.Logger.Error("logout: epoch bump after failed session delete", "user", uid, "err", berr)
-		}
+	if sess != nil && db != nil {
+		audit.Write(ctx, db, h.Logger, r, audit.Entry{
+			UserID: &sess.UserID, Action: "logout", Entity: "auth", EntityID: sess.Email,
+		})
+	}
+	if err := h.Sessions.Logout(ctx, w, r, sess); err != nil {
+		h.Logger.Error("logout: session revocation failed", "err", err)
 	}
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
@@ -1691,7 +1764,8 @@ type pending2FA struct {
 	// Via marks how the user reached the 2FA challenge ("password"|"oidc").
 	// Audit relies on this so login.success Meta.via reflects the real entry
 	// point even after a redirect-bounce through /auth/2fa.
-	Via string `json:"v,omitempty"`
+	Via         string `json:"v,omitempty"`
+	OIDCLoginID string `json:"oidc_login_id,omitempty"`
 }
 
 func (h *AuthHandlers) issuePending2FA(ctx context.Context, userID int64, email, role string, clientID int64, via ...string) (string, error) {
@@ -1724,6 +1798,7 @@ func (h *AuthHandlers) issuePending2FAAt(ctx context.Context, userID int64, emai
 		return "", auth.ErrUserGone
 	}
 	payload := pending2FA{UserID: userID, Email: email, Role: role, ClientID: clientID, Epoch: epoch, Generation: generation, Ver: pending2FAVer, Via: v}
+	payload.OIDCLoginID, _ = ctx.Value(oidcLoginKey{}).(string)
 	b, _ := json.Marshal(payload)
 	if err := h.RDB.Set(ctx, pending2FAKeyPrefix+ticket, b, pending2FATTL).Err(); err != nil {
 		return "", err
@@ -1841,6 +1916,11 @@ func firstNonEmpty(vals ...string) string {
 
 // ---- OIDC --------------------------------------------------------------
 
+// Only the server-side callback and pending 2FA ticket carry a login ID.
+type oidcLoginKey struct{}
+
+const oidcVerifiedLogin = "oidc.verified_login"
+
 const oidcStateTTL = 10 * time.Minute
 
 // OIDCStart redirects the browser to the IdP authorization endpoint.
@@ -1866,7 +1946,7 @@ func (h *AuthHandlers) startOIDC(w http.ResponseWriter, r *http.Request, portalP
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	authURL, state, nonce, verifier, _, err := h.OIDC.AuthURL(ctx)
+	authURL, state, nonce, verifier, cfg, err := h.OIDC.AuthURL(ctx)
 	if err != nil {
 		h.Logger.Warn("oidc start", "err", err)
 		// Redirect to login with a friendly flash instead of a blank error
@@ -1874,7 +1954,7 @@ func (h *AuthHandlers) startOIDC(w http.ResponseWriter, r *http.Request, portalP
 		http.Redirect(w, r, "/auth/login?flash=SSO+unavailable%3A+"+url.QueryEscape(sanitizeErr(err)), http.StatusSeeOther)
 		return
 	}
-	statePayload := map[string]string{"nonce": nonce, "verifier": verifier}
+	statePayload := map[string]string{"nonce": nonce, "verifier": verifier, "login_id": cfg.LoginID}
 	if portalPassword {
 		if !h.preparePortalPassword(ctx, w, r, statePayload) {
 			return
@@ -1932,6 +2012,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var s struct {
+		LoginID            string `json:"login_id,omitempty"`
 		Nonce              string `json:"nonce"`
 		Verifier           string `json:"verifier"`
 		LinkUserID         string `json:"link_user_id,omitempty"`
@@ -1943,14 +2024,13 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, err := h.OIDC.Exchange(ctx, code, s.Nonce, s.Verifier)
+	info, cfg, err := h.OIDC.Exchange(ctx, code, s.Nonce, s.Verifier, s.LoginID)
 	if err != nil {
 		h.Logger.Warn("oidc exchange", "err", err)
 		http.Redirect(w, r, "/auth/login?flash=SSO+sign-in+failed%3A+"+url.QueryEscape(sanitizeErr(err)), http.StatusSeeOther)
 		return
 	}
 
-	cfg, _ := h.OIDC.CurrentConfigForUI(ctx)
 	db := h.DB()
 	// NFKC + lowercase + strip BOM so Unicode lookalikes (Cyrillic А vs
 	// Latin A, full-width letters) don't create sibling-admin accounts.
@@ -2129,6 +2209,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx = context.WithValue(ctx, oidcLoginKey{}, s.LoginID)
 	ident := providerIdentity{"oidc", info.Subject, info.Email, info.Issuer}
 	h.Sessions.ClearCookie(w, r, "hpg_oidc_state")
 	proofEpoch, ok := h.prepareProviderLogin(ctx, w, r, userID, proofEpoch, role, email, ident, linkedUID == 0)
@@ -2408,6 +2489,9 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.requirePasskey(ctx, w, r, userID, role, nil) {
+		return
+	}
 	claims, cerr := loadSessionClaims(ctx, db, userID)
 	if cerr == nil && (claims.Epoch != epoch || claims.Role != role) {
 		cerr = auth.ErrUserGone
@@ -2567,7 +2651,7 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if !ok2 {
 		return
 	}
-	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "sms")
+	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "sms", pend.OIDCLoginID)
 }
 
 func (h *AuthHandlers) renderSMSOTP(w http.ResponseWriter, status int, d smsOTPViewData) {
@@ -2720,7 +2804,7 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if !ok2 {
 		return
 	}
-	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "email")
+	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "email", pend.OIDCLoginID)
 }
 
 func (h *AuthHandlers) renderEmailOTP(w http.ResponseWriter, status int, d emailOTPViewData) {

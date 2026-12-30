@@ -306,8 +306,8 @@ These flags must remain `0` until **every** Caddy node in the fleet (central and
 
 | Variable | Default | Description |
 |---|---|---|
-| `REQUIRE_ADMIN_2FA` | `0` | Block `admin`/`super_admin` users without 2FA enrolled from accessing `/admin/*` |
-| `REQUIRE_ADMIN_2FA_GRACE_HOURS` | `0` | Hours of grace after enforcement is first applied, so existing admins are not instantly locked out. `0` = immediate effect. |
+| `REQUIRE_ADMIN_2FA` | `0` | Require 2FA for `admin`, `super_admin` and `reseller`. Accounts with only a [passkey](SECURITY.md#webauthn--passkey) must use it for local sign-in. |
+| `REQUIRE_ADMIN_2FA_GRACE_HOURS` | `0` | Hours allowed for accounts without any factor to enroll. `0` = immediate effect. |
 
 ### Audit SIEM webhook (optional)
 
