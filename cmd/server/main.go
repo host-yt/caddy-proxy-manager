@@ -1158,15 +1158,28 @@ func pushDebounceMs() int {
 }
 
 func buildAskURL(cfg *config.Config, remote bool) string {
-	base := strings.TrimSpace(os.Getenv("APP_INTERNAL_URL"))
-	// A mesh IP or private DNS name can reach the manager from joined
-	// nodes. Compose service names and loopback only work locally.
-	if remote && !security.RemoteNodeAdminURL(base) {
-		base = strings.TrimSpace(cfg.App.URL)
+	const bundled = "http://app:8080"
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("APP_INTERNAL_URL")), "/")
+	// The bundled Compose endpoint is local. A different endpoint on
+	// "app" can be an explicit private DNS override on the mesh.
+	if remote {
+		u, err := url.Parse(base)
+		if err != nil || strings.EqualFold(base, bundled) ||
+			(u.Scheme != "http" && u.Scheme != "https") || !remoteAskHost(u.Hostname()) {
+			base = strings.TrimSpace(cfg.App.URL)
+		}
 	} else if base == "" {
-		base = "http://app:8080"
+		base = bundled
 	}
 	return strings.TrimRight(base, "/") + "/internal/ask"
+}
+
+func remoteAskHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		return !ip.IsLoopback() && !ip.IsUnspecified()
+	}
+	return host != "" && host != "localhost" && !strings.HasSuffix(host, ".localhost")
 }
 
 // panelDomainFromURL extracts the bare hostname of the panel's own APP_URL so

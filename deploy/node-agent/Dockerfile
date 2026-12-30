@@ -45,5 +45,7 @@ RUN set -eux; \
     rm -rf /tmp/wst.tgz; \
     wstunnel --version
 COPY --from=build /out/hpg-node-agent /usr/local/bin/hpg-node-agent
+# Compose can also run older images that have no tunnel readiness marker.
+ENV HPG_TUNNEL_READINESS=1
 # nosemgrep: dockerfile.security.missing-user-entrypoint.missing-user-entrypoint -- manages WireGuard/nftables, needs root
 ENTRYPOINT ["/usr/local/bin/hpg-node-agent"]

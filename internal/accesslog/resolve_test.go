@@ -30,6 +30,17 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 	t.Cleanup(func() { store.SetDriver(prev) })
 	stmts := []string{
 		`CREATE TABLE telemetry_host_cutoffs (host TEXT, path_prefix TEXT, segment_only INTEGER, released_at DATETIME NOT NULL)`,
+		`CREATE TABLE telemetry_node_releases (
+			node_id INTEGER NOT NULL, host TEXT NOT NULL, path_prefix TEXT NOT NULL,
+			segment_only INTEGER NOT NULL, released_at DATETIME NOT NULL,
+			PRIMARY KEY (node_id, host, path_prefix, segment_only)
+		)`,
+		`CREATE TABLE telemetry_quarantine (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind TEXT NOT NULL, node_id INTEGER NOT NULL, source_hash TEXT NOT NULL,
+			host TEXT NOT NULL, payload TEXT NOT NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE TABLE routes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			route_binding TEXT NOT NULL DEFAULT '',
@@ -255,6 +266,52 @@ func TestIngest_CrossNodePoisoningRejected(t *testing.T) {
 	}
 }
 
+func TestIngest_QuarantinesFormerNodeRoutes(t *testing.T) {
+	db := openResolveTestDB(t)
+	if _, err := db.Exec(`INSERT INTO telemetry_node_releases
+		(node_id, host, path_prefix, segment_only, released_at) VALUES
+		(1, 'former.example', '/auth', 1, '2024-01-01 00:00:00'),
+		(2, 'other.example', '/auth', 1, '2024-01-01 00:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	h := &IngestHandler{
+		Store:  New(func() *sql.DB { return db }, 100),
+		Broker: NewBroker(),
+		Logger: slog.Default(),
+		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
+			return LoadNodeRouteIndex(ctx, db, nodeID, "")
+		},
+		AuthNode: func(context.Context, string) (int64, bool) { return 1, true },
+	}
+	// No current routes. Only the first line matches this node at release time.
+	body := `{"ts":1704067200,"request":{"host":"former.example","uri":"/auth/reset?token=dummy"}}
+{"ts":1704067201,"request":{"host":"former.example","uri":"/auth/late"}}
+{"ts":1704067199,"request":{"host":"former.example","uri":"/author"}}
+{"ts":1704067199,"request":{"host":"other.example","uri":"/auth/reset"}}`
+	for range 2 { // Retry after a lost acknowledgement.
+		req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer x")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", rec.Code)
+		}
+	}
+	var total, matched, raw, rollups int
+	if err := db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM telemetry_quarantine),
+		(SELECT COUNT(*) FROM telemetry_quarantine WHERE kind='access' AND node_id=1
+		 AND host='former.example' AND json_extract(payload,'$.URI')='/auth/reset'
+		 AND json_extract(payload,'$.RouteID')=0),
+		(SELECT COUNT(*) FROM host_access_log),
+		(SELECT COUNT(*) FROM log_rollups)`).Scan(&total, &matched, &raw, &rollups); err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || matched != 1 || raw != 0 || rollups != 0 {
+		t.Fatalf("quarantined=%d matched=%d raw=%d rollups=%d, want 1/1/0/0", total, matched, raw, rollups)
+	}
+}
+
 func TestIngest_DropsReusedRouteID(t *testing.T) {
 	db := openResolveTestDB(t)
 	reused := insertRoute(t, db, 1, "old.example", "", "", "active")
@@ -312,6 +369,13 @@ func TestIngest_DropsReusedRouteID(t *testing.T) {
 	}
 	if len(reusedLive) != 0 || len(stableLive) != 1 || (<-stableLive).URI != "/new" {
 		t.Errorf("live entries: reused=%d stable=%d, want 0 and 1", len(reusedLive), len(stableLive))
+	}
+	var quarantined int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM telemetry_quarantine WHERE kind='access' AND node_id=1`).Scan(&quarantined); err != nil {
+		t.Fatal(err)
+	}
+	if quarantined != 5 {
+		t.Errorf("quarantined entries = %d, want 2 reused and 3 outside the ownership interval", quarantined)
 	}
 }
 
