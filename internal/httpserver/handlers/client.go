@@ -47,7 +47,7 @@ type ClientHandlers struct {
 	State     *installstate.Manager // for TOTP secret encryption at rest
 	// WGPeers (optional) drives /app/tunnels self-service flow.
 	WGPeers *wgpeer.Service
-	// ReissueRDB (optional) backs the install-link reissue rate limit.
+	// ReissueRDB backs the optional tunnel creation and install-link rate limits.
 	ReissueRDB *redis.Client
 	// SMS (optional) used for SMS OTP enrollment flow.
 	SMS interface {

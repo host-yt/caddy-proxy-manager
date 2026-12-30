@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/wireguard"
 )
@@ -88,6 +89,14 @@ func (h *AdminHandlers) fetchTunnelCreds(ctx context.Context, nonce string) *tun
 		return nil
 	}
 	return &c
+}
+
+func tunnelEndpointForSave(endpoint string, port int) (string, error) {
+	ep, err := wgpeer.NormalizeEndpoint(endpoint, int64(port))
+	if len(ep) > 255 {
+		return "", fmt.Errorf("tunnel endpoint exceeds 255 characters")
+	}
+	return ep, err
 }
 
 // applyTunnelEnableFirstTime generates keypair + agent token, persists
@@ -178,12 +187,15 @@ func (h *AdminHandlers) NodeTunnelEnable(w http.ResponseWriter, r *http.Request)
 		redirectWithFlash(w, r, "/admin/nodes", "", "missing node id")
 		return
 	}
-	_ = r.ParseForm()
+	if err := r.ParseForm(); err != nil {
+		redirectWithFlash(w, r, "/admin/nodes", "", "invalid form")
+		return
+	}
 	listenPort, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("listen_port")))
 	if listenPort <= 0 || listenPort > 65535 {
 		listenPort = 51821
 	}
-	endpoint := strings.TrimSpace(r.FormValue("endpoint"))
+	endpoint := r.FormValue("endpoint")
 	subnet := strings.TrimSpace(r.FormValue("subnet"))
 	if subnet == "" {
 		subnet = "100.96.0.0/16"
@@ -213,13 +225,13 @@ func (h *AdminHandlers) NodeTunnelEnable(w http.ResponseWriter, r *http.Request)
 		redirectWithFlash(w, r, "/admin/nodes", "", "node not found")
 		return
 	}
-	if endpoint == "" && publicHost != "" {
-		endpoint = publicHost + ":" + strconv.Itoa(listenPort)
+	if endpoint == "" {
+		endpoint = publicHost
 	}
-	// wg-quick refuses bare hostnames with 'Unable to find port of
-	// endpoint'. Append listen port automatically. Skip for IPv6 literals.
-	if endpoint != "" && !strings.Contains(endpoint, ":") {
-		endpoint = endpoint + ":" + strconv.Itoa(listenPort)
+	endpoint, err := tunnelEndpointForSave(endpoint, listenPort)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/nodes", "", err.Error())
+		return
 	}
 
 	sess := middleware.SessionFromContext(r.Context())
@@ -323,7 +335,12 @@ func (h *AdminHandlers) NodeTunnelRotate(w http.ResponseWriter, r *http.Request)
 	if wstPortDB.Valid {
 		wstArg = wstPortDB.Int64
 	}
-	token, privKey, proxyKey, err := h.applyTunnelEnableFirstTime(ctx, id, port, endpoint.String, subnet.String, tr, wstArg)
+	ep, err := tunnelEndpointForSave(endpoint.String, port)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/nodes", "", err.Error())
+		return
+	}
+	token, privKey, proxyKey, err := h.applyTunnelEnableFirstTime(ctx, id, port, ep, subnet.String, tr, wstArg)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", "rotate failed: "+sanitizeErr(err))
 		return

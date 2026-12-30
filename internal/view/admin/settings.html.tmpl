@@ -1025,6 +1025,11 @@
         <label class="block t-caption mb-1" style="color:rgb(var(--text))" for="f-control_ip">Control plane IP</label>
         <input id="f-control_ip" name="control_ip" value="{{.WireGuard.ControlIP}}" class="r-input font-mono">
       </div>
+      <div>
+        <label class="block t-caption mb-1" for="f-tunnel-limit">Customer tunnels per client on each node</label>
+        <input id="f-tunnel-limit" name="tunnel_limit" type="number" min="0" max="2147483647" required value="{{.WireGuard.TunnelLimit}}" class="r-input tabular-nums">
+        <p class="t-caption mt-1">Use 0 for unlimited. Revoked tunnels count until deleted. Lowering the limit keeps existing tunnels.</p>
+      </div>
       {{if .WireGuard.PublicKey}}
       <div class="sm:col-span-2">
         <label class="block t-caption mb-1" style="color:rgb(var(--text))">Control plane public key (given to joining nodes automatically)</label>
