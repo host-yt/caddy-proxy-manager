@@ -186,8 +186,8 @@ Route groups:
 ### `internal/httpserver/middleware/`
 - `csrf.go` - Synchronizer token pattern. Skips safe methods, install
   routes, and `/api/*`. Uses `crypto/subtle.ConstantTimeCompare`.
-- `trusted_realip.go` - Honors `X-Forwarded-For`/`X-Real-IP` only from
-  configured `APP_TRUSTED_PROXIES` CIDRs.
+- `trusted_realip.go` - Reads the forwarded chain from `APP_TRUSTED_PROXIES`
+  and, on portal paths only, from approved and enabled mesh nodes.
 - `ratelimit.go` - Redis sliding-window rate limiter. Instances: login
   brute-force, `/internal/ask`, unauthenticated POST global cap.
 - `api_key.go` - Verifies bearer token in `Authorization` header; sets
@@ -492,16 +492,19 @@ Caddy's `tls.automation.on_demand.permission` points to
 
 `AskHandler`:
 1. Validates domain shape (max 253 chars, contains dot).
-2. Rate-limits per source IP via Redis (`hpg:ask:rl:<ip>`, configurable,
-   default 120/min).
-3. Checks a Redis decision cache (`hpg:ask:dec:<domain>`): allow cached 120 s,
-   deny cached 15 s.
-4. On cache miss: `SELECT COUNT(*) FROM routes WHERE domain=? AND status IN
-   ('dns_ok','active','pending_ssl') AND ssl_enabled=1` (uses
-   `idx_route_domain`). Also allows the node's wstunnel hostname when
-   WSS transport is configured.
-5. Returns 200 (allow) or 403 (deny). Caddy issues the Let's Encrypt cert
-   only on 200.
+2. Allows the panel hostname and checks Redis for other names
+   (`hpg:ask:dec:<domain>`, 120 s for allow and 15 s for deny).
+3. Counts cache misses per source IP (`hpg:ask:rl:<ip>`, default 120/min).
+   Above the budget, a shared snapshot of eligible primary domains, verified
+   aliases and configured WSS hosts screens out unknown names with HTTP 429.
+   The snapshot refreshes on demand after five seconds. A failed refresh
+   keeps the previous snapshot and delays the next attempt by five seconds.
+4. Checks remaining names against the live database, starting with the
+   indexed primary domain. Eligible routes require domain verification, TLS
+   and status `dns_ok`, `active` or `pending_ssl`. Without Redis the database
+   checks run directly.
+5. Returns 200 for eligible names and 403 for denied names. Database errors
+   and rate limits are never cached as decisions.
 
 ### Wildcard DNS-01
 When `DNS01_AVAILABLE=1` and a DNS provider is configured for a zone,
@@ -590,7 +593,7 @@ the panel gates the WSS config on `tunnel_wstunnel_healthy`.
 | CAPTCHA | Optional Turnstile, hCaptcha or reCAPTCHA on panel login and password reset requests. Portal login uses a delay and a stricter per-IP limit after repeated failures. |
 | 2FA | TOTP (pquerna/otp), SMS OTP, email OTP, recovery codes (stored as argon2id hashes), WebAuthn/passkeys |
 | OIDC | coreos/go-oidc/v3; provider config in `settings` table |
-| IP trust | `TrustedRealIP` middleware honors `X-Forwarded-For` only from `APP_TRUSTED_PROXIES` CIDRs; `CloudflareIP` middleware is separately gated |
+| IP trust | Configured proxies and approved, enabled mesh nodes on portal paths can relay `X-Forwarded-For`. `CloudflareIP` has a separate gate. |
 | Admin 2FA enforcement | `REQUIRE_ADMIN_2FA` env or live DB toggle gates `/admin/*` until the operator has at least one 2FA method enrolled; grace-period window avoids instant lockout |
 | SIEM forwarding | Every `audit_log` event is POSTed to `AUDIT_SIEM_WEBHOOK` via a safe HTTP client that blocks RFC-1918 and loopback targets |
 | External upstream allowlist | `EXTERNAL_UPSTREAM_ALLOWLIST` controls which FQDNs may be used as an external-HTTPS upstream; the primary open-relay defense |

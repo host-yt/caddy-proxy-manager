@@ -49,12 +49,51 @@ func TestInstallGuardAllowsGETAfterInstall(t *testing.T) {
 func TestInstallGuardLoopbackWhenNoToken(t *testing.T) {
 	mw := InstallGuard(func() bool { return false }, "")
 	srv := mw(http.HandlerFunc(dummyOK))
-	r := httptest.NewRequest("POST", "/install/start", strings.NewReader(""))
+	r := httptest.NewRequest("POST", "http://localhost:8080/install/start", strings.NewReader(""))
 	r.RemoteAddr = "127.0.0.1:12345"
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
 	if w.Code != 204 {
 		t.Fatalf("loopback without token: want 204, got %d", w.Code)
+	}
+}
+
+func TestInstallGuardRequiresDirectLoopback(t *testing.T) {
+	active := func() bool { return false }
+	h := InstallTransportGuard(active, false)(InstallGuard(active, "")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Step", r.URL.Query().Get("step"))
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	for _, tc := range []struct {
+		origin, proto, step string
+		status              int
+	}{
+		{"http://panel.example:8080", "https", "welcome", 403},
+		{"https://panel.example", "", "welcome", 403},
+		{"http://localhost", "https", "welcome", 403},
+		{"http://127.0.0.1:8080", "", "db", 204},
+		{"http://[::1]:8080", "", "db", 204},
+	} {
+		for _, method := range []string{"GET", "POST"} {
+			path := "/install?step=db"
+			if method == "POST" {
+				path = "/install/admin"
+			}
+			r := httptest.NewRequest(method, tc.origin+path, nil)
+			r.RemoteAddr = "127.0.0.1:5555"
+			r.Header.Set("Origin", tc.origin)
+			if tc.proto != "" {
+				r.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if method == "GET" && w.Header().Get("Step") != tc.step {
+				t.Errorf("GET %s: step = %q, want %q", tc.origin, w.Header().Get("Step"), tc.step)
+			}
+			if method == "POST" && w.Code != tc.status {
+				t.Errorf("POST %s: status = %d, want %d", tc.origin, w.Code, tc.status)
+			}
+		}
 	}
 }
 

@@ -43,6 +43,8 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		r = r.WithContext(ctx)
 
 		h := w.Header()
+		// Public resources set their own cache policy downstream.
+		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")

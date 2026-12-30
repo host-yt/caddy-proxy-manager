@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
@@ -88,7 +89,7 @@ func TestNodeRouteIndex_IsolatesNodes(t *testing.T) {
 	ctx := context.Background()
 	victim := insertRoute(t, db, 1, "victim.example", "", "", "active")
 
-	idx, err := LoadNodeRouteIndex(ctx, db, 2)
+	idx, err := LoadNodeRouteIndex(ctx, db, 2, "")
 	if err != nil {
 		t.Fatalf("load index: %v", err)
 	}
@@ -96,7 +97,7 @@ func TestNodeRouteIndex_IsolatesNodes(t *testing.T) {
 		t.Fatalf("node 2 resolved node 1's route %d (want drop)", id)
 	}
 
-	own, err := LoadNodeRouteIndex(ctx, db, 1)
+	own, err := LoadNodeRouteIndex(ctx, db, 1, "")
 	if err != nil {
 		t.Fatalf("load index: %v", err)
 	}
@@ -113,7 +114,7 @@ func TestNodeRouteIndex_LongestPathPrefix(t *testing.T) {
 	api := insertRoute(t, db, 1, "shop.example", "/api", "", "active")
 	deep := insertRoute(t, db, 1, "shop.example", "/api/v2", "", "active")
 
-	idx, err := LoadNodeRouteIndex(context.Background(), db, 1)
+	idx, err := LoadNodeRouteIndex(context.Background(), db, 1, "")
 	if err != nil {
 		t.Fatalf("load index: %v", err)
 	}
@@ -154,7 +155,7 @@ func TestNodeRouteIndex_OnlyServedRoutes(t *testing.T) {
 	if _, err := db.Exec(`UPDATE routes SET domain_verified = 0 WHERE id IN (?, ?)`, pending, unverified); err != nil {
 		t.Fatal(err)
 	}
-	idx, err := LoadNodeRouteIndex(context.Background(), db, 1)
+	idx, err := LoadNodeRouteIndex(context.Background(), db, 1, "")
 	if err != nil {
 		t.Fatalf("load index: %v", err)
 	}
@@ -184,7 +185,7 @@ func TestNodeRouteIndex_FanoutAndAliases(t *testing.T) {
 	disabled := insertRoute(t, db, 2, "off.example", "", "", "disabled")
 	_ = disabled
 
-	peer, err := LoadNodeRouteIndex(ctx, db, 2)
+	peer, err := LoadNodeRouteIndex(ctx, db, 2, "")
 	if err != nil {
 		t.Fatalf("load index: %v", err)
 	}
@@ -216,7 +217,7 @@ func TestIngest_CrossNodePoisoningRejected(t *testing.T) {
 		Broker: NewBroker(),
 		Logger: slog.Default(),
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID)
+			return LoadNodeRouteIndex(ctx, db, nodeID, "")
 		},
 		AuthNode: func(ctx context.Context, token string) (int64, bool) {
 			if token == "node2" {
@@ -279,7 +280,7 @@ func TestIngest_StoreFailureNotAcked(t *testing.T) {
 		Broker: NewBroker(),
 		Logger: slog.Default(),
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID)
+			return LoadNodeRouteIndex(ctx, db, nodeID, "")
 		},
 		AuthNode: func(ctx context.Context, token string) (int64, bool) { return 2, true },
 	}
@@ -316,7 +317,7 @@ func TestIngest_RetryAfterLostAckNotDoubleCounted(t *testing.T) {
 		Broker: NewBroker(),
 		Logger: slog.Default(),
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID)
+			return LoadNodeRouteIndex(ctx, db, nodeID, "")
 		},
 		AuthNode: func(ctx context.Context, token string) (int64, bool) { return 2, true },
 	}
@@ -348,6 +349,54 @@ func TestIngest_RetryAfterLostAckNotDoubleCounted(t *testing.T) {
 	}
 }
 
+func TestIngestBoundsFutureTimestampsBeforeRollup(t *testing.T) {
+	db := openResolveTestDB(t)
+	rid := insertRoute(t, db, 1, "own.example", "", "", "active")
+	h := &IngestHandler{
+		Store:  New(func() *sql.DB { return db }, 100),
+		Broker: NewBroker(),
+		Logger: slog.Default(),
+		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
+			return LoadNodeRouteIndex(ctx, db, nodeID, "")
+		},
+		AuthNode: func(context.Context, string) (int64, bool) { return 1, true },
+	}
+	start := time.Now()
+	// The second timestamp also exceeds the range of int64 nanoseconds.
+	for _, ts := range []string{"4070908800", "253402300799", "4070908800"} {
+		body := `{"ts":` + ts + `,"request":{"host":"own.example","uri":"/"}}`
+		req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer x")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", rec.Code)
+		}
+	}
+	end := time.Now()
+	ctx := context.Background()
+	entries, err := h.Store.Recent(ctx, rid, 10)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %+v, err = %v, want two distinct batches", entries, err)
+	}
+	for _, e := range entries {
+		if e.TS.Before(start) || e.TS.After(end) {
+			t.Errorf("timestamp %v outside ingest interval [%v, %v]", e.TS, start, end)
+		}
+	}
+	buckets, err := h.Store.RollupSeries(ctx, rid, start.UTC().Truncate(time.Hour), end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests int64
+	for _, bucket := range buckets {
+		requests += bucket.Requests
+	}
+	if requests != 2 {
+		t.Fatalf("rollups during ingest = %+v, want two requests", buckets)
+	}
+}
+
 func TestResolveWildcardAlias(t *testing.T) {
 	idx := NodeRouteIndex{
 		"*.shop.example":    {{id: 44}},
@@ -365,5 +414,75 @@ func TestResolveWildcardAlias(t *testing.T) {
 		if got, _ := idx.Resolve(tc.host, tc.uri); got != tc.want {
 			t.Errorf("Resolve(%q,%q)=%d want %d", tc.host, tc.uri, got, tc.want)
 		}
+	}
+}
+
+func TestNodeRouteIndexReservesPanel(t *testing.T) {
+	db := openResolveTestDB(t)
+	wild := insertRoute(t, db, 1, "shop.example.test", "", "*.example.test", "active")
+	insertRoute(t, db, 1, "panel.example.test", "/api", "", "active")
+	idx, err := LoadNodeRouteIndex(context.Background(), db, 1, "Panel.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"panel.example.test", "PANEL.example.test:443", "panel.example.test.:443"} {
+		for _, uri := range []string{"/auth/reset?token=dummy", "/api/v1"} {
+			if id, ok := idx.Resolve(host, uri); ok {
+				t.Errorf("%s%s resolved to %d", host, uri, id)
+			}
+		}
+	}
+	if id, ok := idx.Resolve("other.example.test", "/"); !ok || id != wild {
+		t.Errorf("wildcard resolved to %d,%v, want %d,true", id, ok, wild)
+	}
+}
+
+func TestStripPortBrackets(t *testing.T) {
+	for in, want := range map[string]string{
+		"[:80":            "",
+		"[:":              "",
+		"[":               "",
+		":":               "",
+		"[[:x:80":         "",
+		"[::1]":           "::1",
+		"[::1]:443":       "::1",
+		"2001:db8::1":     "2001:db8::1",
+		"example.com:443": "example.com",
+	} {
+		if got := stripPort(in); got != want {
+			t.Errorf("stripPort(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIngestSkipsMalformedHostLine(t *testing.T) {
+	db := openResolveTestDB(t)
+	rid := insertRoute(t, db, 1, "own.example", "", "", "active")
+	h := &IngestHandler{
+		Store:  New(func() *sql.DB { return db }, 100),
+		Broker: NewBroker(),
+		Logger: slog.Default(),
+		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
+			return LoadNodeRouteIndex(ctx, db, nodeID, "")
+		},
+		AuthNode: func(context.Context, string) (int64, bool) { return 1, true },
+	}
+	body := `{"request":{"host":"[:80"}}
+{"request":{"host":"own.example:443","uri":"/ok"}}
+{"request":{"host":"[[:x:80"}}`
+	req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer x")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	var n int
+	var id int64
+	if err := db.QueryRow("SELECT COUNT(*), MIN(route_id) FROM host_access_log").Scan(&n, &id); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || id != rid {
+		t.Errorf("got %d rows for route %d, want one for %d", n, id, rid)
 	}
 }

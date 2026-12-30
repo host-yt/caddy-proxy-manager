@@ -39,6 +39,7 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       APP_URL: ${APP_URL}
+      APP_PORT: ${APP_PORT:-8080}
       APP_SECRET: ${APP_SECRET:?APP_SECRET must be set (openssl rand -hex 32)}
       # Must match the `internal` network subnet below so TrustedRealIP
       # accepts X-Forwarded-For from the bundled Caddy container instead of
@@ -164,6 +165,7 @@ services:
       HPG_WG_LISTEN_PORT: ${HPG_WG_LISTEN_PORT:-51821}
       HPG_WG_INTERFACE: ${HPG_WG_INTERFACE:-wg-tun0}
       HPG_POLL_INTERVAL: ${HPG_POLL_INTERVAL:-30s}
+      HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: ${HPG_TUNNEL_TRANSPORT:-auto}
       HPG_WSTUNNEL_PORT: ${HPG_WSTUNNEL_PORT:-51823}
       HPG_CADDY_ACCESS_LOG: /var/log/caddy/access.log
