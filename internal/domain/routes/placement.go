@@ -3,8 +3,73 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
+
+type placementQueries interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+type routePlacement struct {
+	groupID, primary int64
+	nodes            []int64
+	mode             string
+	tunnelPeerIP     string
+	peerID           int64
+}
+
+func planPlacement(ctx context.Context, db placementQueries, groupID, clientID, peerID int64) (routePlacement, error) {
+	p := routePlacement{groupID: groupID, peerID: peerID}
+	var err error
+	p.primary, p.nodes, p.mode, err = nodePlacement(ctx, db, groupID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNoNodeFound
+	}
+	if err != nil {
+		return p, fmt.Errorf("node placement: %w", err)
+	}
+	// A tunnel must belong to the client and cover the selected primary,
+	// directly or through its peer group.
+	if peerID > 0 {
+		if err := db.QueryRowContext(ctx,
+			`SELECT COALESCE(p_base.assigned_ip,'') FROM customer_wg_peer p_base
+			  WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
+			    AND EXISTS (SELECT 1 FROM customer_wg_peer p_use
+			                 WHERE p_use.status <> 'revoked' AND p_use.node_id = ?
+			                   AND (p_use.id = p_base.id OR
+			                        (p_base.peer_group_id IS NOT NULL AND p_use.peer_group_id = p_base.peer_group_id)))`,
+			peerID, clientID, p.primary).Scan(&p.tunnelPeerIP); err != nil {
+			return p, ErrTunnelNotOnNode
+		}
+	}
+	return p, nil
+}
+
+// PlaceClone assigns a disabled draft like a new route. The source's anchor
+// may be full and its assignments may no longer reflect the group's mode.
+func (s *Service) PlaceClone(ctx context.Context, tx *sql.Tx, routeID int64) error {
+	var groupID, clientID, peerID, anchor int64
+	var domain string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT s.node_group_id, s.client_id, COALESCE(r.via_wg_peer_id,0), r.caddy_node_id, r.domain
+		 FROM routes r JOIN services s ON s.id=r.service_id WHERE r.id=?`, routeID).
+		Scan(&groupID, &clientID, &peerID, &anchor, &domain); err != nil {
+		return err
+	}
+	p, err := planPlacement(ctx, tx, groupID, clientID, peerID)
+	if err != nil {
+		return err
+	}
+	if anchor != p.primary {
+		if _, err := tx.ExecContext(ctx, "UPDATE routes SET caddy_node_id=? WHERE id=?", p.primary, routeID); err != nil {
+			return err
+		}
+	}
+	_, err = s.reserveRouteNodes(ctx, tx, routeID, domain, p)
+	return err
+}
 
 // nodePlacement returns the set of node IDs a route should be deployed to,
 // given the service's node_group.mode:
@@ -20,7 +85,7 @@ import (
 //	                serves. See docs/MULTI_NODE.md "Certificates on failover".
 //
 // Capacity check uses current_routes < max_routes per node.
-func nodePlacement(ctx context.Context, db *sql.DB, groupID int64) (primary int64, all []int64, mode string, err error) {
+func nodePlacement(ctx context.Context, db placementQueries, groupID int64) (primary int64, all []int64, mode string, err error) {
 	if err := db.QueryRowContext(ctx,
 		"SELECT mode FROM node_groups WHERE id = ?", groupID,
 	).Scan(&mode); err != nil {

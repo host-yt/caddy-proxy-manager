@@ -356,18 +356,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			heldNote = " (disabled: recreate the access list, then enable)"
 		}
 
-		var serviceID int64
-		if !dryRun {
-			// One service per upstream backend (matches existing admin convention).
-			id, err := ensureAdminService(ctx, db, h.Quota, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
-			if err != nil {
-				result.add(kind, name, npmActionSkipped, "service create failed")
-				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", ph.ForwardHost, err))
-				continue
-			}
-			serviceID = id
-		}
-
+		provision := h.adminServiceProvisioner(ctx, clientID, ph.ForwardHost, ph.ForwardPort, planID, nodeGroupID)
 		for _, domain := range ph.DomainNames {
 			if domain == "" {
 				result.add(kind, "(empty)", npmActionSkipped, "empty domain name")
@@ -384,7 +373,6 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			}
 			in := routes.CreateInput{
 				Scope:          scope,
-				ServiceID:      serviceID,
 				Domain:         domain,
 				UpstreamScheme: scheme,
 				UpstreamPort:   ph.ForwardPort,
@@ -395,7 +383,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				Tag:            "npm-import",
 				Disabled:       held,
 			}
-			if _, err := h.Routes.Create(ctx, ownerScope, in); err != nil {
+			if _, err := h.Routes.CreateWithService(ctx, ownerScope, in, provision); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue
@@ -449,20 +437,8 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			result.add(kind, name, npmActionManual, "has advanced_config (raw nginx) - re-express it as route settings")
 		}
 
-		var serviceID int64
-		if !dryRun {
-			// A redirect route never dials an upstream, but every route hangs
-			// off a service; key it on the redirect target so a repeated import
-			// reuses one row.
-			id, err := ensureAdminService(ctx, db, h.Quota, clientID, target, 0, planID, nodeGroupID)
-			if err != nil {
-				result.add(kind, name, npmActionSkipped, "service create failed")
-				result.Errors = append(result.Errors, fmt.Sprintf("service for %s: %s", target, err))
-				continue
-			}
-			serviceID = id
-		}
-
+		// Redirects never dial, so key their service on the redirect target.
+		provision := h.adminServiceProvisioner(ctx, clientID, target, 0, planID, nodeGroupID)
 		for _, domain := range rh.DomainNames {
 			if domain == "" {
 				continue
@@ -478,7 +454,6 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			}
 			in := routes.CreateInput{
 				Scope:        scope,
-				ServiceID:    serviceID,
 				Domain:       domain,
 				Kind:         "redirect",
 				RedirectURL:  dest,
@@ -487,7 +462,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				ForceHTTPS:   rh.SSLForced,
 				Tag:          "npm-import",
 			}
-			if _, err := h.Routes.Create(ctx, ownerScope, in); err != nil {
+			if _, err := h.Routes.CreateWithService(ctx, ownerScope, in, provision); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue

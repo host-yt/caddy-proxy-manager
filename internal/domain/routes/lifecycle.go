@@ -37,6 +37,13 @@ func LockedCAValid(ctx context.Context, tx *sql.Tx, id int64, pem string) bool {
 // (best-effort), and pushes the node config to Caddy. Returns the new
 // route id.
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
+	return s.CreateWithService(ctx, clientID, in, nil)
+}
+
+// CreateWithService lets admin self-provisioning resolve or insert the
+// subscription in the route's transaction. With a nil provision function,
+// Create uses the supplied ServiceID and opens the transaction after preflight.
+func (s *Service) CreateWithService(ctx context.Context, clientID int64, in CreateInput, provision func(*sql.Tx) (int64, error)) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
 	pathPrefix := strings.TrimSpace(in.PathPrefix)
 	if !ValidDomain(domain) {
@@ -69,6 +76,41 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		return 0, err
 	}
 
+	var externalHost, encSecret string
+	if in.External {
+		externalHost = strings.ToLower(strings.TrimSpace(in.ExternalHost))
+		if in.UpstreamPort == 0 {
+			in.UpstreamPort = 443
+		}
+	}
+	var db placementQueries = s.DB
+	var tx *sql.Tx
+	if provision != nil {
+		// Screening reads the allowlist and infrastructure through s.DB and
+		// can do DNS lookups. Finish before taking SQLite's only connection.
+		if in.External {
+			if err := s.checkExternalTarget(ctx, externalHost, in.UpstreamPort); err != nil {
+				return 0, err
+			}
+		}
+		// Provisioning can read quotas before waiting for a hostname lock.
+		// Check claims against all commits visible after the wait.
+		var opts *sql.TxOptions
+		if store.ForUpdate() != "" {
+			opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+		}
+		tx, err = s.DB.BeginTx(ctx, opts)
+		if err != nil {
+			return 0, err
+		}
+		defer rollbackRouteWrite(tx)
+		in.ServiceID, err = provision(tx)
+		if err != nil {
+			return 0, err
+		}
+		db = tx
+	}
+
 	// Verify service ownership + read port range + node_group + plan.
 	var (
 		backendIP    string
@@ -82,7 +124,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		planWild     bool
 		planExtProxy bool
 	)
-	err = s.DB.QueryRowContext(ctx,
+	err = db.QueryRowContext(ctx,
 		`SELECT s.client_id, s.backend_ip, s.allowed_port_start, s.allowed_port_end, s.node_group_id,
 		        p.ssl_enabled, p.websocket_enabled, p.path_routing_enabled, p.wildcard_enabled,
 		        p.external_proxy_enabled
@@ -103,7 +145,6 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	// External-HTTPS-upstream setup (admin-only). Validate the FQDN against
 	// the allowlist (primary open-relay defense) and force the route shape:
 	// https proxy to the origin's :443, its own cert via On-Demand TLS.
-	var externalHost, encSecret string
 	if in.External {
 		// Per-plan gate. Admin/API context (clientID==0) still requires the
 		// plan flag; the admin-self plan is kind='npm' which the migration
@@ -111,24 +152,14 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		if !planExtProxy {
 			return 0, ErrExternalNotInPlan
 		}
-		externalHost = strings.ToLower(strings.TrimSpace(in.ExternalHost))
-		if err := s.CheckExternalHost(ctx, externalHost); err != nil {
-			return 0, err
+		if provision == nil {
+			if err := s.checkExternalTarget(ctx, externalHost, in.UpstreamPort); err != nil {
+				return 0, err
+			}
 		}
 		in.Kind = "proxy"
 		in.UpstreamScheme = "https"
 		in.SSL = true
-		if in.UpstreamPort == 0 {
-			in.UpstreamPort = 443
-		}
-		// Every caller (API included) gets the same deny set as the UI save:
-		// control plane, managed nodes, reserved ports.
-		if err := screenExternalTarget(ctx, s.DB, externalHost, in.UpstreamPort); err != nil {
-			if errors.Is(err, errScreenUnavailable) {
-				return 0, err
-			}
-			return 0, fmt.Errorf("%w: %v", ErrExternalTargetDenied, err)
-		}
 		if in.ProxySecretPlain != "" {
 			if s.EncryptSecret == nil {
 				return 0, fmt.Errorf("external route secret encryption not configured")
@@ -166,7 +197,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 	// Same allocation rules the update paths enforce, from one implementation:
 	// port range, port collision, path routing and the plan feature flags.
-	if err := checkRouteState(ctx, s.DB, in.ServiceID, 0, RouteState{
+	if err := checkRouteState(ctx, db, in.ServiceID, 0, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 		PathPrefix: pathPrefix, SSL: in.SSL, WebSocket: in.WebSocket,
 		RedirectURL: in.RedirectURL,
@@ -194,7 +225,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			return 0, ErrWildcardZoneMismatch
 		}
 		var n int
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM dns_providers WHERE name = ?", wildcardZone).Scan(&n); err != nil || n == 0 {
 			return 0, ErrWildcardNoProvider
 		}
@@ -216,37 +247,16 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		// The node redirects :80 for an enforced host regardless (BuildRoute
 		// derives it); store the same so the row reads as what is served.
 		in.ForceHTTPS = true
-		if err := s.DB.QueryRowContext(ctx,
+		if err := db.QueryRowContext(ctx,
 			`SELECT cert_pem FROM mtls_cas WHERE id = ? AND status = 'active'`,
 			mtlsCAID).Scan(&caPEM); err != nil || caPEM == "" {
 			return 0, ErrMTLSCAUnusable
 		}
 	}
 
-	// Pick node(s) based on group mode: single / active_active / failover.
-	// Primary slot lands in routes.caddy_node_id; for fan-out modes the
-	// other nodes get rows in route_node_assignments after insert.
-	var (
-		primaryNode int64
-		allNodes    []int64
-		groupMode   string
-	)
-	primaryNode, allNodes, groupMode, err = nodePlacement(ctx, s.DB, nodeGroupID)
+	placement, err := planCreatePlacement(ctx, db, nodeGroupID, ownerClient, in.ViaWGPeerID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, ErrNoNodeFound
-		}
-		return 0, fmt.Errorf("node placement: %w", err)
-	}
-	nodeID := primaryNode
-
-	// Recheck the selected peer on the actual primary and fan-out nodes.
-	var tunnelPeerIP string
-	if in.ViaWGPeerID > 0 {
-		tunnelPeerIP, err = checkTunnelPlacement(ctx, s.DB, ownerClient, in.ViaWGPeerID, allNodes)
-		if err != nil {
-			return 0, err
-		}
+		return 0, err
 	}
 
 	// A selected peer is already bound to this client. Its address can
@@ -255,11 +265,11 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		target := backendIP
 		if in.External {
 			target = externalHost
-		} else if sameTunnelAddr(backendIP, tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, tunnelPeerIP) != backendIP {
+		} else if sameTunnelAddr(backendIP, placement.tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
 			target = ""
 		}
 		if target != "" {
-			err := CheckServiceBackend(ctx, s.DB, in.ServiceID, nodeGroupID, ownerClient, target)
+			err := CheckServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target)
 			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
 				return 0, err
 			}
@@ -267,11 +277,13 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 
 	// Insert + increment counter in a transaction.
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
+	if tx == nil {
+		tx, err = s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, err
+		}
+		defer rollbackRouteWrite(tx)
 	}
-	defer tx.Rollback() //nolint:errcheck
 	if in.RequireClientCert && !LockedCAValid(ctx, tx, mtlsCAID, caPEM) {
 		return 0, ErrMTLSCAUnusable
 	}
@@ -280,8 +292,8 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	if err := lockCreateOwner(ctx, tx, ownerClient, in.ServiceID); err != nil {
 		return 0, err
 	}
-	// DNS screening happens outside the transaction. Bind the write to
-	// the service state it checked, including for platform callers.
+	// Without provisioning, screening precedes the transaction. Bind the
+	// write to the service state it checked, including for platform callers.
 	if in.Kind != "redirect" {
 		var id int64
 		err := tx.QueryRowContext(ctx, `SELECT id FROM services
@@ -294,7 +306,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			return 0, err
 		}
 	}
-	if err := CheckLockedPort(ctx, tx, in.ServiceID, RouteState{
+	if err := CheckLockedPort(ctx, tx, in.ServiceID, 0, RouteState{
 		Kind: in.Kind, External: in.External, UpstreamPort: in.UpstreamPort,
 	}); err != nil {
 		return 0, err
@@ -351,7 +363,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	var viaPeer, dnsResolverPeer sql.NullInt64
 	if in.ViaWGPeerID > 0 && kind == "proxy" && !in.External {
 		viaPeer = sql.NullInt64{Int64: in.ViaWGPeerID, Valid: true}
-		if backendIP != "" && !sameTunnelAddr(backendIP, tunnelPeerIP) {
+		if backendIP != "" && !sameTunnelAddr(backendIP, placement.tunnelPeerIP) {
 			backendOverride = sql.NullString{String: backendIP, Valid: true}
 			if !looksLikeIP(backendIP) {
 				dnsResolverPeer = viaPeer
@@ -408,7 +420,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		   strip_path_prefix, upstream_path, expires_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'pending_dns', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, ''), ?, ?, ?, NULLIF(?, 0), ?, ?, 1, 1, ?,
 		   ?, NULLIF(?, ''), CASE WHEN ? > 0 THEN `+store.DateAddSecondsParam()+` END)`,
-		in.ServiceID, nodeID, domain, pathPrefix, in.UpstreamPort, scheme,
+		in.ServiceID, placement.primary, domain, pathPrefix, in.UpstreamPort, scheme,
 		in.SSL, in.WebSocket, in.ForceHTTPS,
 		kind, redirURL, redirCode, tagVal,
 		backendOverride, extFlag, hostHeader, secretEnc,
@@ -423,77 +435,12 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		}
 		return 0, fmt.Errorf("route insert: %w", err)
 	}
-	routeID, _ := res.LastInsertId()
-	if err := DetachRetiredRouteID(ctx, tx, routeID); err != nil {
+	routeID, err := res.LastInsertId()
+	if err != nil {
 		return 0, err
 	}
-	// Claim the slot conditionally, in the same transaction as the insert.
-	// Placement read current_routes < max_routes outside any lock, so two
-	// concurrent creates could both see the same last free slot and both bump
-	// the counter past max_routes. The WHERE clause makes the claim atomic:
-	// exactly one of them updates a row, the other is told to retry.
-	claim, err := tx.ExecContext(ctx,
-		"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
-		nodeID)
-	if err != nil {
-		return 0, fmt.Errorf("node counter bump: %w", err)
-	}
-	if n, _ := claim.RowsAffected(); n == 0 {
-		// Single-mode placement can simply move to another node with room.
-		// Not attempted for a tunnel route (the peer was validated against the
-		// originally placed node) or for fan-out modes (the peer set was chosen
-		// as a whole), where the caller retries instead.
-		alt, ok := int64(0), false
-		if groupMode == "single" && in.ViaWGPeerID == 0 {
-			alt, ok = claimNodeWithCapacity(ctx, tx, nodeGroupID, nodeID, false)
-		}
-		if !ok {
-			return 0, ErrNodeAtCapacity
-		}
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE routes SET caddy_node_id = ? WHERE id = ?", alt, routeID); err != nil {
-			return 0, fmt.Errorf("re-place route: %w", err)
-		}
-		s.Logger.Warn("primary node filled up between placement and claim; re-placed",
-			"route_id", routeID, "domain", domain, "from_node", nodeID, "to_node", alt)
-		nodeID = alt
-		allNodes = []int64{alt}
-	}
-	// Fan-out modes: record every target node in the assignments join table.
-	// active_active deploys to all peers; failover deploys to primary + one
-	// warm standby so the standby has the route ready when it's promoted.
-	// assignedNodes is the set whose slots we actually hold, which is what the
-	// post-commit pushes must target: a peer skipped for capacity has no
-	// assignment row, so pushing to it would be a no-op round trip.
-	assignedNodes := []int64{nodeID}
-	if groupMode != "single" && len(allNodes) > 1 {
-		for _, n := range allNodes {
-			if n != nodeID {
-				// Same atomic claim as the primary. A peer that filled up since
-				// placement is skipped rather than oversubscribed: the route
-				// still lands on the peers that had room, and the assignment is
-				// only recorded for nodes whose slot we actually hold.
-				peerClaim, err := tx.ExecContext(ctx,
-					"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
-					n)
-				if err != nil {
-					return 0, fmt.Errorf("peer counter bump: %w", err)
-				}
-				if got, _ := peerClaim.RowsAffected(); got == 0 {
-					s.Logger.Warn("fan-out peer at capacity, skipped",
-						"route_id", routeID, "node_id", n, "domain", domain)
-					continue
-				}
-			}
-			if _, err := tx.ExecContext(ctx,
-				store.InsertOrIgnore()+" INTO route_node_assignments (route_id, node_id) VALUES (?, ?)",
-				routeID, n); err != nil {
-				return 0, fmt.Errorf("fan-out assign: %w", err)
-			}
-			if n != nodeID {
-				assignedNodes = append(assignedNodes, n)
-			}
-		}
+	if err := DetachRetiredRouteID(ctx, tx, routeID); err != nil {
+		return 0, err
 	}
 	if in.Disabled {
 		// Same tx as the insert: the route is never visible as pending_dns,
@@ -503,8 +450,9 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 			return 0, fmt.Errorf("route disable: %w", err)
 		}
 	}
-	if err := s.markPushPending(ctx, tx, append([]int64{nodeID}, assignedNodes...)...); err != nil {
-		return 0, fmt.Errorf("push marker: %w", err)
+	assignedNodes, err := s.reserveRouteNodes(ctx, tx, routeID, domain, placement)
+	if err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -522,15 +470,167 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		defer cancel()
 		s.advanceRoute(ctx, routeID)
 	}()
-	if groupMode != "single" {
-		for _, n := range assignedNodes {
-			if n == nodeID {
-				continue // the anchor is pushed by advanceRoute
-			}
-			s.schedulePush(n)
-		}
+	// The anchor is pushed by advanceRoute.
+	for _, n := range assignedNodes[1:] {
+		s.schedulePush(n)
 	}
 	return routeID, nil
+}
+
+// CheckNewHostBackendTx screens a new service before it consumes quota. Only
+// the selected peer's own address can stand for a different IP on each node.
+func CheckNewHostBackendTx(ctx context.Context, tx *sql.Tx, groupID, clientID, peerID int64, host string) error {
+	if peerID > 0 {
+		p, err := planCreatePlacement(ctx, tx, groupID, clientID, peerID)
+		if err != nil {
+			return err
+		}
+		if sameTunnelAddr(host, p.tunnelPeerIP) {
+			return nil
+		}
+	}
+	return CheckServiceBackend(ctx, tx, 0, groupID, clientID, host)
+}
+
+// planCreatePlacement rechecks ownership on every selected node, including
+// fan-out members. Provisioning must use the transaction's connection.
+func planCreatePlacement(ctx context.Context, db placementQueries, groupID, clientID, peerID int64) (routePlacement, error) {
+	p, err := planPlacement(ctx, db, groupID, clientID, peerID)
+	if err != nil || peerID <= 0 {
+		return p, err
+	}
+	if pool, ok := db.(*sql.DB); ok {
+		p.tunnelPeerIP, err = checkTunnelPlacement(ctx, pool, clientID, peerID, p.nodes)
+		return p, err
+	}
+	// A foreign peer with the same group ID cannot supply a missing member.
+	// Include revoked allocations in the conflict check until released.
+	rows, err := db.QueryContext(ctx, `
+		SELECT p_use.node_id, p_use.assigned_ip, other.assigned_ip
+		  FROM customer_wg_peer p_base
+		  JOIN customer_wg_peer p_use ON p_use.client_id = p_base.client_id
+		   AND p_use.status <> 'revoked'
+		   AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
+		  LEFT JOIN customer_wg_peer other ON other.node_id = p_use.node_id
+		   AND other.client_id <> p_use.client_id
+		 WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
+		   AND p_base.assigned_ip = ?`, peerID, clientID, p.tunnelPeerIP)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	covered := make(map[int64]bool, len(p.nodes))
+	for _, id := range p.nodes {
+		covered[id] = false
+	}
+	for rows.Next() {
+		var nodeID int64
+		var local string
+		var other sql.NullString
+		if err := rows.Scan(&nodeID, &local, &other); err != nil {
+			return p, err
+		}
+		if _, placed := covered[nodeID]; !placed {
+			continue
+		}
+		if !tunnelAddr(local).IsValid() {
+			return p, ErrTunnelNotOnNode
+		}
+		if sameTunnelAddr(local, other.String) {
+			return p, ErrForeignTunnel
+		}
+		covered[nodeID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return p, err
+	}
+	for _, ok := range covered {
+		if !ok {
+			return p, ErrTunnelNotOnNode
+		}
+	}
+	return p, nil
+}
+
+// reserveRouteNodes claims capacity and records assignments in the insert
+// transaction. The first returned node is the final anchor.
+func (s *Service) reserveRouteNodes(ctx context.Context, tx *sql.Tx, routeID int64, domain string, p routePlacement) ([]int64, error) {
+	nodeID := p.primary
+	// Claim the slot conditionally, in the same transaction as the insert.
+	// Placement read current_routes < max_routes outside any lock, so two
+	// concurrent creates could both see the same last free slot and both bump
+	// the counter past max_routes. The WHERE clause makes the claim atomic:
+	// exactly one of them updates a row, the other is told to retry.
+	claim, err := tx.ExecContext(ctx,
+		"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
+		nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("node counter bump: %w", err)
+	}
+	if n, err := claim.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		// Single-mode placement can simply move to another node with room.
+		// Not attempted for a tunnel route (the peer was validated against the
+		// originally placed node) or for fan-out modes (the peer set was chosen
+		// as a whole), where the caller retries instead.
+		alt, ok := int64(0), false
+		if p.mode == "single" && p.peerID == 0 {
+			alt, ok = claimNodeWithCapacity(ctx, tx, p.groupID, nodeID, false)
+		}
+		if !ok {
+			return nil, ErrNodeAtCapacity
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE routes SET caddy_node_id = ? WHERE id = ?", alt, routeID); err != nil {
+			return nil, fmt.Errorf("re-place route: %w", err)
+		}
+		s.Logger.Warn("primary node filled up between placement and claim; re-placed",
+			"route_id", routeID, "domain", domain, "from_node", nodeID, "to_node", alt)
+		nodeID = alt
+	}
+	// Fan-out modes: record every target node in the assignments join table.
+	// active_active deploys to all peers; failover deploys to primary + one
+	// warm standby so the standby has the route ready when it's promoted.
+	// assignedNodes is the set whose slots we actually hold, which is what the
+	// post-commit pushes must target: a peer skipped for capacity has no
+	// assignment row, so pushing to it would be a no-op round trip.
+	assignedNodes := []int64{nodeID}
+	if p.mode != "single" && len(p.nodes) > 1 {
+		for _, n := range p.nodes {
+			if n != nodeID {
+				// Same atomic claim as the primary. A peer that filled up since
+				// placement is skipped rather than oversubscribed: the route
+				// still lands on the peers that had room, and the assignment is
+				// only recorded for nodes whose slot we actually hold.
+				peerClaim, err := tx.ExecContext(ctx,
+					"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes",
+					n)
+				if err != nil {
+					return nil, fmt.Errorf("peer counter bump: %w", err)
+				}
+				if got, err := peerClaim.RowsAffected(); err != nil {
+					return nil, err
+				} else if got == 0 {
+					s.Logger.Warn("fan-out peer at capacity, skipped",
+						"route_id", routeID, "node_id", n, "domain", domain)
+					continue
+				}
+			}
+			if _, err := tx.ExecContext(ctx, //nolint:gosec // Fixed dialect insert prefix.
+				store.InsertOrIgnore()+" INTO route_node_assignments (route_id, node_id) VALUES (?, ?)",
+				routeID, n); err != nil {
+				return nil, fmt.Errorf("fan-out assign: %w", err)
+			}
+			if n != nodeID {
+				assignedNodes = append(assignedNodes, n)
+			}
+		}
+	}
+	if err := s.markPushPending(ctx, tx, assignedNodes...); err != nil {
+		return nil, fmt.Errorf("push marker: %w", err)
+	}
+	return assignedNodes, nil
 }
 
 // VerifyDNS re-runs the DNS check for an existing route and re-pushes
@@ -1348,6 +1448,19 @@ func (s *Service) Reconcile(ctx context.Context) {
 var screenExternalHost = security.ValidateOutboundHost
 
 var errScreenUnavailable = errors.New("destination screening unavailable")
+
+func (s *Service) checkExternalTarget(ctx context.Context, host string, port int) error {
+	if err := s.CheckExternalHost(ctx, host); err != nil {
+		return err
+	}
+	if err := screenExternalTarget(ctx, s.DB, host, port); err != nil {
+		if errors.Is(err, errScreenUnavailable) {
+			return err
+		}
+		return fmt.Errorf("%w: %v", ErrExternalTargetDenied, err)
+	}
+	return nil
+}
 
 // screenExternalTarget applies the HTTP backend deny set to an external
 // origin. Var so tests can stub DNS.

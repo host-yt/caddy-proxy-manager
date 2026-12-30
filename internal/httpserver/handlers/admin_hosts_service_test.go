@@ -23,6 +23,9 @@ import (
 )
 
 func TestEnsureAdminServicePicksPortRange(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +33,8 @@ func TestEnsureAdminServicePicksPortRange(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	for _, q := range []string{
+		"CREATE TABLE plans (id INTEGER PRIMARY KEY, reseller_id INTEGER)",
+		"INSERT INTO plans VALUES (1,NULL),(2,NULL)",
 		`CREATE TABLE services (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INT, name TEXT, backend_ip TEXT,
 		   allowed_port_start INT, allowed_port_end INT, plan_id INT, node_group_id INT, status TEXT)`,
 		`INSERT INTO services (client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id, status) VALUES
@@ -44,20 +49,28 @@ func TestEnsureAdminServicePicksPortRange(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTx(tx)
 	for _, c := range []struct {
 		port int
 		want int64
 	}{{80, 1}, {5000, 2}, {0, 1}, {8080, 3}} { // 8080 matches nothing: new service
-		got, err := ensureAdminService(ctx, db, nil, 1, "10.0.0.1", c.port, 1, 1)
+		got, err := ensureAdminService(ctx, tx, nil, 1, "10.0.0.1", c.port, 1, 1)
 		if err != nil || got != c.want {
 			t.Fatalf("port %d: got %d err %v, want %d", c.port, got, err, c.want)
 		}
 	}
 	// Same backend and port in another node group: never reuse the group-1
 	// service, or the route would land on group-1 nodes.
-	got, err := ensureAdminService(ctx, db, nil, 1, "10.0.0.1", 80, 2, 2)
+	got, err := ensureAdminService(ctx, tx, nil, 1, "10.0.0.1", 80, 2, 2)
 	if err != nil || got != 4 {
 		t.Fatalf("group 2: got %d err %v, want a new service 4", got, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	var group int64
 	if err := db.QueryRow("SELECT node_group_id FROM services WHERE id = ?", got).Scan(&group); err != nil || group != 2 {
@@ -83,7 +96,7 @@ func TestEnsureAdminServiceEnforcesResellerServiceCap(t *testing.T) {
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY, reseller_id INTEGER)`,
 		`CREATE TABLE resellers (id INTEGER PRIMARY KEY, reseller_plan_id INTEGER, overselling_allowed INTEGER)`,
 		`CREATE TABLE reseller_plans (id INTEGER PRIMARY KEY, max_clients INT, max_services_total INT, max_domains_total INT)`,
-		`CREATE TABLE plans (id INTEGER PRIMARY KEY, max_domains INT, kind TEXT)`,
+		`CREATE TABLE plans (id INTEGER PRIMARY KEY, max_domains INT, kind TEXT, reseller_id INTEGER)`,
 		`INSERT INTO clients (id, reseller_id) VALUES (2, 7)`,
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, node_group_id INTEGER)`,
 		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,
@@ -101,14 +114,22 @@ func TestEnsureAdminServiceEnforcesResellerServiceCap(t *testing.T) {
 	}
 	q := &quota.Service{DB: func() *sql.DB { return db }}
 	ctx := context.Background()
-	if id, err := ensureAdminService(ctx, db, q, 2, "10.0.0.1", 80, 1, 1); err != nil || id != 1 {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTx(tx)
+	if id, err := ensureAdminService(ctx, tx, q, 2, "10.0.0.1", 80, 1, 1); err != nil || id != 1 {
 		t.Fatalf("existing service reuse: id=%d err=%v", id, err)
 	}
-	if _, err := ensureAdminService(ctx, db, q, 2, "100.96.0.7", 80, 1, 1); !errors.Is(err, routes.ErrForeignTunnel) {
+	if _, err := ensureAdminService(ctx, tx, q, 2, "100.96.0.7", 80, 1, 1); !errors.Is(err, routes.ErrForeignTunnel) {
 		t.Fatalf("foreign backend must be refused before quota: %v", err)
 	}
-	if _, err := ensureAdminService(ctx, db, q, 2, "10.0.0.2", 80, 1, 1); !errors.Is(err, quota.ErrServiceQuota) {
+	if _, err := ensureAdminService(ctx, tx, q, 2, "10.0.0.2", 80, 1, 1); !errors.Is(err, quota.ErrServiceQuota) {
 		t.Fatalf("new backend over the service cap: err=%v, want ErrServiceQuota", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	var n int
 	_ = db.QueryRow("SELECT COUNT(*) FROM services").Scan(&n)
@@ -200,6 +221,11 @@ func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
 func TestHostsCreateChecksLocalHATunnelMembers(t *testing.T) {
 	db := hostTunnelPlacementDB(t)
 	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTx(tx)
 	for _, tc := range []struct {
 		peer int64
 		host string
@@ -209,9 +235,12 @@ func TestHostsCreateChecksLocalHATunnelMembers(t *testing.T) {
 		{3, "100.96.0.4", routes.ErrTunnelNotOnNode},
 		{1, "100.96.0.7", routes.ErrForeignTunnel}, // independent override
 	} {
-		if _, err := ensureAdminServiceWithResolution(ctx, db, nil, 1, tc.host, 80, 1, 1, tc.peer, false); !errors.Is(err, tc.want) {
+		if _, err := ensureAdminServiceWithResolution(ctx, tx, nil, 1, tc.host, 80, 1, 1, tc.peer, false); !errors.Is(err, tc.want) {
 			t.Fatalf("peer %d host %s: got %v, want %v", tc.peer, tc.host, err, tc.want)
 		}
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 
 	// With no explicit backend the form keys the service on peer 1's address.
@@ -264,6 +293,30 @@ func TestHostsCreateChecksLocalHATunnelMembers(t *testing.T) {
 	}
 	if _, err := h.Routes.Create(ctx, 0, in); !errors.Is(err, routes.ErrTunnelNotOnNode) {
 		t.Fatalf("missing local member: %v", err)
+	}
+}
+
+func TestHostsCreateRollsBackServiceWhenTunnelPlacementChanges(t *testing.T) {
+	db := hostTunnelPlacementDB(t)
+	ctx := t.Context()
+	h := &AdminHandlers{Logger: slog.Default(), Routes: &routes.Service{DB: db, Logger: slog.Default()}}
+	provision := h.adminServiceProvisionerWithResolution(ctx, 1, "::ffff:100.96.0.4", 80, 1, 1, 1, false)
+	in := routes.CreateInput{Domain: "changed.example", UpstreamPort: 80, ViaWGPeerID: 1, Disabled: true}
+	_, err := h.Routes.CreateWithService(ctx, 0, in, func(tx *sql.Tx) (int64, error) {
+		id, err := provision(tx)
+		if err != nil {
+			return 0, err
+		}
+		// The secondary loses its local member after the initial backend check.
+		_, err = tx.ExecContext(ctx, "UPDATE customer_wg_peer SET status='revoked' WHERE id=2")
+		return id, err
+	})
+	if !errors.Is(err, routes.ErrTunnelNotOnNode) {
+		t.Fatalf("missing secondary member: %v", err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM services").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("services after failed placement=%d err=%v, want only the original service", count, err)
 	}
 }
 
@@ -334,5 +387,33 @@ func TestServiceWritesCheckTunnelOwner(t *testing.T) {
 	}
 	if got := post(admin.ServicesUpdate, "2", "100.96.0.8"); got.Get("flash") != "Service updated" {
 		t.Errorf("new owner can use their own peer: %v", got)
+	}
+}
+
+func TestEnsureAdminServiceReusesWinnerAtClientLock(t *testing.T) {
+	h, _ := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "UPDATE reseller_plans SET max_services_total=2 WHERE id=9")
+	// Make the competing insert visible exactly as this request obtains
+	// the client lock. The winner consumed the last subscription slot.
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if strings.Contains(query, "SELECT c.reseller_id, p.reseller_id FROM clients") {
+			return exec(`INSERT INTO services (id,client_id,name,backend_ip,allowed_port_start,allowed_port_end,plan_id,node_group_id)
+				VALUES (2,1,'winner','10.0.0.2',1,65535,1,1)`)
+		}
+		return nil
+	})
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTx(tx)
+	id, err := ensureAdminService(context.Background(), tx, &quota.Service{}, 1, "10.0.0.2", 80, 1, 1)
+	if err != nil || id != 2 {
+		t.Fatalf("expected to reuse the winner, got id=%d err=%v", id, err)
+	}
+	var n, winners int
+	if err := tx.QueryRow("SELECT COUNT(*), SUM(name='winner') FROM services").Scan(&n, &winners); err != nil || n != 2 || winners != 1 {
+		t.Fatalf("services=%d winners=%d err=%v, want 2 services including the winner", n, winners, err)
 	}
 }

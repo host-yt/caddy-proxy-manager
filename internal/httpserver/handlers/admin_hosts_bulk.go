@@ -14,6 +14,8 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
@@ -318,6 +320,25 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 	return 0, errors.New("admin plan name unavailable")
 }
 
+// Hosts and imports both provision inside the route creation transaction.
+func (h *AdminHandlers) adminServiceProvisioner(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID int64) func(*sql.Tx) (int64, error) {
+	return h.adminServiceProvisionerWithResolution(ctx, clientID, backendIP, port, planID, nodeGroupID, 0, false)
+}
+
+func (h *AdminHandlers) adminServiceProvisionerWithResolution(ctx context.Context, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) func(*sql.Tx) (int64, error) {
+	return func(tx *sql.Tx) (int64, error) {
+		id, err := ensureAdminServiceWithResolution(ctx, tx, h.Quota, clientID, backendIP, port, planID, nodeGroupID, viaWGPeerID, resolveNodeSide)
+		if err != nil {
+			if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
+				return 0, err
+			}
+			h.Logger.Error("admin hosts: ensure service", "err", err)
+			return 0, errors.New("could not provision admin service")
+		}
+		return id, nil
+	}
+}
+
 // ensureAdminService finds or creates a services row keyed on
 // (client_id, backend_ip, node_group_id) whose port range contains port
 // (port <= 0 matches any range). The group is part of the key because route
@@ -327,16 +348,31 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 // new services on demand; deleting the last route does not GC the
 // service (cheap, lets the admin reuse it later). A new service counts against
 // the owning reseller's service cap, checked in the transaction that inserts it.
-func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
-	return ensureAdminServiceWithResolution(ctx, db, q, clientID, backendIP, port, planID, nodeGroupID, 0, false)
+func ensureAdminService(ctx context.Context, tx *sql.Tx, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+	return ensureAdminServiceWithResolution(ctx, tx, q, clientID, backendIP, port, planID, nodeGroupID, 0, false)
 }
 
-func ensureAdminServiceWithResolution(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) (int64, error) {
+func ensureAdminServiceWithResolution(ctx context.Context, tx *sql.Tx, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) (int64, error) {
+	// Serialize first use before looking up the backend. A competing request
+	// may have committed the service while we waited for the client lock.
+	resellerID, err := reseller.LockClientPlan(ctx, tx, clientID, planID, 0)
+	if err != nil {
+		return 0, err
+	}
+	// Lock the owner even on reuse, before any consistent read establishes
+	// the MySQL snapshot used for the initial route's aggregate quota.
+	if resellerID != 0 {
+		var locked int64
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+			"SELECT id FROM resellers WHERE id=?"+store.ForUpdate(), resellerID).Scan(&locked); err != nil {
+			return 0, err
+		}
+	}
 	var id int64
-	err := db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ? AND node_group_id = ?
 		   AND (? <= 0 OR (allowed_port_start <= ? AND allowed_port_end >= ?))
-		 ORDER BY id LIMIT 1`,
+		 ORDER BY id LIMIT 1`+store.ForUpdate(),
 		clientID, backendIP, nodeGroupID, port, port, port).Scan(&id)
 	if err == nil {
 		return id, nil
@@ -344,25 +380,19 @@ func ensureAdminServiceWithResolution(ctx context.Context, db *sql.DB, q *quota.
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	// Check before taking a connection for quota and insertion. Redirects
+	// Check before reserving quota and inserting the service. Redirects
 	// use port zero and their bookkeeping service is never dialed.
 	if port > 0 {
-		err := routes.CheckNewHostBackend(ctx, db, nodeGroupID, clientID, viaWGPeerID, backendIP)
+		err := routes.CheckNewHostBackendTx(ctx, tx, nodeGroupID, clientID, viaWGPeerID, backendIP)
 		if err != nil && (!resolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
 			return 0, err
 		}
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }() // no-op once committed
-	var resellerID sql.NullInt64
-	if err := tx.QueryRowContext(ctx, "SELECT reseller_id FROM clients WHERE id = ?", clientID).Scan(&resellerID); err != nil {
-		return 0, err
-	}
-	if resellerID.Valid {
-		if err := q.CanCreateService(ctx, tx, resellerID.Int64, planID); err != nil {
+	if resellerID != 0 {
+		if q == nil {
+			q = &quota.Service{}
+		}
+		if err := q.CanCreateService(ctx, tx, resellerID, planID); err != nil {
 			return 0, err
 		}
 	}
@@ -374,6 +404,5 @@ func ensureAdminServiceWithResolution(ctx context.Context, db *sql.DB, q *quota.
 	if err != nil {
 		return 0, err
 	}
-	id, _ = res.LastInsertId()
-	return id, tx.Commit()
+	return res.LastInsertId()
 }

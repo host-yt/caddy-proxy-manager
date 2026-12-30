@@ -104,14 +104,8 @@ func (h *AdminHandlers) HostsNew(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "hosts_new", d)
 }
 
-// HostsCreate handles /admin/hosts/new (POST). It atomically:
-//  1. Ensures the super-admin has a clients row (1:1 with their user).
-//  2. Ensures the "_admin-self" plan exists (kind=npm, uncapped).
-//  3. Finds or creates a services row for (admin client, backend_ip).
-//     Range is 1-65535 so the admin can map any port without re-editing
-//     the service.
-//  4. Calls Routes.Create which performs the placement, INSERT, and
-//     Caddy push in one transaction.
+// HostsCreate prepares the admin client and plan, then commits any new
+// service with its first route and placement before scheduling a push.
 func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	if db == nil {
@@ -195,9 +189,8 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if form.External {
-		// External upstream: validate the FQDN (allowlist is enforced in
-		// Create). Default the port to 443. Service bookkeeping is keyed on
-		// backend_ip, so reuse the external host there.
+		// External upstream: validate the FQDN and default the port to 443.
+		// Reuse the external host as the service's backend_ip key.
 		if form.ExternalHost == "" || !isValidUpstreamHost(form.ExternalHost) {
 			h.renderHostsNewErr(w, r, form, "external host must be a valid FQDN")
 			return
@@ -340,12 +333,6 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		form.BackendIP = peerIP
 	}
-	serviceID, err := ensureAdminServiceWithResolution(ctx, db, h.Quota, clientID, form.BackendIP, port, planID, nodeGroupID, viaWGPeerID, form.ResolveNodeSide)
-	if err != nil {
-		h.Logger.Error("admin hosts: ensure service", "err", err)
-		h.renderHostsNewErr(w, r, form, "could not provision admin service")
-		return
-	}
 
 	// Validate the mTLS CA up front for a readable error; Create re-checks it
 	// (it is the choke point for every create path) and refuses otherwise.
@@ -374,6 +361,14 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 	// encrypts it at rest; we show the plaintext once below).
 	var proxySecret string
 	if form.External {
+		if err := h.Routes.CheckExternalHost(ctx, form.ExternalHost); err != nil {
+			h.renderHostsNewErr(w, r, form, sanitizeErr(err))
+			return
+		}
+		if h.Routes.EncryptSecret == nil {
+			h.renderHostsNewErr(w, r, form, "external route secret encryption not configured")
+			return
+		}
 		s, gerr := genProxySecret()
 		if gerr != nil {
 			h.renderHostsNewErr(w, r, form, "could not generate proxy secret")
@@ -399,9 +394,8 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 	if tenantScoped {
 		ownerScope = clientID
 	}
-	routeID, err := h.Routes.Create(ctx, ownerScope, routes.CreateInput{
+	routeID, err := h.Routes.CreateWithService(ctx, ownerScope, routes.CreateInput{
 		Scope:          reseller.FeatureScope{Limited: tenantScoped, ResellerID: sess.ResellerID},
-		ServiceID:      serviceID,
 		UpstreamPort:   port,
 		UpstreamScheme: form.UpstreamScheme,
 		Domain:         form.Domain,
@@ -428,7 +422,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 
 		RequireClientCert: form.RequireClientCert,
 		MTLSCAID:          form.MTLSCAID,
-	})
+	}, h.adminServiceProvisionerWithResolution(ctx, clientID, form.BackendIP, port, planID, nodeGroupID, viaWGPeerID, form.ResolveNodeSide))
 	if err != nil {
 		h.Logger.Warn("admin hosts: route create", "err", err)
 		h.renderHostsNewErr(w, r, form, "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
