@@ -257,15 +257,17 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 
 	// A selected peer is already bound to this client. Its address can
 	// differ on every HA node, so only check independently dialed targets.
+	lookup := newBuildLookup()
+	var target string
 	if in.Kind != "redirect" {
-		target := backendIP
+		target = backendIP
 		if in.External {
 			target = externalHost
 		} else if sameTunnelAddr(backendIP, placement.tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
 			target = ""
 		}
 		if target != "" {
-			err := CheckServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target)
+			err := checkServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target, lookup)
 			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
 				return 0, err
 			}
@@ -450,6 +452,19 @@ func (s *Service) CreateWithService(ctx context.Context, clientID int64, in Crea
 	if err != nil {
 		return 0, err
 	}
+	// Capacity fallback can select a node where the same subnet has no allocation.
+	if target != "" {
+		for _, node := range assignedNodes {
+			owners, err := nodeTunnelOwners(ctx, tx, node)
+			if err != nil {
+				return 0, err
+			}
+			err = owners.checkHost(ctx, lookup, ownerClient, target)
+			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+				return 0, err
+			}
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -496,7 +511,7 @@ func planCreatePlacement(ctx context.Context, db placementQueries, groupID, clie
 		return p, err
 	}
 	if pool, ok := db.(*sql.DB); ok {
-		p.tunnelPeerIP, err = checkTunnelPlacement(ctx, pool, clientID, peerID, p.nodes)
+		p.tunnelPeerIP, err = checkTunnelPlacement(ctx, pool, clientID, peerID, p.nodes, newBinding)
 		return p, err
 	}
 	// A foreign peer with the same group ID cannot supply a missing member.
@@ -572,7 +587,7 @@ func (s *Service) reserveRouteNodes(ctx context.Context, tx *sql.Tx, routeID int
 		// as a whole), where the caller retries instead.
 		alt, ok := int64(0), false
 		if p.mode == "single" && p.peerID == 0 {
-			alt, ok = claimNodeWithCapacity(ctx, tx, p.groupID, nodeID, false)
+			alt, ok = claimNodeWithCapacity(ctx, tx, p.groupID, nodeID)
 		}
 		if !ok {
 			return nil, ErrNodeAtCapacity

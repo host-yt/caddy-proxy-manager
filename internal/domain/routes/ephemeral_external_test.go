@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"testing"
@@ -107,6 +108,29 @@ func TestCreate_EphemeralExternalRoute_BuildsRewriteAndVerifiedTLS(t *testing.T)
 	}
 	if strings.Index(s, `"path_regexp"`) > strings.Index(s, `"reverse_proxy"`) {
 		t.Error("rewrite must run before reverse_proxy")
+	}
+}
+
+func TestBuildExternalRouteWithColdSQLiteAllowlist(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("UPDATE routes SET upstream_external=1, backend_ip_override='origin.example', upstream_scheme='https' WHERE id=10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO external_upstream_allowlist (host) VALUES ('origin.example')"); err != nil {
+		t.Fatal(err)
+	}
+
+	// No create-time check has warmed the cache, as on the first push after restart.
+	svc := &Service{DB: db, Logger: slog.Default()}
+	built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := pickWP1(t, built, ids, 10)
+	if !r.External || r.ExternalWildcard || r.TargetRejected || r.UpstreamIP != "origin.example" {
+		t.Fatalf("expected exact DB allowlist match, got external=%t wildcard=%t rejected=%t upstream=%q",
+			r.External, r.ExternalWildcard, r.TargetRejected, r.UpstreamIP)
 	}
 }
 

@@ -461,7 +461,19 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Another client's tunnel address is refused here and again at emission.
-	if foreign, err := routes.ServiceBackendIsForeignTunnel(ctx, db, id, clientID, backendIP); err != nil || foreign {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, "/app/services", "", "update failed")
+		return
+	}
+	defer rollbackTx(tx)
+	var lockedID int64
+	if err := tx.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN plans p ON p.id = s.plan_id
+		WHERE s.id = ? AND s.client_id = ? AND p.kind = 'npm'`+store.ForUpdate(), id, clientID).Scan(&lockedID); err != nil {
+		redirectWithFlash(w, r, "/app/services", "", "service not found")
+		return
+	}
+	if err := routes.CheckServiceBackend(ctx, tx, id, 0, clientID, backendIP); err != nil {
 		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed")
 		return
 	}
@@ -470,10 +482,14 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 	// chosen port against this range, so widening it to 1..65535 would let the
 	// client proxy to any backend port). Only backend_ip is self-service here;
 	// the admin-assigned range is left untouched.
-	if _, err := db.ExecContext(ctx,
-		"UPDATE services SET backend_ip = ?, updated_at = NOW() WHERE id = ?",
-		backendIP, id); err != nil {
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE services SET backend_ip = ?, updated_at = NOW() WHERE id = ? AND client_id = ?",
+		backendIP, id, clientID); err != nil {
 		h.Logger.Warn("client service edit", "id", id, "err", err)
+		redirectWithFlash(w, r, "/app/services", "", "update failed")
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		redirectWithFlash(w, r, "/app/services", "", "update failed")
 		return
 	}

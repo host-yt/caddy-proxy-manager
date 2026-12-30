@@ -1699,6 +1699,9 @@ var errNodeHasRoutes = errors.New("node has routes or streams; move or delete th
 // cascades those assignments away, after which nothing would ever remove the
 // copies, so they would keep serving. A missing node is left to the delete.
 func clearReplicaNode(ctx context.Context, db *sql.DB, svc *routes.Service, nodeID int64) error {
+	if err := checkNodeBindings(ctx, db, nodeID); err != nil {
+		return err
+	}
 	var apiURL string
 	var primaries, replicas int
 	err := db.QueryRowContext(ctx,
@@ -1753,9 +1756,9 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusConflict, "node still serves replicated routes and could not be cleared ("+sanitizeErr(err)+"); retry, or decommission it from the panel")
 		return
 	}
-	res, err := h.DB().ExecContext(ctx, "DELETE FROM caddy_nodes WHERE id=?", id)
+	res, err := deleteNode(ctx, h.DB(), id)
 	if err != nil {
-		if strings.Contains(err.Error(), "foreign key") {
+		if errors.Is(err, errNodeHasRoutes) || strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "node is referenced by routes")
 			return
 		}

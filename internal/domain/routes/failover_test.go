@@ -2,13 +2,17 @@ package routes
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // recordingNode is a fake Caddy admin API that records the hosts of every
@@ -222,6 +226,129 @@ func TestAutoFailover_RespectsPeerCapacity(t *testing.T) {
 	if got := count("SELECT current_routes FROM caddy_nodes WHERE id = 1"); got != 2 {
 		t.Errorf("down current_routes = %d, want 2 (routes not moved stay counted)", got)
 	}
+}
+
+func TestFailoverSkipsIncompatibleDestinations(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		badWarm, goodWarm int
+	}{
+		{"free slots", 0, 0},
+		{"warm to free", 1, 0},
+		{"full warm copies", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newPushTestDB(t)
+			src := seedNodeAndRoute(t, db, "http://down.example", "shop.example")
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := db.Exec(q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec("UPDATE caddy_nodes SET current_routes = 1, health_status = 'down' WHERE id = ?", src)
+			exec(`INSERT INTO caddy_nodes (id, name, api_url, public_hostname, node_group_id, max_routes,
+			      current_routes, is_enabled, health_status, approved_at, priority, tunnel_subnet)
+			      VALUES (2, 'bad', 'http://bad.example', 'bad.example', 1, 1, ?, 1, 'healthy', CURRENT_TIMESTAMP, 10, '100.96.0.0/16'),
+			             (3, 'good', 'http://good.example', 'good.example', 1, 1, ?, 1, 'healthy', CURRENT_TIMESTAMP, 1, '100.97.0.0/16')`,
+				tc.badWarm, tc.goodWarm)
+			exec("UPDATE services SET backend_ip = '100.96.0.8' WHERE id = 1")
+			var rid int64
+			if err := db.QueryRow("SELECT id FROM routes WHERE domain = 'shop.example'").Scan(&rid); err != nil {
+				t.Fatal(err)
+			}
+			if tc.badWarm == 1 {
+				exec("INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, ?), (?, 2)", rid, src, rid)
+			}
+			if tc.goodWarm == 1 {
+				exec("INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, 3)", rid)
+			}
+			plans := ResolveFailoverPlacements(t.Context(), db, []int64{rid})
+			dest, err := (&Service{DB: db}).failoverRoute(t.Context(), rid, src, 1, plans[rid])
+			if err != nil || dest != 3 {
+				t.Fatalf("destination = %d, err = %v", dest, err)
+			}
+			for id, want := range map[int64]int{src: 0, 2: tc.badWarm, 3: 1} {
+				var got int
+				if err := db.QueryRow("SELECT current_routes FROM caddy_nodes WHERE id = ?", id).Scan(&got); err != nil || got != want {
+					t.Fatalf("node %d load = %d, want %d, err = %v", id, got, want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestFailoverSharesLookupsAcrossRoutes(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`UPDATE routes SET backend_ip_override = CASE id WHEN 10 THEN 'Shared.example' ELSE 'shared.example' END`); err != nil {
+		t.Fatal(err)
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	var mu sync.Mutex
+	calls := 0
+	peer := netip.MustParseAddr("100.96.0.8")
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if !strings.EqualFold(host, "shared.example") || db.Stats().InUse != 0 {
+			t.Errorf("unexpected lookup of %q with %d busy connections", host, db.Stats().InUse)
+		}
+		return []netip.Addr{netip.MustParseAddr("10.0.0.9"), peer}, nil
+	}
+	plans := ResolveFailoverPlacements(t.Context(), db, []int64{10, 11, 99})
+	if calls != 1 || plans[99].Err == nil {
+		t.Fatalf("calls=%d, missing route error=%v", calls, plans[99].Err)
+	}
+	for id, name := range map[int64]string{10: "Shared.example", 11: "shared.example"} {
+		p := plans[id]
+		if got := p.Answers[name]; p.Err != nil || len(p.Answers) != 1 || len(got) != 2 || got[1] != peer {
+			t.Fatalf("route %d lost its DNS answers: %+v", id, p)
+		}
+	}
+}
+
+func TestFailoverDNSBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		prev := tunnelLookup
+		t.Cleanup(func() { tunnelLookup = prev })
+		var mu sync.Mutex
+		active, peak := 0, 0
+		tunnelLookup = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+			mu.Lock()
+			active++
+			peak = max(peak, active)
+			mu.Unlock()
+			<-ctx.Done()
+			mu.Lock()
+			active--
+			mu.Unlock()
+			return nil, ctx.Err()
+		}
+		plans := map[int64]FailoverPlacement{0: {Answers: PlacementDNS{}}}
+		for i := range 100 {
+			plans[int64(i+1)] = FailoverPlacement{Answers: PlacementDNS{fmt.Sprintf("slow-%d.example", i): nil}}
+		}
+		start := time.Now()
+		resolveFailoverDNS(t.Context(), plans)
+		if elapsed := time.Since(start); elapsed != buildDNSBudget || peak != buildDNSWorkers || active != 0 {
+			t.Fatalf("DNS spent %v, peak=%d active=%d", elapsed, peak, active)
+		}
+		if t.Context().Err() != nil || plans[0].Err != nil {
+			t.Fatal("DNS exhaustion blocked an unrelated literal route")
+		}
+		var deferred int
+		for _, plan := range plans {
+			if plan.Err == context.DeadlineExceeded {
+				deferred++
+			}
+		}
+		if deferred == 0 || deferred == 100 {
+			t.Fatalf("deferred %d routes, want only unfinished lookups", deferred)
+		}
+	})
 }
 
 func TestHealthProbe_BlockedAdminTransportDoesNotFailOver(t *testing.T) {

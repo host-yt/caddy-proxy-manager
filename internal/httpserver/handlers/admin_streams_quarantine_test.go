@@ -32,7 +32,7 @@ func quarantineTestDB(t *testing.T) *sql.DB {
 
 	stmts := []string{
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, public_ip TEXT, wg_ip TEXT,
-		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
+		   api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT, tunnel_enabled INTEGER DEFAULT 0)`,
 		`CREATE TABLE settings ("key" TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER, backend_ip TEXT)`,
 		`CREATE TABLE customer_wg_peer (node_id INTEGER, client_id INTEGER, assigned_ip TEXT)`,

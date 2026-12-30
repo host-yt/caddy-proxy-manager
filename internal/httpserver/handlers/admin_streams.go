@@ -393,13 +393,6 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "backend "+err.Error())
 		return
 	}
-	screened, err := screenStreamUpstreamsWith(ctx, infra, h.Logger, extraUpstreams)
-	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
-		return
-	}
-	extraUpstreams = screened
-
 	var nodeGroupID int64
 	if err := db.QueryRowContext(ctx,
 		"SELECT node_group_id FROM caddy_nodes WHERE id = ? AND approved_at IS NOT NULL AND is_enabled = 1",
@@ -420,7 +413,8 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin client")
 		return
 	}
-	if err := checkStreamOwners(ctx, db, nodeID, clientID, form.BackendIP, extraUpstreams); err != nil {
+	extraUpstreams, err = screenOwnedStreamUpstreams(ctx, db, infra, h.Logger, nodeID, clientID, form.BackendIP, extraUpstreams)
+	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
@@ -1148,27 +1142,17 @@ func loadInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*str
 	return infra, nil
 }
 
-// A stream pool replaces the single backend. Check the same pinned addresses
-// as screenOwnedStreamSet, without resolving an upstream a second time.
-func checkStreamOwners(ctx context.Context, db *sql.DB, nodeID, clientID int64, backend string, pinned []upstreamEntry) error {
-	hosts := make([]string, 0, len(pinned))
-	if len(pinned) == 0 {
-		hosts = append(hosts, backend)
-	}
-	for _, u := range pinned {
-		host, _, err := net.SplitHostPort(u.Address)
-		if err != nil {
-			return err
+// A pool replaces the single backend. Check all answers before selecting a pin.
+func screenOwnedStreamUpstreams(ctx context.Context, db *sql.DB, infra *streamguard.InfraTargets, logger *slog.Logger, nodeID, clientID int64, backend string, upstreams []upstreamEntry) ([]upstreamEntry, error) {
+	if len(upstreams) == 0 {
+		err := routes.CheckNodeBackends(ctx, db, nodeID, clientID, backend)
+		if err == nil || errors.Is(err, routes.ErrForeignTunnel) {
+			return nil, err
 		}
-		hosts = append(hosts, host)
+	} else if local, err := routes.StreamTargets(ctx, db, infra, nodeID, clientID); err == nil {
+		return screenStreamUpstreamsWith(ctx, local, logger, upstreams)
 	}
-	if err := routes.CheckNodeBackends(ctx, db, nodeID, clientID, hosts...); err != nil {
-		if errors.Is(err, routes.ErrForeignTunnel) {
-			return err
-		}
-		return errors.New("destination screening unavailable, try again")
-	}
-	return nil
+	return nil, errors.New("destination screening unavailable, try again")
 }
 
 // screenStreamDestination is the single write-path policy for a whole stream
@@ -1187,14 +1171,7 @@ func screenStreamDestination(ctx context.Context, db *sql.DB, infra *streamguard
 	if err := infra.ScreenTarget(d.UpstreamPort, d.BackendIP); err != nil {
 		return nil, fmt.Errorf("backend %v", err)
 	}
-	pinned, err := screenStreamUpstreamsWith(ctx, infra, logger, d.Upstreams)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkStreamOwners(ctx, db, nodeID, clientID, d.BackendIP, pinned); err != nil {
-		return nil, err
-	}
-	return pinned, nil
+	return screenOwnedStreamUpstreams(ctx, db, infra, logger, nodeID, clientID, d.BackendIP, d.Upstreams)
 }
 
 // loadStreamDestination reads the stored destination plus quarantine state.
@@ -1411,6 +1388,9 @@ func screenStreamUpstreamsWith(ctx context.Context, infra *streamguard.InfraTarg
 	for _, u := range upstreams {
 		pinned, err := infra.ScreenAndPinAddress(ctx, u.Address)
 		if err != nil {
+			if errors.Is(err, routes.ErrForeignTunnel) {
+				return nil, err
+			}
 			logger.Warn("stream upstream screen failed", "addr", u.Address, "err", err)
 			return nil, fmt.Errorf("upstream %s: %v", u.Address, err)
 		}

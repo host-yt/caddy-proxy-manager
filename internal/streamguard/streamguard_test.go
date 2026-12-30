@@ -152,3 +152,25 @@ func TestAdminURLHostnameDeniedByAddressOnItsPort(t *testing.T) {
 		t.Error("admin hostnames must stay denied by name")
 	}
 }
+
+func TestAddressCheckCoversEveryAnswer(t *testing.T) {
+	peer := netip.MustParseAddr("100.96.0.3")
+	withResolver(t, func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.8"), peer}, nil
+	})
+	denied := errors.New("unassigned")
+	base := testInfra(t)
+	scoped := base.WithAddressCheck(func(addr netip.Addr) error {
+		if addr == peer {
+			return denied
+		}
+		return nil
+	})
+	ctx := context.Background()
+	if _, err := scoped.ScreenAndPinAddress(ctx, "origin.example:80"); !errors.Is(err, denied) {
+		t.Fatalf("stream screen = %v", err)
+	}
+	if _, err := base.ScreenAndPin(ctx, "origin.example", 80); err != nil {
+		t.Fatalf("shared screen changed: %v", err)
+	}
+}
