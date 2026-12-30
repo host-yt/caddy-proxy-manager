@@ -3632,6 +3632,10 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 
 const scopeClientLimit = 1000
 
+// Keep the statement independent of form data. Unused IN parameters bind
+// as NULL, so a partial page cannot match any additional clients.
+var deleteVisibleScopeSQL = "DELETE FROM admin_client_scope WHERE admin_user_id = ? AND client_id IN (" + placeholders(scopeClientLimit) + ")"
+
 func (h *AdminHandlers) loadScopeClientRows(ctx context.Context, db *sql.DB) ([]userScopeClientRow, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT c.id, COALESCE(c.display_name, u.full_name, u.email), u.email
@@ -3928,15 +3932,16 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	visible := make(map[int64]bool, len(shown))
-	args := []any{id}
-	for _, raw := range shown {
+	args := make([]any, scopeClientLimit+1)
+	args[0] = id
+	for i, raw := range shown {
 		clientID, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || clientID <= 0 {
 			redirectWithFlash(w, r, "/admin/users", "", "invalid scope client")
 			return
 		}
 		visible[clientID] = true
-		args = append(args, clientID)
+		args[i+1] = clientID
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
@@ -3947,8 +3952,7 @@ func (h *AdminHandlers) UsersScopeUpdate(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback() //nolint:errcheck
 
 	if len(shown) > 0 {
-		//nolint:gosec // Only placeholders are added to the query.
-		if _, err := tx.ExecContext(ctx, "DELETE FROM admin_client_scope WHERE admin_user_id = ? AND client_id IN ("+placeholders(len(shown))+")", args...); err != nil {
+		if _, err := tx.ExecContext(ctx, deleteVisibleScopeSQL, args...); err != nil {
 			redirectWithFlash(w, r, "/admin/users", "", "scope reset failed")
 			return
 		}
