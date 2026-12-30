@@ -287,7 +287,8 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 				}
 				continue
 			}
-			if rec.Code != http.StatusForbidden || session != nil || cookieNamed(rec, "hpg_2fa_pending") != nil || passkeyLoginCookie(rec) != nil {
+			if rec.Code != http.StatusForbidden || session != nil ||
+				cookieNamed(rec, "hpg_2fa_pending") != nil || passkeyLoginCookie(rec) != nil {
 				t.Errorf("%s: expected denial before sign-in, status %d", role, rec.Code)
 			}
 			var reason string
