@@ -36,6 +36,41 @@ func newPushTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
+func TestWstunnelRateLimitRequiresNodeDeclaration(t *testing.T) {
+	db := newPushTestDB(t)
+	id := seedNodeAndRoute(t, db, "http://node.invalid:2019", "app.example")
+	svc := &Service{DB: db, Logger: slog.Default(), RateLimitModuleAvailable: true}
+	for _, tc := range []struct {
+		probed, available bool
+	}{
+		{false, false},
+		{false, true}, // even a stored flag is ignored without a declaration
+		{true, false},
+		{true, true},
+	} {
+		if _, err := db.Exec(`UPDATE caddy_nodes SET tunnel_enabled = 1, tunnel_transport = 'wss',
+			tunnel_endpoint = 'wg.example.com', tunnel_wstunnel_port = 51823,
+			modules_probed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP END, has_rate_limit = ? WHERE id = ?`,
+			tc.probed, tc.available, id); err != nil {
+			t.Fatal(err)
+		}
+		np, err := svc.buildNodePush(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tc.probed && !np.settings.RateLimitModuleAvailable {
+			t.Error("ordinary route lost its global module fallback")
+		}
+		body, err := json.Marshal(np.cfg)
+		if err != nil || !strings.Contains(string(body), "/wg-tunnel*") {
+			t.Fatalf("missing WSS route: %v", err)
+		}
+		if got := strings.Contains(string(body), `"handler":"rate_limit"`); got != (tc.probed && tc.available) {
+			t.Errorf("probed=%v available=%v: rate_limit=%v", tc.probed, tc.available, got)
+		}
+	}
+}
+
 // TestPushNodeConfig_NoStaleSnapshotOverwrite is the regression for the push
 // race: the config used to be built before the per-node lock was taken, so a
 // push that blocked on the lock could afterwards /load a snapshot older than

@@ -70,6 +70,21 @@ Control-plane flows (all inside WG tunnel):
   10.66.0.2 → 10.66.0.1:8080  node-agent stats POST
 ```
 
+### Portal logins through remote nodes
+
+Set `APP_INTERNAL_HOST` and `APP_INTERNAL_PORT` (default `8080`) in the
+panel service environment to an address every serving node can reach.
+The Compose name `app` is normally local to the manager. Expose the panel
+port only to the intended nodes and preserve each node's WireGuard source IP.
+
+On `/hpg-portal/` paths, the panel accepts `X-Forwarded-For` from an enabled,
+approved node whose registered `wg_ip` matches the peer in the configured
+WireGuard subnet. The panel caches the subnet for five seconds and checks
+node approval and enabled status on each relay request. This keeps login
+limits and logs per visitor. No mesh-wide entry in
+`APP_TRUSTED_PROXIES` is needed. If another proxy terminates the connection,
+configure that proxy as described in [DEPLOY.md](DEPLOY.md).
+
 ---
 
 ## 3. Prerequisites for a Remote Node
@@ -138,9 +153,39 @@ changes. When the file changes (e.g. after a node joins) it calls:
 wg syncconf wg0 <(wg-quick strip /config/wg0.conf)
 ```
 
-This adds or removes peers without tearing down the interface.
+The panel renders the mesh configuration at startup and every 60 seconds.
+Peer changes keep the interface up. Changes to the address or firewall hooks
+restart `wg0`, since `wg syncconf` alone skips those settings.
+
+If the volume still has the old unrestricted forwarding hooks, the sidecar
+replaces them in its working copy and brings up `wg0` immediately. During
+this transition, only replies to established or related connections can
+be forwarded from the mesh. Forwarded panel callbacks need the new panel
+render. A later legacy render updates peers while preserving the running
+interface and its firewall rules.
 
 ### IPv4 forwarding on the Linux host
+
+The sidecar reserves the IPv4 `HPG-WG0` chain in both the `mangle` and
+`filter` tables. In `mangle FORWARD` it drops traffic from `wg0` except
+established or related replies and TCP callbacks whose original destination
+was the manager's mesh IP and published panel port (`APP_PORT`, default
+`8080`). Docker can reorder its `filter FORWARD` rules without bypassing
+this drop. The matching `ACCEPT` rules in `filter` allow this traffic
+through a default drop policy. Other host rules can still block it.
+
+These rules cover forwarded IPv4 traffic only. Protect host services in
+`INPUT` and manage IPv6 separately. If a firewall reload removes the
+mesh rules, restart the sidecar to reinstall them. The file watcher
+does not check live iptables rules.
+
+For callbacks over the mesh, publish the panel on its mesh IP or use a
+host listener there. Loopback-only publishing does not expose a mesh
+listener. Use that same address and port for the ask URL, access-log
+ingest and node-agent panel URL. Pass the published port to the app as
+`APP_PORT` when maintaining a custom stack. The bundled Compose files do
+this automatically. Keep normal Docker bridge egress to the node admin
+proxy enabled for panel-initiated requests.
 
 Docker rejects `net.*` container sysctls with `network_mode: host`. When
 mesh packets must pass between `wg0` and another interface, such as a Docker
@@ -520,8 +565,15 @@ variable:
 
 ```yaml
 HPG_TUNNEL_TRANSPORT: "wss"     # or "auto"
-HPG_WSTUNNEL_PORT: "51823"      # loopback port for the wstunnel server
+HPG_WSTUNNEL_PORT: "51823"
+HPG_WSTUNNEL_BIND_ADDR: "172.18.0.1"  # match Caddy's host.docker.internal
 ```
+
+Set the bind address on the agent to the host address reachable from
+Caddy. It otherwise defaults to the tunnel gateway. When a node explicitly
+declares the `rate_limit` module, the panel limits `/wg-tunnel*` to 30
+requests per client IP every three seconds. The global module flag alone
+leaves this limit disabled. Resync the node after updating the panel.
 
 The panel gates the WSS option on `tunnel_wstunnel_healthy = 1` being reported
 by the node-agent; it will not offer WSS for a node whose agent has not
@@ -533,6 +585,27 @@ DB invariant (enforced by `chk_wstunnel_port` CHECK constraint):
 **Note:** WSS transport is for the customer-VPN tunnel (`wg-tun0`). The
 control-plane mesh (`wg0`) still uses UDP 51820 between manager and nodes.
 These are two separate WG interfaces with separate purposes.
+
+### Customer tunnel firewall
+
+Before enabling customer peers and on every poll, the agent replaces the
+`hpg_tunnel` nftables table with the input and forward isolation rules
+and, when enabled, the WSS listener allowlist. A separate best-effort
+transaction adds the UDP handshake meter for non-loopback traffic and
+TCP MSS clamping. Failure of that transaction leaves isolation in place.
+
+If the isolation update fails, the agent checks that both hooks still
+drop new connections from the tunnel interface. If it cannot verify
+both drops, it takes the interface down while keeping peers configured.
+Only if that fails does it try to clear local peers. The next successful
+poll brings the interface up and syncs the panel's current peers. Stored
+peers and routes are unchanged. WSS requires a successful isolation update.
+
+The old example setting `HPG_REQUIRE_NFTABLES=0` allows retries and keeps
+this protection enabled. Setting it to `1` still requests exit on startup
+failure. Only if equivalent input and forwarding rules are managed outside
+the agent, set `HPG_ALLOW_UNFILTERED_TUNNELS=1` to allow UDP peers when
+the agent cannot verify isolation. Strict mode takes precedence.
 
 ---
 

@@ -157,16 +157,28 @@ Every rule match is stored in the `waf_events` table:
 
 | Column | Description |
 |--------|-------------|
-| `route_id` | Soft reference to the matched route |
-| `ts` | Event timestamp |
+| `node_id` | Authenticated reporting node, unknown for events stored before migration 00183 |
+| `route_id` | Matched route, or NULL for unmatched events |
+| `ts` | Event time in UTC, capped at ingestion time |
 | `severity` | low / medium / high / critical (from Coraza) |
 | `rule_id` | CRS rule ID (e.g. `949110`) |
 | `action` | `detected` or `blocked` |
 | `remote_ip` | Client IP |
-| `host` | Virtual host matched |
-| `uri` | Request URI at time of match |
+| `host` | Host reported by the node |
+| `uri` | Request URI with queries removed under `/auth/` and `/api/wg/` |
 | `message` | Coraza rule message |
 | `acknowledged_at` / `acknowledged_by` | Set when an admin marks the event reviewed |
+
+Each node retains its last 10,000 inserts per route and 20,000 unmatched
+events across that node. Earlier events with an unknown node stay separate.
+Migration 00183 removes stored `/auth/` queries and resets future WAF timestamps
+to the recorded insertion time. The panel skips timestamps before year 1000 UTC.
+If the route index cannot load, the panel returns HTTP 503 so the agent can
+retry the same batch.
+
+The `waf_attack_surge` alert counts blocks per route across nodes and aliases.
+The default threshold is 50 blocks in five minutes. Only matched routes count.
+The title uses the route domain and the cooldown uses `route_id`.
 
 View events at Admin → Security → WAF Events, filterable by route and severity.
 Individual events can be acknowledged. Frequent false-positive rules can be suppressed

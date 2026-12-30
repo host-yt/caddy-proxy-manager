@@ -1,7 +1,7 @@
 # Minimal WireGuard sidecar.
 # Brings up wg0 from /config/wg0.conf, then watches the file and applies
 # changes via `wg syncconf` (zero-downtime peer add/remove).
-FROM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Release passes a fresh APK_REFRESH (run id) so this layer is never served
 # from the build cache: a cached `apk upgrade` would ship packages from the
