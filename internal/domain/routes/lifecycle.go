@@ -1101,6 +1101,10 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 	return nodes, nil
 }
 
+// PushFailedMessage keeps node admin addresses out of tenant-visible errors.
+// The detailed /load failure stays in the logs and caddy_nodes.config_apply_error.
+const PushFailedMessage = "configuration push failed"
+
 // advanceRoute: DNS check → status update → push if eligible.
 func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	var (
@@ -1165,7 +1169,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
 		res, uerr := s.DB.ExecContext(ctx,
-			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", truncErr(err), routeID)
+			"UPDATE routes SET status='failed', last_error=? WHERE id=? AND status <> 'disabled'", PushFailedMessage, routeID)
 		// A disable that landed meanwhile wins: no lifecycle event for it.
 		if s.Webhooks != nil && rowChanged(res, uerr) {
 			s.Webhooks.Emit(ctx, "route.failed", map[string]any{

@@ -3,7 +3,7 @@
   "info": {
     "title": "Hostyt Proxy Gateway API",
     "version": "0.3.0",
-    "description": "## Introduction\n\nHostyt Proxy Gateway (HPG) is a self-hosted control panel for a fleet of Caddy reverse-proxy nodes.\nCustomers receive a VPS with a fixed backend IP and an allowed port range (e.g. `30000-30019`).\nThrough this API they map their own domains to those ports; Caddy config is pushed automatically.\n\n## Authentication\n\nMost endpoints require a **Bearer API key** issued from `/admin/api-keys` (admin) or `/app/api-keys` (client).\n\n```\nAuthorization: Bearer hpg_live_xxxx...\n```\n\n**Node-agent endpoints** use a per-node agent token stored as a SHA-256 hash in `caddy_nodes.agent_token_hash`.\nPass it in the header only: `Authorization: Bearer <token>`. Query-string tokens are rejected.\n\n**WireGuard bootstrap endpoints** are authenticated by a single-shot 192-hex-char token in `Authorization: Bearer <token>` (never a query string).\nEach token has a 24 h TTL and is invalidated after first use.\n\n## Roles\n\n| Role    | Can do |\n|---------|--------|\n| `admin` | All operations |\n| `client`| Read own services/routes, create/delete own routes |\n\n`backend_ip` is admin-only — clients can never set or change it.\nAllowed ports come from the service record; the server validates membership.\n\n## Caching\n\nAPI responses default to `Cache-Control: no-store`.\n\n## Rate limits\n\nAll authenticated API endpoints share a per-key quota enforced in Redis.\nBootstrap endpoints are rate-limited to 10 req/min per IP. For trusted proxies, source IP checks use all `X-Forwarded-For` lines from right to left. A malformed hop before the client address keeps the socket peer.\nExceeding any limit returns `429 Too Many Requests`.\n\n## Async operations\n\nCaddy config changes (route create/delete, resync) are pushed in the background.\nSSL certificate provisioning is asynchronous — poll `GET /api/v1/services/{id}/routes` and watch `status`.\n"
+    "description": "## Introduction\n\nHostyt Proxy Gateway (HPG) is a self-hosted control panel for a fleet of Caddy reverse-proxy nodes.\nCustomers receive a VPS with a fixed backend IP and an allowed port range (e.g. `30000-30019`).\nThrough this API they map their own domains to those ports; Caddy config is pushed automatically.\n\n## Authentication\n\nMost endpoints require a **Bearer API key** issued from `/admin/api-keys` (admin) or `/app/api-keys` (client).\n\n```\nAuthorization: Bearer hpg_live_xxxx...\n```\n\n**Node-agent endpoints** use a per-node agent token stored as a SHA-256 hash in `caddy_nodes.agent_token_hash`.\nPass it in the header only: `Authorization: Bearer <token>`. Query-string tokens are rejected.\n\n**WireGuard bootstrap endpoints** are authenticated by a single-shot 192-hex-char token in `Authorization: Bearer <token>` (never a query string).\nEach token expires after one hour or the first successful configuration download.\n\n## Roles\n\n| Role    | Can do |\n|---------|--------|\n| `admin` | All operations |\n| `client`| Read own services/routes, create/delete own routes |\n\n`backend_ip` is admin-only — clients can never set or change it.\nAllowed ports come from the service record; the server validates membership.\n\n## Caching\n\nAPI responses default to `Cache-Control: no-store`.\n\n## Rate limits\n\nAll authenticated API endpoints share a per-key quota enforced in Redis.\nBootstrap endpoints are rate-limited to 10 req/min per IP. For trusted proxies, source IP checks use all `X-Forwarded-For` lines from right to left. A malformed hop before the client address keeps the socket peer.\nExceeding any limit returns `429 Too Many Requests`.\n\n## Async operations\n\nCaddy config changes (route create/delete, resync) are pushed in the background.\nSSL certificate provisioning is asynchronous — poll `GET /api/v1/services/{id}/routes` and watch `status`.\n"
   },
   "servers": [
     {
@@ -75,7 +75,7 @@
       "wgBootstrapToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Single-shot customer tunnel bootstrap token (192 hex chars, 24 h TTL)."
+        "description": "Single-shot customer tunnel bootstrap token (192 hex chars, 1 h TTL)."
       },
       "nodeAuthToken": {
         "type": "http",
@@ -239,6 +239,7 @@
           "display_name": { "type": "string", "example": "Acme Corp" },
           "email": { "type": "string", "format": "email", "example": "admin@acme.com" },
           "external_ref": { "type": "string", "example": "fossbilling-client-99" },
+          "ai_chat_enabled": { "type": "boolean", "default": true },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -348,7 +349,7 @@
         "tags": ["Customer Tunnels"],
         "summary": "Download WireGuard .conf",
         "operationId": "wgBootstrapConf",
-        "description": "Returns a ready-to-use WireGuard config file. The token is single-shot (24 h TTL) — consuming it marks it used. Also accepts `POST` with a form field `token` (the panel's download button).",
+        "description": "Returns a ready-to-use WireGuard config file. The first successful download consumes the token. If a primary or HA endpoint is invalid, the panel returns 500. Correct the endpoint and retry before the token expires. Also accepts `POST` with a form field `token` (the panel's download button).",
         "security": [{ "wgBootstrapToken": [] }],
         "responses": {
           "200": {
@@ -495,7 +496,7 @@
         "tags": ["Node Agent"],
         "summary": "Report WireGuard peer stats",
         "operationId": "nodeStatsReport",
-        "description": "Full stats report from `wg show <iface> dump` — supersedes `/api/node/wg/handshakes`. Includes rx/tx byte counters, endpoint, and optional node-level forwarding diagnostics. Panel stores reset-safe byte deltas and updates `wstunnel_healthy`, triggering a Caddy route resync on any health transition.",
+        "description": "Full stats report from `wg show <iface> dump`. Supersedes `/api/node/wg/handshakes`. Only known peers of this node count, once per report. An incomplete peer lookup returns 503. Includes rx/tx byte counters, endpoint, and optional node-level forwarding diagnostics. Panel stores reset-safe byte deltas and updates `wstunnel_healthy`, triggering a Caddy route resync on any health transition.",
         "security": [{ "nodeAuthToken": [] }],
         "requestBody": {
           "required": true,
@@ -1593,7 +1594,7 @@
         "tags": ["Clients"],
         "summary": "Update a client",
         "operationId": "clientUpdate",
-        "description": "Admin-only. Updates display name, email, and/or external_ref. All fields optional.",
+        "description": "Admins can edit clients in their scope. Resellers can edit only their own clients. Omitted fields keep their current values.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1607,7 +1608,8 @@
                 "properties": {
                   "name": { "type": "string" },
                   "email": { "type": "string", "format": "email" },
-                  "external_ref": { "type": "string" }
+                  "external_ref": { "type": "string" },
+                  "ai_chat_enabled": { "type": "boolean", "description": "Allow new AI conversations and messages for this client." }
                 }
               }
             }

@@ -953,12 +953,13 @@ func (h *APIHandlers) PlanDelete(w http.ResponseWriter, r *http.Request) {
 // ---- Clients CRUD -------------------------------------------------------
 
 type apiClient struct {
-	ID          int64     `json:"id"`
-	UserID      int64     `json:"user_id"`
-	DisplayName string    `json:"display_name"`
-	Email       string    `json:"email"`
-	ExternalRef string    `json:"external_ref,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID            int64     `json:"id"`
+	UserID        int64     `json:"user_id"`
+	DisplayName   string    `json:"display_name"`
+	Email         string    `json:"email"`
+	ExternalRef   string    `json:"external_ref,omitempty"`
+	AIChatEnabled bool      `json:"ai_chat_enabled"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 func (h *APIHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
@@ -974,7 +975,7 @@ func (h *APIHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := `SELECT c.id, c.user_id, COALESCE(c.display_name,''), u.email,
-	        COALESCE(c.external_ref,''), c.created_at
+	        COALESCE(c.external_ref,''), c.ai_chat_enabled, c.created_at
 	 FROM clients c JOIN users u ON u.id=c.user_id`
 	var args []any
 	if !all {
@@ -999,7 +1000,7 @@ func (h *APIHandlers) ClientsList(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c apiClient
 		if err := rows.Scan(&c.ID, &c.UserID, &c.DisplayName, &c.Email,
-			&c.ExternalRef, &c.CreatedAt); err != nil {
+			&c.ExternalRef, &c.AIChatEnabled, &c.CreatedAt); err != nil {
 			apiErr(w, http.StatusInternalServerError, "read failed")
 			return
 		}
@@ -1023,9 +1024,9 @@ func (h *APIHandlers) ClientGet(w http.ResponseWriter, r *http.Request) {
 	var c apiClient
 	err := h.DB().QueryRowContext(ctx,
 		`SELECT c.id, c.user_id, COALESCE(c.display_name,''), u.email,
-		        COALESCE(c.external_ref,''), c.created_at
+		        COALESCE(c.external_ref,''), c.ai_chat_enabled, c.created_at
 		 FROM clients c JOIN users u ON u.id=c.user_id WHERE c.id=?`, id,
-	).Scan(&c.ID, &c.UserID, &c.DisplayName, &c.Email, &c.ExternalRef, &c.CreatedAt)
+	).Scan(&c.ID, &c.UserID, &c.DisplayName, &c.Email, &c.ExternalRef, &c.AIChatEnabled, &c.CreatedAt)
 	if err == sql.ErrNoRows {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
@@ -1169,9 +1170,10 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	var in struct {
-		Name        *string `json:"name"`
-		Email       *string `json:"email"`
-		ExternalRef *string `json:"external_ref"`
+		Name          *string `json:"name"`
+		Email         *string `json:"email"`
+		ExternalRef   *string `json:"external_ref"`
+		AIChatEnabled *bool   `json:"ai_chat_enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		apiErr(w, http.StatusBadRequest, "invalid json")
@@ -1179,7 +1181,8 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if !h.apiAllowClient(ctx, middleware.CallerFromContext(r.Context()), id) {
+	caller := middleware.CallerFromContext(r.Context())
+	if (caller.Role == "reseller" && h.AdminScope == nil) || !h.apiAllowClient(ctx, caller, id) {
 		apiErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1266,6 +1269,12 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.AIChatEnabled != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE clients SET ai_chat_enabled=? WHERE id=?", *in.AIChatEnabled, id); err != nil {
+			apiErr(w, http.StatusInternalServerError, "client update failed")
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		apiErr(w, http.StatusInternalServerError, "commit failed")
 		return
@@ -1311,7 +1320,8 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// Deleting the user cascades to the clients row. The role guard repeats
 	// the check in the statement so a concurrent promotion cannot slip by.
-	res, err := h.DB().ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = 'client'", userID)
+	res, err := deleteWithTunnelResync(ctx, h.DB(), h.Routes, userID, userTunnelPeers,
+		"DELETE FROM users WHERE id = ? AND role = 'client'")
 	if err != nil {
 		if strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "client has active services")

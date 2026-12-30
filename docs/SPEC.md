@@ -168,6 +168,31 @@ Module availability is gated by env flags (`CACHE_HANDLER_AVAILABLE`, `LAYER4_AV
 
 The manager maintains its own WireGuard identity (mesh key) for node-to-manager communication. Customer tunnels are a separate WireGuard interface.
 
+Platform admins can place customer tunnels on any tunnel-enabled node. Resellers
+can use only node groups granted by their package. Clients and client-scoped
+admins need an active service for the selected client in the node's group.
+All selected HA nodes must qualify. Existing tunnels keep their placement.
+
+Under **Settings > WireGuard**, a super admin can set the maximum number of
+tunnels per client on each node (`wireguard.max_tunnels_per_client_per_node`).
+The default is 256. Use 0 for unlimited. Each HA peer counts on its own node.
+The admin tunnel list shows each client's count and limit on that node.
+Pending, active and revoked peers all reserve addresses. Clients can revoke
+tunnels. An admin must delete a tunnel to free its quota slot. Lowering the
+limit blocks creation until the count falls below it. Existing tunnels remain
+usable. Deleting a peer queues a full config push to its node. The allocator
+can reuse the address when it wraps, once that node has loaded the new config.
+
+With Redis available, the client portal accepts five creation attempts per
+client per minute. The database limit applies independently of Redis.
+
+The customer endpoint accepts a hostname (including underscores) or IP address,
+with an optional port from 1 to 65535. Use brackets around IPv6 addresses with
+a port. A blank endpoint uses the node's public hostname. An omitted port
+uses the listener port. Correct invalid stored endpoints in node tunnel
+settings before rotating credentials or downloading a configuration that
+includes that node.
+
 Key operations:
 - Key generation: pure Go `golang.org/x/crypto/curve25519`, no shell calls
 - Private keys AES-256-GCM encrypted at rest in `settings` table
@@ -204,11 +229,31 @@ than emitted. See [SECURITY.md](SECURITY.md#l4-stream-target-screening).
 
 ## AI Assistant
 
-Floating chat bubble available to both admin and client roles. Backed by an LLM provider configured via env.
+AI chat is enabled by default for existing and new clients. Admins can change **AI chat access**
+under **Clients > Edit** or PATCH `/api/v1/clients/{id}` with `{"ai_chat_enabled": false}`.
+Resellers can edit only their own clients. Disabling chat hides the bubble and blocks new
+conversations and messages (403). Existing transcripts remain available through the client
+session read and delete endpoints. Admin chat is independent of these settings.
 
-Scope isolation via `Scope` type: admin tools operate on all records; client tools filter by `client_id` using `IN` clauses - no cross-tenant data leakage.
+Configure the shared provider and optional daily message limit under **Settings > AI assistant**.
+An unset, blank or zero `ai.client_daily_limit` allows unlimited messages per day (the default).
+A positive value limits each client user separately and resets at midnight UTC.
 
-Rate limiting: per-user RPM cap, Redis-backed. Available tools are dynamically filtered by role and `FEATURE_AI_ASSISTANT` flag.
+Tools follow the caller's client scope. After reading route logs or WAF events, the assistant finishes
+that turn without further tools. Only root-relative panel paths render as clickable links, including
+in saved replies.
+
+Both chat surfaces have a per-IP rate limit. Client users can have one reply in progress across all
+conversations even with no daily limit. Deleting a transcript leaves the Redis daily counter intact.
+Setup failures refund the reservation. Once a provider request starts, the turn counts even if the
+provider returns an error. A busy stream or exhausted allowance returns 429. If Redis or the limit
+is unavailable, client sends return 503.
+
+Client messages are limited to 16 KiB, with up to 40 previous messages totaling at most 64 KiB
+replayed per turn. Each client user can keep 100 conversations with up to 200 messages each,
+including assistant replies. Existing records count toward these limits and remain intact. Start
+a new conversation when a thread lacks space for both messages, or delete an old conversation
+to free a slot.
 
 ---
 

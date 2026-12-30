@@ -205,12 +205,15 @@ func (h *AdminHandlers) AdminSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// api keys - global (user-level, not client-scoped): hidden from scoped admins.
+	// API keys belong to users, independently of client scope.
 	if !scoped {
-		rows6, err := db.QueryContext(ctx,
-			`SELECT id, name, key_prefix FROM api_keys
-			 WHERE name LIKE ? OR key_prefix LIKE ? LIMIT ?`,
-			like, like, limit)
+		keysQ := `SELECT id, name, key_prefix FROM api_keys WHERE (name LIKE ? OR key_prefix LIKE ?)`
+		keysArgs := []any{like, like}
+		if sess.Role != "super_admin" {
+			keysQ += " AND user_id = ?"
+			keysArgs = append(keysArgs, sess.UserID)
+		}
+		rows6, err := db.QueryContext(ctx, keysQ+" LIMIT ?", append(keysArgs, limit)...)
 		if err == nil {
 			defer rows6.Close()
 			for rows6.Next() {
@@ -222,6 +225,7 @@ func (h *AdminHandlers) AdminSearch(w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			}
+			_ = rows6.Err() // search is best-effort, like the other sections
 		}
 	}
 
