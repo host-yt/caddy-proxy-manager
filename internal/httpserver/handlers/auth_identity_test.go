@@ -157,8 +157,47 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.enabled", "1", 0)
-	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.allow_admin_login", "1", 0)
 	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.secret_e2", enc, 1)
+	jump := func(email string) (*http.Request, *httptest.ResponseRecorder) {
+		query := fmt.Sprintf("email=%s&exp=%d", url.QueryEscape(email), time.Now().Add(time.Minute).Unix())
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(query))
+		target := fmt.Sprintf("https://panel.example/auth/sso/jump?%s&sig=%x", query, mac.Sum(nil))
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rec := httptest.NewRecorder()
+		h.SSOJump(rec, req)
+		return req, rec
+	}
+
+	t.Run("clients only by default", func(t *testing.T) {
+		packageExec(t, db, "DELETE FROM settings WHERE `key` = 'sso_jump.allow_admin_login'")
+		for i, role := range []string{"super_admin", "admin", "reseller", "support", "api", "client"} {
+			uid, email := 10+i, role+"-jump@example.com"
+			packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (?, ?, 'original', ?)", uid, email, role)
+			if role == "client" {
+				packageExec(t, db, "INSERT INTO clients (user_id, display_name) VALUES (?, 'Client')", uid)
+			}
+			_, rec := jump(email)
+			session := cookieNamed(rec, "hpg_session")
+			if role == "client" {
+				if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/app" || session == nil {
+					t.Fatalf("client jump failed, status %d", rec.Code)
+				}
+				continue
+			}
+			if rec.Code != http.StatusForbidden || session != nil || cookieNamed(rec, "hpg_2fa_pending") != nil {
+				t.Errorf("%s: expected denial before sign-in, status %d", role, rec.Code)
+			}
+			var reason string
+			err := db.QueryRow(`SELECT json_extract(meta, '$.reason') FROM audit_log
+				WHERE action = 'sso_jump.denied' AND user_id = ?`, uid).Scan(&reason)
+			if err != nil || reason != "admin_blocked" {
+				t.Errorf("%s: denial reason %q, err=%v", role, reason, err)
+			}
+		}
+	})
+
+	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.allow_admin_login", "1", 0)
 	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, totp_enabled, auth_epoch) VALUES
 		(7, 'client@example.com', 'original', 'client', 1, 3),
 		(8, 'admin@example.com', 'original', 'admin', 1, 3),
@@ -176,13 +215,7 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 		{"admin@example.com", 8, 0},
 		{"key@example.com", 9, 0},
 	} {
-		query := fmt.Sprintf("email=%s&exp=%d", url.QueryEscape(tc.email), time.Now().Add(time.Minute).Unix())
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(query))
-		target := fmt.Sprintf("https://panel.example/auth/sso/jump?%s&sig=%x", query, mac.Sum(nil))
-		req := httptest.NewRequest(http.MethodGet, target, nil)
-		rec := httptest.NewRecorder()
-		h.SSOJump(rec, req)
+		req, rec := jump(tc.email)
 		pending := cookieNamed(rec, "hpg_2fa_pending")
 		if tc.userID == 9 {
 			if rec.Code != http.StatusForbidden || pending != nil || cookieNamed(rec, "hpg_session") != nil ||

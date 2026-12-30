@@ -39,8 +39,9 @@ The secret is the 128-character hex value from Admin → Settings → SSO Jump.
 
 - Each URL is valid for one use only (replay protection via Redis).
 - Maximum token lifetime is 600 seconds; recommended is 60 seconds.
-- Admin-role accounts are blocked unless the panel operator explicitly
-  allows it in settings.
+- Only clients can use jump links by default. All other roles, including
+  support and API accounts, require **Allow SSO jump for all roles** in
+  the panel settings. Enrolled two-factor checks still apply.
 - The secret is stored AES-256-GCM encrypted on the panel side.
 
 ## Troubleshooting

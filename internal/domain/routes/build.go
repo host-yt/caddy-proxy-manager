@@ -1259,15 +1259,15 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) ([]
 // routeNeedsFullLoad reports whether routeID carries config that lives outside
 // the incremental @id surface, such as a manual certificate or TLS policy.
 func (s *Service) routeNeedsFullLoad(ctx context.Context, routeID int64) bool {
-	var wildcard, clientCert, pqOnly, portalPath, manualCert bool
+	var wildcard, clientCert, pqOnly, portal, manualCert bool
 	if err := s.DB.QueryRowContext(ctx,
 		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0),
-		        COALESCE(portal_protect,0) AND COALESCE(path_prefix,'') NOT IN ('','/'),
+		        COALESCE(portal_protect,0),
 		        EXISTS (SELECT 1 FROM manual_certs mc WHERE mc.route_id = routes.id)
-		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portalPath, &manualCert); err != nil {
+		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portal, &manualCert); err != nil {
 		return err != sql.ErrNoRows
 	}
-	return wildcard || clientCert || pqOnly || portalPath || manualCert
+	return wildcard || clientCert || pqOnly || portal || manualCert
 }
 
 // Compile outcome recorded per route so an operator sees why a host that reads
