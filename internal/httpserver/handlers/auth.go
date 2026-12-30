@@ -37,6 +37,7 @@ import (
 	hpgoidc "github.com/host-yt/caddy-proxy-manager/internal/oidc"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/sms"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
 
@@ -119,15 +120,15 @@ func upgradeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager
 		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL WHERE id = ? AND totp_secret = ?", enc, userID, plain)
 }
 
-// writeTOTPSecret stores a TOTP secret encrypted at rest. Returns error
-// when the State manager is missing (caller must require it before
-// enabling 2FA in such a setup).
-func writeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, userID int64, plain string) error {
+// Enrolment rotates device trust with the secret in the recovery code transaction.
+func writeTOTPSecret(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, st *installstate.Manager, userID int64, plain string) error {
 	if st == nil {
 		// Fall back to plaintext column only when no manager is wired
 		// (degraded mode; should never happen in production).
 		_, err := db.ExecContext(ctx,
-			"UPDATE users SET totp_secret = ?, totp_secret_enc = NULL, totp_enabled = 1 WHERE id = ?",
+			"UPDATE users SET trust_generation = trust_generation + 1, totp_secret = ?, totp_secret_enc = NULL, totp_enabled = 1 WHERE id = ?",
 			plain, userID)
 		return err
 	}
@@ -136,7 +137,7 @@ func writeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, 
 		return err
 	}
 	_, err = db.ExecContext(ctx,
-		"UPDATE users SET totp_secret_enc = ?, totp_secret = NULL, totp_enabled = 1 WHERE id = ?",
+		"UPDATE users SET trust_generation = trust_generation + 1, totp_secret_enc = ?, totp_secret = NULL, totp_enabled = 1 WHERE id = ?",
 		enc, userID)
 	return err
 }
@@ -144,7 +145,7 @@ func writeTOTPSecret(ctx context.Context, db *sql.DB, st *installstate.Manager, 
 // clearTOTPSecret nulls both old + new columns.
 func clearTOTPSecret(ctx context.Context, db *sql.DB, userID int64) error {
 	_, err := db.ExecContext(ctx,
-		"UPDATE users SET totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0 WHERE id = ?",
+		"UPDATE users SET trust_generation = trust_generation + 1, totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0 WHERE id = ?",
 		userID)
 	return err
 }
@@ -373,12 +374,17 @@ func (h *AuthHandlers) verifyLoginPassword(ctx context.Context, pool *auth.Passw
 	return 0, ""
 }
 
-func passwordLoginAllowed(ctx context.Context, db *sql.DB, role string) (bool, error) {
+func passwordLoginAllowed(ctx context.Context, db rowQuerier, role string) (bool, error) {
 	if role == "admin" {
 		return true, nil
 	}
+	query := "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1"
+	if _, inTx := db.(*sql.Tx); inTx {
+		// Keep the policy stable until recovery or invitation creation commits.
+		query += store.ForUpdate()
+	}
 	var flag string
-	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1").Scan(&flag)
+	err := db.QueryRowContext(ctx, query).Scan(&flag)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
@@ -422,12 +428,12 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		emailOTPEnabled bool
 		// proofEpoch is the epoch this password proof is bound to: minting must
 		// abort if a reset/demotion lands before the session or ticket exists.
-		proofEpoch int64
+		proofEpoch, generation int64
 	)
 	err := db.QueryRowContext(ctx,
-		"SELECT id, email, password_hash, role, is_active, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch FROM users WHERE email = ? LIMIT 1",
+		"SELECT id, email, password_hash, role, is_active, totp_enabled, sms_otp_enabled, email_otp_enabled, auth_epoch, trust_generation FROM users WHERE email = ? LIMIT 1",
 		email,
-	).Scan(&userID, &identity, &hash, &role, &isActive, &totpEnabled, &smsOTPEnabled, &emailOTPEnabled, &proofEpoch)
+	).Scan(&userID, &identity, &hash, &role, &isActive, &totpEnabled, &smsOTPEnabled, &emailOTPEnabled, &proofEpoch, &generation)
 	unknown := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !unknown {
 		h.Logger.Error("login query", "err", err)
@@ -488,13 +494,12 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// "Remember this device" cookie skips 2FA for trustDeviceTTL.
-	// Bound to userID via AES-GCM seal (APP_SECRET-derived).
 	if (totpEnabled || smsOTPEnabled || emailOTPEnabled) && h.State != nil {
-		if c, cerr := r.Cookie(trustCookie); cerr == nil && h.verifyTrustToken(c.Value, userID) {
+		if c, cerr := r.Cookie(trustCookie); cerr == nil && h.verifyTrustToken(c.Value, userID, proofEpoch, generation) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &userID, Action: "2fa.skip.trusted_device", Entity: "auth", EntityID: email,
 			})
-			h.finalizeLoginAt(ctx, w, r, userID, proofEpoch, "password", "trusted")
+			h.finalizeLoginAt(ctx, w, r, userID, proofEpoch, generation, "password", "trusted")
 			return
 		}
 	}
@@ -516,7 +521,7 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.finalizeLoginAt(ctx, w, r, userID, proofEpoch, "password", "none")
+	h.finalizeLoginAt(ctx, w, r, userID, proofEpoch, generation, "password", "none")
 }
 
 // sessionClaims is the authoritative identity for a session, read fresh from
@@ -529,6 +534,7 @@ type sessionClaims struct {
 	ResellerID int64
 	Restricted bool
 	Epoch      int64
+	Generation int64
 }
 
 // errUserInactive is a denied login for a row that exists but is disabled.
@@ -548,9 +554,9 @@ func loadSessionClaims(ctx context.Context, db *sql.DB, userID int64) (sessionCl
 		active   bool
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT email, role, is_active, reseller_id, COALESCE(is_restricted,0), auth_epoch
+		`SELECT email, role, is_active, reseller_id, COALESCE(is_restricted,0), auth_epoch, trust_generation
 		   FROM users WHERE id = ?`, userID,
-	).Scan(&c.Email, &c.Role, &active, &rid, &restrict, &c.Epoch)
+	).Scan(&c.Email, &c.Role, &active, &rid, &restrict, &c.Epoch, &c.Generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessionClaims{}, auth.ErrUserGone
 	}
@@ -584,15 +590,6 @@ func newSessionFor(c sessionClaims) auth.NewSession {
 	}
 }
 
-// finalizeLogin completes a login and writes a login.success audit record.
-// `via` is the entry path ("password", "oidc"). `mfa` is the second-factor
-// used ("none", "totp", "recovery", "sms", "email"); SSO logins report "none"
-// with via="oidc" so the dashboard can distinguish them.
-func (h *AuthHandlers) finalizeLogin(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	userID int64, via, mfa string) {
-	h.finalizeLoginAt(ctx, w, r, userID, epochUnbound, via, mfa)
-}
-
 // epochUnbound marks a caller that holds no epoch from its credential check.
 const epochUnbound = int64(-1)
 
@@ -600,13 +597,13 @@ const epochUnbound = int64(-1)
 // observed when the credential was proven. Without this an old password proof
 // could be restamped with the epoch of the reset that was meant to kill it.
 func (h *AuthHandlers) finalizeLoginAt(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	userID, proofEpoch int64, via, mfa string) {
+	userID, proofEpoch, generation int64, via, mfa string) {
 	c, err := loadSessionClaims(ctx, h.DB(), userID)
 	if err != nil {
 		h.denyStaleLogin(w, r, err)
 		return
 	}
-	if proofEpoch != epochUnbound && c.Epoch != proofEpoch {
+	if c.Epoch != proofEpoch || (via == "password" && c.Generation != generation) {
 		h.denyStaleLogin(w, r, auth.ErrUserGone)
 		return
 	}
@@ -904,7 +901,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 	})
 	h.Metrics.OTPAttempt(mfaTag, "success")
 	if trustDev {
-		h.issueTrustCookie(w, r, pend.UserID)
+		h.issueTrustCookie(w, r, pend.UserID, pend.Epoch, pend.Generation)
 	}
 	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), mfaTag)
 }
@@ -1427,7 +1424,7 @@ func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *htt
 	err := db.QueryRowContext(ctx, "SELECT id, email, full_name, is_active FROM users WHERE email = ?", email).
 		Scan(&userID, &storedEmail, &fullName, &isActive)
 	if err == nil && isActive {
-		token, terr := auth.CreateResetTokenIfDue(ctx, db, userID, clientIPFromReq(r))
+		token, terr := auth.CreateResetTokenIfDue(ctx, db, userID, storedEmail, clientIPFromReq(r))
 		if terr == nil && token != "" && h.Mailer != nil {
 			resetURL := strings.TrimRight(h.AppURL, "/") + "/auth/reset?token=" + token
 			name := "there"
@@ -1497,48 +1494,22 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	db := h.DB()
-	userID, err := auth.ConsumeResetToken(ctx, db, token)
-	if err != nil {
+	userID, newEpoch, revokedKeys, err := h.resetPassword(ctx, db, token, password)
+	if errors.Is(err, auth.ErrResetTokenInvalid) {
 		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "Reset link invalid or expired."}))
 		return
 	}
-	hash, err := auth.HashPassword(password)
+	if errors.Is(err, errPasswordLoginDisabled) {
+		h.renderReset(w, http.StatusForbidden, h.stampReset(r, resetViewData{Token: token, Error: "Password login is disabled. Use SSO or a passkey, or contact your administrator."}))
+		return
+	}
 	if err != nil {
+		h.Logger.Error("password reset", "err", err)
 		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
 		return
 	}
-	// The password change, the epoch bump and the API-key revocation must
-	// commit together: a new password whose epoch bump failed would leave every
-	// stolen session and ticket valid while the UI reports success.
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
-		return
-	}
-	// password_set=1 marks this as a real usable password (not an OIDC dummy hash).
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = ?, password_set = 1 WHERE id = ?", hash, userID); err != nil {
-		_ = tx.Rollback()
-		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
-		return
-	}
-	newEpoch, err := auth.BumpEpochTx(ctx, tx, userID)
-	if err != nil {
-		_ = tx.Rollback()
-		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
-		return
-	}
-	// A stolen API key survives a password reset otherwise, defeating the reset.
-	keysRes, err := tx.ExecContext(ctx,
-		`UPDATE api_keys SET revoked_at = NOW() WHERE user_id = ? AND revoked_at IS NULL`, userID)
-	if err != nil {
-		_ = tx.Rollback()
-		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
-		return
-	}
+	middleware.InvalidateAdmin2FACache(ctx, h.RDB, userID)
+	h.Sessions.InvalidateUserOTPs(ctx, db, userID)
 	// Committed: the epoch already blocks the old sessions, so the Redis purge
 	// below is an optimisation, not the guarantee.
 	h.Sessions.PublishEpoch(ctx, userID, newEpoch)
@@ -1546,15 +1517,11 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 	if rerr != nil {
 		h.Logger.Error("password reset: session purge", "user", userID, "err", rerr)
 	}
-	var revokedKeys int64
-	if keysRes != nil {
-		revokedKeys, _ = keysRes.RowsAffected()
-	}
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &userID, Action: "password_reset.completed", Entity: "auth", EntityID: fmt.Sprintf("%d", userID),
 		Meta: map[string]any{"sessions_killed": killed, "api_keys_revoked": revokedKeys},
 	})
-	http.Redirect(w, r, "/auth/login?flash=Password+updated.+Please+sign+in.", http.StatusSeeOther)
+	http.Redirect(w, r, "/auth/login?flash="+url.QueryEscape(passwordResetNotice+" Please sign in."), http.StatusSeeOther)
 }
 
 // ---- Brute-force lockout (Redis-backed) --------------------------------
@@ -1680,7 +1647,8 @@ type pending2FA struct {
 	ClientID int64  `json:"c"`
 	// Epoch binds the ticket to the credential state at issue time: any
 	// demotion/deactivation/password change since then invalidates it.
-	Epoch int64 `json:"ep"`
+	Epoch      int64 `json:"ep"`
+	Generation int64 `json:"g"`
 	// Ver rejects tickets minted before Epoch existed: those decode as epoch 0
 	// and would match a user still at 0, re-opening the stale-ticket hole.
 	Ver int `json:"tv"`
@@ -1708,16 +1676,18 @@ func (h *AuthHandlers) issuePending2FAAt(ctx context.Context, userID int64, emai
 	if len(via) > 0 && via[0] != "" {
 		v = via[0]
 	}
-	if proofEpoch == epochUnbound {
-		var err error
-		if proofEpoch, err = auth.UserEpoch(ctx, h.DB(), userID); err != nil {
-			return "", err
-		}
-	} else if cur, err := auth.UserEpoch(ctx, h.DB(), userID); err != nil || cur != proofEpoch {
-		return "", auth.ErrUserGone // credentials changed mid-login
+	db := h.DB()
+	if db == nil {
+		return "", errors.New("auth: no db")
 	}
-	epoch := proofEpoch
-	payload := pending2FA{UserID: userID, Email: email, Role: role, ClientID: clientID, Epoch: epoch, Ver: pending2FAVer, Via: v}
+	var epoch, generation int64
+	if err := db.QueryRowContext(ctx, "SELECT auth_epoch, trust_generation FROM users WHERE id = ?", userID).Scan(&epoch, &generation); err != nil {
+		return "", err
+	}
+	if proofEpoch != epochUnbound && epoch != proofEpoch {
+		return "", auth.ErrUserGone
+	}
+	payload := pending2FA{UserID: userID, Email: email, Role: role, ClientID: clientID, Epoch: epoch, Generation: generation, Ver: pending2FAVer, Via: v}
 	b, _ := json.Marshal(payload)
 	if err := h.RDB.Set(ctx, pending2FAKeyPrefix+ticket, b, pending2FATTL).Err(); err != nil {
 		return "", err
@@ -1756,7 +1726,7 @@ func (h *AuthHandlers) claimsForPending(ctx context.Context, w http.ResponseWrit
 	// An SSO jump decided its admin-login policy on pend.Role; a role rewritten
 	// without an epoch bump (reseller deletion confines its users that way)
 	// must not complete under the old decision.
-	if c.Epoch != pend.Epoch || (pend.Via == "sso" && c.Role != pend.Role) {
+	if c.Epoch != pend.Epoch || c.Generation != pend.Generation || (pend.Via == "sso" && c.Role != pend.Role) {
 		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
 			UserID: &pend.UserID, Action: "2fa.stale_ticket", Entity: "auth", EntityID: pend.Email,
 		})
@@ -1777,50 +1747,44 @@ func (h *AuthHandlers) consumePending2FA(r *http.Request) bool {
 	return err == nil && n == 1
 }
 
-// signTrustToken returns an AES-GCM-sealed (userID|exp) token. Sealing key
-// is APP_SECRET-derived (via installstate.Manager), so a leaked cookie
-// cannot be forged off-host and the integrity check is free.
-func (h *AuthHandlers) signTrustToken(userID int64, ttl time.Duration) (string, error) {
+// Only the expiry needs to travel with the MAC. The account state comes from the database.
+func (h *AuthHandlers) signTrustToken(userID, epoch, generation, expiry int64) (string, error) {
 	if h.State == nil {
 		return "", errors.New("trust: state not wired")
 	}
-	exp := time.Now().Add(ttl).Unix()
-	return h.State.Encrypt(fmt.Sprintf("%d|%d", userID, exp))
+	key, err := h.State.DeriveKey("2fa-trust")
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
+	if _, err := fmt.Fprintf(mac, "2fa-trust:v1|%d|%d|%d|%d", userID, epoch, generation, expiry); err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(expiry, 10) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
-// verifyTrustToken returns true when the cookie value decrypts cleanly,
-// matches userID, and has not expired.
-func (h *AuthHandlers) verifyTrustToken(token string, userID int64) bool {
-	if h.State == nil || token == "" {
+func (h *AuthHandlers) verifyTrustToken(token string, userID, epoch, generation int64) bool {
+	raw, _, ok := strings.Cut(token, ".")
+	expiry, err := strconv.ParseInt(raw, 10, 64)
+	if !ok || err != nil || expiry <= time.Now().Unix() {
 		return false
 	}
-	pt, err := h.State.Decrypt(token)
-	if err != nil {
-		return false
-	}
-	parts := strings.SplitN(pt, "|", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	uid, err1 := strconv.ParseInt(parts[0], 10, 64)
-	exp, err2 := strconv.ParseInt(parts[1], 10, 64)
-	if err1 != nil || err2 != nil || uid != userID {
-		return false
-	}
-	return time.Now().Unix() < exp
+	want, err := h.signTrustToken(userID, epoch, generation, expiry)
+	return err == nil && hmac.Equal([]byte(token), []byte(want))
 }
 
 // issueTrustCookie writes hpg_2fa_trust to the response with a 30d TTL.
 // Best-effort: signing failure just skips it (user will see 2FA again).
-func (h *AuthHandlers) issueTrustCookie(w http.ResponseWriter, r *http.Request, userID int64) {
-	token, err := h.signTrustToken(userID, trustDeviceTTL)
+func (h *AuthHandlers) issueTrustCookie(w http.ResponseWriter, r *http.Request, userID, epoch, generation int64) {
+	expires := time.Now().Add(trustDeviceTTL)
+	token, err := h.signTrustToken(userID, epoch, generation, expires.Unix())
 	if err != nil {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: trustCookie, Value: token, Path: "/", HttpOnly: true,
 		Secure: h.Sessions.SecureForRequest(r), SameSite: http.SameSiteLaxMode,
-		Expires: time.Now().Add(trustDeviceTTL),
+		Expires: expires,
 	})
 }
 
@@ -1846,11 +1810,22 @@ const oidcStateTTL = 10 * time.Minute
 // OIDCStart redirects the browser to the IdP authorization endpoint.
 // State + nonce are stored in Redis with a short TTL and a matching
 // cookie so the callback can verify CSRF + replay.
-// When ?link=1 is present and user is already logged in, embeds
-// link_user_id into the state payload so OIDCCallback does link-not-login.
 func (h *AuthHandlers) OIDCStart(w http.ResponseWriter, r *http.Request) {
+	h.startOIDC(w, r, false)
+}
+
+// PortalPasswordStart requires a fresh proof from the client's existing IdP.
+func (h *AuthHandlers) PortalPasswordStart(w http.ResponseWriter, r *http.Request) {
+	h.startOIDC(w, r, true)
+}
+
+func (h *AuthHandlers) startOIDC(w http.ResponseWriter, r *http.Request, portalPassword bool) {
 	if h.OIDC == nil {
 		http.Error(w, "oidc not wired", http.StatusServiceUnavailable)
+		return
+	}
+	if h.RDB == nil || h.Sessions == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -1863,16 +1838,19 @@ func (h *AuthHandlers) OIDCStart(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=SSO+unavailable%3A+"+url.QueryEscape(sanitizeErr(err)), http.StatusSeeOther)
 		return
 	}
-	// For link flow: embed the current user's ID so the callback links
-	// instead of logging in. Only valid when user is already authenticated.
 	statePayload := map[string]string{"nonce": nonce, "verifier": verifier}
-	if r.URL.Query().Get("link") == "1" {
-		if sess, _ := h.Sessions.Load(ctx, r); sess != nil {
-			statePayload["link_user_id"] = strconv.FormatInt(sess.UserID, 10)
+	if portalPassword {
+		if !h.preparePortalPassword(ctx, w, r, statePayload) {
+			return
 		}
+	} else if !h.providerStart(ctx, w, r, "oidc", statePayload) {
+		return
 	}
 	payload, _ := json.Marshal(statePayload)
-	_ = h.RDB.Set(ctx, "hpg:oidc:"+state, payload, oidcStateTTL).Err()
+	if err := h.RDB.Set(ctx, "hpg:oidc:"+state, payload, oidcStateTTL).Err(); err != nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
 	// Cookie keeps the state value so the callback can look it up.
 	http.SetCookie(w, &http.Cookie{
 		Name: "hpg_oidc_state", Value: state, Path: "/", HttpOnly: true,
@@ -1908,18 +1886,26 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
-	stored, err := h.RDB.Get(ctx, "hpg:oidc:"+state).Bytes()
+	if h.RDB == nil || h.Sessions == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	stored, err := h.RDB.GetDel(ctx, "hpg:oidc:"+state).Bytes()
 	if err != nil {
 		http.Error(w, "state expired", http.StatusForbidden)
 		return
 	}
-	_ = h.RDB.Del(ctx, "hpg:oidc:"+state).Err()
 	var s struct {
-		Nonce      string `json:"nonce"`
-		Verifier   string `json:"verifier"`
-		LinkUserID string `json:"link_user_id,omitempty"`
+		Nonce              string `json:"nonce"`
+		Verifier           string `json:"verifier"`
+		LinkUserID         string `json:"link_user_id,omitempty"`
+		LinkSession        string `json:"link_session,omitempty"`
+		PortalPasswordHash string `json:"portal_password_hash,omitempty"`
 	}
-	_ = json.Unmarshal(stored, &s)
+	if err := json.Unmarshal(stored, &s); err != nil {
+		http.Error(w, "invalid state", http.StatusForbidden)
+		return
+	}
 
 	info, err := h.OIDC.Exchange(ctx, code, s.Nonce, s.Verifier)
 	if err != nil {
@@ -1948,7 +1934,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		// victim via a stale/shared-browser state, a forged ?link=1 start, or an
 		// IdP-session mixup - any of which would otherwise add a login path.
 		sess, _ := h.Sessions.Load(ctx, r)
-		if sess == nil || sess.UserID != linkUID {
+		if sess == nil || sess.UserID != linkUID || s.LinkSession == "" || sess.CSRFToken != s.LinkSession {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				Action: "oauth.link.denied", Entity: "user", EntityID: s.LinkUserID,
 				Meta: map[string]any{"reason": "session_mismatch", "issuer": info.Issuer},
@@ -1956,7 +1942,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/auth/login?flash=Please+sign+in+again+to+link+a+provider", http.StatusSeeOther)
 			return
 		}
-		h.oidcLinkIdentity(ctx, w, r, db, linkUID, info, cfg.AllowUnverifiedEmail)
+		h.oidcLinkIdentity(ctx, w, r, db, sess, info, cfg.AllowUnverifiedEmail)
 		return
 	}
 
@@ -1974,6 +1960,15 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Password setup must never fall back to matching by email or create a link.
+	if s.PortalPasswordHash != "" {
+		h.Sessions.ClearCookie(w, r, "hpg_oidc_state")
+		h.portalPasswordCallback(ctx, w, r, portalPasswordProof{
+			Session: s.LinkSession, Issuer: info.Issuer, Subject: info.Subject, Hash: s.PortalPasswordHash,
+		})
+		return
+	}
+
 	// Authoritative identity lookup: an explicitly linked provider+issuer+subject
 	// in oauth_identities owns the account, even if its email differs from this
 	// callback's email claim. Without this a linked identity is counted as a
@@ -1981,6 +1976,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// email, which a linked second provider need not share).
 	var (
 		userID        int64
+		proofEpoch    int64
 		role          string
 		isActive      bool
 		emailVerified bool
@@ -2002,13 +1998,13 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if linkLookupErr == nil && linkedUID > 0 {
 		// Resolve the owning user by id, not email.
 		queryErr = db.QueryRowContext(ctx,
-			"SELECT id, role, is_active, email_verified FROM users WHERE id = ? LIMIT 1", linkedUID,
-		).Scan(&userID, &role, &isActive, &emailVerified)
+			"SELECT id, role, is_active, email_verified, auth_epoch FROM users WHERE id = ? LIMIT 1", linkedUID,
+		).Scan(&userID, &role, &isActive, &emailVerified, &proofEpoch)
 	} else {
 		// No linked identity. Fall back to email lookup.
 		queryErr = db.QueryRowContext(ctx,
-			"SELECT id, role, is_active, email_verified FROM users WHERE email = ? LIMIT 1", email,
-		).Scan(&userID, &role, &isActive, &emailVerified)
+			"SELECT id, role, is_active, email_verified, auth_epoch FROM users WHERE email = ? LIMIT 1", email,
+		).Scan(&userID, &role, &isActive, &emailVerified, &proofEpoch)
 	}
 	if errors.Is(queryErr, sql.ErrNoRows) {
 		if !cfg.AutoProvision {
@@ -2039,6 +2035,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		userID = uid
+		linkedUID = uid
 		isActive = true
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &userID, Action: "oidc.user.provisioned", Entity: "user",
@@ -2056,7 +2053,6 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		// AUTH-02: refuse to adopt an UNVERIFIED local row via email. A
 		// self-registered account (email_verified=0) is attacker-chosen; adopting
 		// it by email would hand the attacker whatever the OIDC login grants.
-		// Existing users were backfilled to 1, so they are unaffected.
 		if !emailVerified {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &userID, Action: "oidc.login.denied", Entity: "auth", EntityID: email,
@@ -2100,16 +2096,9 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var clientID int64
-	if role == "client" {
-		_ = db.QueryRowContext(ctx, "SELECT id FROM clients WHERE user_id = ?", userID).Scan(&clientID)
-	}
-
-	// Populate oauth_identities so real SSO users have something to view/unlink.
-	// A plain write error is best-effort (doesn't block login), but if this
-	// subject is already owned by a DIFFERENT user the login itself is a
-	// takeover attempt and must be denied.
-	if saveErr := SaveIdentity(ctx, db, userID, "oidc", info.Subject, info.Email, info.Issuer); saveErr != nil {
+	ident := providerIdentity{"oidc", info.Subject, info.Email, info.Issuer}
+	proofEpoch, saveErr := h.saveProviderIdentity(ctx, userID, proofEpoch, ident, linkedUID == 0, nil)
+	if saveErr != nil {
 		if errors.Is(saveErr, ErrIdentityOwnedByOther) {
 			audit.Write(ctx, db, h.Logger, r, audit.Entry{
 				UserID: &userID, Action: "oidc.login.denied", Entity: "auth", EntityID: email,
@@ -2119,6 +2108,8 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.Logger.Warn("oidc login: save identity", "err", saveErr, "user_id", userID)
+		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		return
 	}
 
 	// Clear the state cookie now that we're done with it.
@@ -2130,7 +2121,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		UserID: &userID, Action: "oidc.login.success", Entity: "auth", EntityID: email,
 		Meta: map[string]any{"issuer": info.Issuer, "role": role},
 	})
-	h.finalizeLogin(ctx, w, r, userID, "oidc", "sso")
+	h.finalizeLoginAt(ctx, w, r, userID, proofEpoch, 0, "oidc", "sso")
 }
 
 // oidcLinkIdentity handles the account-linking branch of OIDCCallback. The
@@ -2141,10 +2132,11 @@ func (h *AuthHandlers) oidcLinkIdentity(
 	w http.ResponseWriter,
 	r *http.Request,
 	db *sql.DB,
-	linkUID int64,
+	sess *auth.Session,
 	info hpgoidc.UserInfo,
 	allowUnverified bool,
 ) {
+	linkUID := sess.UserID
 	// Email verification gate - same as the normal login flow.
 	if !info.EmailVerified && !allowUnverified {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -2174,7 +2166,8 @@ func (h *AuthHandlers) oidcLinkIdentity(
 		return
 	}
 
-	if linkErr := SaveIdentity(ctx, db, linkUID, "oidc", info.Subject, info.Email, info.Issuer); linkErr != nil {
+	ident := providerIdentity{"oidc", info.Subject, info.Email, info.Issuer}
+	if _, linkErr := h.saveProviderIdentity(ctx, linkUID, sess.Epoch, ident, false, sess); linkErr != nil {
 		h.Logger.Error("oauth link save", "err", linkErr, "user_id", linkUID)
 		returnURL := oidcLinkReturnURL(r, linkUID)
 		// A concurrent link can take the subject between the precheck above and

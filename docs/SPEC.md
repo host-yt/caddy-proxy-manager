@@ -118,17 +118,17 @@ A reseller with no package subscribed, or a platform-direct client (`reseller_id
 ### Password Login
 
 1. POST credentials → Argon2id verify
-2. If 2FA enrolled: TOTP / email OTP / SMS OTP challenge
+2. Enrolled accounts complete a TOTP, email or SMS challenge unless device trust is current.
 3. Session ID (24-byte random, Redis-backed, 12 h TTL) set as `HttpOnly` cookie
 4. CSRF synchronizer token issued on first GET
 
 ### WebAuthn / Passkey
 
-Registration and assertion handled by `internal/auth/webauthn.go`. Requires HTTPS.
+Registration requires HTTPS and confirmation by password or a single-use email code. See [login methods](SECURITY.md#adding-login-methods).
 
 ### OAuth2 / OIDC
 
-Optional OIDC provider (Google, etc.) configured via env. Redirects to `/auth/oidc/callback`. Account linked by email; role defaults to `client`.
+Optional OIDC provider (Google, etc.) configured via env. Redirects to `/auth/oidc/callback`. Linked identities take precedence. A first automatic client link by email [retires prior credentials](SECURITY.md#oauth2--oidc). The default role is `client`.
 
 ### API Key Auth
 

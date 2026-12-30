@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	xnorm "golang.org/x/text/unicode/norm"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
@@ -71,15 +72,22 @@ type rowQuerier interface {
 func loginMethodCount(ctx context.Context, q rowQuerier, userID int64) (int, error) {
 	var methods int
 
-	// Real usable password (set via reset or change, not a dummy OIDC hash).
+	// A portal password cannot replace the last panel login in SSO-only mode.
 	var pwdSet int
+	var role string
 	if err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(password_set, 0) FROM users WHERE id = ?`, userID,
-	).Scan(&pwdSet); err != nil {
+		`SELECT COALESCE(password_set, 0), role FROM users WHERE id = ?`, userID,
+	).Scan(&pwdSet, &role); err != nil {
 		return 0, err
 	}
 	if pwdSet == 1 {
-		methods++
+		allowed, err := passwordLoginAllowed(ctx, q, role)
+		if err != nil {
+			return 0, err
+		}
+		if allowed {
+			methods++
+		}
 	}
 
 	// Each passkey is an independent login path.
@@ -205,6 +213,8 @@ func (h *OAuthIdentityHandlers) Unlink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if methods-1 < 1 {
+		// Release the user lock and SQLite's single connection before auditing.
+		rollbackLoginTx(tx, h.Logger)
 		uid := sess.UserID
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &uid, Action: "oauth.unlink.denied", Entity: "user",
@@ -239,17 +249,6 @@ func (h *OAuthIdentityHandlers) Unlink(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// LinkOIDC links the currently configured OIDC provider to the authenticated
-// user's account. The user must already be logged in; this redirects through
-// /auth/oidc/start which stores a "link_user_id" hint in the state payload.
-// The OIDCCallback handler reads that hint and calls CompleteLink instead of
-// the normal find-or-provision flow.
-func (h *OAuthIdentityHandlers) LinkOIDC(w http.ResponseWriter, r *http.Request) {
-	// Redirect to /auth/oidc/start with ?link=1 query param so OIDCStart
-	// knows to embed the session user-id into the state payload.
-	http.Redirect(w, r, "/auth/oidc/start?link=1", http.StatusSeeOther)
-}
-
 // SaveIdentity upserts an OAuth identity row. Called from OIDCCallback on
 // login and from the explicit link flow. Issuer is part of the unique key
 // because subjects are only unique within an issuer.
@@ -270,24 +269,18 @@ func SaveIdentity(ctx context.Context, db identityDB, userID int64, provider, su
 	} else {
 		oauthIdentQ = `INSERT INTO oauth_identities (user_id, provider, subject, email, issuer) VALUES (?, ?, ?, NULLIF(?, ''), ?) ON DUPLICATE KEY UPDATE email=IF(user_id=VALUES(user_id), COALESCE(VALUES(email), email), email)`
 	}
-	res, err := db.ExecContext(ctx, oauthIdentQ, userID, provider, subject, email, issuer)
+	//nolint:gosec // Both dialects use fixed statements with bound identity values.
+	_, err := db.ExecContext(ctx, oauthIdentQ, userID, provider, subject, email, issuer)
 	if err != nil {
 		return err
 	}
-	// MySQL returns rowsAffected: 1 for a fresh insert, 2 when an existing row
-	// was updated, 0 when it matched but nothing changed. On any duplicate (0/2)
-	// confirm the row belongs to this user; if not, the identity is owned by
-	// someone else and we must not pretend the link/login succeeded. A row
-	// that only collation-matched is a different identity that login would
-	// never accept, so it is not reported as linked either.
-	if n, _ := res.RowsAffected(); n != 1 {
-		owner, qerr := linkedIdentityOwner(ctx, db, provider, issuer, subject)
-		if qerr != nil {
-			return qerr
-		}
-		if owner != userID {
-			return ErrIdentityOwnedByOther
-		}
+	// Affected row counts cannot distinguish every duplicate on both drivers.
+	owner, err := linkedIdentityOwner(ctx, db, provider, issuer, subject)
+	if err != nil {
+		return err
+	}
+	if owner != userID {
+		return ErrIdentityOwnedByOther
 	}
 	return nil
 }
@@ -350,12 +343,124 @@ type identityDB interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+type providerIdentity struct {
+	provider, subject, email, issuer string
+}
+
+// saveProviderIdentity serializes first use and explicit links with account recovery.
+// A returning provider must still own its link when the account row is locked.
+func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int64, ident providerIdentity, byEmail bool, sess *auth.Session) (int64, error) {
+	db := h.DB()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackLoginTx(tx, h.Logger)
+	var email, role, binding string
+	var verified bool
+	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
+	err = tx.QueryRowContext(ctx, "SELECT email, role, email_verified, COALESCE(session_binding,'') FROM users WHERE id = ? AND is_active = 1 AND auth_epoch = ?"+store.ForUpdate(), uid, epoch).
+		Scan(&email, &role, &verified, &binding)
+	if err != nil {
+		return 0, err
+	}
+	owner, err := linkedIdentityOwner(ctx, tx, ident.provider, ident.issuer, ident.subject)
+	fresh := errors.Is(err, sql.ErrNoRows)
+	switch {
+	case !fresh && err != nil:
+		return 0, err
+	case !fresh && owner != uid:
+		return 0, ErrIdentityOwnedByOther
+	case sess != nil:
+		if sess.UserID != uid || sess.Epoch != epoch || sess.Email != email || (store.Driver() == "sqlite3" && (binding == "" || sess.Binding != binding)) {
+			return 0, auth.ErrUserGone
+		}
+	case byEmail:
+		if !strings.EqualFold(email, xnorm.NFKC.String(ident.email)) || (ident.provider == "oidc" && !verified) {
+			return 0, errIdentityNotExact
+		}
+	case fresh:
+		return 0, auth.ErrUserGone
+	}
+
+	adopt := false
+	if fresh && byEmail {
+		var total, same int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*), COUNT(CASE WHEN provider = ? THEN 1 END) FROM oauth_identities WHERE user_id = ?", ident.provider, uid,
+		).Scan(&total, &same); err != nil {
+			return 0, err
+		}
+		if ident.provider == "oidc" && same != 0 {
+			return 0, errIdentityNotExact
+		}
+		adopt = role == "client" && total == 0
+	}
+	if adopt {
+		// Older rows may have been marked verified before mailbox confirmation existed.
+		// An empty OIDC hash always fails VerifyPasswordBounded, even if a
+		// legacy password_set flag was stale.
+		var hash string
+		if ident.provider != "oidc" {
+			hash, err = auth.HashPassword(rand.Text())
+			if err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_set = 0,
+			sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL,
+			email_otp_pending_hash = NULL, email_otp_pending_exp = NULL WHERE id = ?`, hash, uid); err != nil {
+			return 0, err
+		}
+		epoch, _, err = revokeLoginMethodsTx(ctx, tx, uid, false)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if err := SaveIdentity(ctx, tx, uid, ident.provider, ident.subject, ident.email, ident.issuer); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if adopt {
+		h.Sessions.PublishEpoch(ctx, uid, epoch)
+		// The committed epoch rejects old sessions. Let their keys expire:
+		// a background purge could also delete the session we are about to mint.
+		sessions, rdb := h.Sessions, h.RDB
+		if sessions != nil || rdb != nil {
+			go func() {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				defer cancel()
+				sessions.InvalidateUserOTPs(cleanupCtx, nil, uid)
+				middleware.InvalidateAdmin2FACache(cleanupCtx, rdb, uid)
+			}()
+		}
+	}
+	if fresh && h.Mailer != nil {
+		body := FormatProviderLabel(ident.provider) + " was linked to your account."
+		if adopt {
+			body += " Your previous password, passkeys, reset links, sessions and API keys were retired."
+			if ident.provider == "oidc" {
+				body += " To set a password for the access portal, sign in with SSO and open Account."
+			}
+		}
+		mailer, logger := h.Mailer, h.Logger
+		go func() {
+			noticeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
+			defer cancel()
+			loginMethodNotice(noticeCtx, mailer, logger, email, body)
+		}()
+	}
+	return epoch, nil
+}
+
 // provisionSSOUser creates an SSO-provisioned user, its client record when the
 // role is client, and the identity link in one transaction. A client without a
 // clients row has a session but no tenant, so a partial write must roll back.
 func provisionSSOUser(ctx context.Context, db *sql.DB, email, role, fullName string, emailVerified bool,
 	provider, subject, identEmail, issuer string) (int64, error) {
-	// Random unusable password: login stays SSO until a reset sets a real one.
+	// A random unusable password keeps password login unavailable until setup.
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return 0, err

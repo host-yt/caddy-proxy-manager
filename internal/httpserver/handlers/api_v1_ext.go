@@ -23,6 +23,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ---- list contract -----------------------------------------------------
@@ -1207,16 +1208,17 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "tx begin failed")
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackLoginTx(tx, h.Logger)
 
 	var newEpoch int64
 	if in.Email != nil || in.Name != nil {
 		// Load current values FIRST so a partial update (e.g. name-only) does not
 		// deref a nil pointer or blank the other column on a stale read.
 		var email, name, oldEmail string
+		//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
 		if err := tx.QueryRowContext(ctx,
-			"SELECT email, COALESCE(full_name,'') FROM users WHERE id=?", userID,
-		).Scan(&email, &name); err != nil && err != sql.ErrNoRows {
+			"SELECT email, COALESCE(full_name,'') FROM users WHERE id=? AND role='client'"+store.ForUpdate(), userID,
+		).Scan(&email, &name); err != nil {
 			apiErr(w, http.StatusInternalServerError, "user fetch failed")
 			return
 		}
@@ -1240,7 +1242,7 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		// A changed address voids sessions and any pending verification link
 		// sent to the old one (activation requires auth_epoch = 0).
 		if email != oldEmail {
-			ep, err := auth.BumpEpochTx(ctx, tx, userID)
+			ep, err := auth.ChangeEmailEpochTx(ctx, tx, userID)
 			if err != nil {
 				apiErr(w, http.StatusInternalServerError, "user update failed")
 				return

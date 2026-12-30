@@ -34,6 +34,7 @@ type PasskeyHandlers struct {
 	Sessions *auth.Manager
 	Logger   *slog.Logger
 	WA       *auth.WebAuthn
+	Auth     *AuthHandlers
 	Metrics  *obs.Metrics
 }
 
@@ -58,6 +59,9 @@ func (h *PasskeyHandlers) RegisterBegin(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if !h.Auth.confirmLoginMethod(ctx, w, r, "passkey") {
+		return
+	}
 	u, err := auth.LoadWAUser(ctx, db, sess.UserID)
 	if err != nil {
 		h.Logger.Error("passkey LoadWAUser failed", "err", err, "user_id", sess.UserID)
@@ -78,7 +82,7 @@ func (h *PasskeyHandlers) RegisterBegin(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "begin failed", http.StatusInternalServerError)
 		return
 	}
-	ticket, err := h.stash(ctx, "wa:reg:", sessionData)
+	ticket, err := h.stash(ctx, "wa:reg:"+sess.CSRFToken+":", sessionData)
 	if err != nil {
 		http.Error(w, "stash failed", http.StatusInternalServerError)
 		return
@@ -95,7 +99,7 @@ func (h *PasskeyHandlers) RegisterBegin(w http.ResponseWriter, r *http.Request) 
 // ceremony. Expects raw JSON body produced by client-side
 // `PublicKeyCredential.toJSON()` (passed through verbatim).
 func (h *PasskeyHandlers) RegisterFinish(w http.ResponseWriter, r *http.Request) {
-	if h.WA == nil {
+	if h.WA == nil || h.Auth == nil {
 		http.Error(w, "passkeys not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -113,7 +117,7 @@ func (h *PasskeyHandlers) RegisterFinish(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	var sd webauthn.SessionData
-	if err := h.consume(ctx, "wa:reg:"+c.Value, &sd); err != nil {
+	if err := h.consume(ctx, "wa:reg:"+sess.CSRFToken+":"+c.Value, &sd); err != nil {
 		http.Error(w, "registration expired", http.StatusBadRequest)
 		return
 	}
@@ -160,6 +164,7 @@ func (h *PasskeyHandlers) RegisterFinish(w http.ResponseWriter, r *http.Request)
 		Meta:     map[string]any{"name": name},
 	})
 	middleware.InvalidateAdmin2FACache(ctx, h.RDB, uid)
+	loginMethodNotice(ctx, h.Auth.Mailer, h.Logger, sess.Email, "A new passkey was added to your account.")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -392,7 +397,10 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve every session claim from the users row, mirroring password login.
 	claims, cerr := loadSessionClaims(ctx, db, resolvedUser.ID)
-	if cerr != nil {
+	var credentialOwner int64
+	if cerr != nil || db.QueryRowContext(ctx,
+		"SELECT user_id FROM webauthn_credentials WHERE credential_id = ?", cred.ID,
+	).Scan(&credentialOwner) != nil || credentialOwner != resolvedUser.ID {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &resolvedUser.ID, Action: "login.fail", Entity: "auth", EntityID: resolvedUser.Email,
 			Meta: map[string]any{"reason": "disabled", "via": "passkey"},
@@ -425,6 +433,9 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 // ---- helpers ------------------------------------------------------------
 
 func (h *PasskeyHandlers) stash(ctx context.Context, prefix string, sd *webauthn.SessionData) (string, error) {
+	if h.RDB == nil {
+		return "", errors.New("passkey store unavailable")
+	}
 	ticket, err := auth.NewSessionTicket()
 	if err != nil {
 		return "", err
@@ -440,6 +451,9 @@ func (h *PasskeyHandlers) stash(ctx context.Context, prefix string, sd *webauthn
 }
 
 func (h *PasskeyHandlers) consume(ctx context.Context, key string, out *webauthn.SessionData) error {
+	if h.RDB == nil {
+		return errors.New("passkey store unavailable")
+	}
 	// GETDEL: exactly one concurrent finisher gets the challenge.
 	b, err := h.RDB.GetDel(ctx, key).Bytes()
 	if err != nil {

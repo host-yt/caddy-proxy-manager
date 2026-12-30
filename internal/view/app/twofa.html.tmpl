@@ -87,6 +87,10 @@
         class="r-btn-primary text-sm">+ Add passkey</button>
     </div>
     <p class="text-xs text-muted mb-3">Use Touch ID / Windows Hello / a security key. Passkeys can replace your password on the login page.</p>
+    <label class="text-sm">Current password or email code
+      <input id="passkey-confirmation" type="password" autocomplete="current-password" class="r-input">
+    </label>
+    <p class="text-xs">For passwordless sign-in, leave this blank and choose Add passkey to request a code.</p>
     <div id="passkeys-list" data-scope="client">
       <p class="text-sm text-muted">Loading…</p>
     </div>
