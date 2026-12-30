@@ -70,6 +70,21 @@ Control-plane flows (all inside WG tunnel):
   10.66.0.2 → 10.66.0.1:8080  node-agent stats POST
 ```
 
+### Portal logins through remote nodes
+
+Set `APP_INTERNAL_HOST` and `APP_INTERNAL_PORT` (default `8080`) in the
+panel service environment to an address every serving node can reach.
+The Compose name `app` is normally local to the manager. Expose the panel
+port only to the intended nodes and preserve each node's WireGuard source IP.
+
+On `/hpg-portal/` paths, the panel accepts `X-Forwarded-For` from an enabled,
+approved node whose registered `wg_ip` matches the peer in the configured
+WireGuard subnet. The panel caches the subnet for five seconds and checks
+node approval and enabled status on each relay request. This keeps login
+limits and logs per visitor. No mesh-wide entry in
+`APP_TRUSTED_PROXIES` is needed. If another proxy terminates the connection,
+configure that proxy as described in [DEPLOY.md](DEPLOY.md).
+
 ---
 
 ## 3. Prerequisites for a Remote Node
