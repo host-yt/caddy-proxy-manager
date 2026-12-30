@@ -150,6 +150,36 @@ func TestFOSSBillingProvisionServiceRetries(t *testing.T) {
 	}
 }
 
+func TestFOSSBillingAdapterAfterReferenceBackfill(t *testing.T) {
+	admin, _ := packageHandlers(t)
+	caller := &middleware.APICaller{UserID: 1, Role: "super_admin"}
+	provision := fbProvisioner(t, admin, caller)
+	id := provision(1, "original", http.StatusCreated)
+	packageExec(t, admin.DB(), "UPDATE services SET external_reference = NULL WHERE id = ?", id)
+	api := &APIHandlers{DB: admin.DB, Logger: admin.Logger}
+	fb := &FOSSBillingHandlers{DB: admin.DB, Routes: admin.Routes}
+	call := func(handler http.HandlerFunc, method, query, body string, want int) {
+		t.Helper()
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("id", fmt.Sprint(id))
+		req := httptest.NewRequest(method, "/"+query, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler(rec, req.WithContext(withChi(middleware.ContextWithAPICaller(req.Context(), caller), rc)))
+		if rec.Code != want {
+			t.Fatalf("%s %q: %d %s", method, query, rec.Code, rec.Body.String())
+		}
+	}
+	call(fb.SuspendService, http.MethodPut, "", "", http.StatusNotFound)
+	call(fb.DeleteService, http.MethodDelete, "", "", http.StatusNotFound)
+	call(api.ServiceUpdate, http.MethodPatch, "", `{"external_reference":"Order+A & B"}`, http.StatusOK)
+	if got := provision(1, "Order+A & B", http.StatusOK); got != id {
+		t.Fatalf("retry after backfill returned %d, want %d", got, id)
+	}
+	const query = "?client_id=1&external_ref=Order%2BA+%26+B"
+	call(fb.SuspendService, http.MethodPut, query, "", http.StatusOK)
+	call(fb.DeleteService, http.MethodDelete, query, "", http.StatusOK)
+}
+
 func TestFOSSBillingProvisionServiceQuota(t *testing.T) {
 	admin, _ := packageHandlers(t)
 	db := admin.DB()

@@ -155,6 +155,8 @@ func TestPushRouteIncremental_HostPoliciesUseFullLoad(t *testing.T) {
 		{name: "require_client_cert", clientCert: true},
 		{name: "tls_pq_only", pqOnly: true},
 		{name: "portal_path", portal: true, prefix: "/team-a"},
+		{name: "portal_standalone", portal: true},
+		{name: "portal_slash", portal: true, prefix: "/"},
 		{name: "portal_root", portal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

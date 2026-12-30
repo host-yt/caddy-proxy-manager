@@ -163,19 +163,31 @@ func TestPortalPasswordPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.h.OAuth2X = &oauth2x.Service{DB: f.h.DB}
-	if _, err := f.db.Exec("INSERT INTO oauth_providers (provider, enabled, client_id) VALUES ('github', 0, 'test')"); err != nil {
-		t.Fatal(err)
+	packageExec(t, f.db, "INSERT INTO oauth_providers (provider, enabled, client_id) VALUES ('github', 0, 'test')")
+	for _, enabled := range []int{0, 1} {
+		packageExec(t, f.db, "UPDATE oauth_providers SET enabled = ?", enabled)
+		login := f.login()
+		session := cookieNamed(login, portalCookie)
+		if login.Code != http.StatusSeeOther || session == nil {
+			t.Fatalf("password login without a usable portal OAuth provider: %d", login.Code)
+		}
+		defer f.rdb.Del(ctx, portalSessPrefix+session.Value)
 	}
-	login := f.login()
-	session := cookieNamed(login, portalCookie)
-	if login.Code != http.StatusSeeOther || session == nil {
-		t.Fatalf("password login without a portal OAuth provider: %d", login.Code)
-	}
-	defer f.rdb.Del(ctx, portalSessPrefix+session.Value)
 
-	if _, err := f.db.Exec("UPDATE oauth_providers SET enabled = 1 WHERE provider = 'github'"); err != nil {
-		t.Fatal(err)
+	packageExec(t, f.db, "UPDATE users SET password_set = 0 WHERE id = ?", f.uid)
+	packageExec(t, f.db, "INSERT INTO oauth_identities (user_id, provider, issuer, subject) VALUES (?, 'oidc', 'issuer', 'sub')", f.uid)
+	sess := &auth.Session{UserID: f.uid, Role: "client", CSRFToken: "session"}
+	for _, secret := range []any{nil, "invalid ciphertext"} {
+		packageExec(t, f.db, "UPDATE oauth_providers SET client_secret = ?, is_encrypted = 1", secret)
+		if !canSetPortalPassword(ctx, f.db, sess, f.h.OAuth2X) {
+			t.Fatal("unusable social login blocked password setup")
+		}
 	}
+	packageExec(t, f.db, "UPDATE oauth_providers SET client_secret = 'test', is_encrypted = 0")
+	if canSetPortalPassword(ctx, f.db, sess, f.h.OAuth2X) {
+		t.Fatal("configured social login allowed password setup")
+	}
+	packageExec(t, f.db, "UPDATE users SET password_set = 1 WHERE id = ?", f.uid)
 	rec := httptest.NewRecorder()
 	f.h.LoginSubmit(rec, portalPost(portalLoginPath, url.Values{"email": {f.email}, "password": {"wrong"}}))
 	if rec.Code != http.StatusUnauthorized || h.emailFailCount(ctx, f.email) != 1 {

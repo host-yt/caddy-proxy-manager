@@ -265,12 +265,14 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 }
 
+const signupVerificationBody = "Set a password to verify your email and activate your account:\n\n"
+
 func (h *AuthHandlers) sendVerification(ctx context.Context, userID int64, email, token string) {
 	if h.Mailer != nil {
 		verifyURL := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
 		if serr := h.Mailer.Send(ctx, email, "Verify your Hostyt Proxy email", "notice", map[string]any{
 			"Subject": "Verify your email",
-			"Body":    "Set a password to verify your email and activate your account:\n\n" + verifyURL + "\n\nThis link expires in 30 minutes.",
+			"Body":    signupVerificationBody + verifyURL + "\n\nThis link expires in 30 minutes.",
 		}); serr != nil {
 			h.Logger.Warn("register verify email send", "err", serr, "user_id", userID)
 		}
@@ -323,23 +325,31 @@ func (h *AuthHandlers) mailboxTokenIfDue(ctx context.Context, db *sql.DB, email 
 	defer rollbackLoginTx(tx, h.Logger)
 	var uid, epoch int64
 	var destination string
+	var active bool
+	// Legacy links lack a destination and may need renewal after registration closes.
 	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
-	err = tx.QueryRowContext(ctx, `SELECT id, email, auth_epoch FROM users
-		WHERE email = ? AND is_active = 1 AND email_verified = 0`+store.ForUpdate(), email).Scan(&uid, &destination, &epoch)
+	err = tx.QueryRowContext(ctx, `SELECT id, email, auth_epoch, is_active FROM users
+		WHERE email = ? AND email_verified = 0 AND (is_active = 1 OR `+pendingSignupSQL+`)`+store.ForUpdate(),
+		email).Scan(&uid, &destination, &epoch, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
 	if err != nil {
 		return "", "", err
 	}
+	var activeEpoch *int64
+	if active {
+		activeEpoch = &epoch
+	}
 	var recent int
 	//nolint:gosec // DateSub uses a fixed one-minute interval.
 	err = tx.QueryRowContext(ctx, `SELECT 1 FROM email_verifications
-		WHERE user_id = ? AND active_epoch = ? AND created_at > `+store.DateSub(1, "MINUTE")+" LIMIT 1", uid, epoch).Scan(&recent)
+		WHERE user_id = ? AND email = ? AND (active_epoch = ? OR (active_epoch IS NULL AND ? IS NULL))
+		  AND created_at > `+store.DateSub(1, "MINUTE")+" LIMIT 1", uid, destination, activeEpoch, activeEpoch).Scan(&recent)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", "", err
 	}
-	token, err := createEmailVerifyToken(ctx, tx, uid, destination, &epoch)
+	token, err := createEmailVerifyToken(ctx, tx, uid, destination, activeEpoch)
 	if err != nil {
 		return "", "", err
 	}
@@ -359,10 +369,14 @@ func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, 
 		return
 	}
 	link := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
+	body := signupVerificationBody + link + "\n\nThis link expires in 30 minutes."
+	if strings.HasPrefix(token, mailboxTokenPrefix) {
+		body = "Confirm your email to allow SSO sign-in to your existing account. This link expires in 30 minutes. " +
+			"If you did not request it, ignore this message.\n\n" + link
+	}
 	if err := h.Mailer.Send(ctx, destination, "Verify your Hostyt Proxy email", "notice", map[string]any{
-		"Subject": "Verify your email for SSO",
-		"Body": "Confirm your email to allow SSO sign-in to your existing account. This link expires in 30 minutes. " +
-			"If you did not request it, ignore this message.\n\n" + link,
+		"Subject": "Verify your email",
+		"Body":    body,
 	}); err != nil {
 		h.Logger.Warn("send mailbox verification", "err", err)
 	}
