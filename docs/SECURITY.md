@@ -32,6 +32,24 @@ Out of scope: physical access to the host, kernel exploits, cloud provider compr
 - Argon2id (PHC format): 64 MiB memory, 3 iterations, 2 threads
 - No plaintext ever logged or stored
 
+Public authentication forms accept up to 64 KiB. Panel and access portal
+password sign-in accept email addresses of at most 254 bytes and require
+the submitted and stored addresses to match after lowercasing, including
+accents. For non-admin users, `oidc.password_login_disabled` blocks password
+sign-in on the panel. The access portal has no OIDC flow, so it blocks
+password sign-in for these users only when SSO-only mode is on and the
+portal offers GitHub or Google sign-in. Admins can always use a password.
+
+When enabled, CAPTCHA applies to panel password sign-in and password
+reset requests. The access portal serves tenant hostnames outside the
+panel's CAPTCHA registration, so it never loads or requires CAPTCHA.
+
+Panel and portal password and recovery checks have separate pools of two
+to four slots per process, sized from `GOMAXPROCS`. A client can have one
+verification running or waiting across both pools. A request waits up to
+2.5 seconds for a slot within its deadline. Busy checks return HTTP 429
+without counting a failed password or recovery code.
+
 ### TOTP
 
 - RFC 6238 HOTP/TOTP, 6-digit, 30-second window
@@ -40,7 +58,28 @@ Out of scope: physical access to the host, kernel exploits, cloud provider compr
 ### Email OTP / SMS OTP
 
 - One-time codes sent via configured SMTP / SMS provider
-- Redis-backed with TTL; single-use
+- Login codes are single-use and expire in Redis
+- Login and enrolment SMS share a 60-second cooldown per account and
+  a daily limit of 10 attempts per account (UTC). Only enrolment uses the
+  additional limit of 10 attempts per phone number per day. Failed
+  deliveries count. Enrolment requires Redis.
+
+### Second-factor attempts
+
+The panel and portal reserve up to 10 attempts per account in 15 minutes
+before checking a code. Each panel ticket allows five attempts and each
+portal challenge allows three. Verification requires a successful Redis
+reservation. Success clears the account counter. Recovery codes use four
+groups of four lowercase base32 characters separated by hyphens.
+
+### Password reset
+
+A new reset link can be issued through the public form once per minute
+per account. The database enforces the cooldown even without Redis.
+The form gives the same confirmation during the cooldown and for unknown
+addresses. Account lookup, token issuance and mail delivery run in the
+background. If all four workers are busy, the request is skipped before
+token issuance. A failed delivery can be retried after the cooldown.
 
 ### WebAuthn / Passkey
 
@@ -421,17 +460,33 @@ Requires `WAF_MODULE_AVAILABLE` Caddy module. When enabled:
 
 ## Rate Limiting
 
-Redis sliding-window implementation (`internal/httpserver/middleware/ratelimit.go`):
+Redis limits apply across panel replicas. Password failure counters, the
+public POST limit and the per-process verification pools group IPv6 clients
+by /64 and use individual IPv4 addresses.
 
 | Scope | Limit |
 |-------|-------|
-| Login attempts | Per IP, configurable, default strict |
+| Panel and portal password failures | 10 per email and client IP in 15 minutes, shared across both forms. |
+| Public POSTs, including second-factor verification | 60 per IP per minute. A live panel ticket exempts OTP delivery. |
 | `/internal/ask` (on-demand TLS) | Per IP on cache misses. Above the limit, only names in the snapshot of eligible primary domains, verified aliases and configured WSS hosts receive a live check. |
-| Unauthenticated POST (global) | Per IP |
 | API key requests | Per key, set on key record (RPM) |
 | AI assistant | Per IP per minute, plus [one active reply and an optional daily limit per client user](SPEC.md#ai-assistant) |
 
-Time-based limits return HTTP 429 with a `Retry-After` header.
+Exceeding the time-based limits on public POSTs, API key requests or AI
+assistant requests returns HTTP 429 with a `Retry-After` header. Password
+failure limits and the `/internal/ask` limit return HTTP 429 without that
+header.
+
+After 50 failures for one email across IPs in 15 minutes, the portal
+lowers the limit to 3 failures per client IP for that email, including
+failures already counted. It delays allowed attempts by two seconds
+before taking a password verification slot. The panel retains its limit
+of 10 and delays attempts only when CAPTCHA is disabled. The email count
+alone never blocks sign-in from another IP.
+
+Password failure counters use a fixed-size digest of the matched address
+or, for unknown accounts, the submitted address. Password throttling
+remains best effort during Redis outages.
 
 ---
 

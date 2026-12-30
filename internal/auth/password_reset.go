@@ -19,9 +19,46 @@ const ResetTokenTTL = 30 * time.Minute
 
 var ErrResetTokenInvalid = errors.New("reset token invalid or expired")
 
+// CreateResetTokenIfDue serializes public requests per account even without Redis.
+// A recent link returns an empty token so the response can stay generic.
+func CreateResetTokenIfDue(ctx context.Context, db *sql.DB, userID int64, ip string) (token string, err error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, rollbackErr)
+		}
+	}()
+
+	var id int64
+	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = ?"+store.ForUpdate(), userID).Scan(&id); err != nil {
+		return "", err
+	}
+	//nolint:gosec // DateSub uses a fixed one-minute interval. The user ID is bound.
+	err = tx.QueryRowContext(ctx,
+		"SELECT id FROM password_resets WHERE user_id = ? AND created_at > "+store.DateSub(1, "MINUTE")+" LIMIT 1", userID,
+	).Scan(&id)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	token, err = CreateResetToken(ctx, tx, userID, ip)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
 // CreateResetToken issues a one-time reset token for userID. Returns the
 // plaintext token (only shown in the email) and stores its sha256 hash.
-func CreateResetToken(ctx context.Context, db *sql.DB, userID int64, ip string) (string, error) {
+func CreateResetToken(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, userID int64, ip string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err

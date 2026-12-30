@@ -47,7 +47,8 @@ type ClientHandlers struct {
 	State     *installstate.Manager // for TOTP secret encryption at rest
 	// WGPeers (optional) drives /app/tunnels self-service flow.
 	WGPeers *wgpeer.Service
-	// ReissueRDB backs the optional tunnel creation and install-link rate limits.
+	// ReissueRDB backs optional rate limits for tunnel creation and install-link
+	// reissue. SMS enrolment requires Redis to enforce send limits.
 	ReissueRDB *redis.Client
 	// SMS (optional) used for SMS OTP enrollment flow.
 	SMS interface {
@@ -1382,9 +1383,7 @@ func (h *ClientHandlers) TwoFADisable(w http.ResponseWriter, r *http.Request) {
 
 // ---- SMS OTP enrollment (client) ----------------------------------------
 
-// SMSOTPStart sends a verification code to the user's phone and stores the
-// OTP ticket in Redis. The pending ticket is held in a separate cookie
-// (not hpg_2fa_pending) so it doesn't interfere with normal login flow.
+// SMSOTPStart shares the login send limits but stores a separate setup code.
 func (h *ClientHandlers) SMSOTPStart(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
@@ -1414,19 +1413,15 @@ func (h *ClientHandlers) SMSOTPStart(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/2fa", "", "SMS not configured.")
 		return
 	}
-	// Generate and send code - need a redis.Client here; store ticket in session cookie.
-	// We pass through the redirect back to twofa page with SMSOTPEnrolling=true.
-	// Actual storage uses the auth.StoreSMSOTP helpers which need *redis.Client.
-	// ClientHandlers doesn't hold RDB directly; store a short-lived Redis key via
-	// the SMS field's Send - use a simple in-DB approach instead:
-	// generate code → store SHA-256 hash in users.sms_otp_pending_hash + expiry.
-	// This avoids injecting redis into ClientHandlers.
+	if _, err := reserveSMS(ctx, h.ReissueRDB, sess.UserID, phone.String, true); err != nil {
+		redirectWithFlash(w, r, "/app/2fa", "", err.Error())
+		return
+	}
 	code, err := auth.GenerateSMSOTP()
 	if err != nil {
 		redirectWithFlash(w, r, "/app/2fa", "", "Internal error.")
 		return
 	}
-	// Store hash + expiry directly in DB (avoids redis dependency in ClientHandlers).
 	hash := auth.SMSOTPHash(code)
 	_, err = db.ExecContext(ctx,
 		"UPDATE users SET sms_otp_pending_hash = ?, sms_otp_pending_exp = "+store.DateAddMinutes(5)+" WHERE id = ?",
@@ -1436,7 +1431,10 @@ func (h *ClientHandlers) SMSOTPStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.SMS.Send(ctx, phone.String, fmt.Sprintf("Your Hostyt Proxy SMS 2FA setup code: %s", code)); err != nil {
-		redirectWithFlash(w, r, "/app/2fa", "", "Failed to send SMS: "+sanitizeErr(err))
+		if h.Logger != nil {
+			h.Logger.Warn("SMS enrolment send", "err", err, "user_id", sess.UserID)
+		}
+		redirectWithFlash(w, r, "/app/2fa", "", "Failed to send SMS. Please try again later.")
 		return
 	}
 	uid := sess.UserID

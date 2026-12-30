@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -52,6 +53,17 @@ func HashPassword(password string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(hash),
 	), nil
+}
+
+// VerifyPasswordBounded charges unknown accounts the same work as a real hash.
+func (p *PasswordPool) VerifyPasswordBounded(ctx context.Context, ip, encoded, password string) error {
+	return p.WithSlot(ctx, ip, func() error {
+		if encoded == "" {
+			_ = argon2.IDKey([]byte(password), make([]byte, argonSaltLen), argonTime, argonMemory, argonThreads, argonKeyLen)
+			return ErrPasswordMismatch
+		}
+		return VerifyPassword(encoded, password)
+	})
 }
 
 // VerifyPassword returns nil on match.

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
+{{template "captchaScripts" .}}
 </head>
 <body style="background:rgb(var(--bg));color:rgb(var(--text))" class="min-h-screen flex items-center justify-center p-4">
 <div class="w-full max-w-sm mx-auto">
@@ -29,6 +30,7 @@
         <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Email</label>
         <input name="email" type="email" required autofocus value="{{.Email}}" class="r-input w-full">
       </div>
+      {{template "captchaWidget" .}}
       <button class="r-btn-primary w-full cursor-pointer">Send reset link</button>
     </form>
 
