@@ -61,13 +61,9 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 	fmt.Fprintf(&b, "Address    = %s/%s\n", controlIP, plen)
 	fmt.Fprintf(&b, "ListenPort = %d\n", cp.ListenPort)
 	fmt.Fprintf(&b, "PrivateKey = %s\n", cp.PrivateKey)
-	// Docker sets the kernel FORWARD policy to DROP. Node->master packets that
-	// DNAT into a published container port become forwarded traffic and get
-	// silently dropped (0 bit/s, endless retransmits). Explicitly accept wg0
-	// forwarding both ways so the mesh coexists with Docker's iptables chains.
-	// wg-quick removes these on `wg-quick down`; harmless on non-Docker hosts.
-	b.WriteString("PostUp   = iptables -I FORWARD -i wg0 -j ACCEPT; iptables -I FORWARD -o wg0 -j ACCEPT\n")
-	b.WriteString("PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT\n")
+	if err := meshForwarding(&b, controlIP, os.Getenv("APP_PORT")); err != nil {
+		return "", err
+	}
 	b.WriteString("\n")
 
 	// Only approved + enabled nodes join the mesh - unapproved nodes must not
@@ -134,6 +130,49 @@ func (cw *ConfigWriter) Render(ctx context.Context, db *sql.DB, cp ControlPlane)
 		b.WriteString("PersistentKeepalive = 25\n\n")
 	}
 	return b.String(), nil
+}
+
+// Install before the interface comes up. Docker has already translated the
+// panel address at FORWARD, so match the original published TCP endpoint.
+func meshForwarding(b *strings.Builder, controlIP net.IP, published string) error {
+	if published == "" {
+		published = "8080"
+	}
+	port, err := strconv.ParseUint(published, 10, 16)
+	if err != nil || port == 0 {
+		return errors.New("APP_PORT must be a TCP port in 1..65535")
+	}
+	const replies = "-o wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+	const ingress = "-i wg0 -j HPG-WG0"
+	// Remove legacy rules and any hooks left behind by an unclean shutdown.
+	for _, rule := range []string{"-i wg0 -j ACCEPT", "-o wg0 -j ACCEPT", replies} {
+		fmt.Fprintf(b, "PreUp = while iptables -w -C FORWARD %s 2>/dev/null; do iptables -w -D FORWARD %s; done\n", rule, rule)
+	}
+	allowed := []string{"-m conntrack --ctdir REPLY --ctstate ESTABLISHED,RELATED"}
+	if controlIP.To4() != nil {
+		allowed = append(allowed, fmt.Sprintf("-p tcp -m conntrack --ctdir ORIGINAL --ctstate NEW,ESTABLISHED --ctorigdst %s --ctorigdstport %d", controlIP, port))
+	}
+	// Enforce ingress in mangle before Docker's filter chains, even when
+	// Docker reinserts its jumps at the head of filter FORWARD.
+	writeChain := func(cmd, target string, drop bool) {
+		fmt.Fprintf(b, "PreUp = while %s -C FORWARD %s 2>/dev/null; do %s -D FORWARD %s; done\n", cmd, ingress, cmd, ingress)
+		fmt.Fprintf(b, "PreUp = %s -N HPG-WG0 2>/dev/null || %s -F HPG-WG0\n", cmd, cmd)
+		for _, match := range allowed {
+			fmt.Fprintf(b, "PreUp = %s -A HPG-WG0 %s -j %s\n", cmd, match, target)
+		}
+		if drop {
+			fmt.Fprintf(b, "PreUp = %s -A HPG-WG0 -j DROP\n", cmd)
+		}
+		fmt.Fprintf(b, "PreUp = %s -I FORWARD %s\n", cmd, ingress)
+		fmt.Fprintf(b, "PostDown = %s -D FORWARD %s\n", cmd, ingress)
+		fmt.Fprintf(b, "PostDown = %s -F HPG-WG0\n", cmd)
+		fmt.Fprintf(b, "PostDown = %s -X HPG-WG0\n", cmd)
+	}
+	writeChain("iptables -w -t mangle", "RETURN", true)
+	writeChain("iptables -w", "ACCEPT", false)
+	b.WriteString("PreUp = iptables -w -I FORWARD " + replies + "\n")
+	b.WriteString("PostDown = iptables -w -D FORWARD " + replies + "\n")
+	return nil
 }
 
 // Write renders + atomically writes wg0.conf to Dir.

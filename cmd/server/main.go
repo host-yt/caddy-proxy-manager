@@ -90,6 +90,25 @@ func writeMeshConfig(ctx context.Context, db *sql.DB, cp wireguard.ControlPlane,
 	return cw.Write(ctx, db, cp)
 }
 
+// Refresh legacy hooks at startup, then pick up changes from other replicas.
+func runMeshWriter(ctx context.Context, logger *slog.Logger, write func(context.Context) error) {
+	t := time.NewTicker(60 * time.Second)
+	defer t.Stop()
+	for ctx.Err() == nil {
+		writeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := write(writeCtx)
+		cancel()
+		if err != nil && !errors.Is(err, errWGDisabled) {
+			logger.Warn("mesh wg config reconcile failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func main() {
 	// "server doctor" (subcommand) and "server -doctor" (flag) both run the
 	// preflight checks and exit - never falls through to normal boot.
@@ -789,22 +808,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// would never reach the others' sidecars. 60s keeps the gap under
 	// WireGuard's 120s rekey window, so a handshake is not lost. Write is a
 	// no-op when the rendered content is unchanged.
-	go func() {
-		t := time.NewTicker(60 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-rootCtx.Done():
-				return
-			case <-t.C:
-				ctx, cancel := context.WithTimeout(rootCtx, 30*time.Second)
-				if err := writeWG(ctx); err != nil && !errors.Is(err, errWGDisabled) {
-					logger.Warn("mesh wg config reconcile failed", "err", err)
-				}
-				cancel()
-			}
-		}
-	}()
+	go runMeshWriter(rootCtx, logger, writeWG)
 
 	// Ephemeral routes (ttl_seconds) - leader-only sweep; build skips them anyway.
 	go runTicker(rootCtx, 30*time.Second, leaderElec, guard(logger, "route-expiry", routesSvc.DeleteExpired))

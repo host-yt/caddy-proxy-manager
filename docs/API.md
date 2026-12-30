@@ -1538,7 +1538,9 @@ The agent token is the per-node token stored as a SHA-256 hash in `caddy_nodes.a
 
 Pull the list of WireGuard peers this node should configure.
 
-Called by the agent every ~30 seconds.
+The agent normally polls every 30 seconds. By default it suspends local
+peers and skips the pull while tunnel firewall isolation is unverified.
+The panel retains the desired peer list.
 
 **Response `200`**
 
