@@ -224,6 +224,11 @@ const serviceActiveSQL = ` AND EXISTS (SELECT 1 FROM services sv
 // buildRoutesForNode collects every active/dns_ok/pending_ssl route placed on
 // the given node, applies plan overrides, and returns Caddy route structs.
 func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddyapi.Route, []int64, error) {
+	built, ids, _, err := s.buildRoutesWithPinStatus(ctx, nodeID)
+	return built, ids, err
+}
+
+func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([]caddyapi.Route, []int64, bool, error) {
 	// Fetch node's outbound IP inventory for 'random' egress mode resolution.
 	var nodeOutboundIPsJSON sql.NullString
 	_ = s.DB.QueryRowContext(ctx,
@@ -243,14 +248,14 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	// Suppressed WAF rules are removed from every route's ruleset (#14).
 	wafSups, err := s.loadWAFSuppressions(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	tunnelOwners, err := nodeTunnelOwners(ctx, s.DB, nodeID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("tunnel owners: %w", err)
+		return nil, nil, false, fmt.Errorf("tunnel owners: %w", err)
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT r.id, r.domain, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
+		`SELECT r.id, sv.client_id, r.domain, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
 		        COALESCE(r.wildcard_enabled,0), COALESCE(r.wildcard_zone,''), r.path_prefix, r.upstream_port, r.upstream_scheme, r.upstream_skip_tls_verify,
 		        r.websocket, r.force_https,
 		        r.http2_enabled, r.http3_enabled, r.ssl_enabled,
@@ -349,12 +354,12 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		   AND (r.expires_at IS NULL OR r.expires_at > `+store.Now()+`)`+serviceActiveSQL+`
 		 ORDER BY r.id ASC`, nodeID, nodeID, nodeID, nodeID, nodeID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	defer rows.Close()
 
 	var built []caddyapi.Route
-	var ids []int64
+	var ids, clientIDs []int64
 	// Audit rows are COLLECTED here and written after the iterator is closed:
 	// the SQLite pool holds a single connection, so writing from inside the
 	// loop waits on a connection this very loop owns (HPG-009).
@@ -363,7 +368,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 	foreignPrimary := map[int64]int64{} // route -> client whose backend is foreign
 	for rows.Next() {
 		var (
-			id                             int64
+			id, clientID                   int64
 			domain, aliases                string
 			aliasesVerified                string
 			wildcardEnabled                bool
@@ -436,7 +441,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		var tlsPQOnly bool
 		var dialTimeoutMs, responseHeaderTimeoutMs int
 		var clGeoAction, clGeoRedirect, clGeoTitle, clGeoMessage, clGeoLogo, clGeoBg string
-		if err := rows.Scan(&id, &domain, &aliases, &aliasesVerified, &wildcardEnabled, &wildcardZone, &path, &port, &scheme, &skipTLS, &ws, &fhttps, &h2, &h3, &sslEnabled, &ip,
+		if err := rows.Scan(&id, &clientID, &domain, &aliases, &aliasesVerified, &wildcardEnabled, &wildcardZone, &path, &port, &scheme, &skipTLS, &ws, &fhttps, &h2, &h3, &sslEnabled, &ip,
 			&tunnelResolverIP, &editableBackendOwner,
 			&kind, &redirURL, &redirCode, &cacheEnabled, &cacheTTL, &cachePublic, &headersJSON,
 			&maintMode, &maintMsg, &cacheVary, &accessAllow, &accessDeny,
@@ -466,7 +471,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			&requireClientCert, &mtlsCACertPEM, &tlsPQOnly,
 			&dialTimeoutMs, &responseHeaderTimeoutMs,
 			&clGeoAction, &clGeoRedirect, &clGeoTitle, &clGeoMessage, &clGeoLogo, &clGeoBg); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		// Re-check plan entitlement at build time so revoking the flag takes effect immediately.
 		if !planAllowEgress {
@@ -808,11 +813,12 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 			})
 		}
 		ids = append(ids, id)
+		clientIDs = append(clientIDs, clientID)
 	}
 	// Iteration errors are as fatal as the query error: a half-read route set
 	// would publish a node config missing whatever the driver stopped on.
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("route scan: %w", err)
+		return nil, nil, false, fmt.Errorf("route scan: %w", err)
 	}
 	// Release the connection BEFORE any write below (HPG-009).
 	rows.Close()
@@ -832,15 +838,14 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		s.attachMTLSPathRules(ctx, built, ids),
 		s.attachMTLSRevocations(ctx, built, ids),
 	); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	s.attachRBACTokens(built, ids, nodeID)
 	// Fail-closed re-screen of every dial target; must run after the upstream
 	// and location-rule attachments, which add targets of their own.
-	var drops []httpDrop
-	built, ids, drops, err = s.screenHTTPTargets(ctx, built, ids)
+	built, ids, drops, unfinished, err := s.screenHTTPTargets(ctx, nodeID, built, ids, clientIDs)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	for _, d := range drops {
 		if rid, cerr := strconv.ParseInt(d.route.ID, 10, 64); cerr == nil {
@@ -879,7 +884,7 @@ func (s *Service) buildRoutesForNode(ctx context.Context, nodeID int64) ([]caddy
 		}
 		built, ids = sortedBuilt, sortedIDs
 	}
-	return built, ids, nil
+	return built, ids, unfinished, nil
 }
 
 // attachBasicAuthUsers loads route_basic_auth_users in one IN(...) query and

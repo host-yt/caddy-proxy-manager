@@ -825,9 +825,7 @@ type nodeRow struct {
 	WstunnelPort   int    // 0 = unset; prefilled into the tunnel modal
 	PSKState       string // mesh WireGuard PSK: "active" | "pending" | ""
 
-	// AllowUnauthAdmin: per-node migration-window allowance for pushing over
-	// an admin API that nothing authenticates. Clears itself on the first
-	// push where the node's key decrypts.
+	// AllowUnauthAdmin permits direct pushes during proxy migration.
 	AllowUnauthAdmin bool
 
 	// Caddy capability flags set by the node-agent probe.
@@ -1094,7 +1092,7 @@ func (h *AdminHandlers) NodesUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// Migration-window allowance: unticked means this node's pushes require an
 	// authenticated admin endpoint. The form prefills the stored value, so a
-	// routine save keeps it; the push path clears it once a key decrypts.
+	// routine save keeps it until the panel uses the proxy with a key.
 	allowUnauthAdmin := r.FormValue("allow_unauthenticated_admin") == "1"
 
 	proxyProtocolTimeoutMs, err := strconv.Atoi(strings.TrimSpace(r.FormValue("proxy_protocol_timeout_ms")))
@@ -1627,8 +1625,8 @@ func (h *AdminHandlers) NodesApprove(w http.ResponseWriter, r *http.Request) {
 	if security.UnauthenticatedNodeAdminURL(joinURL) {
 		msg += ". This node is reached over Caddy's unauthenticated admin API - " +
 			"enable the tunnel, run the node-agent admin proxy, then repoint its API URL at :2021 (docs/MULTI_NODE.md). " +
-			"Until it has an admin-proxy key, or the per-node \"unauthenticated admin API\" allowance is ticked on its " +
-			"edit page, config pushes to this node are refused"
+			"Until you change the URL, pushes require the per-node \"unauthenticated admin API\" allowance " +
+			"on the edit page even after a key is issued"
 	}
 	redirectWithFlash(w, r, "/admin/nodes", msg, "")
 }

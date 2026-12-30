@@ -358,10 +358,13 @@ When the name resolves to more than one address, the panel picks one - the
 lexically lowest - instead of handing every answer to Caddy. This also keeps
 repeated pushes byte-identical, so they don't trigger a drift resync. Add
 several upstreams to the route instead of relying on multiple DNS answers to
-spread load.
+spread load. The host editor accepts up to 50 additional backends per save.
+Existing larger pools keep all their members until edited.
 
-**A changed address is picked up on the next push:** immediately when the
-route itself is saved, otherwise within the drift sweep (every 5 minutes).
+**DNS refresh.** The panel caches successful lookups for 30 seconds and
+resolution failures for one minute. Each node build shares five seconds of
+DNS time across clients, with up to 16 concurrent lookups and three seconds
+per lookup. A later push or drift sweep can refresh expired entries.
 
 **What gets pinned.** A backend name is resolved and pinned only when the
 panel is the one dialing it and a single address will do. It is screened
@@ -374,13 +377,13 @@ against the deny set but kept as a name - not resolved or pinned - when:
 - it's an HTTPS pool whose upstreams span more than one hostname - one TLS
   connection carries one SNI, so pinning any of them would break the rest.
 
-**Pins live in panel memory, not the database.** After a panel restart the
-pinned-address cache starts empty. If a route's backend name still cannot be
-resolved by the time the panel next builds its config, that route is dropped
-from the push entirely - not kept on its last known address - and the drop is
-written to the audit log (`route.blocked_target`). The route starts being
-served again once the name resolves, or once the "backend is resolved on the
-node" switch is set on it.
+**Pins live in panel memory.** If DNS fails or the budget runs out, the
+panel rechecks the last pinned address against the current deny list before
+reusing it. A restart clears the cache. Without a usable address, a failed
+primary or SSO provider produces a terminal 503 for that route and an audit
+entry (`route.blocked_target`). A failed path rule blocks its path. A failed
+pool member is omitted, with the screened primary as fallback for an empty
+pool. The next successful resolution restores the affected target.
 
 ---
 

@@ -85,7 +85,7 @@
             class="rounded accent-[rgb(var(--accent))] transition-colors">
           Allow pushing to this node over an unauthenticated admin API (migration window)
         </label>
-        <p class="t-caption -mt-1">Temporary allowance for a node that has not been migrated yet. Leave it off: pushes then require the node-agent admin proxy and this node's key. The panel clears the box by itself on the first push where the key works. See <a href="https://github.com/host-yt/caddy-proxy-manager/blob/main/docs/MULTI_NODE.md" target="_blank" rel="noopener" class="underline hover:no-underline transition-all">MULTI_NODE.md &sect;12</a>.</p>
+        <p class="t-caption -mt-1">Leave this off unless you need direct pushes during migration. Issuing a key leaves the API URL unchanged. The panel clears the box when it uses the proxy URL with a decryptable key. See <a href="https://github.com/host-yt/caddy-proxy-manager/blob/main/docs/MULTI_NODE.md" target="_blank" rel="noopener" class="underline hover:no-underline transition-all">MULTI_NODE.md &sect;12</a>.</p>
       </fieldset>
 
       <!-- Inbound PROXY protocol: node sits behind an L4 balancer (HAProxy etc.)

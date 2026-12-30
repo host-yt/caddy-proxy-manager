@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -220,6 +221,54 @@ func TestAutoFailover_RespectsPeerCapacity(t *testing.T) {
 	}
 	if got := count("SELECT current_routes FROM caddy_nodes WHERE id = 1"); got != 2 {
 		t.Errorf("down current_routes = %d, want 2 (routes not moved stay counted)", got)
+	}
+}
+
+func TestHealthProbe_BlockedAdminTransportDoesNotFailOver(t *testing.T) {
+	t.Setenv("HPG_ADMIN_PROXY_PORTS", "2021")
+	db := newPushTestDB(t)
+	id := seedNodeAndRoute(t, db, "http://10.66.0.2:2019", "shop.example")
+	if _, err := db.Exec(`UPDATE caddy_nodes SET admin_proxy_key_enc = 'enc', allow_unauthenticated_admin = 0,
+	        last_seen_at = datetime('now', '-30 minutes'), current_routes = 1 WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	peer := newRecordingNode(t)
+	if _, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, public_hostname, node_group_id, max_routes,
+	        is_enabled, health_status, approved_at)
+	      VALUES ('edge2', ?, 'edge2.example', 1, 100, 1, 'healthy', CURRENT_TIMESTAMP)`, peer.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	var logs strings.Builder
+	svc := &Service{
+		DB:                  db,
+		Logger:              slog.New(slog.NewTextHandler(&logs, nil)),
+		AutoFailoverEnabled: true,
+		DecryptNodeSecret:   func(string) (string, error) { return "key", nil },
+	}
+	sweep := func() (string, int64) {
+		t.Helper()
+		svc.HealthProbe(t.Context())
+		svc.AutoFailover(t.Context())
+		var status string
+		var home int64
+		if err := db.QueryRow(`SELECT n.health_status, r.caddy_node_id FROM caddy_nodes n, routes r
+		        WHERE n.id = ? AND n.last_seen_at < datetime('now', '-10 minutes') AND r.domain = 'shop.example'`, id).Scan(&status, &home); err != nil {
+			t.Fatalf("read placement and stale last contact: %v", err)
+		}
+		return status, home
+	}
+	if status, home := sweep(); status != "unknown" || home != id || !strings.Contains(logs.String(), "admin transport unavailable") {
+		t.Fatalf("blocked probe: status=%q home=%d logs=%s", status, home, logs.String())
+	}
+	if !svc.markHealthAndChanged(id, "healthy") {
+		t.Fatal("restoring admin access should trigger a resync")
+	}
+	// Once the panel can try a connection, a real refusal still counts.
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url = 'http://127.0.0.1:1' WHERE id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	if status, home := sweep(); status != "down" || home == id {
+		t.Fatalf("failed probe: status=%q home=%d", status, home)
 	}
 }
 

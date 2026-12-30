@@ -121,6 +121,10 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Additional backends arrive as parallel arrays. Admin-only internal
 	// targets (same trust level as backend_ip) so the host validator suffices.
 	upHosts := r.Form["upstream_host[]"]
+	if len(upHosts) > 50 {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "maximum 50 additional backends per host")
+		return
+	}
 	upPorts := r.Form["upstream_port[]"]
 	upWeights := r.Form["upstream_weight[]"]
 	upMaxReqs := r.Form["upstream_max_requests[]"]

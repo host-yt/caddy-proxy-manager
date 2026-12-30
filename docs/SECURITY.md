@@ -545,7 +545,9 @@ are not interchangeable:
   unauthenticated admin API** box on the node's edit page, off for every node
   registered from this version on. Nodes that had no key when the column was
   added were grandfathered on so an upgrade does not stop a fleet mid-flight.
-  The panel clears it by itself on the first push where the node's key works.
+  Issuing or rotating a key leaves the direct URL subject to this allowance.
+  Direct remote requests carry no proxy key. The panel clears the allowance
+  when it selects the proxy endpoint with a decryptable key, before the request.
 - **`HPG_ALLOW_UNAUTHENTICATED_NODE_ADMIN=1`** on the panel - re-opens
   *registration* of a legacy API URL while a fleet migrates. It authorizes
   nothing at push time.
