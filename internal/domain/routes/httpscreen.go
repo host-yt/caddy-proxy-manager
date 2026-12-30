@@ -2,6 +2,7 @@
 package routes
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -28,15 +29,17 @@ type httpDrop struct {
 // emission time, so a row stored before its target became control-plane
 // infrastructure (or stored through a path that predates the screener) is not
 // re-emitted. A deny set that cannot be loaded fails the whole push closed.
-func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route, ids []int64) ([]caddyapi.Route, []int64, []httpDrop, error) {
+func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []caddyapi.Route, ids, clientIDs []int64) ([]caddyapi.Route, []int64, []httpDrop, bool, error) {
 	if len(built) == 0 {
-		return built, ids, nil, nil
+		s.savePinRound(nodeID, nil)
+		return built, ids, nil, false, nil
 	}
 	infra, err := streamguard.LoadInfraTargets(ctx, s.DB)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("http target screening unavailable: %w", err)
+		return nil, nil, nil, false, fmt.Errorf("http target screening unavailable: %w", err)
 	}
-	outRoutes, outIDs, drops := screenHTTPSet(infra, built, ids, s.pinner(ctx, infra))
+	pin, unfinished := s.pinner(ctx, nodeID, infra, built, clientIDs)
+	outRoutes, outIDs, drops := screenHTTPSet(infra, built, ids, pin)
 	for _, d := range drops {
 		if s.Logger != nil {
 			s.Logger.Warn("unsafe HTTP target dropped from config",
@@ -54,7 +57,7 @@ func (s *Service) screenHTTPTargets(ctx context.Context, built []caddyapi.Route,
 			Meta:      map[string]any{"reason": d.cause.Error(), "backend": d.route.UpstreamIP, "part": d.part},
 		})
 	}
-	return outRoutes, outIDs, drops, nil
+	return outRoutes, outIDs, drops, unfinished, nil
 }
 
 // screenMode says how one dial target of a route is handled.
@@ -73,8 +76,9 @@ type pinFunc func(host string, port int) (string, error)
 
 // pinEntry is the last address a backend name screened to.
 type pinEntry struct {
-	addr string
-	at   time.Time
+	addr       string
+	at         time.Time
+	retryAfter time.Time
 }
 
 // pinnedAddrs survives across pushes on purpose. A backend name that once
@@ -83,56 +87,318 @@ type pinEntry struct {
 // handing the name back to the node to resolve.
 var pinnedAddrs = struct {
 	sync.Mutex
-	m map[string]pinEntry
+	m         map[string]pinEntry
+	nextSweep time.Time
 }{m: map[string]pinEntry{}}
 
 // pinFresh bounds how often one name is looked up again; emission runs on
 // every push over every route, so without it a push is a DNS storm.
 const pinFresh = 30 * time.Second
 
-// pinLookupTimeout caps one lookup: a backend whose DNS server has gone dark
-// must not spend the whole push deadline that every other route shares.
-const pinLookupTimeout = 3 * time.Second
+const (
+	pinLookupTimeout = 3 * time.Second
+	pinBudget        = 5 * time.Second
+	pinWorkers       = 16
+	pinRetry         = 2 * pendingBackoffBase
+)
+
+var errPinBudget = errors.New("shared DNS budget exhausted")
 
 // pinResolve is a var so the cache behaviour can be exercised without DNS.
 var pinResolve = func(ctx context.Context, infra *streamguard.InfraTargets, host string, port int) (string, error) {
 	return infra.PinHTTPBackend(ctx, host, port)
 }
 
-// pinner resolves, screens and pins a backend name for this push.
-func (s *Service) pinner(ctx context.Context, infra *streamguard.InfraTargets) pinFunc {
-	return func(host string, port int) (string, error) {
-		lctx, cancel := context.WithTimeout(ctx, pinLookupTimeout)
-		defer cancel()
-		return pinHTTPTarget(lctx, infra, host, port, s.Logger)
-	}
+type pinTarget struct {
+	host string
+	port int
 }
 
-func pinHTTPTarget(ctx context.Context, infra *streamguard.InfraTargets, host string, port int, logger *slog.Logger) (string, error) {
+// A turn records the DNS outcome, independently of the address cache.
+// Failures wait for the round to finish. Successful names can refresh.
+type pinRound map[pinTarget]error
+
+type pinLookup struct {
+	pinTarget
+	pools   []int // routes waiting for this member or SSO provider
+	started bool
+	tried   bool
+	skipped bool
+	lastErr error
+	addr    string
+	err     error
+}
+
+// Interleave clients within each queue. A client whose pool just finished
+// can use the freed slot without waiting behind another client's backlog.
+type pinQueue struct {
+	clients map[int64][]*pinLookup
+	ready   list.List
+}
+
+func (q *pinQueue) add(owner int64, job *pinLookup) {
+	if q.clients == nil {
+		q.clients = make(map[int64][]*pinLookup)
+	}
+	if len(q.clients[owner]) == 0 {
+		q.ready.PushFront(owner)
+	}
+	q.clients[owner] = append(q.clients[owner], job)
+}
+
+func (q *pinQueue) pop() *pinLookup {
+	front := q.ready.Front()
+	owner := front.Value.(int64)
+	jobs := q.clients[owner]
+	q.clients[owner] = jobs[1:]
+	if len(jobs) == 1 {
+		q.ready.Remove(front)
+	} else {
+		q.ready.MoveToBack(front)
+	}
+	return jobs[0]
+}
+
+func activePool(r caddyapi.Route) bool {
+	return !r.External && len(r.Upstreams) > 0
+}
+
+// Only the lookups run concurrently. Emission keeps the original route order.
+func (s *Service) pinner(ctx context.Context, nodeID int64, infra *streamguard.InfraTargets, built []caddyapi.Route, clientIDs []int64) (pinFunc, bool) {
+	s.pinMu.Lock()
+	tried := s.pinTried[nodeID]
+	s.pinMu.Unlock()
+
+	results := make(map[pinTarget]*pinLookup)
+	var pending, refresh pinQueue
+	waiting := make([]int, len(built))
+	add := func(i int, host string, port int, dependency bool) {
+		host = strings.TrimSpace(host)
+		if host == "" || nodeResolvesHost(built[i], host) || net.ParseIP(host) != nil {
+			return
+		}
+		key := pinTarget{host, port}
+		job := results[key]
+		if job == nil {
+			lastErr, done := tried[key]
+			job = &pinLookup{pinTarget: key, tried: done, lastErr: lastErr}
+			results[key] = job
+		}
+		if dependency {
+			job.pools = append(job.pools, i)
+			waiting[i]++
+		}
+		if job.started {
+			return // a newly needed fallback already has a turn
+		}
+		// A shared target gets the earliest turn of any client using it.
+		if job.tried && job.lastErr == nil {
+			refresh.add(clientIDs[i], job)
+		} else {
+			pending.add(clientIDs[i], job)
+		}
+	}
+	pin := func(host string, port int) (string, error) {
+		if job := results[pinTarget{host, port}]; job != nil && job.started {
+			return job.addr, job.err
+		}
+		return "", streamguard.ErrUnresolved
+	}
+	fallback := func(i int) {
+		r := built[i]
+		if needsPrimary(infra, r, pin) {
+			add(i, r.UpstreamIP, r.UpstreamPort, false)
+		}
+	}
+	for i, r := range built {
+		pool := r.Kind != "redirect" && activePool(r)
+		if host, port, ok := caddyapi.SSODialTarget(r); ok {
+			add(i, host, port, pool)
+		}
+		if r.Kind == "redirect" {
+			continue
+		}
+		if !pool {
+			add(i, r.UpstreamIP, r.UpstreamPort, false)
+		}
+		for _, u := range r.Upstreams {
+			add(i, u.Host, u.Port, pool)
+		}
+		if pool && waiting[i] == 0 {
+			fallback(i)
+		}
+		for _, lr := range r.LocationRules {
+			if lr.Action == "proxy" || lr.Action == "" {
+				add(i, lr.UpstreamHost, lr.UpstreamPort, false)
+			}
+		}
+	}
+	phase, cancel := context.WithTimeoutCause(ctx, pinBudget, errPinBudget)
+	defer cancel()
+	s.runPinLookups(phase, infra, &pending, &refresh, func(job *pinLookup) {
+		for _, i := range job.pools {
+			waiting[i]--
+			if waiting[i] == 0 {
+				fallback(i)
+			}
+		}
+	})
+	return pin, ctx.Err() == nil && s.savePinRound(nodeID, results)
+}
+
+// Keep progress only while a lookup still needs a turn. Report that fact
+// for this snapshot even if no lookup managed to finish.
+func (s *Service) savePinRound(nodeID int64, results map[pinTarget]*pinLookup) bool {
+	var completed pinRound
+	for _, job := range results {
+		// Interrupting an optional refresh does not undo a completed
+		// turn. Otherwise a slow successful set can retry forever.
+		if job.skipped && !job.tried {
+			completed = make(pinRound)
+			break
+		}
+	}
+	if completed != nil {
+		for key, job := range results {
+			if job.tried {
+				completed[key] = job.lastErr
+			}
+		}
+	}
+	s.pinMu.Lock()
+	defer s.pinMu.Unlock()
+	if len(completed) == 0 {
+		delete(s.pinTried, nodeID)
+	} else {
+		if s.pinTried == nil {
+			s.pinTried = make(map[int64]pinRound)
+		}
+		s.pinTried[nodeID] = completed
+	}
+	return completed != nil
+}
+
+func needsPrimary(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc) bool {
+	screen := screenerFor(infra, r, pin)
+	if screenSSO(&r, screen) != nil || screenEmitted(infra, r.UpstreamIP, r.UpstreamPort) != nil {
+		return false
+	}
+	for _, u := range r.Upstreams {
+		if _, _, err := screen(u.Host, u.Port, modeScreen); err == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// One dispatcher owns the queues and releases each fallback as soon as its
+// dependencies finish. Never queue work in front of a busy worker.
+func (s *Service) runPinLookups(phase context.Context, infra *streamguard.InfraTargets, pending, refresh *pinQueue, complete func(*pinLookup)) {
+	hasWork := func() bool { return pending.ready.Len()+refresh.ready.Len() > 0 }
+	if !hasWork() {
+		return
+	}
+	jobs := make(chan *pinLookup)
+	done := make(chan *pinLookup)
+	var workers sync.WaitGroup
+	for range pinWorkers {
+		workers.Go(func() {
+			for job := range jobs {
+				c, stop := context.WithTimeout(phase, pinLookupTimeout)
+				job.addr, job.err = job.resolve(c, infra, s.Logger)
+				stop()
+				done <- job
+			}
+		})
+	}
+	// Reserve turns for both unfinished lookups and expired successful pins.
+	refreshNext := false
+	for active := 0; hasWork() || active > 0; {
+		if active == pinWorkers || !hasWork() {
+			complete(<-done)
+			active--
+			continue
+		}
+		q := pending
+		if pending.ready.Len() == 0 || (refreshNext && refresh.ready.Len() > 0) {
+			q = refresh
+		}
+		job := q.pop()
+		if !job.started {
+			refreshNext = q == pending
+			job.started = true
+			jobs <- job
+			active++
+		}
+	}
+	close(jobs)
+	workers.Wait()
+}
+
+func (job *pinLookup) resolve(ctx context.Context, infra *streamguard.InfraTargets, logger *slog.Logger) (string, error) {
+	host, port := job.host, job.port
+	if err := infra.ScreenHTTPTargetLiteral(host, port); err != nil {
+		return "", err
+	}
+	if job.lastErr != nil && !errors.Is(job.lastErr, streamguard.ErrUnresolved) {
+		return "", job.lastErr
+	}
 	key := fmt.Sprintf("%s|%d", strings.TrimSpace(host), port)
 	pinnedAddrs.Lock()
-	cached, ok := pinnedAddrs.m[key]
+	cached := pinnedAddrs.m[key]
 	pinnedAddrs.Unlock()
-	if ok && time.Since(cached.at) < pinFresh {
-		// The deny set is reloaded every push and may have grown since the
-		// lookup, so the cached address is re-screened, never trusted.
+	// Unstarted lookups can use a previous pin but must still get a turn next push.
+	fresh := time.Now().Before(cached.retryAfter) || time.Since(cached.at) < pinFresh
+	if job.lastErr != nil || fresh || ctx.Err() != nil {
+		job.skipped = job.lastErr == nil && !fresh
+		if cached.addr == "" {
+			return "", fmt.Errorf("%w: %s", streamguard.ErrUnresolved, host)
+		}
 		return cached.addr, infra.ScreenHTTPTargetLiteral(cached.addr, port)
 	}
 	addr, err := pinResolve(ctx, infra, host, port)
-	if err != nil {
-		if ok && errors.Is(err, streamguard.ErrUnresolved) {
-			if logger != nil {
-				logger.Warn("backend name did not resolve; keeping last screened address",
-					"host", host, "pinned", cached.addr, "age", time.Since(cached.at).String())
-			}
-			return cached.addr, infra.ScreenHTTPTargetLiteral(cached.addr, port)
-		}
+	if err != nil && !errors.Is(err, streamguard.ErrUnresolved) && !errors.Is(err, context.DeadlineExceeded) {
+		job.tried, job.lastErr = true, err
 		return "", err
 	}
+	// PinHTTPBackend reports both timeouts as ErrUnresolved. Only a full
+	// lookup gets a retry delay. A truncated fallback needs the next
+	// build's budget before the failed pool members get another turn.
+	job.skipped = err != nil && errors.Is(context.Cause(ctx), errPinBudget)
+	job.tried = job.tried || !job.skipped
+	if !job.skipped && err != nil {
+		job.lastErr = streamguard.ErrUnresolved
+	}
 	pinnedAddrs.Lock()
-	pinnedAddrs.m[key] = pinEntry{addr: addr, at: time.Now()}
+	now := time.Now()
+	if err == nil {
+		pinnedAddrs.m[key] = pinEntry{addr: addr, at: now}
+		pinnedAddrs.Unlock()
+		return addr, nil
+	}
+	// A concurrent push may already have refreshed the address.
+	cached = pinnedAddrs.m[key]
+	if !job.skipped && !errors.Is(ctx.Err(), context.Canceled) && now.Sub(cached.at) >= pinFresh {
+		if now.After(pinnedAddrs.nextSweep) {
+			for k, entry := range pinnedAddrs.m {
+				if entry.addr == "" && !now.Before(entry.retryAfter) {
+					delete(pinnedAddrs.m, k)
+				}
+			}
+			pinnedAddrs.nextSweep = now.Add(pinRetry)
+		}
+		cached.retryAfter = now.Add(pinRetry)
+		pinnedAddrs.m[key] = cached
+	}
 	pinnedAddrs.Unlock()
-	return addr, nil
+	if cached.addr == "" {
+		return "", err
+	}
+	if logger != nil {
+		logger.Warn("backend name did not resolve; keeping last screened address",
+			"host", host, "pinned", cached.addr, "age", time.Since(cached.at).String())
+	}
+	return cached.addr, infra.ScreenHTTPTargetLiteral(cached.addr, port)
 }
 
 // screenHTTPSet screens every built route and pins every backend name the
@@ -165,7 +431,7 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 		// A pool overrides the single dial, so with one present the primary
 		// is deny-set screened only: nothing dials it, and a name nobody
 		// dials must not be able to drop the route.
-		poolActive := !r.External && len(r.Upstreams) > 0
+		poolActive := activePool(r)
 		primaryMode := modePin
 		if poolActive {
 			primaryMode = modeLiteral
@@ -237,24 +503,19 @@ func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids 
 	return outRoutes, outIDs, drops
 }
 
-// screenerFor returns the screen+pin policy for one route. Pinning is what
-// keeps a screened destination from moving under a later DNS answer, so it is
-// skipped only where an operator accepted that nothing screens the answer:
-// the super_admin node-side waiver and allow-listed external origins.
+// Only the operator waiver covers the whole route. An allow-listed external
+// origin does not waive screening of other location and SSO targets.
+func nodeResolvesHost(r caddyapi.Route, host string) bool {
+	return r.ResolveNodeSide || (nodeResolves(r) && strings.EqualFold(host, strings.TrimSpace(r.UpstreamIP)))
+}
+
 func screenerFor(infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc) func(host string, port int, mode screenMode) (string, string, error) {
-	// The super_admin waiver covers the whole route. An allow-listed external
-	// origin covers only that origin: location and SSO targets on the same
-	// route were never approved, so they are pinned like any other name.
-	waivedOrigin := ""
-	if nodeResolves(r) && !r.ResolveNodeSide {
-		waivedOrigin = strings.TrimSpace(r.UpstreamIP)
-	}
 	return func(host string, port int, mode screenMode) (string, string, error) {
 		host = strings.TrimSpace(host)
 		if host == "" {
 			return host, "", nil
 		}
-		if r.ResolveNodeSide || (waivedOrigin != "" && strings.EqualFold(host, waivedOrigin)) {
+		if nodeResolvesHost(r, host) {
 			mode = modeLiteral
 		}
 		if mode == modeLiteral || net.ParseIP(host) != nil {
