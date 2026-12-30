@@ -667,6 +667,24 @@ func TestAPIRouteUpdateSetsAndClearsPrefix(t *testing.T) {
 	}
 }
 
+func TestAPIRouteUpdateAllowsPrefixAndSSLOffWithoutMTLS(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := patchRoute7(t, db, `{"path_prefix":"/api","ssl_enabled":false}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body %s", rec.Code, rec.Body.String())
+	}
+	var prefix string
+	var ssl int
+	if err := db.QueryRow("SELECT path_prefix, ssl_enabled FROM routes WHERE id = 7").Scan(&prefix, &ssl); err != nil {
+		t.Fatal(err)
+	}
+	if prefix != "/api" || ssl != 0 {
+		t.Errorf("prefix = %q, ssl_enabled = %d, want /api and 0", prefix, ssl)
+	}
+}
+
 func TestAPIRouteUpdatePreservesPrefixCorrection(t *testing.T) {
 	db := mtlsTLSEditDB(t)
 	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
