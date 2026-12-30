@@ -14,11 +14,15 @@ import (
 // TLS policies and host-level portal routes live outside the per-route @id
 // surface and must be installed with the application route.
 func TestPushRouteIncremental_HostPoliciesUseFullLoad(t *testing.T) {
-	for _, tc := range []struct{ name, update string }{
-		{"require_client_cert", "require_client_cert = 1"},
-		{"tls_pq_only", "tls_pq_only = 1"},
-		{"portal_path", "portal_protect = 1, path_prefix = '/team-a'"},
-		{"portal_root", "portal_protect = 1"},
+	for _, tc := range []struct {
+		name                       string
+		clientCert, pqOnly, portal bool
+		prefix                     string
+	}{
+		{name: "require_client_cert", clientCert: true},
+		{name: "tls_pq_only", pqOnly: true},
+		{name: "portal_path", portal: true, prefix: "/team-a"},
+		{name: "portal_root", portal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newPushTestDB(t)
@@ -45,7 +49,8 @@ func TestPushRouteIncremental_HostPoliciesUseFullLoad(t *testing.T) {
 			defer srv.Close()
 
 			nodeID := seedNodeAndRoute(t, db, "http://"+srv.Listener.Addr().String(), "secure.example")
-			if _, err := db.Exec("UPDATE routes SET " + tc.update + " WHERE domain = 'secure.example'"); err != nil {
+			if _, err := db.Exec(`UPDATE routes SET require_client_cert = ?, tls_pq_only = ?, portal_protect = ?, path_prefix = ?
+				WHERE domain = 'secure.example'`, tc.clientCert, tc.pqOnly, tc.portal, tc.prefix); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.QueryRow("SELECT id FROM routes WHERE domain = 'secure.example'").Scan(&routeID); err != nil {
@@ -59,7 +64,7 @@ func TestPushRouteIncremental_HostPoliciesUseFullLoad(t *testing.T) {
 				}
 			}
 			svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), IncrementalPush: true}
-			if tc.name == "portal_path" || tc.name == "portal_root" {
+			if tc.portal {
 				svc.PanelInternalHost, svc.PanelInternalPort = "panel", 8080
 				if _, err := db.Exec("INSERT INTO access_groups (id, name) VALUES (1, 'team-a')"); err != nil {
 					t.Fatal(err)
