@@ -17,7 +17,6 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/mtls"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
-	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // validTunnelHostname accepts only DNS-hostname / IPv4 characters. Rejects
@@ -314,7 +313,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	        COALESCE(cl.geo_block_title,''), COALESCE(cl.geo_block_message,''),
 	        COALESCE(cl.geo_block_logo_url,''), COALESCE(cl.geo_block_bg_color,'')
 		 FROM routes r
-		 JOIN services sv ON sv.id = r.service_id
+		 JOIN services sv ON sv.id = r.service_id AND sv.status = 'active'
 		 LEFT JOIN clients cl ON cl.id = sv.client_id
 		 LEFT JOIN plans pl ON pl.id = sv.plan_id
 		 LEFT JOIN mtls_cas mca ON mca.id = r.mtls_ca_id AND mca.status = 'active'
@@ -351,7 +350,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		   -- by any other path must still not emit an unproven host matcher.
 		   AND COALESCE(r.domain_verified, 0) = 1
 		   -- An expired ephemeral route never re-emits, even before the sweep.
-		   AND (r.expires_at IS NULL OR r.expires_at > `+store.Now()+`)`+serviceActiveSQL+`
+		   AND (r.expires_at IS NULL OR r.expires_at > CURRENT_TIMESTAMP)
 		 ORDER BY r.id ASC`, nodeID, nodeID, nodeID, nodeID, nodeID)
 	if err != nil {
 		return nil, nil, false, err
