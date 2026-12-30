@@ -292,15 +292,19 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 		}
 	}
 
+	var ownerScope int64
+	if !dryRun && h.verificationResetRequired(ctx, sess, true) {
+		ownerScope = clientID
+	}
 	scope := reseller.FeatureScope{Limited: sess.Restricted, ResellerID: sess.ResellerID}
-	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, planID, nodeGroupID, dryRun, scope)
-	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, planID, nodeGroupID, dryRun, scope)
+	h.importProxyHosts(ctx, db, &result, backup.ProxyHosts, clientID, ownerScope, planID, nodeGroupID, dryRun, scope)
+	h.importRedirects(ctx, db, &result, backup.RedirectionHosts, clientID, ownerScope, planID, nodeGroupID, dryRun, scope)
 	return result
 }
 
 // importProxyHosts imports (or, in a dry run, plans) every enabled proxy host.
 func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmProxyHost, clientID, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
+	hosts []npmProxyHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "proxy host"
 	for _, ph := range hosts {
 		if ctx.Err() != nil {
@@ -379,7 +383,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				Tag:            "npm-import",
 				Disabled:       held,
 			}
-			if _, err := h.Routes.Create(ctx, 0, in); err != nil {
+			if _, err := h.Routes.Create(ctx, ownerScope, in); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue
@@ -392,7 +396,7 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 
 // importRedirects carries NPM redirection hosts over as redirect routes.
 func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result *npmImportResult,
-	hosts []npmRedirectHost, clientID, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
+	hosts []npmRedirectHost, clientID, ownerScope, planID, nodeGroupID int64, dryRun bool, scope reseller.FeatureScope) {
 	const kind = "redirect"
 	for _, rh := range hosts {
 		if ctx.Err() != nil {
@@ -471,7 +475,7 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				ForceHTTPS:   rh.SSLForced,
 				Tag:          "npm-import",
 			}
-			if _, err := h.Routes.Create(ctx, 0, in); err != nil {
+			if _, err := h.Routes.Create(ctx, ownerScope, in); err != nil {
 				result.add(kind, domain, npmActionSkipped, err.Error())
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", domain, err))
 				continue
@@ -554,7 +558,7 @@ func reportUnsupported(result *npmImportResult, backup npmBackup) {
 func domainAlreadyMapped(ctx context.Context, db *sql.DB, domain string) bool {
 	var n int
 	if err := db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM routes WHERE domain = ?", strings.ToLower(strings.TrimSpace(domain)),
+		"SELECT COUNT(*) FROM routes WHERE domain = ? AND domain_verified = 1", strings.ToLower(strings.TrimSpace(domain)),
 	).Scan(&n); err != nil {
 		return false
 	}

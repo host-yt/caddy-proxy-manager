@@ -630,6 +630,8 @@ func apiRouteUpdateErr(w http.ResponseWriter, err error) {
 		apiErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, routes.ErrRouteNotFound):
 		apiErr(w, http.StatusNotFound, "not found")
+	case errors.Is(err, routes.ErrDomainTaken):
+		apiErr(w, http.StatusConflict, "domain already mapped")
 	case errors.Is(err, routes.ErrMTLSNeedsTLS):
 		apiErr(w, http.StatusBadRequest, "cannot disable ssl_enabled while require_client_cert is set")
 	case errors.Is(err, routes.ErrServiceNotYours):

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
@@ -137,6 +139,66 @@ func TestPackageAPIRoutes(t *testing.T) {
 	write(api.RouteUpdate, `{"path_prefix":"/api-v2"}`, http.StatusForbidden)
 	packageExec(t, h.DB(), "UPDATE routes SET strip_path_prefix=0 WHERE id=7")
 	write(api.RouteUpdate, `{"path_prefix":"/api-v2"}`, http.StatusOK)
+}
+
+func TestPackageProvisionRouteClaim(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "UPDATE plans SET path_routing_enabled=1 WHERE id=1")
+	fb := &FOSSBillingHandlers{DB: h.DB, AdminScope: h.AdminScope, Routes: h.Routes}
+	caller := &middleware.APICaller{UserID: sess.UserID, Role: sess.Role}
+	provision := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/provisioning/route",
+			strings.NewReader(`{"service_id":1,"domain":"locked.example","upstream_port":10002,"path_prefix":"/api"}`))
+		rec := httptest.NewRecorder()
+		fb.ProvisionRoute(rec, req.WithContext(middleware.ContextWithAPICaller(req.Context(), caller)))
+		if rec.Code != want {
+			t.Fatalf("provision: want %d, got %d: %s", want, rec.Code, rec.Body.String())
+		}
+	}
+	provision(http.StatusForbidden)
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'path')")
+	provision(http.StatusCreated)
+	var id int64
+	if err := db.QueryRow(`SELECT id FROM routes WHERE domain='locked.example' AND path_prefix='/api'
+		AND domain_verified=0 AND LENGTH(verify_token)=32`).Scan(&id); err != nil {
+		t.Fatalf("pending claim: %v", err)
+	}
+
+	// The package allows path routing, but the verified root already belongs to route 7.
+	root := ""
+	if _, err := h.Routes.UpdateRoute(t.Context(), 1, id, routes.UpdateInput{PathPrefix: &root}); !errors.Is(err, routes.ErrDomainTaken) {
+		t.Fatalf("move to verified root: %v", err)
+	}
+}
+
+func TestPackageNpmImportClaims(t *testing.T) {
+	h, sess := packageHandlers(t)
+	req := httptest.NewRequest(http.MethodPost, "/admin/tools/npm-import", nil)
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), sess))
+	backup := npmBackup{
+		ProxyHosts: []npmProxyHost{
+			{DomainNames: []string{"app.example"}, ForwardHost: "10.9.9.9", ForwardPort: 8080, Enabled: 1},
+		},
+		RedirectionHosts: []npmRedirectHost{
+			{DomainNames: []string{"old.example"}, ForwardDomainName: "new.example", SSLForced: true, Enabled: 1},
+		},
+	}
+	result := h.runNpmImport(req, backup, false)
+	if result.Skipped != 2 || result.Imported != 0 {
+		t.Fatalf("import without grants: %+v", result)
+	}
+	packageExec(t, h.DB(), "INSERT INTO reseller_plan_features VALUES (9,'websocket'),(9,'ssl')")
+	result = h.runNpmImport(req, backup, false)
+	if result.Imported != 2 || len(result.Errors) != 0 {
+		t.Fatalf("import with grants: %+v", result)
+	}
+	var pending int
+	if err := h.DB().QueryRow(`SELECT COUNT(*) FROM routes WHERE tag='npm-import'
+		AND domain_verified=0 AND LENGTH(verify_token)=32`).Scan(&pending); err != nil || pending != 2 {
+		t.Fatalf("pending imports=%d err=%v", pending, err)
+	}
 }
 
 func TestAdminServiceBillingReferenceRoundTrip(t *testing.T) {

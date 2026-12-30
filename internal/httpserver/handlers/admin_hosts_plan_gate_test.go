@@ -60,3 +60,39 @@ func TestHostsUpdate_ScopedEditPlanGates(t *testing.T) {
 		t.Errorf("external: got %q, want plan refusal", out)
 	}
 }
+
+func TestHostsUpdateRejectsStaleScopedMatcher(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role, is_restricted) VALUES (2, 'scoped@b.c', 'x', 'admin', 1)`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (2, 1)`,
+		`UPDATE routes SET domain_verified=0, verify_token='old' WHERE id=7`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The submitted matcher matched the first read. A second edit and proof
+	// land while the first request is still validating the rest of the form.
+	changed := false
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if !changed && strings.Contains(query, "SELECT r.caddy_node_id, r.service_id, s.backend_ip") {
+			changed = true
+			return exec(`UPDATE routes SET domain='new.example', domain_verified=1, verify_token='new' WHERE id=7`)
+		}
+		return nil
+	})
+	out := postHostEditScoped(t, db, baseEditForm())
+	if !changed || !strings.Contains(out, "route+changed+during+edit") {
+		t.Fatalf("stale save was not rejected: %q", out)
+	}
+	var domain, token, backend string
+	var verified int
+	if err := db.QueryRow(`SELECT domain, verify_token, domain_verified, COALESCE(backend_ip_override,'')
+		FROM routes WHERE id=7`).Scan(&domain, &token, &verified, &backend); err != nil {
+		t.Fatal(err)
+	}
+	if domain != "new.example" || token != "new" || verified != 1 || backend != "" {
+		t.Fatalf("stale save changed route: domain=%q token=%q verified=%d backend=%q", domain, token, verified, backend)
+	}
+}

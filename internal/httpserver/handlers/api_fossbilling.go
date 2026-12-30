@@ -395,18 +395,23 @@ func (h *FOSSBillingHandlers) ProvisionRoute(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	if !h.fbAllowService(ctx, r, in.ServiceID) {
-		fbErr(w, http.StatusForbidden, "service not in scope")
-		return
+	unrestricted := h.fbUnrestricted(ctx, r)
+	var ownerScope int64
+	if !unrestricted {
+		db := h.DB()
+		if db == nil || db.QueryRowContext(ctx, "SELECT client_id FROM services WHERE id = ?", in.ServiceID).Scan(&ownerScope) != nil ||
+			ownerScope == 0 || !h.fbAllowClient(ctx, r, ownerScope) {
+			fbErr(w, http.StatusForbidden, "service not in scope")
+			return
+		}
 	}
 
-	scope, err := featureScopeForKey(ctx, h.DB(), middleware.CallerFromContext(r.Context()), h.fbUnrestricted(ctx, r))
+	scope, err := featureScopeForKey(ctx, h.DB(), middleware.CallerFromContext(r.Context()), unrestricted)
 	if err != nil {
 		fbErr(w, http.StatusForbidden, "scope unresolved")
 		return
 	}
-	// clientID=0 skips ownership check; tenancy was verified above.
-	id, err := h.Routes.Create(ctx, 0, routes.CreateInput{
+	id, err := h.Routes.Create(ctx, ownerScope, routes.CreateInput{
 		Scope:        scope,
 		ServiceID:    in.ServiceID,
 		UpstreamPort: in.UpstreamPort,

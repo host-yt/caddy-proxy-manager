@@ -788,22 +788,12 @@ func (h *ClientHandlers) RouteVerifyDNS(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no client", http.StatusForbidden)
 		return
 	}
-	// Re-check first attempts DNS-TXT domain-ownership proof (clears the
-	// domain_verified gate). If already verified it falls through to the normal
-	// DNS A/CNAME re-check. Either way the route is re-advanced afterwards.
-	if _, _, verr := h.Routes.VerifyDomainToken(ctx, clientID, id); verr != nil {
-		if errors.Is(verr, routes.ErrVerifyTokenMissing) {
+	if err := h.Routes.VerifyDNS(ctx, clientID, id); err != nil {
+		if errors.Is(err, routes.ErrVerifyTokenMissing) {
 			redirectWithFlash(w, r, "/app/routes", "",
 				"Domain not verified. Publish the _hpg-verify TXT record shown on the route, then re-check.")
 			return
 		}
-		// Any error other than "already verified" is a real failure.
-		if !errors.Is(verr, routes.ErrAlreadyVerified) {
-			redirectWithFlash(w, r, "/app/routes", "", "re-check failed: "+sanitizeErr(verr))
-			return
-		}
-	}
-	if err := h.Routes.VerifyDNS(ctx, clientID, id); err != nil {
 		redirectWithFlash(w, r, "/app/routes", "", "re-check failed: "+sanitizeErr(err))
 		return
 	}
@@ -1073,17 +1063,6 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		newWS = false
 	}
 
-	// Uniqueness check excluding self.
-	var dup int
-	_ = db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM routes WHERE domain = ? AND COALESCE(path_prefix,'') = ? AND id != ?`,
-		newDomain, newPath, id,
-	).Scan(&dup)
-	if dup > 0 {
-		redirectWithFlash(w, r, editURL, "", "domain + path already in use by another route")
-		return
-	}
-
 	// Domain/path change re-arms ownership proof: reset domain_verified and
 	// issue a fresh TXT token so the moved route holds at pending_dns instead
 	// of inheriting the old host's verified flag (cert/serving takeover).
@@ -1109,6 +1088,10 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if domainChanged {
+		if err := routes.CheckRouteClaim(ctx, tx, clientID, id, newDomain, newPath); err != nil {
+			redirectWithFlash(w, r, editURL, "", "domain + path already in use by another route")
+			return
+		}
 		verifyToken, terr := routes.NewVerifyToken()
 		if terr != nil {
 			redirectWithFlash(w, r, editURL, "", "update failed")
@@ -1126,9 +1109,9 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if _, err := tx.ExecContext(ctx,
-		`UPDATE routes SET domain=?, path_prefix=?, upstream_port=?, websocket=?,
+		`UPDATE routes SET upstream_port=?, websocket=?,
 		        force_https=(? OR COALESCE(require_client_cert,0)), updated_at=NOW() WHERE id=?`,
-		newDomain, newPath, newPort, newWS, newFH, id,
+		newPort, newWS, newFH, id,
 	); err != nil {
 		redirectWithFlash(w, r, editURL, "", "update failed")
 		return

@@ -920,6 +920,10 @@ func (h *APIHandlers) RouteVerifyDNS(w http.ResponseWriter, r *http.Request) {
 		clientID = rc
 	}
 	if err := h.Routes.VerifyDNS(ctx, clientID, id); err != nil {
+		if errors.Is(err, routes.ErrVerifyTokenMissing) || errors.Is(err, routes.ErrDomainTaken) {
+			apiErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		apiErr(w, http.StatusInternalServerError, "verify failed")
 		return
 	}

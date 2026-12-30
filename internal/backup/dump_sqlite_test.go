@@ -29,6 +29,8 @@ func TestSQLiteDumpRestoreRoundTrip(t *testing.T) {
 	}
 	defer src.Close()
 	for _, stmt := range []string{
+		"CREATE TABLE routes (service_id INTEGER, claim_scope INTEGER AS (service_id), domain TEXT)",
+		"INSERT INTO routes (service_id, domain) VALUES (7, 'claim.example')",
 		"CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, data BLOB, score REAL)",
 		"CREATE INDEX idx_notes_score ON notes(score)",
 		`INSERT INTO notes VALUES (1, 'it''s a test; with -- tricks' || char(10) || 'second line', X'00ff10', 3.5)`,
@@ -56,6 +58,9 @@ func TestSQLiteDumpRestoreRoundTrip(t *testing.T) {
 	}
 
 	var n int
+	if err := dst.QueryRow("SELECT claim_scope FROM routes WHERE domain='claim.example'").Scan(&n); err != nil || n != 7 {
+		t.Fatalf("restored claim scope = %d, err = %v", n, err)
+	}
 	if err := dst.QueryRow("SELECT COUNT(*) FROM notes").Scan(&n); err != nil {
 		t.Fatal(err)
 	}

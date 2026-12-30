@@ -814,7 +814,7 @@
         "tags": ["Routes"],
         "summary": "Create a route",
         "operationId": "routeCreate",
-        "description": "Reseller-scoped callers and their clients need package grants for enabled features, including SSL by default. Maps a domain (+ optional path prefix) to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Caddy config is pushed asynchronously; SSL certificate provisioning may take up to a few minutes.",
+        "description": "Maps a domain and optional path prefix to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Reseller-scoped callers and their clients need package grants for enabled features, including SSL, which defaults to enabled. Client and scoped admin keys must verify ownership with a DNS TXT record. Different services can claim the same domain and path while verification is pending. A verified hostname is reserved to its tenant across all paths. Caddy configuration is pushed asynchronously after verification. Certificate provisioning may take a few minutes.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -855,7 +855,7 @@
           "400": { "description": "Invalid domain, port or route settings, including a nonpositive rate limit window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Service outside scope or feature missing from package", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Domain already mapped, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Verified hostname conflict, duplicate claim on this service, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -930,6 +930,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required or feature missing from package", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Verified hostname or duplicate claim on this service", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1063,7 +1064,7 @@
         "tags": ["Routes"],
         "summary": "Queue DNS verification",
         "operationId": "routeVerifyDNS",
-        "description": "Enqueues a background DNS check. Caddy issues a certificate once DNS resolves to the node's IP.",
+        "description": "Checks the pending TXT challenge at _hpg-verify.<domain> before checking DNS routing. Success removes competing pending routes for that domain and path. A missing token is issued on first check and displayed in the panel.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1075,6 +1076,7 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Not your route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "TXT proof missing or hostname already mapped", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1097,6 +1099,7 @@
           },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Not your route", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "TXT proof missing or hostname already mapped", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -1847,7 +1850,7 @@
         "tags": ["Provisioning"],
         "summary": "Provision a route",
         "operationId": "provisionRoute",
-        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service. Reseller-scoped keys require package grants for enabled features.",
+        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service. Scoped keys require DNS TXT verification. Reseller-scoped keys also require package grants for enabled features.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,

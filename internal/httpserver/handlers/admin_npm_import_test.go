@@ -29,9 +29,9 @@ func newNpmTestDB(t *testing.T) *sql.DB {
 			approved_at TIMESTAMP NULL, is_enabled INTEGER,
 			public_ip TEXT, wg_ip TEXT, api_url TEXT, public_hostname TEXT, tunnel_subnet TEXT)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
-		`CREATE TABLE routes (id INTEGER PRIMARY KEY, domain TEXT)`,
+		`CREATE TABLE routes (id INTEGER PRIMARY KEY, domain TEXT, domain_verified INTEGER)`,
 		`INSERT INTO caddy_nodes VALUES (1, 1, CURRENT_TIMESTAMP, 1, '', '', '', '', '')`,
-		`INSERT INTO routes VALUES (1, 'taken.example')`,
+		`INSERT INTO routes VALUES (1, 'taken.example', 1)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -182,6 +182,12 @@ func TestNpmImport_DomainAlreadyMapped(t *testing.T) {
 	ctx := context.Background()
 	if !domainAlreadyMapped(ctx, db, "TAKEN.example") {
 		t.Error("existing domain not detected (case-insensitive)")
+	}
+	if _, err := db.Exec("UPDATE routes SET domain_verified=0"); err != nil {
+		t.Fatal(err)
+	}
+	if domainAlreadyMapped(ctx, db, "taken.example") {
+		t.Error("pending claim reported as mapped")
 	}
 	if domainAlreadyMapped(ctx, db, "free.example") {
 		t.Error("unknown domain reported as mapped")

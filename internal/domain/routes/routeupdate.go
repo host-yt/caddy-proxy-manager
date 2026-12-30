@@ -301,7 +301,7 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	}
 	var (
 		ownerClient, serviceID, nodeID int64
-		kind                           string
+		kind, domain                   string
 		external, enforced             int
 		curPort                        int
 		curPath                        string
@@ -325,7 +325,7 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		return false, err
 	}
 	switch err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
-		`SELECT sv.client_id, COALESCE(r.caddy_node_id,0), r.kind,
+		`SELECT sv.client_id, COALESCE(r.caddy_node_id,0), r.kind, r.domain,
 		        COALESCE(r.upstream_external,0), COALESCE(r.require_client_cert,0),
 		        r.upstream_port, COALESCE(r.path_prefix,''), COALESCE(r.ssl_enabled,0),
 		        COALESCE(r.websocket,0), COALESCE(r.force_https,0),
@@ -334,7 +334,7 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		   FROM routes r JOIN services sv ON sv.id = r.service_id
 		  WHERE r.id = ? AND r.service_id = ?`+store.ForUpdate(),
 		routeID, serviceID,
-	).Scan(&ownerClient, &nodeID, &kind, &external, &enforced,
+	).Scan(&ownerClient, &nodeID, &kind, &domain, &external, &enforced,
 		&curPort, &curPath, &curSSL, &curWS, &curForce,
 		&cur.Scheme, &cur.SkipTLSVerify, &cur.WAF, &cur.WAFBlock, &cur.Rate, &cur.RateWindow, &cur.RateMaxEvents, &cur.RateKey); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -383,6 +383,12 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	}
 	nextForce = nextForce || enforced == 1
 
+	// Lock the hostname before validateRouteState opens a read snapshot.
+	if next.PathPrefix != curPath {
+		if err := CheckRouteClaim(ctx, tx, ownerClient, routeID, domain, next.PathPrefix); err != nil {
+			return false, err
+		}
+	}
 	if err := validateRouteState(ctx, tx, serviceID, routeID, next); err != nil {
 		return false, err
 	}
@@ -433,6 +439,9 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		next.UpstreamPort, next.PathPrefix, next.SSL, next.WebSocket, nextForce, pol.Scheme,
 		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID)
 	if err != nil {
+		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return false, ErrDomainTaken
+		}
 		return false, fmt.Errorf("route update: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

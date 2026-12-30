@@ -90,6 +90,10 @@ func (h *AdminHandlers) GDPRExport(w http.ResponseWriter, r *http.Request) {
 		`SELECT r.id, r.domain, r.path_prefix, r.upstream_port, r.status, r.created_at
 		 FROM routes r JOIN services sv ON sv.id = r.service_id
 		 JOIN clients c ON c.id = sv.client_id WHERE c.user_id = ?`, id)
+	out["route_domain_legacy_claims"] = selectRows(ctx, db,
+		`SELECT l.route_id, l.prior_status, l.proof_reset FROM route_domain_legacy_claims l
+		 JOIN routes r ON r.id = l.route_id JOIN services sv ON sv.id = r.service_id
+		 JOIN clients c ON c.id = sv.client_id WHERE c.user_id = ?`, id)
 	out["services"] = selectRows(ctx, db,
 		`SELECT sv.id, sv.name, sv.backend_ip, sv.allowed_port_start, sv.allowed_port_end, sv.status, sv.created_at
 		 FROM services sv JOIN clients c ON c.id = sv.client_id WHERE c.user_id = ?`, id)
