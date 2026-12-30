@@ -230,11 +230,17 @@ func TestDomainCollisionCrossTenant(t *testing.T) {
 		t.Error("stealing another tenant's hostname was allowed")
 	}
 	// Alias of a foreign route counts too.
-	if _, err := db.Exec(`UPDATE routes SET aliases='alias.example' WHERE id=11`); err != nil {
+	if _, err := db.Exec(`UPDATE routes SET aliases='alias.example', aliases_verified='alias.example' WHERE id=11`); err != nil {
 		t.Fatalf("set alias: %v", err)
 	}
 	if clash, err = domainCollision(ctx, db, "alias.example", 10); err != nil || !clash {
 		t.Errorf("alias collision = (%v,%v), want (true,nil)", clash, err)
+	}
+	if _, err := db.Exec("UPDATE routes SET domain_verified=0 WHERE id=11"); err != nil {
+		t.Fatal(err)
+	}
+	if clash, err = domainCollision(ctx, db, "victim.example", 10); err != nil || clash {
+		t.Errorf("pending claim = (%v,%v), want (false,nil)", clash, err)
 	}
 	// Same tenant keeps path-splitting on its own hostname.
 	if _, err := db.Exec(

@@ -260,6 +260,7 @@ type hostEditData struct {
 	AliasStates    []aliasHostState
 	PendingAliases int
 	VerifyToken    string
+	DomainVerified bool
 
 	CFViews []customfields.View
 
@@ -592,7 +593,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 	_ = db.QueryRowContext(ctx,
 		"SELECT COALESCE(aliases_verified,'') FROM routes WHERE id = ?", id).Scan(&aliasesVerified)
 	_ = db.QueryRowContext(ctx,
-		"SELECT COALESCE(verify_token,'') FROM routes WHERE id = ?", id).Scan(&d.VerifyToken)
+		"SELECT COALESCE(verify_token,''), domain_verified FROM routes WHERE id = ?", id).Scan(&d.VerifyToken, &d.DomainVerified)
 	if d.WildcardEnabled {
 		d.WildcardIssues = h.wildcardIssues(ctx, db, id, &d)
 		d.WildcardAliasMissing = !contains(splitHostCSV(aliasesVerified), "*."+d.WildcardZone)
@@ -944,7 +945,7 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 		var aliasesDB, aliasesVerified string
 		_ = db.QueryRowContext(ctx,
 			"SELECT COALESCE(aliases,''), COALESCE(aliases_verified,'') FROM routes WHERE id = ?", id).Scan(&aliasesDB, &aliasesVerified)
-		_ = db.QueryRowContext(ctx, "SELECT COALESCE(verify_token,'') FROM routes WHERE id = ?", id).Scan(&d.VerifyToken)
+		_ = db.QueryRowContext(ctx, "SELECT COALESCE(verify_token,''), domain_verified FROM routes WHERE id = ?", id).Scan(&d.VerifyToken, &d.DomainVerified)
 		provenAliases := splitHostCSV(aliasesVerified)
 		for _, a := range splitHostCSV(aliasesDB) {
 			st := aliasHostState{Host: a, Proven: contains(provenAliases, a), Wildcard: strings.HasPrefix(a, "*.")}

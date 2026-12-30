@@ -100,7 +100,8 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 		// Only what the suspend disabled. disabled_reason is the difference
 		// between "billing turned this off" and "the operator turned it off".
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE routes SET status = 'active', disabled_reason = NULL, updated_at = NOW()
+			`UPDATE routes SET status = CASE WHEN domain_verified = 1 THEN 'active' ELSE 'pending_dns' END,
+			                   disabled_reason = NULL, updated_at = NOW()
 			  WHERE service_id = ? AND status = 'disabled' AND disabled_reason = ?`,
 			serviceID, DisabledByServiceSuspend); err != nil {
 			return fmt.Errorf("route enable: %w", err)

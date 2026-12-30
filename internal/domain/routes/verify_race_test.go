@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -60,5 +61,175 @@ func TestVerifyDomainTokenRejectsStaleProof(t *testing.T) {
 	}
 	if _, _, err := svc.VerifyDomainToken(ctx, 1, 13); err != ErrAlreadyVerified {
 		t.Errorf("concurrent proof: err = %v, want ErrAlreadyVerified", err)
+	}
+}
+
+func TestVerifyDomainTokenRetiresOnlyExactPathMySQL(t *testing.T) {
+	db := openTestDB(t)
+	t.Cleanup(func() { _ = db.Close() })
+	// The fixture helpers reuse this context during cleanup.
+	ctx := context.Background()
+	nodeID, _, cleanup := insertTestNodes(t, db, ctx)
+	t.Cleanup(cleanup)
+	domain := fmt.Sprintf("claim-%d.example", time.Now().UnixNano())
+	pending := func(path string) int64 {
+		t.Helper()
+		id := insertOrderRoute(t, db, ctx, nodeID, domain, "", path, false)
+		if _, err := db.ExecContext(ctx, `UPDATE routes SET domain_verified=0, verify_token='pending', status='disabled' WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	accented := pending("/café")
+	exact := pending("/cafe")
+	winner := pending("/café")
+	if _, err := db.ExecContext(ctx, `INSERT INTO route_upstreams (route_id, host, port) VALUES (?, 'origin.example', 8081)`, accented); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// insertOrderRoute disables foreign key cascades during cleanup.
+		_, _ = db.ExecContext(ctx, "DELETE FROM route_upstreams WHERE route_id=?", accented)
+	})
+
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	prev := txtContains
+	t.Cleanup(func() { txtContains = prev })
+	// The winner moves to a collation-equivalent path during the lookup.
+	txtContains = func(context.Context, string, string) bool {
+		if _, err := db.ExecContext(ctx, "UPDATE routes SET path_prefix='/cafe' WHERE id=?", winner); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}
+	if _, _, err := svc.VerifyDomainToken(ctx, 0, winner); err != ErrVerifyTokenMissing {
+		t.Fatalf("stale path proof: %v", err)
+	}
+	txtContains = func(context.Context, string, string) bool { return true }
+	if _, _, err := svc.VerifyDomainToken(ctx, 0, winner); err != nil {
+		t.Fatal(err)
+	}
+	var verified, remaining, preserved int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM routes WHERE id=? AND domain_verified=1),
+		(SELECT COUNT(*) FROM routes WHERE id=?),
+		(SELECT COUNT(*) FROM routes r JOIN route_upstreams u ON u.route_id=r.id
+		 WHERE r.id=? AND r.domain_verified=0 AND r.verify_token='pending' AND u.host='origin.example')`,
+		winner, exact, accented).Scan(&verified, &remaining, &preserved); err != nil {
+		t.Fatal(err)
+	}
+	if verified != 1 || remaining != 0 || preserved != 1 {
+		t.Fatalf("verified=%d remaining exact matches=%d preserved accented claims=%d", verified, remaining, preserved)
+	}
+}
+
+func TestVerifyDomainTokenIssuesMissingChallengeOnce(t *testing.T) {
+	db := lifecycleDB(t)
+	if _, err := db.Exec("UPDATE routes SET domain_verified=0, verify_token='' WHERE id=12"); err != nil {
+		t.Fatal(err)
+	}
+	svc := newMTLSCreateSvc(t, db)
+	prev := txtContains
+	t.Cleanup(func() { txtContains = prev })
+	txtContains = func(context.Context, string, string) bool { return false }
+	if _, _, err := svc.VerifyDomainToken(t.Context(), 2, 12); err != ErrServiceNotYours {
+		t.Fatalf("foreign request: %v", err)
+	}
+	token, name, err := svc.VerifyDomainToken(t.Context(), 1, 12)
+	if err != ErrVerifyTokenMissing || len(token) != 32 || name != "_hpg-verify.waiting.example" {
+		t.Fatalf("missing challenge: name=%q length=%d err=%v", name, len(token), err)
+	}
+	if again, _, err := svc.VerifyDomainToken(t.Context(), 1, 12); err != ErrVerifyTokenMissing || again != token {
+		t.Fatalf("challenge changed on retry: %v", err)
+	}
+}
+
+func TestAliasProofRechecksOwnershipAfterDNS(t *testing.T) {
+	for _, tc := range []struct {
+		name, domain, alias string
+	}{
+		{"primary wins", "race.example", ""},
+		{"proven alias wins", "other.example", "race.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := lifecycleDB(t)
+			if _, err := db.Exec(`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+				VALUES (2, 2, 'other', '10.0.0.8', 10000, 20000, 1, 1)`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status,
+				domain_verified, verify_token, aliases, aliases_verified)
+				VALUES (20, 2, 1, ?, 10001, 'disabled', 0, 'other', ?, ?)`, tc.domain, tc.alias, tc.alias); err != nil {
+				t.Fatal(err)
+			}
+			const aliases = "race.example,free.example"
+			if _, err := db.Exec("UPDATE routes SET aliases=?, verify_token='mine' WHERE id=10", aliases); err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000}
+			oldTXT, oldAlias := txtContains, aliasTXTContains
+			t.Cleanup(func() { txtContains, aliasTXTContains = oldTXT, oldAlias })
+			txtContains = func(context.Context, string, string) bool { return true }
+			aliasTXTContains = func(ctx context.Context, name, _ string) bool {
+				if name == "_hpg-verify.race.example" {
+					// The other primary commits while this alias lookup is in flight.
+					if _, _, err := svc.VerifyDomainToken(ctx, 2, 20); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return true
+			}
+			svc.verifyAliases(t.Context(), 10, aliases, "mine")
+			var got string
+			if err := db.QueryRow("SELECT aliases_verified FROM routes WHERE id=10").Scan(&got); err != nil || got != "free.example" {
+				t.Fatalf("verified aliases=%q err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestAliasProofRejectsRotatedToken(t *testing.T) {
+	db := lifecycleDB(t)
+	if _, err := db.Exec("UPDATE routes SET aliases='alias.example', verify_token='old' WHERE id=10"); err != nil {
+		t.Fatal(err)
+	}
+	prev := aliasTXTContains
+	t.Cleanup(func() { aliasTXTContains = prev })
+	aliasTXTContains = func(context.Context, string, string) bool {
+		if _, err := db.Exec("UPDATE routes SET verify_token='new' WHERE id=10"); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}
+	svc := newMTLSCreateSvc(t, db)
+	svc.verifyAliases(t.Context(), 10, "alias.example", "old")
+	var got string
+	if err := db.QueryRow("SELECT COALESCE(aliases_verified,'') FROM routes WHERE id=10").Scan(&got); err != nil || got != "" {
+		t.Fatalf("stale token proved %q err=%v", got, err)
+	}
+}
+
+// An alias has no routes.domain row to lock. A primary claimant must still
+// wait for the alias transaction, including across connections and paths.
+func TestClaimLocksSerializeAliasAndPrimaryMySQL(t *testing.T) {
+	db := openTestDB(t)
+	defer db.Close()
+	ctx := t.Context()
+	aliasTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = aliasTx.Rollback() }()
+	if err := CheckRouteClaim(ctx, aliasTx, 1, 0, "source-lock.example", "", "Alias-Lock.Example"); err != nil {
+		t.Fatal(err)
+	}
+	primaryTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = primaryTx.Rollback() }()
+	wait, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := CheckRouteClaim(wait, primaryTx, 2, 0, "alias-lock.example", "/api"); err == nil || wait.Err() != context.DeadlineExceeded {
+		t.Fatalf("primary did not wait for alias lock: %v", err)
 	}
 }

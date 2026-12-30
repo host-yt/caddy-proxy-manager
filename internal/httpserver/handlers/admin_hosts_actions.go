@@ -146,7 +146,7 @@ var cloneSkipColumns = map[string]bool{
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
 	"custom_config": true, "waf_directives": true,
 	"aliases": true, "aliases_verified": true,
-	"domain_verified": true, "verify_token": true,
+	"domain_verified": true, "verify_token": true, "claim_scope": true,
 }
 
 // HostsClone copies an existing route row into a new inactive clone.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/csv"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // legacyAliasRow is one route whose aliases lost their backfilled proof in
@@ -215,68 +217,89 @@ func (h *AdminHandlers) approveLegacyAliases(ctx context.Context, actor *int64, 
 	if db == nil {
 		return 0, sql.ErrConnDone
 	}
-	q := `SELECT c.route_id, c.aliases, COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''),
-	             COALESCE(r.caddy_node_id,0), COALESCE(sv.client_id,0)
-	        FROM route_alias_legacy_claims c
-	        LEFT JOIN routes r ON r.id = c.route_id
-	        LEFT JOIN services sv ON sv.id = r.service_id
-	       WHERE c.status='pending'`
+	q := `SELECT route_id FROM route_alias_legacy_claims WHERE status='pending'`
 	args := []any{}
 	if routeID > 0 {
-		q += " AND c.route_id = ?"
+		q += " AND route_id = ?"
 		args = append(args, routeID)
 	}
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return 0, err
 	}
-	type job struct {
-		id, node, owner  int64
-		claimed, current string
-		verified         string
-	}
-	var jobs []job
+	defer rows.Close()
+	var ids []int64
 	for rows.Next() {
-		var j job
-		if rows.Scan(&j.id, &j.claimed, &j.current, &j.verified, &j.node, &j.owner) != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	approved := 0
+	for _, id := range ids {
+		if err := approveLegacyAlias(ctx, db, actor, id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue // Already resolved or the route was deleted.
+			}
+			return approved, err
+		}
+		approved++
+		if h.Routes != nil {
+			h.Routes.SchedulePushForRoute(ctx, id)
+		}
+	}
+	return approved, nil
+}
+
+func approveLegacyAlias(ctx context.Context, db *sql.DB, actor *int64, id int64) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var claimed, current, verified string
+	var owner int64
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
+		`SELECT aliases FROM route_alias_legacy_claims WHERE route_id=? AND status='pending'`+store.ForUpdate(),
+		id).Scan(&claimed); err != nil {
+		return err
+	}
+	hosts := splitHostCSV(claimed)
+	if err := routes.LockClaimHosts(ctx, tx, hosts...); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
+		`SELECT COALESCE(r.aliases,''), COALESCE(r.aliases_verified,''), s.client_id
+		   FROM routes r JOIN services s ON s.id=r.service_id WHERE r.id=?`+store.ForUpdate(),
+		id).Scan(&current, &verified, &owner); err != nil {
+		return err
+	}
+	// Only restore frozen claims still present on the locked route.
+	keep := splitHostCSV(verified)
+	for _, a := range splitHostCSV(current) {
+		if !contains(hosts, a) || contains(keep, a) {
 			continue
 		}
-		jobs = append(jobs, j)
-	}
-	rows.Close()
-	for _, j := range jobs {
-		// Approve only what the route still lists: an alias added after the
-		// migration never carried a legacy claim and must prove itself. A
-		// hostname another tenant's verified route already serves is not
-		// restored; it stays unproven on this route.
-		keep := splitHostCSV(j.verified)
-		for _, a := range splitHostCSV(j.current) {
-			if !contains(splitHostCSV(j.claimed), a) || contains(keep, a) {
-				continue
-			}
-			held, err := routes.HostHeldByOtherTenant(ctx, db, j.owner, a)
-			if err != nil {
-				return 0, err
-			}
-			if !held {
-				keep = append(keep, a)
-			}
+		held, err := routes.HostHeldByOtherTenant(ctx, tx, owner, a)
+		if err != nil {
+			return err
 		}
-		if _, err := db.ExecContext(ctx,
-			"UPDATE routes SET aliases_verified=? WHERE id=?", strings.Join(keep, ","), j.id); err != nil {
-			return 0, err
-		}
-		if _, err := db.ExecContext(ctx,
-			`UPDATE route_alias_legacy_claims SET status='approved', resolved_at=NOW(), resolved_by=?
-			  WHERE route_id=?`, actor, j.id); err != nil {
-			return 0, err
+		if !held {
+			keep = append(keep, a)
 		}
 	}
-	if h.Routes != nil {
-		// Fan-out peers serve the aliases too, not just the anchor node.
-		for _, j := range jobs {
-			h.Routes.SchedulePushForRoute(ctx, j.id)
-		}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE routes SET aliases_verified=? WHERE id=?", strings.Join(keep, ","), id); err != nil {
+		return err
 	}
-	return len(jobs), nil
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE route_alias_legacy_claims SET status='approved', resolved_at=NOW(), resolved_by=?
+		  WHERE route_id=?`, actor, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

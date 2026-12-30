@@ -404,6 +404,16 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	if err := CheckLockedPort(ctx, tx, serviceID, next); err != nil {
 		return false, err
 	}
+	if next.PathPrefix != curPath {
+		var domain string
+		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
+			"SELECT domain FROM routes WHERE id = ?"+store.ForUpdate(), routeID).Scan(&domain); err != nil {
+			return false, err
+		}
+		if err := CheckRouteClaim(ctx, tx, ownerClient, routeID, domain, next.PathPrefix); err != nil {
+			return false, err
+		}
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE routes SET upstream_port=?, path_prefix=?, ssl_enabled=?, websocket=?,
 		        force_https=(? OR COALESCE(require_client_cert,0)), upstream_scheme=?,
@@ -412,6 +422,9 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		next.UpstreamPort, next.PathPrefix, next.SSL, next.WebSocket, nextForce, pol.Scheme,
 		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID)
 	if err != nil {
+		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return false, ErrDomainTaken
+		}
 		return false, fmt.Errorf("route update: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
