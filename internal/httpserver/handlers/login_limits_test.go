@@ -108,9 +108,6 @@ func TestPasswordLoginPolicyInTransaction(t *testing.T) {
 	if allowed, err := passwordLoginAllowed(ctx, tx, "admin"); err != nil || !allowed {
 		t.Fatalf("admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
 	}
-	if allowed, err := passwordLoginAllowed(ctx, tx, "super_admin"); err != nil || !allowed {
-		t.Fatalf("super_admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
-	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}

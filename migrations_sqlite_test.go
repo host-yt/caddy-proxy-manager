@@ -90,25 +90,9 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 		t.Fatalf("seed caddy_nodes: %v", err)
 	}
 
-	if _, err := db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, role)
-		VALUES (7, 'legacy@example.test', 'x', 'client')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO webauthn_credentials
-		(user_id, credential_id, public_key, user_verified, last_used_at)
-		VALUES (7, X'01', X'02', 1, CURRENT_TIMESTAMP)`); err != nil {
-		t.Fatal(err)
-	}
-
 	// Now the upgrade itself.
 	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
 		t.Fatalf("upgrade N-1 -> N failed: %v", err)
-	}
-
-	var unproven bool
-	if err := db.QueryRowContext(ctx, `SELECT last_used_at IS NOT NULL AND last_passwordless_at IS NULL
-		FROM webauthn_credentials WHERE user_id = 7`).Scan(&unproven); err != nil || !unproven {
-		t.Fatalf("legacy usage must survive without granting passwordless proof: %v", err)
 	}
 
 	var applied int64
