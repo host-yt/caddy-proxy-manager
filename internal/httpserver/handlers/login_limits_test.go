@@ -316,6 +316,39 @@ func TestPasswordThrottleResponse(t *testing.T) {
 	}
 }
 
+func TestLoginMethodPasswordConfirmation(t *testing.T) {
+	f := newSMSPortalFixture(t, "confirm-method@example.com")
+	packageExec(t, f.db, "UPDATE users SET password_set = 1 WHERE id = ?", f.uid)
+	h := f.h.Auth
+	ctx := context.Background()
+	const ip = "192.0.2.87"
+	h.clearFails(ctx, f.email, ip)
+	defer h.clearFails(ctx, f.email, ip)
+	sess := &auth.Session{UserID: f.uid, Email: f.email, Role: "client", CSRFToken: "tok"}
+	confirm := func(proof string, wantOK bool, wantStatus int, wantBody string) {
+		t.Helper()
+		form := url.Values{"confirmation": {proof}}
+		req := httptest.NewRequest(http.MethodPost, "/app/passkeys/register/begin", strings.NewReader(form.Encode()))
+		req.RemoteAddr = ip + ":1234"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(middleware.ContextWithSession(req.Context(), sess))
+		rec := httptest.NewRecorder()
+		ok := h.confirmLoginMethod(req.Context(), rec, req, "passkey")
+		if ok != wantOK || rec.Code != wantStatus || rec.Body.String() != wantBody {
+			t.Errorf("confirmation returned ok=%v status=%d, expected ok=%v status=%d and fixed response body", ok, rec.Code, wantOK, wantStatus)
+		}
+	}
+
+	confirm("wrong<confirmation>", false, http.StatusUnauthorized, "Invalid email or password.\n")
+	if err := auth.PanelPasswords.WithSlot(ctx, ip, func() error {
+		confirm(portalTestPassword, false, http.StatusTooManyRequests, "Sign-in is busy. Please try again.\n")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	confirm(portalTestPassword, true, http.StatusOK, "")
+}
+
 func TestUnknownLoginCountsOnBothForms(t *testing.T) {
 	h := newLoginCSRFHandlers(t, "a")
 	h.RDB = portalTestRedis(t)

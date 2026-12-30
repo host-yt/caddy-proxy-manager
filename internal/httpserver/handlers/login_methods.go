@@ -305,11 +305,19 @@ func (h *AuthHandlers) confirmLoginMethod(ctx context.Context, w http.ResponseWr
 			http.Error(w, "Confirm your current password or try again later.", http.StatusForbidden)
 			return false
 		}
-		if status, msg := h.verifyLoginPassword(ctx, auth.PanelPasswords, email, ip, hash, proof, h.emailFailCount(ctx, email) >= loginFailMaxEmail); status != 0 {
-			http.Error(w, msg, status)
-			return false
+		// Only the status selects the response. Never echo verification details.
+		status, _ := h.verifyLoginPassword(ctx, auth.PanelPasswords, email, ip, hash, proof, h.emailFailCount(ctx, email) >= loginFailMaxEmail)
+		switch status {
+		case 0:
+			return true
+		case http.StatusUnauthorized:
+			http.Error(w, "Invalid email or password.", http.StatusUnauthorized)
+		case http.StatusTooManyRequests:
+			http.Error(w, "Sign-in is busy. Please try again.", http.StatusTooManyRequests)
+		default:
+			http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
 		}
-		return true
+		return false
 	}
 
 	if active, _, err := checkResendCooldown(ctx, h.RDB, sess.UserID, "email"); active || err != nil {
