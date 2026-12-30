@@ -562,7 +562,8 @@ func redirectPortal2FA(w http.ResponseWriter, r *http.Request, back, gate, metho
 // Only Caddy can re-establish which named route guards the original URL.
 // The browser's fallback is a redirect destination, never a grant.
 func restartPortalVerification(w http.ResponseWriter, r *http.Request, back string) {
-	http.Redirect(w, r, portalSafeBack(back, portalRequestHost(r)), http.StatusSeeOther)
+	// Keep Location relative to the browser's origin, independent of forwarded headers.
+	http.Redirect(w, r, portalSafeBack(back, ""), http.StatusSeeOther)
 }
 
 func (h *PortalHandlers) portalRetryBack(r *http.Request) (string, bool) {

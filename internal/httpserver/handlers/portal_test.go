@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -80,6 +81,25 @@ func TestPortalSafeBackTooLong(t *testing.T) {
 	} {
 		if got := portalSafeBack(tc.raw, "h"); got != tc.want {
 			t.Errorf("back beginning %.24q: got %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestRestartPortalVerificationStaysOnOrigin(t *testing.T) {
+	const local = "/public/a%3Fb%2Fc?next=%2Fdocs&tab=2"
+	for _, tc := range []struct{ back, want string }{
+		{local, local},
+		{"https://other.example/app", "/"},
+		{"//other.example/app", "/"},
+		{"/%2Fother.example/app", "/"},
+		{"/%5Cother.example/app", "/"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "https://app.example/hpg-portal/login", nil)
+		req.Header.Set("X-Forwarded-Host", "other.example")
+		rec := httptest.NewRecorder()
+		restartPortalVerification(rec, req, tc.back)
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != tc.want {
+			t.Errorf("back %q: got %d %q, want 303 %q", tc.back, rec.Code, got, tc.want)
 		}
 	}
 }
