@@ -18,6 +18,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
@@ -373,6 +374,12 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Avoid provisioning a service for a listener the package excludes.
+	if err := reseller.RequireFeatures(ctx, db, sess.ResellerID, "l4"); err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "stream listeners are outside your package bounds")
+		return
+	}
+
 	// Infra deny list is independent of the permissive RFC1918 policy: a node's
 	// own WG/private address hosts an unauthenticated Caddy admin API.
 	infra, infraErr := streamguard.LoadInfraTargets(ctx, db)
@@ -417,12 +424,6 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin plan")
 		return
 	}
-	serviceID, err := ensureAdminService(ctx, db, h.Quota, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID)
-	if err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
-		return
-	}
-
 	if msg := streamPortClash(ctx, db, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0, true); msg != "" {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
@@ -435,14 +436,30 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		tagVal = sql.NullString{String: form.Tag, Valid: true}
 	}
-	// Route and upstreams commit together: a partial upstream set would silently
-	// drop backends from a load-balanced/failover stream.
-	tx, err := db.BeginTx(ctx, nil)
+	// Service, listener and upstreams commit together. On MySQL the quota
+	// reads can precede a wait for the listener lock. The clash check must
+	// see any listener committed during that wait.
+	var opts *sql.TxOptions
+	if store.ForUpdate() != "" {
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err))
 		return
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
+	serviceID, err := ensureAdminService(ctx, tx, h.Quota, clientID, form.BackendIP, upstreamPort, planID, nodeGroupID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
+		return
+	}
+	scope := reseller.FeatureScope{ResellerID: sess.ResellerID, ClientID: clientID}
+	rid, err := scope.ServiceOwner(ctx, tx, serviceID)
+	if err != nil || reseller.RequireFeatures(ctx, tx, rid, "l4") != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "stream listeners are outside your package bounds")
+		return
+	}
 	if msg, err := lockedPortClash(ctx, tx, nodeID, form.Protocol, listenPort, form.MatchMode, matchValues, 0); err != nil || msg != "" {
 		if err != nil {
 			msg = "could not save the stream: " + sanitizeErr(err)
@@ -471,7 +488,11 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
 	}
-	streamID, _ := res.LastInsertId()
+	streamID, err := res.LastInsertId()
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "create failed: "+sanitizeErr(err))
+		return
+	}
 
 	if err := insertStreamUpstreams(ctx, tx, streamID, extraUpstreams); err != nil {
 		h.Logger.Warn("stream_upstreams insert", "err", err)
@@ -914,7 +935,14 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	_, all, ok := h.adminClientScope(ctx, sess)
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	upd := streamUpdate{
+		Scope: reseller.FeatureScope{Limited: !all, ResellerID: sess.ResellerID},
+
 		MatchMode: matchMode, MatchValues: joinCSV(matchValues), LBPolicy: lbPolicy,
 		ProxyProtoIn: ppIn, ProxyProtoOut: ppOut, ProxyProtoTrusted: joinCSV(ppTrusted),
 		CIDRAllow: joinCSV(cidrAllow), CIDRDeny: joinCSV(cidrDeny),
@@ -1067,6 +1095,7 @@ type streamDestination struct {
 
 // streamUpdate carries every column the edit path writes.
 type streamUpdate struct {
+	Scope             reseller.FeatureScope
 	MatchMode         string
 	MatchValues       string
 	LBPolicy          string
@@ -1165,6 +1194,61 @@ func loadStreamDestination(ctx context.Context, db *sql.DB, id int64) (streamCur
 	return c, rows.Err()
 }
 
+// A narrower match on the same listener can stay after a package change.
+func (u streamUpdate) checkGrant(ctx context.Context, tx *sql.Tx, id int64) error {
+	if !u.Scope.Limited && u.Scope.ResellerID == 0 {
+		return nil
+	}
+	var serviceID int64
+	var port int
+	var mode, values, allow, deny string
+	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		`SELECT service_id, listen_port, match_mode, COALESCE(match_values,''),
+		        COALESCE(cidr_allow,''), COALESCE(cidr_deny,'')
+		 FROM stream_routes WHERE id=?`+store.ForUpdate(), id).Scan(&serviceID, &port, &mode, &values, &allow, &deny); err != nil {
+		return errors.New("stream not found")
+	}
+	rid, err := u.Scope.ServiceOwner(ctx, tx, serviceID)
+	if err != nil {
+		return err
+	}
+	wider := mode != "any" && (mode != u.MatchMode || (values != "" && u.MatchValues == ""))
+	if mode != "any" && values != "" {
+		old := parseCSVList(values)
+		for _, v := range parseCSVList(u.MatchValues) {
+			if !slices.ContainsFunc(old, func(s string) bool {
+				return strings.EqualFold(s, v) || (mode == "rdp" && strings.HasPrefix(v, s))
+			}) {
+				wider = true
+			}
+		}
+	}
+	if port != u.ListenPort || wider || (allow != "" && (u.CIDRAllow == "" || !coversCIDRs(allow, u.CIDRAllow))) ||
+		!coversCIDRs(u.CIDRDeny, deny) {
+		if err := reseller.RequireFeatures(ctx, tx, rid, "l4"); err != nil {
+			return errors.New("stream listeners are outside your package bounds")
+		}
+	}
+	return nil
+}
+
+func coversCIDRs(outer, inner string) bool {
+	if outer == inner {
+		return true
+	}
+	ranges := parseCSVList(outer)
+	for _, raw := range parseCSVList(inner) {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil || !slices.ContainsFunc(ranges, func(s string) bool {
+			q, err := netip.ParsePrefix(s)
+			return err == nil && q.Bits() <= p.Bits() && q.Contains(p.Addr())
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 // saveStreamUpdate screens the destination and writes the whole edit in one
 // transaction. The quarantine columns clear only here, so an operator (or a
 // tenant) cannot release a stream without a destination that passes screening.
@@ -1185,7 +1269,10 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 	if err != nil {
 		return fmt.Errorf("begin tx: %s", sanitizeErr(err))
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
+	if err := u.checkGrant(ctx, tx, id); err != nil {
+		return err
+	}
 	if msg, err := lockedPortClash(ctx, tx, u.NodeID, u.Protocol, u.ListenPort, u.MatchMode, parseCSVList(u.MatchValues), id); err != nil {
 		return fmt.Errorf("update failed: %s", sanitizeErr(err))
 	} else if msg != "" {
