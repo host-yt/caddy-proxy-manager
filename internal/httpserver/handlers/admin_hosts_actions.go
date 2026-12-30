@@ -147,6 +147,7 @@ var cloneSkipColumns = map[string]bool{
 	"disabled_reason": true, "expires_at": true,
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
 	"custom_config": true, "waf_directives": true,
+	"waf_quarantined_at": true, "waf_quarantine_reason": true, "waf_quarantine_fingerprint": true,
 	"aliases": true, "aliases_verified": true,
 	"domain_verified": true, "verify_token": true, "upstream_port": true, "claim_scope": true,
 }
@@ -229,7 +230,11 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	defer rollbackTx(tx)
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) && h.Logger != nil {
+			h.Logger.Warn("clone rollback failed", "err", err)
+		}
+	}()
 	rid, err := h.Routes.CheckDomainQuotas(ctx, tx, serviceID, clientID)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
@@ -239,17 +244,24 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	// CheckDomainQuotas locks the service first, matching the lock order for edits.
 	var st routes.RouteState
 	var ephemeral bool
+	var ssoPaths, publicPaths string
 	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
-		`SELECT COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port, expires_at IS NOT NULL
+		`SELECT COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port, expires_at IS NOT NULL,
+		        COALESCE(path_prefix,''), COALESCE(sso_paths,''), COALESCE(portal_public_paths,'')
 		 FROM routes WHERE id=? AND service_id=?`+store.ForUpdate(), id, serviceID,
-	).Scan(&st.Kind, &st.External, &st.UpstreamPort, &ephemeral); err != nil {
+	).Scan(&st.Kind, &st.External, &st.UpstreamPort, &ephemeral, &st.PathPrefix, &ssoPaths, &publicPaths); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
 	if ephemeral {
 		redirectWithFlash(w, r, "/admin/hosts", "", "Hosts with an expiration date cannot be cloned.")
+		return
+	}
+	if !caddyapi.ValidPathMatcher(st.PathPrefix) || !caddyapi.ValidPathMatcher(ssoPaths) || !caddyapi.ValidPathMatcher(publicPaths) {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+routes.ErrUnsafePlaceholder.Error())
 		return
 	}
 	port, err := routes.ClonePort(ctx, tx, serviceID, st)

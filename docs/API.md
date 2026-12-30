@@ -533,7 +533,7 @@ Create a route.
 | `service_id` | integer | yes | Service to attach the route to |
 | `upstream_port` | integer | yes | Internal proxies require a free port within the service's allowed range. Disabled routes, including cloned drafts, reserve their ports. |
 | `domain` | string | yes | Fully-qualified domain name |
-| `path_prefix` | string | no | Optional sub-path routing (e.g. `/api`) |
+| `path_prefix` | string | no | Optional sub-path routing (e.g. `/api`). Braces are rejected |
 | `ssl` | boolean | no | Default `true` - enables automatic HTTPS |
 | `websocket` | boolean | no | Default `false` |
 | `force_https` | boolean | no | Default `true` - redirect HTTP to HTTPS |
@@ -541,7 +541,7 @@ Create a route.
 | `upstream_skip_tls_verify` | boolean | no | Default `false`. Skip certificate verification on the backend hop ("Ignore invalid SSL on backend"); only takes effect with `upstream_scheme=https`. `true` needs a `super_admin` key (`403` otherwise) |
 | `waf_enabled` / `waf_blocking` | boolean | no | Admin keys only. Per-route WAF; `waf_blocking=false` is detection only. `400` when the node's Caddy lacks the Coraza module |
 | `rate_limit_enabled` | boolean | no | Admin keys only. `400` when the node's Caddy lacks the rate-limit module |
-| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | no | Defaults `1m` / `100` / `{http.request.remote.host}`. A nonempty window must be a positive Go duration. Invalid windows and rates above the plan's `rate_limit_rpm` return `400`. |
+| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | no | Defaults `1m` / `100` / `{http.request.remote.host}`. A nonempty window must be a positive Go duration. Invalid windows and rates above the plan's `rate_limit_rpm` return `400`. [Capped plans](ROUTES.md#12-tenant-placeholder-allow-list) use client IP at publish time for keys other than IP or global counters. |
 | `upstream_url` | string | no | Admin keys only. External origin `https://host[:port][/path]` (no credentials, query or fragment). Replaces `upstream_port`; see [External and ephemeral routes](#external-and-ephemeral-routes) |
 | `strip_path_prefix` | boolean | no | Default `false`. Strip `path_prefix` before proxying; the route then matches only `path_prefix` and `path_prefix/...`. Requires `path_prefix` |
 | `ttl_seconds` | integer | no | `0` (default) = permanent. `1`-`86400`: the route is deleted automatically once it expires |
@@ -718,7 +718,7 @@ All fields are optional. Omit a field to leave it unchanged.
 | Field | Type | Notes |
 |-------|------|-------|
 | `upstream_port` | integer | Internal proxies require a port within the service's allowed range. Another route on the service, including a disabled draft, cannot already hold the port. |
-| `path_prefix` | string | Max 100 chars; requires the plan's path-routing feature |
+| `path_prefix` | string | Max 100 chars without braces. Requires the plan's path-routing feature |
 | `ssl_enabled` | boolean | Requires the plan's SSL feature; cannot be turned off while mTLS (`require_client_cert`) is set on the route |
 | `websocket` | boolean | Requires the plan's websocket feature |
 | `force_https` | boolean | |
@@ -726,7 +726,7 @@ All fields are optional. Omit a field to leave it unchanged.
 | `upstream_skip_tls_verify` | boolean | Skip backend certificate verification; omitted = unchanged. Enabling needs a `super_admin` key, disabling any admin key; sending back `true` on a route that already has it is allowed |
 | `waf_enabled` / `waf_blocking` | boolean | WAF on/off and blocking vs detection; `400` when the node lacks the Coraza module |
 | `rate_limit_enabled` | boolean | `400` when the node lacks the rate-limit module |
-| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | Positive Go duration (empty resets to `1m`), 1-1000000, Caddy placeholder. Invalid windows and rates above the plan's `rate_limit_rpm` return `400`. |
+| `rate_limit_window` / `rate_limit_max_events` / `rate_limit_key` | string / integer / string | Positive Go duration (empty resets to `1m`), 1-1000000, Caddy placeholder. Invalid windows and rates above the plan's `rate_limit_rpm` return `400`. [Capped plans](ROUTES.md#12-tenant-placeholder-allow-list) use client IP at publish time for keys other than IP or global counters. |
 
 ```json
 { "upstream_port": 30006 }
@@ -806,7 +806,7 @@ The node config is re-pushed automatically.
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `rule_id` | string | yes | Numeric rule ID or range, e.g. `942100` or `942100-942199` |
+| `rule_id` | string | yes | Decimal ID from 1 to 999999999 without leading zeros or an inclusive range in ascending order, e.g. `942100-942199` |
 | `reason` | string | no | Max 255 chars |
 | `expires_at` | string | no | RFC 3339 or `YYYY-MM-DD` (end of that day); omitted = permanent |
 

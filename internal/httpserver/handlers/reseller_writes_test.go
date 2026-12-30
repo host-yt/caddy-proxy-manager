@@ -131,6 +131,28 @@ func TestCloneRejectsExpiringHost(t *testing.T) {
 	}
 }
 
+func TestPackageCloneRejectsUnsafePaths(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'ssl'),(9,'websocket'),(9,'path')")
+	for _, tc := range []struct{ prefix, sso, public string }{
+		{"/{bad}", "/login", "/public"},
+		{"/api", "/{bad}", "/public"},
+		{"/api", "/login", "/{bad}"},
+	} {
+		packageExec(t, db, "UPDATE routes SET path_prefix=?, sso_paths=?, portal_public_paths=? WHERE id=7",
+			tc.prefix, tc.sso, tc.public)
+		rec := packagePost(h.HostsClone, sess, "7", nil)
+		if loc := rec.Header().Get("Location"); !strings.Contains(loc, url.QueryEscape(routes.ErrUnsafePlaceholder.Error())) {
+			t.Fatalf("expected placeholder error for %+v, got %s", tc, loc)
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM routes").Scan(&count); err != nil || count != 1 {
+			t.Fatalf("routes after refused clone=%d err=%v", count, err)
+		}
+	}
+}
+
 func TestAdminCloneProofAndPort(t *testing.T) {
 	h, _ := packageHandlers(t)
 	db := h.DB()

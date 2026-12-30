@@ -39,7 +39,8 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 	if _, err := db.Exec(`UPDATE plans SET rate_limit_rpm = 60 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{DB: db, Logger: slog.Default(), RateLimitModuleAvailable: true,
+	// Queue the port edit's push so it can't race the manual builds on SQLite.
+	svc := &Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000, RateLimitModuleAvailable: true,
 		PanelInternalHost: "panel", PanelInternalPort: 8080}
 	ctx := context.Background()
 
@@ -57,12 +58,43 @@ func TestPlanRateCapSaveAndBuild(t *testing.T) {
 	if _, err := svc.UpdateRoute(ctx, 0, id, UpdateInput{UpstreamPort: &port}); err != nil {
 		t.Fatalf("port-only update of an over-cap route: %v", err)
 	}
+	svc.debounceMu.Lock()
+	timer := svc.debouncers[1]
+	svc.debounceMu.Unlock()
+	if timer == nil || !timer.Stop() {
+		t.Fatal("expected a pending push for node 1 after the port-only update")
+	}
 	built, _, err := svc.buildRoutesForNode(ctx, 1)
 	if err != nil || len(built) != 1 {
 		t.Fatalf("build: %v (%d routes)", err, len(built))
 	}
 	if r := built[0]; !r.RateLimitEnabled || r.RateLimitWindow != "1m" || r.RateLimitMaxEvents != 60 {
 		t.Fatalf("not clamped: %v %q %d", r.RateLimitEnabled, r.RateLimitWindow, r.RateLimitMaxEvents)
+	}
+	for _, tc := range []struct {
+		rpm       int
+		key, want string
+	}{
+		{60, "{http.request.uuid}", ""},
+		{60, "{http.request.uri}", ""},
+		{60, "{http.request.header.X-API-Key}", ""},
+		{60, "static", "static"},
+		{60, "{http.request.remote.host}", "{http.request.remote.host}"},
+		{0, "{http.request.uri}", "{http.request.uri}"},
+	} {
+		if _, err := db.Exec("UPDATE plans SET rate_limit_rpm = ? WHERE id = 1", tc.rpm); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("UPDATE routes SET rate_window = '1m', rate_max_events = 60, rate_key = ? WHERE id = ?", tc.key, id); err != nil {
+			t.Fatal(err)
+		}
+		built, _, err := svc.buildRoutesForNode(ctx, 1)
+		if err != nil || len(built) != 1 {
+			t.Fatalf("build: %v (%d routes)", err, len(built))
+		}
+		if got := built[0].RateLimitKey; got != tc.want {
+			t.Errorf("cap %d, key %q: got %q, want %q", tc.rpm, tc.key, got, tc.want)
+		}
 	}
 }
 

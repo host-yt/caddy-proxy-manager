@@ -113,6 +113,39 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 }
 
+// Client AI chat (184) and the admin self-plan backfill (185) both precede
+// the WAF probe cursor.
+func TestMigrationWAFProbeAfter185(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const probeColumn = `SELECT COUNT(*) FROM pragma_table_info('node_push_pending') WHERE name = 'waf_probe'`
+	var count int
+	for _, version := range []int64{184, 185} {
+		if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", version); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, probeColumn).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("waf_probe must be added after version %d: count=%d, err=%v", version, count, err)
+		}
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, probeColumn).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("missing waf_probe after upgrade: count=%d, err=%v", count, err)
+	}
+}
+
 // The 1.6.0 backfill moves every SSO-protected route to strict mode. It runs
 // against live rows, so it is exercised the way an upgrade meets them: schema
 // at the migration before it, real routes, then the migration on top.

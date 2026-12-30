@@ -95,7 +95,8 @@ func TestHTMLEscapeBraces(t *testing.T) {
 }
 
 func TestSSOCopyHeadersDropsInvalidNames(t *testing.T) {
-	out := emitted(t, ssoCopyHeadersHandle([]string{"X-User", "X-{env.X}", "Bad Header", "X-Groups"}))
+	h, _ := ssoCopyHeadersHandle([]string{"X-User", "X-{env.X}", "Bad Header", "X-Groups"})
+	out := emitted(t, h)
 	assertNoUnsafePlaceholder(t, "sso copy headers", out)
 	if !strings.Contains(out, "x-user") || !strings.Contains(out, "x-groups") || strings.Contains(out, "bad header") {
 		t.Fatalf("unexpected header set: %s", out)

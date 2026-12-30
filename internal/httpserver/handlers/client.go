@@ -23,6 +23,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/accesslog"
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/deployment"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
@@ -1001,7 +1002,7 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(newPath, "/") {
 			newPath = "/" + newPath
 		}
-		if strings.Contains(newPath, "..") {
+		if strings.Contains(newPath, "..") || !caddyapi.ValidPathMatcher(newPath) {
 			redirectWithFlash(w, r, editURL, "", "invalid path prefix")
 			return
 		}
@@ -1150,7 +1151,7 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 
 func mapRouteErr(err error) string {
 	switch {
-	case errors.As(err, &reseller.ErrPlanBounds{}):
+	case errors.Is(err, routes.ErrUnsafePlaceholder), errors.As(err, &reseller.ErrPlanBounds{}):
 		return err.Error()
 	case errors.Is(err, routes.ErrPortOutOfRange):
 		return "Port is outside your allowed range."

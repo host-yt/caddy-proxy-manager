@@ -176,6 +176,50 @@ func TestBuildRouteEmptiesStoredCredentialPlaceholder(t *testing.T) {
 	}
 }
 
+func TestBuildRouteEscapesUnmatchedStoredPathBraces(t *testing.T) {
+	r := Route{
+		ID: "1", Hosts: []string{"app.example.com"}, UpstreamIP: "10.0.0.1", UpstreamPort: 80,
+		PathPrefix: "/api}", SSOProviderURL: "https://sso.example.com", SSOPaths: []string{"/private{/*"},
+		PortalProtect: true, PortalDial: "panel:8080", PortalPublicPaths: []string{"/public}x{/*"},
+	}
+	out := mustJSON(r)
+	for _, path := range []string{"/api%7D*", "/private%7B/*", "/public%7Dx%7B/*"} {
+		if !strings.Contains(out, path) {
+			t.Errorf("missing literal matcher %q: %s", path, out)
+		}
+	}
+	if r.SSOPaths[0] != "/private{/*" || r.PortalPublicPaths[0] != "/public}x{/*" {
+		t.Error("rendering changed the stored matchers")
+	}
+	for _, path := range []string{"/x{", "/x}", "/x%7B{env.X}", "/x}{{http.request.uri}"} {
+		if ValidPathMatcher(path) {
+			t.Errorf("new write accepted %q", path)
+		}
+	}
+}
+
+func TestBuildRouteQuarantinesStoredPathMatchers(t *testing.T) {
+	const path = "/api/{env.X}"
+	for name, r := range map[string]Route{
+		"prefix":   {PathPrefix: path},
+		"external": {PathPrefix: path, External: true, StripPathPrefix: true},
+		"location": {LocationRules: []LocationRule{{Path: path, Action: "block"}}},
+		"mixed":    {LocationRules: []LocationRule{{Path: "/x}{" + path, Action: "block"}}},
+		"sso":      {SSOProviderURL: "https://sso.example.com", SSOPaths: []string{path}},
+		"portal":   {PortalProtect: true, PortalDial: "panel:8080", PortalPublicPaths: []string{path}},
+	} {
+		r.ID, r.Hosts = "1", []string{"app.example.com"}
+		r.UpstreamIP, r.UpstreamPort = "10.0.0.1", 80
+		out := mustJSON(r)
+		if strings.Contains(out, "{env.X}") || !strings.Contains(out, `"X-Hpg-Quarantine":["placeholder"]`) {
+			t.Errorf("%s: expected a safe deny route, got %s", name, out)
+		}
+		if r.PathPrefix != "" && !strings.Contains(out, "/api/%7Benv.X%7D") {
+			t.Errorf("%s: deny lost its path scope", name)
+		}
+	}
+}
+
 // Every other tenant string that ends up in a replacer-expanded position.
 func TestTenantTemplateQuarantineCoversAllSinks(t *testing.T) {
 	leak := "{file./etc/caddy/secrets.env}"
