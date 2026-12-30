@@ -3634,7 +3634,9 @@ const scopeClientLimit = 1000
 
 // Keep the statement independent of form data. Unused IN parameters bind
 // as NULL, so a partial page cannot match any additional clients.
-var deleteVisibleScopeSQL = "DELETE FROM admin_client_scope WHERE admin_user_id = ? AND client_id IN (" + placeholders(scopeClientLimit) + ")"
+var deleteVisibleScopeSQL = strings.Replace(
+	"DELETE FROM admin_client_scope WHERE admin_user_id = ? AND client_id IN (:clients)",
+	":clients", placeholders(scopeClientLimit), 1)
 
 func (h *AdminHandlers) loadScopeClientRows(ctx context.Context, db *sql.DB) ([]userScopeClientRow, error) {
 	rows, err := db.QueryContext(ctx,
@@ -5821,7 +5823,7 @@ func (h *AdminHandlers) saveOIDCSettings(ctx context.Context, db *sql.DB, plain,
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	if err := writeSettings(ctx, tx, plain, secret); err != nil {
 		return err
 	}

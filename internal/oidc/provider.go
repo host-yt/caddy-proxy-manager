@@ -34,7 +34,7 @@ type Config struct {
 	ProviderName  string // display label, e.g. "Authentik"
 	Issuer        string // e.g. https://authentik.example.com/application/o/hostyt/
 	ClientID      string
-	ClientSecret  string // decrypted
+	ClientSecret  string `json:"-"` // decrypted
 	RedirectURL   string // e.g. https://panel.example.com/auth/oidc/callback
 	DefaultRole   string // role assigned to auto-provisioned users
 	AutoProvision bool   // create local user on first login
@@ -337,17 +337,17 @@ func (s *Service) ConfigFrom(ctx context.Context, db interface {
 		return Config{}, err
 	}
 	c.Issuer = strings.TrimRight(c.Issuer, " \t\r\n")
-	// Hash the stored secret envelope, never its decrypted contents. The display
-	// label and spelling of default scopes do not affect authentication.
+	// The display label and spelling of default scopes do not affect authentication.
 	login := c
 	login.ProviderName = ""
-	login.ClientSecret = storedSecret
 	login.Scopes = strings.Join(resolveScopes(c.Scopes), " ")
 	data, err := json.Marshal(login)
 	if err != nil {
 		return Config{}, err
 	}
-	sum := sha256.Sum256(data)
+	// JSON excludes the decrypted secret. Bind the stored envelope separately
+	// so replacing it still requires a new successful sign-in.
+	sum := sha256.Sum256(append(data, storedSecret...))
 	c.LoginID = base64.RawURLEncoding.EncodeToString(sum[:])
 	return c, nil
 }
