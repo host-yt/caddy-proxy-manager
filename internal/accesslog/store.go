@@ -131,7 +131,7 @@ func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bin
 			}
 		}
 		if _, err := ins.ExecContext(ctx,
-			e.RouteID, e.TS, e.Method, e.URI, e.Status, e.LatencyMS, e.RemoteIP, e.UserAgent, e.BytesResp, e.BytesReq, e.Proto, e.Country, e.ASNOrg,
+			e.RouteID, e.TS, e.Method, RedactURI(e.URI), e.Status, e.LatencyMS, e.RemoteIP, e.UserAgent, e.BytesResp, e.BytesReq, e.Proto, e.Country, e.ASNOrg,
 		); err != nil {
 			return err
 		}

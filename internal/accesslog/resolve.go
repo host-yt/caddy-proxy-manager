@@ -35,7 +35,7 @@ type NodeRouteIndex map[string][]routeEntry
 // pending, unverified claim on a hostname (a tenant's host under someone's
 // wildcard, the panel host, a longer path prefix) would receive - and expose to
 // its owner - log lines for traffic another route really served.
-func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRouteIndex, error) {
+func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64, panelHost string) (NodeRouteIndex, error) {
 	idx := NodeRouteIndex{}
 	if db == nil || nodeID <= 0 {
 		return idx, nil
@@ -68,6 +68,10 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRout
 			idx.add(a, ent)
 		}
 	}
+	// A nil list reserves the self-route ahead of exact and wildcard matches.
+	if host := NormalizeHost(panelHost); host != "" {
+		idx[host] = nil
+	}
 	for _, list := range idx {
 		sort.SliceStable(list, func(a, b int) bool { return len(list[a].prefix) > len(list[b].prefix) })
 	}
@@ -75,11 +79,17 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRout
 }
 
 func (idx NodeRouteIndex) add(host string, ent routeEntry) {
-	host = strings.ToLower(strings.TrimSpace(host))
+	host = NormalizeHost(host)
 	if host == "" {
 		return
 	}
 	idx[host] = append(idx[host], ent)
+}
+
+// NormalizeHost gives both telemetry indexes the same host-only comparison.
+func NormalizeHost(host string) string {
+	host = stripPort(strings.TrimSpace(host))
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 }
 
 // Resolve maps one log line's Host and request URI to a route id served by the
@@ -88,8 +98,8 @@ func (idx NodeRouteIndex) add(host string, ent routeEntry) {
 // false when this node serves no route for that host, in which case the line is
 // dropped rather than attributed to somebody else's route.
 func (idx NodeRouteIndex) Resolve(host, uri string) (int64, bool) {
-	host = strings.ToLower(strings.TrimSpace(stripPort(host)))
-	if host == "" {
+	host = NormalizeHost(host)
+	if entries, found := idx[host]; host == "" || (found && entries == nil) {
 		return 0, false
 	}
 	path := uri

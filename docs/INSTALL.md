@@ -103,6 +103,16 @@ has a certificate, `https://<APP_URL>/install` works too. A plain-HTTP request
 to any other address gets a `403` with these instructions;
 `INSTALL_ALLOW_PLAINTEXT=1` lifts that (only on a network you trust).
 
+**Set `INSTALL_TOKEN` before installation whenever anything sits in front of
+the panel.** Keep it set for Compose installs. With an empty token, the wizard
+requires a loopback peer, a loopback Host and no forwarding headers to proceed
+past welcome. It cannot detect a proxy that adds no forwarding headers. A
+local proxy that also sends a loopback Host can pass these checks.
+
+If saving the first admin step fails, retry with the original email and
+password. If the account is inactive, reactivate it first. The wizard never
+creates a second `super_admin`.
+
 The wizard is only reachable while `INSTALLED=0`. It flips itself to `1` on completion.
 
 ### 2.5 Full vs Lite stack
@@ -247,7 +257,7 @@ password empty in the Add client form and the customer gets a set-password link,
 | `SESSION_COOKIE_SAMESITE` | `lax` | SameSite policy: `lax`, `strict`, or `none` |
 | `CSRF_COOKIE_NAME` | `hpg_csrf` | CSRF cookie name |
 | `RATE_LIMIT_LOGIN_PER_MIN` | `10` | Max login attempts per IP per minute |
-| `RATE_LIMIT_ASK_PER_MIN` | `120` | Max On-Demand TLS ask requests per minute |
+| `RATE_LIMIT_ASK_PER_MIN` | `120` | Per-IP budget per minute for uncached TLS asks. Above the limit, only primary domains, verified aliases and WSS hosts in the shared snapshot receive a live check. |
 
 ### CAPTCHA (optional)
 

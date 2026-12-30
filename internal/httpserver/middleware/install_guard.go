@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -13,7 +14,7 @@ import (
 //   - If INSTALL_TOKEN env var is set, every state-changing request must
 //     present a matching `install_token` form field, `X-Install-Token`
 //     header, or `hpg_install_token` cookie. Non-matching → 403.
-//   - If INSTALL_TOKEN is empty *and* the request RemoteAddr is loopback,
+//   - If INSTALL_TOKEN is empty and both peer and Host are direct loopback,
 //     the request is allowed (operator did `ssh + port-forward + 127.0.0.1`).
 //   - Otherwise (no token, request not loopback) → 403 with instructions.
 //   - Cross-origin state-changing requests → 403 (installer CSRF).
@@ -87,7 +88,8 @@ func installAuthorized(r *http.Request, expectedToken string) bool {
 	if expectedToken != "" {
 		return installTokenOK(r, expectedToken)
 	}
-	return isLoopback(r.RemoteAddr) && !viaProxy(r)
+	peer := net.ParseIP(stripPort(r.RemoteAddr))
+	return peer != nil && peer.IsLoopback() && loopbackHost(r.Host) && !viaProxy(r)
 }
 
 func installTokenOK(r *http.Request, expected string) bool {
@@ -116,22 +118,13 @@ func installTokenOK(r *http.Request, expected string) bool {
 // bypass when RemoteAddr is only loopback because a co-resident proxy
 // terminated the real (possibly external) client.
 func viaProxy(r *http.Request) bool {
-	return r.Header.Get("X-Forwarded-For") != "" ||
-		r.Header.Get("X-Real-IP") != "" ||
-		r.Header.Get("Forwarded") != ""
-}
-
-func isLoopback(remote string) bool {
-	host := remote
-	if i := strings.LastIndexByte(host, ':'); i > 0 {
-		host = host[:i]
-	}
-	host = strings.Trim(host, "[]")
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return host == "localhost"
-	}
-	return ip.IsLoopback()
+	return len(r.Header.Values("X-Forwarded-For")) > 0 ||
+		len(r.Header.Values("X-Forwarded-Host")) > 0 ||
+		len(r.Header.Values("X-Real-IP")) > 0 ||
+		len(r.Header.Values("Forwarded")) > 0 ||
+		len(r.Header.Values("X-Forwarded-Proto")) > 0 ||
+		len(r.Header.Values("True-Client-IP")) > 0 ||
+		len(r.Header.Values("CF-Connecting-IP")) > 0
 }
 
 // InstallTransportGuard refuses the not-yet-installed wizard (pages included,
@@ -158,14 +151,22 @@ func InstallTransportGuard(installed func() bool, allowPlaintext bool) func(http
 // (the browser talked to its own machine). A spoofed header only affects the
 // spoofer's own request, which is not what this guards.
 func installTransportSecure(r *http.Request) bool {
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		return true
-	}
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") || loopbackHost(r.Host)
+}
+
+func loopbackHost(host string) bool {
+	bracketed := strings.HasPrefix(host, "[")
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
 		host = h
+	} else if bracketed && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
 	}
-	host = strings.Trim(host, "[]")
+	if bracketed && !strings.Contains(host, ":") {
+		return false
+	}
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}

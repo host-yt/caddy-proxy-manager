@@ -707,7 +707,7 @@ func buildRoute(r Route) map[string]any {
 			"handler": "headers",
 			"request": map[string]any{
 				"delete": []string{"True-Client-IP", "X-Real-IP"},
-				"set":    map[string]any{"X-Real-IP": []string{"{http.request.client_ip}"}},
+				"set":    map[string]any{"X-Real-IP": []string{"{http.vars.client_ip}"}},
 			},
 		})
 	}
@@ -807,7 +807,7 @@ func buildRoute(r Route) map[string]any {
 		// client_ip, not remote.host: behind a trusted proxy (Cloudflare) every
 		// visitor shares the edge IP and would share one bucket. Falls back to
 		// the peer address when no trusted_proxies is configured.
-		key := firstNonEmpty(r.RateLimitKey, "{http.request.client_ip}")
+		key := firstNonEmpty(r.RateLimitKey, "{http.vars.client_ip}")
 		handlers = append(handlers, map[string]any{
 			"handler": "rate_limit",
 			"rate_limits": map[string]any{
@@ -1030,7 +1030,7 @@ func buildRoute(r Route) map[string]any {
 				"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
 				"X-Forwarded-Host":   []string{"{http.request.host}"},
 				"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
-				"X-Real-IP":          []string{"{http.request.client_ip}"},
+				"X-Real-IP":          []string{"{http.vars.client_ip}"},
 			}, "Content-Length"),
 			"handle_response": hrHandlers,
 		})
@@ -2236,7 +2236,7 @@ func buildPortalForwardAuth(r Route) []any {
 		"X-Forwarded-Uri":    []string{"{http.request.orig_uri}"},
 		"X-Forwarded-Host":   []string{"{http.request.host}"},
 		"X-Forwarded-Proto":  []string{"{http.request.scheme}"},
-		"X-Real-IP":          []string{"{http.request.client_ip}"},
+		"X-Real-IP":          []string{"{http.vars.client_ip}"},
 	}
 	// Name the route this gate guards: host+path alone can resolve to another
 	// route (e.g. a public one on a different node). Always `set`, even when

@@ -132,7 +132,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(b, &line); err != nil {
 			continue // skip malformed line, keep ingesting the rest
 		}
-		if e, ok := toEntry(idx, line); ok {
+		if e, ok := h.lineEntry(idx, line); ok {
 			batch = append(batch, e)
 		}
 	}
@@ -174,15 +174,25 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Keep a single conversion failure local to its line so retries can advance.
+func (h *IngestHandler) lineEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
+	defer func() {
+		if recover() != nil && h.Logger != nil {
+			h.Logger.Warn("accesslog skipped malformed line")
+		}
+	}()
+	return toEntry(idx, line)
+}
+
 // toEntry attributes and sanitises one log line. Values are clamped to the
 // column ranges so one odd line cannot fail (and so wedge) a whole batch.
 func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 	// Caddy logs the host as request.host (top-level), not in headers.
 	// Fall back to the Host header only for non-Caddy producers.
-	host := stripPort(line.Request.Host)
+	host := line.Request.Host
 	if host == "" {
 		if vals := line.Request.Headers["Host"]; len(vals) > 0 {
-			host = stripPort(vals[0])
+			host = vals[0]
 		}
 	}
 	if host == "" {
@@ -194,9 +204,12 @@ func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 	if !ok {
 		return Entry{}, false
 	}
-	ts := time.Unix(0, int64(line.TS*1e9))
-	if line.TS <= 0 || ts.Year() > 9999 {
-		ts = time.Now()
+	// As for WAF events, cap at receipt time. Compare before converting to
+	// int64 so even far-future dates cannot overflow Unix nanoseconds.
+	// ServeHTTP hashes the original body, so a replay keeps its batch ID.
+	ts := time.Now().UTC()
+	if ns := line.TS * 1e9; ns > 0 && ns < float64(ts.UnixNano()) {
+		ts = time.Unix(0, int64(ns))
 	}
 	ua := ""
 	if vals := line.Request.Headers["User-Agent"]; len(vals) > 0 {
@@ -244,10 +257,9 @@ func truncUTF8(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "")
 }
 
-// RedactURI drops the query of /api/wg/* requests: older installers carried
-// the tunnel bootstrap token there and the analytics store keeps full URIs.
+// Authentication and tunnel bootstrap queries can carry single-use tokens.
 func RedactURI(uri string) string {
-	if strings.HasPrefix(uri, "/api/wg/") {
+	if strings.HasPrefix(uri, "/api/wg/") || strings.HasPrefix(uri, "/auth/") {
 		if i := strings.IndexByte(uri, '?'); i >= 0 {
 			return uri[:i]
 		}
@@ -316,26 +328,14 @@ func resolveCountry(clientIP, remoteIP string) string {
 
 // stripPort removes the :port suffix from host:port strings.
 func stripPort(addr string) string {
-	for i := len(addr) - 1; i >= 0; i-- {
-		if addr[i] == ':' {
-			// IPv6 [::1]:port
-			if i > 0 && addr[0] == '[' {
-				return addr[1 : i-1]
-			}
-			// Disambiguate: if there's no dot in the prefix it might be
-			// pure IPv6 without brackets - leave it.
-			for j := 0; j < i; j++ {
-				if addr[j] == '.' || addr[j] == ']' {
-					return addr[:i]
-				}
-			}
-			// Numeric-only prefix = pure port with no host part; skip.
-			_, err := strconv.Atoi(addr[:i])
-			if err != nil {
-				return addr[:i]
-			}
-			return addr
-		}
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	if strings.HasPrefix(addr, "[") && strings.HasSuffix(addr, "]") {
+		addr = addr[1 : len(addr)-1]
+	}
+	if strings.ContainsAny(addr, "[]") {
+		return ""
 	}
 	return addr
 }

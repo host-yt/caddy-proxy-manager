@@ -631,6 +631,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		StreamRoutes:             streams,
 		ErrorBranding:            branding,
 		WstunnelRoute:            wstunnelRoute,
+		WstunnelRateLimit:        nodeHasRateLimit.Valid && nodeHasRateLimit.Bool,
 		AccessLogURL:             s.AccessLogURL,
 		MTLSFailOpen:             mtlsFailOpen,
 		PQCurveAvailable:         pqAvailable,
