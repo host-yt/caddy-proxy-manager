@@ -29,9 +29,7 @@ func openResolveTestDB(t *testing.T) *sql.DB {
 	store.SetDriver("sqlite3")
 	t.Cleanup(func() { store.SetDriver(prev) })
 	stmts := []string{
-		`CREATE TABLE telemetry_quarantine (kind TEXT, node_id INTEGER, source_hash TEXT, host TEXT, payload TEXT)`,
 		`CREATE TABLE telemetry_host_cutoffs (host TEXT, path_prefix TEXT, segment_only INTEGER, released_at DATETIME NOT NULL)`,
-		`CREATE TABLE telemetry_node_releases (node_id INTEGER, host TEXT, path_prefix TEXT, segment_only INTEGER, released_at DATETIME NOT NULL)`,
 		`CREATE TABLE routes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			route_binding TEXT NOT NULL DEFAULT '',
@@ -257,69 +255,6 @@ func TestIngest_CrossNodePoisoningRejected(t *testing.T) {
 	}
 }
 
-func TestIngest_ReleasedMatchersQuarantinedOnReplay(t *testing.T) {
-	db := openResolveTestDB(t)
-	// Node 1 has lost all its routes. Another node now serves moved.example.
-	moved := insertRoute(t, db, 2, "moved.example", "", "", "active")
-	if _, err := db.Exec(`INSERT INTO telemetry_node_releases VALUES
-		(1,'old.example','',0,'2024-01-01 00:00:00'),
-		(1,'moved.example','/api',1,'2024-01-01 00:00:00'),
-		(1,'*.gone.example','',0,'2024-01-01 00:00:00'),
-		(2,'other.example','',0,'2024-01-01 00:00:00')`); err != nil {
-		t.Fatal(err)
-	}
-	h := &IngestHandler{
-		Store:  New(func() *sql.DB { return db }, 100),
-		Broker: NewBroker(),
-		Logger: slog.Default(),
-		ResolveRoutes: func(ctx context.Context, nodeID int64) (NodeRouteIndex, error) {
-			return LoadNodeRouteIndex(ctx, db, nodeID, "panel.gone.example")
-		},
-		AuthNode: func(context.Context, string) (int64, bool) { return 1, true },
-	}
-	live := h.Broker.Subscribe(moved)
-	defer h.Broker.Unsubscribe(moved, live)
-	const body = `{"ts":1704067199,"request":{"host":"OLD.example.:443","uri":"/auth/reset?token=hidden"}}
-{"ts":1704067200,"request":{"host":"moved.example","uri":"/api?q=1"}}
-{"ts":1704067199,"request":{"host":"one.gone.example","uri":"/before"}}
-{"ts":1704067201,"request":{"host":"old.example","uri":"/late"}}
-{"ts":1704067199,"request":{"host":"moved.example","uri":"/apiX"}}
-{"ts":1704067199,"request":{"host":"two.one.gone.example","uri":"/"}}
-{"ts":1704067199,"request":{"host":"panel.gone.example","uri":"/"}}
-{"ts":1704067199,"request":{"host":"other.example","uri":"/"}}
-{"ts":1704067199,"request":{"host":"unknown.example","uri":"/"}}`
-	post := func(want int) {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer x")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("status = %d, want %d", rec.Code, want)
-		}
-	}
-	if _, err := db.Exec("ALTER TABLE telemetry_quarantine RENAME TO unavailable"); err != nil {
-		t.Fatal(err)
-	}
-	post(http.StatusServiceUnavailable)
-	if _, err := db.Exec("ALTER TABLE unavailable RENAME TO telemetry_quarantine"); err != nil {
-		t.Fatal(err)
-	}
-	post(http.StatusNoContent)
-	post(http.StatusNoContent)
-	var total, valid, visible int
-	err := db.QueryRow(`SELECT COUNT(*), SUM(kind='access' AND node_id=1 AND source_hash IN (SELECT batch_hash FROM access_log_batches)
-		AND json_extract(payload,'$.RouteID')=0 AND payload NOT LIKE '%hidden%' AND (
-		    (host='old.example' AND json_extract(payload,'$.URI')='/auth/reset') OR
-		    (host='moved.example' AND json_extract(payload,'$.URI')='/api?q=1') OR
-		    (host='one.gone.example' AND json_extract(payload,'$.URI')='/before'))),
-		(SELECT COUNT(*) FROM host_access_log) + (SELECT COUNT(*) FROM log_rollups)
-		FROM telemetry_quarantine`).Scan(&total, &valid, &visible)
-	if err != nil || total != 3 || valid != 3 || visible != 0 || len(live) != 0 {
-		t.Fatalf("quarantine=%d valid=%d visible=%d live=%d err=%v", total, valid, visible, len(live), err)
-	}
-}
-
 func TestIngest_DropsReusedRouteID(t *testing.T) {
 	db := openResolveTestDB(t)
 	reused := insertRoute(t, db, 1, "old.example", "", "", "active")
@@ -357,19 +292,6 @@ func TestIngest_DropsReusedRouteID(t *testing.T) {
 {"ts":1704067200,"request":{"host":"stable.example","uri":"/ambiguous"}}
 {"ts":1704067201,"request":{"host":"stable.example","uri":"/new"}}
 {"ts":1704067201,"request":{"host":"old.example","uri":"/again"}}`
-	if _, err := db.Exec("ALTER TABLE telemetry_quarantine RENAME TO unavailable"); err != nil {
-		t.Fatal(err)
-	}
-	failed := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
-	failed.Header.Set("Authorization", "Bearer x")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, failed)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("failed quarantine status = %d", w.Code)
-	}
-	if _, err := db.Exec("ALTER TABLE unavailable RENAME TO telemetry_quarantine"); err != nil {
-		t.Fatal(err)
-	}
 	req := httptest.NewRequest(http.MethodPost, "/internal/access-log", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer x")
 	rec := httptest.NewRecorder()

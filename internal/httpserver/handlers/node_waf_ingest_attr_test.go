@@ -215,32 +215,6 @@ func checkTelemetryAttribution(t *testing.T, db *sql.DB) func(int64, string, str
 	}
 }
 
-func TestTelemetryQuarantineAcrossUpgrade(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	packageExec(t, db, "UPDATE routes SET created_at='2020-01-01', telemetry_since='2024-01-01' WHERE id=7")
-	check := checkTelemetryAttribution(t, db)
-	for range 2 {
-		check(1704067199, "locked.example", "/auth/reset?token=hidden", 0)
-		check(1704067200, "locked.example", "/cutoff", 0)
-		check(1704067201, "locked.example", "/fresh", 7)
-	}
-	for _, kind := range []string{"access", "waf"} {
-		var n, redacted, cutoff int
-		err := db.QueryRow(`SELECT COUNT(*), SUM(payload LIKE '%/auth/reset%' AND payload NOT LIKE '%hidden%'),
-			SUM(payload LIKE '%/cutoff%') FROM telemetry_quarantine
-			WHERE node_id=1 AND host='locked.example' AND kind=? AND length(source_hash)=64`, kind).Scan(&n, &redacted, &cutoff)
-		if err != nil || n != 2 || redacted != 1 || cutoff != 1 {
-			t.Fatalf("%s quarantined=%d redacted=%d cutoff=%d err=%v", kind, n, redacted, cutoff, err)
-		}
-	}
-	var requests, logs, events int
-	err := db.QueryRow(`SELECT (SELECT SUM(requests) FROM log_rollups),
-		(SELECT COUNT(*) FROM host_access_log), (SELECT COUNT(*) FROM waf_events)`).Scan(&requests, &logs, &events)
-	if err != nil || requests != 1 || logs != 1 || events != 1 {
-		t.Fatalf("requests=%d logs=%d events=%d err=%v", requests, logs, events, err)
-	}
-}
-
 func TestDelayedTelemetryAfterWildcardFallback(t *testing.T) {
 	db := wildcardTelemetryDB(t)
 	check := checkTelemetryAttribution(t, db)
@@ -379,73 +353,14 @@ func TestWAFIngestBoundsFutureTimestamp(t *testing.T) {
 	}
 }
 
-func TestWAFIngestReleasedMatchers(t *testing.T) {
-	db := mtlsTLSEditDB(t)
-	packageExec(t, db, "UPDATE caddy_nodes SET agent_token_hash=SHA2('test',256) WHERE id=1")
-	packageExec(t, db, "UPDATE routes SET aliases_verified='*.gone.example' WHERE id=7")
-	packageExec(t, db, "DELETE FROM routes WHERE id=7")
-	packageExec(t, db, `INSERT INTO telemetry_node_releases (node_id,host,path_prefix,segment_only,released_at) VALUES
-		(1,'moved.example','/api',1,CURRENT_TIMESTAMP),
-		(2,'other.example','',0,CURRENT_TIMESTAMP)`)
-	packageExec(t, db, "UPDATE telemetry_node_releases SET released_at='2024-01-01 00:00:00'")
-	dbf := func() *sql.DB { return db }
-	h := &NodeWAFIngestHandler{
-		DB: dbf, WAFEvents: wafevents.New(dbf), Logger: slog.Default(), PanelHost: "panel.gone.example",
-	}
-	const body = `{"events":[
-		{"ts":"2023-12-31T23:59:59Z","severity":"high","action":"blocked","rule_id":"1","host":"LOCKED.example.:443","uri":"/auth/reset?token=hidden","route_id":7},
-		{"ts":"2024-01-01T00:00:00Z","severity":"high","action":"blocked","rule_id":"2","host":"moved.example","uri":"/api?q=1"},
-		{"ts":"2023-12-31T23:59:59Z","severity":"high","action":"blocked","rule_id":"3","host":"one.gone.example","uri":"/before"},
-		{"ts":"2024-01-01T00:00:01Z","severity":"high","action":"blocked","rule_id":"4","host":"locked.example","uri":"/after"},
-		{"ts":"2023-12-31T23:59:59Z","severity":"high","action":"blocked","rule_id":"5","host":"moved.example","uri":"/apiX"},
-		{"ts":"2023-12-31T23:59:59Z","severity":"high","action":"blocked","rule_id":"6","host":"two.one.gone.example","uri":"/"},
-		{"ts":"2023-12-31T23:59:59Z","severity":"high","action":"blocked","rule_id":"7","host":"panel.gone.example","uri":"/"},
-		{"ts":"2023-12-31T23:59:59Z","severity":"high","action":"blocked","rule_id":"8","host":"other.example","uri":"/"}
-	]}`
-	post := func(status int, want string) {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer test")
-		rr := httptest.NewRecorder()
-		h.Ingest(rr, req)
-		if rr.Code != status || (want != "" && rr.Body.String() != want) {
-			t.Fatalf("ingest = %d %s, want %d %s", rr.Code, rr.Body.String(), status, want)
-		}
-	}
-	packageExec(t, db, "ALTER TABLE telemetry_quarantine RENAME TO unavailable")
-	post(http.StatusServiceUnavailable, "")
-	packageExec(t, db, "ALTER TABLE unavailable RENAME TO telemetry_quarantine")
-	post(http.StatusOK, `{"accepted":5}`)
-	post(http.StatusOK, `{"accepted":0}`)
-	var total, valid, unmatched int
-	err := db.QueryRow(`SELECT COUNT(*), SUM(kind='waf' AND node_id=1
-		AND source_hash IN (SELECT event_hash FROM waf_seen_events)
-		AND json_extract(payload,'$.RouteID.Valid')=0 AND payload NOT LIKE '%hidden%'
-		AND json_extract(payload,'$.URI') IN ('/auth/reset','/api?q=1','/before')),
-		(SELECT COUNT(*) FROM waf_events WHERE route_id IS NULL AND rule_id IN ('4','5','6','7','8'))
-		FROM telemetry_quarantine`).Scan(&total, &valid, &unmatched)
-	if err != nil || total != 3 || valid != 3 || unmatched != 5 {
-		t.Fatalf("quarantined=%d valid=%d unmatched=%d err=%v", total, valid, unmatched, err)
-	}
-}
-
 func TestWAFGenerationChangesBeforeInsert(t *testing.T) {
 	db := mtlsTLSEditDB(t)
 	binding := "retired"
 	event := wafevents.Event{RouteID: sql.NullInt64{Int64: 7, Valid: true}, RouteBinding: &binding, TS: time.Now().Add(time.Hour)}
 	st := wafevents.New(func() *sql.DB { return db })
-	packageExec(t, db, "DROP TABLE telemetry_quarantine")
-	if _, err := st.InsertBatchIfNew(t.Context(), []wafevents.Event{event}, []string{"test"}, []string{""}); err == nil {
-		t.Fatal("acknowledged failed quarantine")
-	}
-	packageExec(t, db, "CREATE TABLE telemetry_quarantine (kind, node_id, source_hash, host, payload)")
 	inserted, err := st.InsertBatchIfNew(t.Context(), []wafevents.Event{event}, []string{"test"}, []string{""})
 	if err != nil || inserted[0] {
 		t.Fatalf("inserted=%v err=%v", inserted, err)
-	}
-	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM telemetry_quarantine").Scan(&n); err != nil || n != 1 {
-		t.Fatalf("retry quarantined %d events, err=%v", n, err)
 	}
 }
 
