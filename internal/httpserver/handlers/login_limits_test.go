@@ -88,6 +88,33 @@ func TestLoginCaptchaPanelOnly(t *testing.T) {
 	}
 }
 
+func TestPasswordLoginPolicyInTransaction(t *testing.T) {
+	_, db := registerTestHandlers(t, "password-policy.db")
+	ctx := context.Background()
+	const key = "oidc.password_login_disabled"
+	packageExec(t, db, store.UpsertSettingSQL(), key, "0", 0)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, store.UpsertSettingSQL(), key, "1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := passwordLoginAllowed(ctx, tx, "client"); err != nil || allowed {
+		t.Fatalf("client with pending SSO-only policy: allowed=%v err=%v", allowed, err)
+	}
+	if allowed, err := passwordLoginAllowed(ctx, tx, "admin"); err != nil || !allowed {
+		t.Fatalf("admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := passwordLoginAllowed(ctx, db, "client"); err != nil || !allowed {
+		t.Fatalf("client after rollback: allowed=%v err=%v", allowed, err)
+	}
+}
+
 func TestPortalPasswordPolicy(t *testing.T) {
 	f := newSMSPortalFixture(t, "policy@example.com")
 	ctx := context.Background()

@@ -378,10 +378,12 @@ func passwordLoginAllowed(ctx context.Context, db rowQuerier, role string) (bool
 	if role == "admin" {
 		return true, nil
 	}
-	query := "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1"
-	if _, inTx := db.(*sql.Tx); inTx {
+	const policySQL = "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1"
+	const lockedPolicySQL = policySQL + " FOR UPDATE"
+	query := policySQL
+	if _, inTx := db.(*sql.Tx); inTx && store.ForUpdate() != "" {
 		// Keep the policy stable until recovery or invitation creation commits.
-		query += store.ForUpdate()
+		query = lockedPolicySQL
 	}
 	var flag string
 	err := db.QueryRowContext(ctx, query).Scan(&flag)
