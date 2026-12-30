@@ -754,7 +754,8 @@ pushing a resync.
 #### `GET /api/v1/routes/{id}/access-logs`
 
 Recent access-log entries of a route, newest first. `?limit=` (default 100, max 500).
-Same tenant boundary as `GET /api/v1/routes/{id}`.
+Same tenant boundary as `GET /api/v1/routes/{id}`. New entries exclude the panel host.
+Access logs and WAF events omit query strings under `/auth/` and `/api/wg/`.
 
 ```json
 { "access_logs": [ { "id": 1, "ts": "2026-01-15T08:30:00Z", "method": "GET", "uri": "/", "status": 200, "latency_ms": 12, "remote_ip": "203.0.113.5", "user_agent": "curl/8" } ] }
@@ -763,6 +764,8 @@ Same tenant boundary as `GET /api/v1/routes/{id}`.
 #### `GET /api/v1/routes/{id}/waf-events`
 
 WAF events of a route, newest first. Same tenant boundary as `GET /api/v1/routes/{id}`.
+Each reporting node retains its last 10,000 inserts for the route. Future event
+times are capped at ingestion time.
 
 Query: `limit` (1-500, default 50), `offset`, `severity`, `action` (`blocked`/`detected`),
 `rule_id` (substring), `remote_ip`, `from` / `to` (RFC 3339 or `YYYY-MM-DD`, inclusive).

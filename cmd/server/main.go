@@ -450,7 +450,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		Broker: alBroker,
 		Logger: logger,
 		ResolveRoutes: func(ctx context.Context, nodeID int64) (accesslog.NodeRouteIndex, error) {
-			return accesslog.LoadNodeRouteIndex(ctx, wizard.DB(), nodeID)
+			return accesslog.LoadNodeRouteIndex(ctx, wizard.DB(), nodeID, routesSvc.PanelPublicHost)
 		},
 		// Validate the per-node agent token against caddy_nodes.agent_token_hash,
 		// the same credential the WG/stats node endpoints use, and return the
@@ -932,7 +932,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		NodePSK:         pskH,
 		WGBoot:          wgBootH,
 		NodeGeoIP:       &handlers.NodeGeoIPHandler{DB: wizard.DB, Logger: logger},
-		NodeWAFIngest:   &handlers.NodeWAFIngestHandler{DB: wizard.DB, WAFEvents: wafStore, Logger: logger, Metrics: mtr},
+		NodeWAFIngest:   &handlers.NodeWAFIngestHandler{DB: wizard.DB, WAFEvents: wafStore, Logger: logger, Metrics: mtr, PanelHost: routesSvc.PanelPublicHost},
 		TrustCFIP:       cfSvc.TrustConnectingIP,
 		Metrics:         mtr,
 		Health:          health,
