@@ -102,9 +102,11 @@ A reseller package: the aggregate quota + resource grant tier a reseller subscri
 - Node pool grants (`reseller_plan_node_groups`) - which node groups the reseller's services may be placed on
 - Feature grants (`reseller_plan_features`) - which features (`ssl`, `wildcard`, `websocket`, `path`, `external`, `waf`, `geo`, `l4`, `cache`, `rate_limit`, `dns01`, `weighted_lb`, `egress`) a package includes
 
-Route creation and API or client portal edits check package grants for reseller admins, scoped admins and clients, including on global service plans. Platform admins are exempt. Existing hosts continue running. Edits may keep or narrow existing features. Adding a hostname or expanding a path requires grants for the expanded use. Wildcard certificates require both `wildcard` and `dns01`. A reseller needs `egress` to enable custom outbound addresses in a service plan. An absent package grants no features.
+Host and stream creation and edits check package grants for reseller admins, scoped admins and clients, including on global service plans. Platform admins are exempt. Existing hosts and streams continue running. Edits may keep or narrow existing features. Adding a hostname, expanding a path or listener match, or changing the listener port requires grants for the expanded use. Wildcard certificates require both `wildcard` and `dns01`. A reseller needs `egress` to enable custom outbound addresses in a service plan. An absent package grants no features.
 
-The platform reserves `_admin-self` and numeric pool suffixes for self-provisioning. New internal plans support external origins.
+The platform reserves `_admin-self` and numeric pool suffixes for self-provisioning. New internal plans support external origins. A failed host, import or stream creation rolls back any new service.
+
+Host clones require self-provisioning permission and current feature grants. A clone starts disabled with a fresh DNS challenge and reserves node capacity and, for internal proxies, a free service port. Check the port, save the hostname, verify the TXT record and enable the host. Hosts with an expiration date cannot be cloned.
 
 Package management is platform-admin only; a super_admin must grant a package before a reseller can author its own plans.
 
@@ -113,7 +115,7 @@ Package management is platform-admin only; a super_admin must grant a package be
 A business limit, not a security boundary - tenant isolation is a separate concern (see Roles/scoping). Enforced at three create surfaces for any client/service/route owned by a reseller with a subscribed package:
 - **Client creation** - rejected once the reseller's client count reaches `max_clients`
 - **Service creation** - rejected once the reseller's service count reaches `max_services_total`. When `overselling_allowed` is off, the new service's plan `max_domains` must also fit the package's remaining `max_domains_total` allocation
-- **Route creation** - the service route count is checked against the plan's `max_domains` and the reseller's total route count against `max_domains_total`
+- **Route creation and cloning** - the service route count is checked against the plan's `max_domains` and the reseller's total route count against `max_domains_total`
 
 A reseller without a package and a platform-direct client (`reseller_id IS NULL`) have no aggregate quotas.
 
