@@ -78,9 +78,8 @@ func (s *Service) screenHTTPTargets(ctx context.Context, nodeID int64, built []c
 type screenMode int
 
 const (
-	modePin     screenMode = iota // dialed and pinnable: resolve, screen, emit the address
-	modeScreen                    // dialed but not pinnable: resolve and screen, emit the name
-	modeLiteral                   // unused primary: deny set only
+	modePin    screenMode = iota // dialed and pinnable: resolve, screen, emit the address
+	modeScreen                   // dialed but not pinnable: resolve and screen, emit the name
 )
 
 type pinFunc func(string, int) (pinEntry, error)
@@ -325,7 +324,7 @@ func (s *Service) savePinRound(nodeID int64, results map[pinTarget]*pinLookup) b
 
 func needsPrimary(ctx context.Context, infra *streamguard.InfraTargets, r caddyapi.Route, pin pinFunc, lookup hostLookup, owners *tunnelOwners, client int64) bool {
 	screen := screenerFor(ctx, infra, r, pin, lookup, owners, client)
-	if screenSSO(&r, screen) != nil || screenEmitted(infra, r.UpstreamIP, r.UpstreamPort) != nil {
+	if screenSSO(&r, screen) != nil {
 		return false
 	}
 	// Match emission: only mixed-name HTTPS pools retain all answers.
@@ -544,14 +543,15 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			submit(func() { resolverErr = owners.checkHost(dnsCtx, lookup, client, resolver) })
 		}
 		poolActive := !dynamic && activePool(r)
-		primaryMode := modePin
-		if poolActive {
-			primaryMode = modeLiteral
-		} else if dynamic && nodeResolvesHost(r, r.UpstreamIP) {
-			primaryMode = modeScreen
+		// A static pool only needs the primary if every member is refused.
+		primary := result{addr: strings.TrimSpace(r.UpstreamIP)}
+		if !poolActive {
+			primaryMode := modePin
+			if dynamic && nodeResolvesHost(r, r.UpstreamIP) {
+				primaryMode = modeScreen
+			}
+			check(&primary, r.UpstreamIP, r.UpstreamPort, primaryMode)
 		}
-		var primary result
-		check(&primary, r.UpstreamIP, r.UpstreamPort, primaryMode)
 		poolMode := modePin
 		if !poolPinnable(r) {
 			poolMode = modeScreen
@@ -576,11 +576,9 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 			return reject("primary backend", err)
 		}
 		r.UpstreamIP, r.PinnedSNI = primary.addr, primary.sni
-		// The panel picked the address, so a stored resolver decides nothing:
-		// drop it rather than emit a dynamic upstream that is ignored. With a
-		// pool the resolver would instead override the pool and dial the
-		// deny-set-only primary name, so it goes there too.
-		if !nodeResolves(r) && (poolActive || net.ParseIP(r.UpstreamIP) != nil) {
+		// A stored resolver must never override a static pool and dial its
+		// unscreened primary. A panel-pinned address needs no resolver either.
+		if poolActive || (!nodeResolves(r) && net.ParseIP(r.UpstreamIP) != nil) {
 			r.BackendResolver, r.DNSResolverIP, r.DNSResolverViaWGPeerIP = "", "", ""
 		}
 		ups := r.Upstreams[:0:0]
@@ -604,9 +602,7 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 		}
 		r.Upstreams = ups
 		if poolActive && len(ups) == 0 {
-			// Every member dropped: the renderer falls back to the single
-			// dial, so the primary is dialed after all and must be pinned
-			// like any other live target, not just deny-set screened.
+			// The renderer now falls back to the single dial.
 			check(&primary, r.UpstreamIP, r.UpstreamPort, modePin)
 			pending.Wait()
 			if primary.err != nil {
@@ -718,10 +714,6 @@ func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyap
 		host = strings.TrimSpace(host)
 		if host == "" {
 			return host, "", nil
-		}
-		if mode == modeLiteral {
-			// A pool replaces this primary. Recheck if the pool empties.
-			return host, "", screenEmitted(infra, host, port)
 		}
 		// Legacy numeric peer addresses must be screened and dialed alike.
 		if a := tunnelAddr(host); a.IsValid() && net.ParseIP(host) == nil {

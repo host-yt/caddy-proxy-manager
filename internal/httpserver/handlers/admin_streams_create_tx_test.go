@@ -81,3 +81,41 @@ func TestStreamsCreateRollsBackOnUpstreamFailure(t *testing.T) {
 		t.Errorf("expected a generic failure redirect, got %d %q", rec.Code, loc)
 	}
 }
+
+func TestStreamHostMatchersOnCreateAndUpdate(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	h.Routes.Layer4ModuleAvailable = true
+	sess := &auth.Session{UserID: 1, Role: "super_admin"}
+	packageExec(t, db, `INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port)
+		VALUES (5,1,1,'tcp',15000,9000)`)
+	form := url.Values{
+		"listen_port": {"15001"}, "upstream_port": {"9000"}, "backend_ip": {"10.0.0.10"}, "node_id": {"1"},
+	}
+	for _, mode := range []string{"sni", "http_host"} {
+		form.Set("match_mode", mode)
+		for _, raw := range []string{"", "bad host", "db.example:80", "DB.example,db.example"} {
+			form.Set("match_values", raw)
+			for _, rec := range []*httptest.ResponseRecorder{
+				packagePost(h.StreamsCreate, sess, "", form),
+				packagePost(h.StreamsUpdate, sess, "5", form),
+			} {
+				if loc := rec.Header().Get("Location"); !strings.Contains(loc, "err=") {
+					t.Fatalf("%s %q accepted: %s", mode, raw, loc)
+				}
+			}
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes WHERE listen_port=15001").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("unexpected writes: count=%d err=%v", n, err)
+	}
+	form.Set("match_values", "DB.Example,*.example.org")
+	form.Set("upstreams_raw", "10.0.0.5:+80")
+	rec := packagePost(h.StreamsUpdate, sess, "5", form)
+	var values, address string
+	if err := db.QueryRow(`SELECT match_values, address FROM stream_routes s JOIN stream_upstreams u ON u.stream_route_id=s.id
+		WHERE s.id=5`).Scan(&values, &address); err != nil || values != "db.example,*.example.org" || address != "10.0.0.5:80" {
+		t.Fatalf("saved %q %q err=%v redirect=%s", values, address, err, rec.Header().Get("Location"))
+	}
+}

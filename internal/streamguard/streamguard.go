@@ -9,11 +9,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -36,9 +38,7 @@ type InfraTargets struct {
 	addrs map[netip.Addr]struct{}
 	nets  []netip.Prefix
 	hosts map[string]struct{}
-	// addrPorts are admin endpoints named by hostname: the resolved address on
-	// the endpoint's own port. Only that port - the address may be a shared
-	// host (host.docker.internal) that also runs customer backends.
+	// A control-plane service can share its address with customer backends.
 	addrPorts map[netip.AddrPort]struct{}
 	checkIP   func(netip.Addr) error
 }
@@ -101,7 +101,7 @@ func (t *InfraTargets) AddAdminURL(ctx context.Context, raw string) {
 	}
 }
 
-// blockedAt is Blocked plus the per-port admin endpoints; port 0 = not dialed.
+// blockedAt includes per-port endpoints. Port 0 means no dial yet.
 func (t *InfraTargets) blockedAt(host string, port int) bool {
 	if t.Blocked(host) {
 		return true
@@ -109,7 +109,7 @@ func (t *InfraTargets) blockedAt(host string, port int) bool {
 	if port <= 0 || port > 65535 {
 		return false
 	}
-	a, err := netip.ParseAddr(strings.TrimSpace(host))
+	a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	if err != nil {
 		return false
 	}
@@ -118,18 +118,24 @@ func (t *InfraTargets) blockedAt(host string, port int) bool {
 }
 
 // LoadInfraTargets builds the deny set from the node table and the WireGuard
-// control-plane settings. Any lookup error must abort the caller (fail closed).
+// control-plane settings. Database errors abort the screen.
 func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 	if db == nil {
 		return nil, errors.New("no db")
 	}
 	t := New()
+	// Service DNS must leave the full lookup budget for node admin URLs.
+	env := New()
+	var pending sync.WaitGroup
+	defer pending.Wait()
 	lookupCtx, cancel := context.WithTimeout(ctx, adminLookupTimeout)
 	defer cancel()
-	t.addEnvInfra(lookupCtx)
+	pending.Go(func() { env.addEnvInfra(lookupCtx, db) })
 	rows, err := db.QueryContext(ctx,
-		`SELECT COALESCE(public_ip,''), COALESCE(wg_ip,''), COALESCE(api_url,''),
-		        COALESCE(public_hostname,''), COALESCE(tunnel_subnet,'')
+		`SELECT CASE WHEN approved_at IS NOT NULL THEN COALESCE(public_ip,'') ELSE '' END,
+		        COALESCE(wg_ip,''), COALESCE(api_url,''),
+		        CASE WHEN approved_at IS NOT NULL THEN COALESCE(public_hostname,'') ELSE '' END,
+		        COALESCE(tunnel_subnet,'')
 		   FROM caddy_nodes`)
 	if err != nil {
 		return nil, err
@@ -172,7 +178,14 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 			}
 		}
 	}
-	return t, srows.Err()
+	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	pending.Wait()
+	maps.Copy(t.hosts, env.hosts)
+	maps.Copy(t.addrs, env.addrs)
+	maps.Copy(t.addrPorts, env.addrPorts)
+	return t, nil
 }
 
 // Add records an IP literal or a hostname.
@@ -336,5 +349,5 @@ func (t *InfraTargets) ScreenAndPinAddress(ctx context.Context, addr string) (st
 	if err != nil {
 		return "", err
 	}
-	return net.JoinHostPort(pinned, portStr), nil
+	return net.JoinHostPort(pinned, strconv.Itoa(port)), nil
 }

@@ -18,7 +18,7 @@ import (
 func TestHeaderWritePolicyMatchesEmission(t *testing.T) {
 	for _, bad := range []string{
 		"X-A: {vars.x}", "X-A: {time.now}", "X-A: {env.APP_SECRET}",
-		"{vars.name}: v",
+		"{vars.name}: v", "x-FoRwarded-For : client", "{http.request.host}: v",
 	} {
 		if _, err := parseHeaderLines(bad); err == nil {
 			t.Errorf("custom header %q must be refused at write time", bad)

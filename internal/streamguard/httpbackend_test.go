@@ -2,9 +2,13 @@ package streamguard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/netip"
 	"testing"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // HPG-SEC-001: the three HTTP upstream paths share this screener, so the whole
@@ -69,15 +73,30 @@ func TestScreenHTTPBackend(t *testing.T) {
 	}
 }
 
+// Only the pool's driver is needed. No connection is opened.
+func infraTestPool(t *testing.T, driver, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 // The deny set must also carry the services the panel itself talks to, by
 // service name - a tenant route to "caddy" would reach the admin API vhost.
 func TestEnvInfraDeniesControlPlaneServices(t *testing.T) {
+	withResolver(t, func(context.Context, string) ([]netip.Addr, error) {
+		return nil, errors.New("unavailable")
+	})
 	t.Setenv("CADDY_ADMIN_URL", "http://caddy:2019")
 	t.Setenv("APP_INTERNAL_HOST", "app")
 	t.Setenv("DB_HOST", "mariadb")
 	t.Setenv("REDIS_ADDR", "redis:6379")
+	db := infraTestPool(t, "mysql", "")
 	infra := New()
-	infra.addEnvInfra(context.Background())
+	infra.addEnvInfra(t.Context(), db)
 	for _, h := range []string{"caddy", "app", "mariadb", "redis"} {
 		if !infra.Blocked(h) {
 			t.Errorf("%q must be denied", h)
@@ -86,10 +105,151 @@ func TestEnvInfraDeniesControlPlaneServices(t *testing.T) {
 	// A DB on a shared LAN box must not take the whole host out of service.
 	t.Setenv("DB_HOST", "192.168.1.10")
 	shared := New()
-	shared.addEnvInfra(context.Background())
+	shared.addEnvInfra(t.Context(), db)
 	if shared.Blocked("192.168.1.10") {
 		t.Error("a bare DB IP must not deny the whole host")
 	}
+}
+
+func TestWizardMySQLReservationUsesPoolEndpoint(t *testing.T) {
+	t.Setenv("DB_HOST", "mariadb")
+	t.Setenv("DB_PORT", "3306")
+	t.Setenv("APP_INTERNAL_HOST", "app")
+	t.Setenv("REDIS_ADDR", "redis:6379")
+	t.Setenv("CADDY_ADMIN_URL", "")
+	withResolver(t, func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "mariadb":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.3")}, nil
+		case "wizard-db":
+			return []netip.Addr{netip.MustParseAddr("10.0.0.2")}, nil
+		}
+		return nil, errors.New("unavailable")
+	})
+	// Use the same DSN builder and pool as wizard setup and reconnect, without dialing.
+	dsn := installstate.BuildDSN(installstate.DBState{Host: "wizard-db", Port: 3307, Name: "panel"}, "")
+	db, err := store.NewMySQLPool(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ctx := t.Context()
+	infra := New()
+	infra.addEnvInfra(ctx, db)
+	for _, tc := range []struct {
+		host string
+		port int
+		deny bool
+	}{
+		{"mariadb", 3306, false},
+		{"172.18.0.3", 3306, false},
+		{"wizard-db", 3307, true},
+		{"wizard-db", 9000, true},
+		{"10.0.0.2", 3307, true},
+		{"10.0.0.2", 3306, false},
+	} {
+		_, streamErr := infra.ScreenAndPin(ctx, tc.host, tc.port)
+		httpErr := infra.ScreenHTTPBackend(ctx, tc.host, tc.port)
+		if (streamErr != nil) != tc.deny || (httpErr != nil) != tc.deny {
+			t.Errorf("%s:%d: deny=%v, stream=%v HTTP=%v", tc.host, tc.port, tc.deny, streamErr, httpErr)
+		}
+	}
+}
+
+func TestSQLiteAllowsUnrelatedMariaDBBackend(t *testing.T) {
+	// A wizard install can leave the environment at its MySQL defaults.
+	for _, k := range []string{"DB_DRIVER", "DB_HOST", "DB_PORT", "APP_INTERNAL_HOST", "REDIS_ADDR", "CADDY_ADMIN_URL"} {
+		t.Setenv(k, "")
+	}
+	addr := netip.MustParseAddr("172.18.0.3")
+	withResolver(t, func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host == "mariadb" {
+			return []netip.Addr{addr}, nil
+		}
+		return nil, errors.New("unavailable")
+	})
+	ctx := t.Context()
+	infra := New()
+	infra.addEnvInfra(ctx, infraTestPool(t, "sqlite", ":memory:"))
+	for _, host := range []string{"mariadb", addr.String()} {
+		if pin, err := infra.ScreenAndPin(ctx, host, 3306); err != nil || pin != addr.String() {
+			t.Errorf("stream backend %s: pin=%q err=%v", host, pin, err)
+		}
+		if err := infra.ScreenHTTPBackend(ctx, host, 3306); err != nil {
+			t.Errorf("HTTP backend %s: %v", host, err)
+		}
+	}
+	if !infra.Blocked("app") || !infra.Blocked("redis") {
+		t.Error("SQLite still needs panel and Redis reservations")
+	}
+}
+
+func TestMySQLSocketReservesNoTCPBackend(t *testing.T) {
+	t.Setenv("DB_HOST", "mariadb")
+	t.Setenv("DB_PORT", "3306")
+	t.Setenv("APP_INTERNAL_HOST", "app")
+	t.Setenv("REDIS_ADDR", "redis:6379")
+	t.Setenv("CADDY_ADMIN_URL", "")
+	withResolver(t, func(context.Context, string) ([]netip.Addr, error) {
+		return nil, errors.New("unavailable")
+	})
+	db, err := store.NewMySQLPool("unix(/run/mysql.sock)/panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	infra := New()
+	infra.addEnvInfra(t.Context(), db)
+	if infra.Blocked("mariadb") {
+		t.Error("Unix socket pool reserved the environment's MySQL host")
+	}
+}
+
+func TestEnvInfraDeniesPanelWithoutEnv(t *testing.T) {
+	for _, k := range []string{"APP_INTERNAL_HOST", "APP_INTERNAL_PORT", "DB_HOST", "DB_PORT", "REDIS_ADDR", "CADDY_ADMIN_URL"} {
+		t.Setenv(k, "")
+	}
+	withResolver(t, func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "app":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.2"), netip.MustParseAddr("fd00::2")}, nil
+		case "mariadb":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.3")}, nil
+		case "redis":
+			return []netip.Addr{netip.MustParseAddr("172.18.0.4")}, nil
+		}
+		return nil, errors.New("unavailable")
+	})
+	ctx := t.Context()
+	db := infraTestPool(t, "mysql", "")
+	infra := New()
+	infra.addEnvInfra(ctx, db)
+	check := func(host string, port int, deny bool) {
+		t.Helper()
+		_, pinErr := infra.ScreenAndPin(ctx, host, port)
+		for _, err := range []error{pinErr, infra.ScreenTarget(port, host), infra.ScreenHTTPBackend(ctx, host, port)} {
+			if (err != nil) != deny {
+				t.Errorf("host %s port %d: deny=%v, got %v", host, port, deny, err)
+			}
+		}
+	}
+	check("app", 8080, true)
+	for ip, port := range map[string]int{"172.18.0.2": 8080, "fd00::2": 8080, "::ffff:172.18.0.3": 3306, "172.18.0.4": 6379} {
+		check(ip, port, true)
+		check(ip, 9000, false)
+	}
+	t.Setenv("APP_INTERNAL_PORT", "8081")
+	t.Setenv("DB_HOST", "10.0.0.2")
+	t.Setenv("DB_PORT", "3307")
+	t.Setenv("REDIS_ADDR", "[fd00::3]:6380")
+	infra = New()
+	infra.addEnvInfra(ctx, db)
+	check("172.18.0.2", 8081, true)
+	check("172.18.0.2", 8080, false)
+	check("10.0.0.2", 3307, true)
+	check("10.0.0.2", 3306, false)
+	check("fd00::3", 6380, true)
+	check("fd00::3", 6379, false)
 }
 
 // The address the screen approved is the address the caller must dial:

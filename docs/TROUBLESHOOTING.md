@@ -193,9 +193,9 @@ the chain and the quarantine. To keep custom handlers, rewrite the chain against
 
 ## 3c. An L4 stream shows status `quarantined`
 
-Its destination was screened against the infrastructure deny set (managed node
-addresses, the WireGuard control-plane subnet, tunnel gateways, port 2019
-anywhere) and rejected, so the stream is no longer emitted. The reason is shown
+Check the destination against the [infrastructure deny set](SECURITY.md#deny-set).
+For SNI or HTTP host streams, correct any invalid or missing host matchers
+and save. The reason for quarantine is shown
 under the status pill in the stream list and on the edit page, and is also in
 the audit log under `stream.quarantined`.
 

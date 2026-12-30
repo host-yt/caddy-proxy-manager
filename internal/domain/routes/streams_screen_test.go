@@ -68,3 +68,22 @@ func TestScreenStreamSetCatchesNewlyManagedAddress(t *testing.T) {
 		t.Fatalf("expected the stream to be quarantined once its target became a node, got %d kept", len(kept))
 	}
 }
+
+func TestScreenStoredStreamHostMatchers(t *testing.T) {
+	for _, mode := range []string{"sni", "http_host"} {
+		row := func(id int64, port int, names ...string) caddyapi.StreamRoute {
+			return caddyapi.StreamRoute{ID: id, ListenPort: port, Protocol: "tcp", MatchMode: mode,
+				MatchValues: names, UpstreamIP: "10.0.0.5", UpstreamPort: 80}
+		}
+		kept, rejected := screenStreamSet(t.Context(), streamguard.New(), []caddyapi.StreamRoute{
+			row(1, 5000, "bad host", "ok.example"),
+			row(2, 5001),
+			row(3, 5002, "DB.example", "db.example"),
+			row(4, 5003, "app.example"),
+		})
+		if len(rejected) != 2 || len(kept) != 2 || kept[0].ID != 3 || kept[1].ID != 4 ||
+			len(kept[0].MatchValues) != 1 || kept[0].MatchValues[0] != "db.example" {
+			t.Errorf("%s: kept %+v, rejected %+v", mode, kept, rejected)
+		}
+	}
+}
