@@ -825,7 +825,7 @@
                 "required": ["service_id", "upstream_port", "domain"],
                 "properties": {
                   "service_id": { "type": "integer", "format": "int64", "example": 42 },
-                  "upstream_port": { "type": "integer", "example": 30005 },
+                  "upstream_port": { "type": "integer", "example": 30005, "description": "Internal proxies require a free port in the service's allowed range. Disabled routes, including cloned drafts, reserve their ports." },
                   "domain": { "type": "string", "example": "app.example.com" },
                   "path_prefix": { "type": "string", "example": "/api", "pattern": "^[^{}]*$", "description": "Optional sub-path routing on a shared domain. Braces are rejected. Non-root prefixes must not overlap /hpg-portal (case-insensitive)." },
                   "ssl": { "type": "boolean", "default": true, "description": "Enable automatic HTTPS via Caddy On-Demand TLS" },
@@ -894,7 +894,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "upstream_port": { "type": "integer", "example": 30006 },
+                  "upstream_port": { "type": "integer", "example": 30006, "description": "An internal proxy can keep its port or select a free port in the service's allowed range. Disabled routes, including cloned drafts, reserve their ports." },
                   "ssl_enabled": { "type": "boolean" },
                   "websocket": { "type": "boolean" },
                   "force_https": { "type": "boolean" },

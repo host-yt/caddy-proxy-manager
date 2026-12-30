@@ -14,6 +14,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 var (
@@ -150,9 +151,44 @@ func LockServicePortRange(ctx context.Context, tx *sql.Tx, serviceID int64) (sta
 	return start, end, err
 }
 
-// CheckLockedPort re-validates a dialing route's port under the service lock,
-// inside the tx that writes the route.
-func CheckLockedPort(ctx context.Context, tx *sql.Tx, serviceID int64, st RouteState) error {
+// ClonePort finds an unused port under the service lock. Disabled drafts
+// reserve a port just like other routes. Redirects and external origins
+// don't use the service's allocation.
+func ClonePort(ctx context.Context, tx *sql.Tx, serviceID int64, st RouteState) (int, error) {
+	if st.Kind == "redirect" || st.External {
+		return st.UpstreamPort, nil
+	}
+	start, end, err := LockServicePortRange(ctx, tx, serviceID)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT upstream_port FROM routes WHERE service_id=?", serviceID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	used := make(map[int]bool)
+	for rows.Next() {
+		var port int
+		if err := rows.Scan(&port); err != nil {
+			return 0, err
+		}
+		used[port] = true
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for port := max(1, start); port <= min(65535, end); port++ {
+		if !used[port] && !streamguard.IsReservedPort(port) {
+			return port, checkPortQuota(ctx, tx, serviceID, port)
+		}
+	}
+	return 0, ErrPortInUse
+}
+
+// CheckLockedPort re-validates a dialing route's allocation under the service
+// lock. A clone may have reserved the port since the unlocked preflight.
+func CheckLockedPort(ctx context.Context, tx *sql.Tx, serviceID, routeID int64, st RouteState) error {
 	if st.Kind == "redirect" || st.External {
 		return nil
 	}
@@ -163,7 +199,17 @@ func CheckLockedPort(ctx context.Context, tx *sql.Tx, serviceID int64, st RouteS
 	if st.UpstreamPort < start || st.UpstreamPort > end {
 		return ErrPortOutOfRange
 	}
-	return nil
+	var other int64
+	err = tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+		"SELECT id FROM routes WHERE service_id=? AND upstream_port=? AND id<>? LIMIT 1"+store.ForUpdate(),
+		serviceID, st.UpstreamPort, routeID).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrPortInUse
 }
 
 // ScreenTenantString rejects a tenant-supplied string Caddy would expand as a
