@@ -41,8 +41,9 @@ func NewWebAuthn(appURL, displayName string) (*WebAuthn, error) {
 		// factor: the library enforces UV only when the requirement is
 		// "required", and every Begin* call defaults to this config value.
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
-			UserVerification: protocol.VerificationRequired,
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: new(true), // Older clients only understand the boolean.
+			UserVerification:   protocol.VerificationRequired,
 		},
 	}
 	w, err := webauthn.New(cfg)

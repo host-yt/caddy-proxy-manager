@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -107,6 +109,37 @@ func TestProviderLoginChallenge(t *testing.T) {
 	}
 }
 
+func TestAdminProviderRequiresPasskeyBeforeLinking(t *testing.T) {
+	h, db := registerTestHandlers(t, "provider-passkey.db")
+	db.SetMaxOpenConns(1)
+	const email = "staff@example.com"
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role, email_verified) VALUES (7, ?, 'original', 'admin', 1)", email)
+	packageExec(t, db, "INSERT INTO webauthn_credentials (user_id, credential_id, public_key) VALUES (7, 'key', 'public')")
+	h.Admin2FARequired = func() (bool, error) { return true, nil }
+	for _, provider := range []string{"github", "google", "oidc"} {
+		ident := providerIdentity{provider, "subject", email, provider}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/auth/"+provider+"/callback", nil)
+		if _, ok := h.prepareProviderLogin(t.Context(), rec, req, 7, 0, "admin", email, ident, true); ok ||
+			rec.Code != http.StatusForbidden || cookieNamed(rec, "hpg_wa_login") != nil ||
+			countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 {
+			t.Fatalf("%s: expected a passkey prompt without linking", provider)
+		}
+	}
+	ident := providerIdentity{"github", "subject", email, "github"}
+	packageExec(t, db, "UPDATE users SET totp_enabled = 1")
+	if _, err := h.saveProviderIdentity(t.Context(), 7, 0, ident, true, nil); !errors.Is(err, errProviderOTPRequired) {
+		t.Fatalf("enrolled code must remain available: %v", err)
+	}
+	packageExec(t, db, "UPDATE users SET totp_enabled = 0")
+	if err := SaveIdentity(t.Context(), db, 7, ident.provider, ident.subject, email, ident.issuer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.saveProviderIdentity(t.Context(), 7, 0, ident, false, nil); err != nil {
+		t.Fatalf("returning linked identity: %v", err)
+	}
+}
+
 func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 	rdb := portalTestRedis(t)
 	h, db := registerTestHandlers(t, "sso-jump.db")
@@ -128,8 +161,11 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.secret_e2", enc, 1)
 	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, totp_enabled, auth_epoch) VALUES
 		(7, 'client@example.com', 'original', 'client', 1, 3),
-		(8, 'admin@example.com', 'original', 'admin', 1, 3)`)
+		(8, 'admin@example.com', 'original', 'admin', 1, 3),
+		(9, 'key@example.com', 'original', 'admin', 0, 3)`)
 	packageExec(t, db, "INSERT INTO clients (id, user_id, display_name) VALUES (42, 7, 'Client')")
+	packageExec(t, db, "INSERT INTO webauthn_credentials (user_id, credential_id, public_key) VALUES (9, 'key', 'public')")
+	h.Admin2FARequired = func() (bool, error) { return true, nil }
 
 	for _, tc := range []struct {
 		email    string
@@ -138,6 +174,7 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 	}{
 		{"client@example.com", 7, 42},
 		{"admin@example.com", 8, 0},
+		{"key@example.com", 9, 0},
 	} {
 		query := fmt.Sprintf("email=%s&exp=%d", url.QueryEscape(tc.email), time.Now().Add(time.Minute).Unix())
 		mac := hmac.New(sha256.New, []byte(secret))
@@ -147,6 +184,13 @@ func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.SSOJump(rec, req)
 		pending := cookieNamed(rec, "hpg_2fa_pending")
+		if tc.userID == 9 {
+			if rec.Code != http.StatusForbidden || pending != nil || cookieNamed(rec, "hpg_session") != nil ||
+				cookieNamed(rec, "hpg_wa_login") != nil || !strings.Contains(rec.Body.String(), "Sign in with a passkey") {
+				t.Fatalf("expected a passkey prompt, status %d", rec.Code)
+			}
+			continue
+		}
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/auth/2fa" ||
 			pending == nil || cookieNamed(rec, "hpg_session") != nil {
 			t.Fatalf("%s: expected only a challenge, status %d", tc.email, rec.Code)
@@ -199,4 +243,100 @@ func TestStaffPasswordEditPreservesOnlyUnchangedVerification(t *testing.T) {
 			t.Fatalf("email %q: verified=%t, err=%v", email, verified, err)
 		}
 	}
+}
+
+func TestAdminPasswordRequiresPasskey(t *testing.T) {
+	h, db := registerTestHandlers(t, "admin-passkey.db")
+	h.State = newLoginCSRFHandlers(t, "p").State
+	h.Admin2FARequired = func() (bool, error) { return true, nil }
+	const email, password = "staff@example.com", "staff-password"
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (7, ?, ?, 'admin')", email, hash)
+	packageExec(t, db, "INSERT INTO webauthn_credentials (user_id, credential_id, public_key) VALUES (7, 'key', 'public')")
+	if rec := submitPanelPassword(h, email, "wrong"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong password status %d", rec.Code)
+	}
+	wa, err := auth.NewWebAuthn("https://panel.example", "Panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Passkeys = &PasskeyHandlers{WA: wa, Logger: h.Logger, Sessions: &auth.Manager{}}
+	if rec := submitPanelPassword(h, email, password); rec.Code != http.StatusForbidden ||
+		cookieNamed(rec, "hpg_wa_login") != nil || cookieNamed(rec, "hpg_session") != nil ||
+		strings.Contains(rec.Body.String(), "Promise.resolve(") {
+		t.Fatal("missing challenge store must stop sign-in")
+	}
+	h.Passkeys = nil
+	for _, role := range []string{"super_admin", "admin", "reseller"} {
+		packageExec(t, db, "UPDATE users SET role = ?", role)
+		rec := submitPanelPassword(h, email, password)
+		if rec.Code != http.StatusForbidden || cookieNamed(rec, "hpg_session") != nil {
+			t.Fatalf("%s: password-only status %d", role, rec.Code)
+		}
+		before, _, found := strings.Cut(rec.Body.String(), "Reset your password to recover access")
+		if !found {
+			t.Fatalf("%s: missing passkey recovery text", role)
+		}
+		// The separate "Forgot?" link also points to /auth/forgot.
+		if start := strings.LastIndex(before, "<a "); start < 0 || !strings.Contains(before[start:], `href="/auth/forgot"`) {
+			t.Fatalf("%s: recovery link must point to /auth/forgot", role)
+		}
+	}
+	h.Admin2FARequired = func() (bool, error) { return false, errors.New("unavailable") }
+	if rec := submitPanelPassword(h, email, password); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("policy error status %d", rec.Code)
+	}
+	t.Run("with session store", func(t *testing.T) {
+		h.RDB = portalTestRedis(t)
+		h.Sessions = auth.NewSessionManager(h.RDB, "hpg_session", false, "lax", time.Minute)
+		h.Sessions.SetEpochSource(db)
+		h.Admin2FARequired = func() (bool, error) { return false, nil }
+		if rec := submitPanelPassword(h, email, password); cookieNamed(rec, "hpg_session") == nil {
+			t.Fatalf("policy disabled: status %d", rec.Code)
+		}
+		h.Admin2FARequired = func() (bool, error) { return true, nil }
+		packageExec(t, db, "UPDATE users SET totp_enabled = 1")
+		rec := submitPanelPassword(h, email, password)
+		pending := cookieNamed(rec, "hpg_2fa_pending")
+		if pending == nil || cookieNamed(rec, "hpg_session") != nil {
+			t.Fatal("expected TOTP challenge")
+		}
+		if pending.Secure || !pending.HttpOnly || pending.SameSite != http.SameSiteLaxMode {
+			t.Fatal("pending cookie did not follow HTTP session policy")
+		}
+		packageExec(t, db, "UPDATE users SET role = 'admin', totp_enabled = 0")
+		token, err := auth.CreateResetTokenIfDue(t.Context(), db, 7, email, "")
+		if err != nil || token == "" {
+			t.Fatalf("issue recovery link: %v", err)
+		}
+		const replacement = "replacement-password"
+		rec = httptest.NewRecorder()
+		h.ResetSubmit(rec, portalPost("/auth/reset", url.Values{
+			"token": {token}, "password": {replacement}, "password_confirm": {replacement},
+		}))
+		if rec.Code != http.StatusSeeOther || cookieNamed(rec, "hpg_session") != nil ||
+			countRows(t, db, "SELECT COUNT(*) FROM webauthn_credentials") != 0 {
+			t.Fatal("recovery must retire the old passkey without signing in")
+		}
+		rec = submitPanelPassword(h, email, replacement)
+		session := cookieNamed(rec, "hpg_session")
+		if session == nil {
+			t.Fatalf("enrollment required: status %d", rec.Code)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+		req.AddCookie(session)
+		sess, err := h.Sessions.Load(t.Context(), req)
+		if err != nil || sess == nil {
+			t.Fatalf("load recovered session: %v", err)
+		}
+		guard := middleware.RequireAdmin2FA(h.DB, h.RDB, h.Admin2FARequired, 0)
+		rec = httptest.NewRecorder()
+		guard(http.NotFoundHandler()).ServeHTTP(rec, req.WithContext(middleware.ContextWithSession(req.Context(), sess)))
+		if rec.Header().Get("Location") != "/admin/2fa/required" {
+			t.Fatal("recovered account did not reach mandatory reenrollment")
+		}
+	})
 }

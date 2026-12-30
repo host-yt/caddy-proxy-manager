@@ -28,6 +28,10 @@
     {{if .Error}}
     <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
     {{end}}
+    {{if .PasskeyRecovery}}
+    <p class="t-small mb-4"><a href="/auth/forgot" class="underline">Reset your password to recover access</a>.
+      This removes passkeys and linked sign-ins and revokes sessions and API keys. Sign in again and enroll a new factor.</p>
+    {{end}}
 
     {{if .PasswordLoginDisabled}}
     <p class="t-small mb-4" style="color:rgb(var(--muted))">Use SSO to sign in. Password sign-in is available only to admins.</p>
@@ -78,7 +82,7 @@
     <button type="button" id="passkey-login-btn" class="r-btn-secondary w-full mb-3 cursor-pointer">
       <span class="inline-flex items-center justify-center gap-2">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a3 3 0 11-6 0 3 3 0 016 0zM12 14c-3 0-5 1.5-5 3.5V20h10v-2.5C17 15.5 15 14 12 14z"/></svg>
-        Sign in with a passkey
+        {{if .PasskeyRequest}}Continue with your passkey or security key{{else}}Sign in with a passkey{{end}}
       </span>
     </button>
     <p id="passkey-err" class="t-caption mb-3 hidden" style="color:rgb(var(--danger))"></p>
@@ -192,8 +196,12 @@
   }
   btn.addEventListener('click', function(){
     err && err.classList.add('hidden');
+    {{if .PasskeyRequest}}
+    Promise.resolve({{.PasskeyRequest}})
+    {{else}}
     fetch('/auth/passkey/login/begin', { method: 'POST', credentials: 'same-origin' })
       .then(function(r){ if (!r.ok) throw new Error('begin failed'); return r.json(); })
+    {{end}}
       .then(function(opts){
         return navigator.credentials.get({ publicKey: reviveOpts(opts) });
       })
