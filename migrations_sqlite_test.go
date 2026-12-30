@@ -114,6 +114,46 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 }
 
+func TestMigrationPasskeyPasswordlessSQLite(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := store.Open(t.Context(), "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	checkPasskeyPasswordlessUpgrade(t, db)
+}
+
+func checkPasskeyPasswordlessUpgrade(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 190); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, role)
+		VALUES (1, 'passkey@example.test', 'legacy', 'client')`); err != nil {
+		t.Fatal(err)
+	}
+	// Password-assisted assertions also set last_used_at before migration 191.
+	if _, err := db.ExecContext(ctx, `INSERT INTO webauthn_credentials (user_id, credential_id, public_key, last_used_at)
+		VALUES (1, 'key', 'public', '2025-01-02 03:04:05')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 191); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM webauthn_credentials
+		WHERE user_id = 1 AND last_used_at = '2025-01-02 03:04:05' AND last_passwordless_at IS NULL`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatal("expected the legacy credential to retain last_used_at with last_passwordless_at NULL")
+	}
+}
+
 func TestMigrationSignupPendingBackfillSQLite(t *testing.T) {
 	prev := store.Driver()
 	store.SetDriver("sqlite3")
