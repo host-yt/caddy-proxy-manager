@@ -13,7 +13,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/dns"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -27,7 +26,7 @@ import (
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
 	pathPrefix := strings.TrimSpace(in.PathPrefix)
-	if domain == "" || !validDomain(domain) || !caddyapi.ValidHostMatcher(domain) {
+	if !ValidDomain(domain) {
 		return 0, ErrInvalidDomain
 	}
 	if pathPrefix != "" {

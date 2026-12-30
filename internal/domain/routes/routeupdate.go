@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -255,7 +254,8 @@ func (s *Service) applyPolicy(ctx context.Context, nodeID int64, external bool, 
 	if p.RateMaxEvents > 1000000 {
 		return p, fmt.Errorf("%w: rate_max_events must be 1-1000000", ErrInvalidRouteField)
 	}
-	if _, err := time.ParseDuration(p.RateWindow); err != nil {
+	// Leave unrelated edits and disabling available on older rows.
+	if (in.RateWindow != nil || (in.RateEnabled != nil && p.Rate)) && !caddyapi.ValidRateWindow(p.RateWindow) {
 		return p, fmt.Errorf("%w: invalid rate_window (e.g. 1m, 30s)", ErrInvalidRouteField)
 	}
 	if err := caddyapi.ScreenTenantRateKey(p.RateKey); err != nil {
