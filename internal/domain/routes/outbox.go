@@ -120,7 +120,9 @@ func (s *Service) retainPinRetry(ctx context.Context, nodeID, seq int64) int64 {
 // settlePending records that the snapshot built at seq is live (pushed_seq only
 // moves forward), or backs the next drain attempt off when the push failed.
 func (s *Service) settlePending(ctx context.Context, nodeID, seq int64, pushErr error) {
-	if s.DB == nil {
+	// Sequences start at 1. A push cancelled before reading its marker has
+	// nothing to settle and must not reopen the DB under a detached context.
+	if s.DB == nil || seq == 0 {
 		return
 	}
 	// A push timeout still needs to record backoff for its own snapshot.

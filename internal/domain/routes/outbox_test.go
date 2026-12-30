@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -160,6 +161,23 @@ func TestOutbox_NewerRequestSurvivesInflightPush(t *testing.T) {
 	}
 	if _, ok := readPending(t, db, nodeID); !ok && loadCount.Load() < 2 {
 		t.Fatal("newer request settled by the older push")
+	}
+}
+
+func TestOutbox_CancelledPushBeforeSnapshotDoesNotOpenConnection(t *testing.T) {
+	// sql.Open is lazy. A detached query here could take a SQLite read
+	// lock while the next service lifecycle transaction is committing.
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := outboxSvc(db).pushNodeConfig(cancelledCtx(), 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("push error = %v, want context.Canceled", err)
+	}
+	if got := db.Stats().OpenConnections; got != 0 {
+		t.Fatalf("cancelled push opened %d connections, want 0", got)
 	}
 }
 
