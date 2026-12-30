@@ -43,11 +43,12 @@ func recoverBg(logger *slog.Logger, name string) {
 
 // Service drives the route lifecycle.
 type Service struct {
-	DB          *sql.DB
-	Logger      *slog.Logger
-	AskURL      string
-	ACMEEmail   string
-	ACMEStaging bool
+	DB           *sql.DB
+	Logger       *slog.Logger
+	AskURL       string
+	RemoteAskURL string
+	ACMEEmail    string
+	ACMEStaging  bool
 	// ACMECaURL / ACMEEabKID / ACMEEabHMAC mirror caddyapi.NodeSettings fields.
 	ACMECaURL   string
 	ACMEEabKID  string

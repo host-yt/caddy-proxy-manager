@@ -54,9 +54,17 @@ func newDriftNode(t *testing.T) *driftNode {
 			_, _ = w.Write(body)
 		case r.URL.Path == "/load":
 			body, _ := io.ReadAll(r.Body)
+			var cfg map[string]any
+			if err := json.Unmarshal(body, &cfg); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 			n.mu.Lock()
 			n.loads = append(n.loads, hostsInConfig(string(body)))
 			fail := n.loadFail
+			if !fail {
+				n.servedCfg = cfg
+			}
 			n.mu.Unlock()
 			if fail {
 				http.Error(w, "boom", http.StatusInternalServerError)
@@ -75,6 +83,43 @@ func (n *driftNode) loadCount() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return len(n.loads)
+}
+
+func TestReconcileDrift_RemoteAskUpgrade(t *testing.T) {
+	db := newPushTestDB(t)
+	ctx := t.Context()
+	node := newDriftNode(t)
+	id := seedNodeAndRoute(t, db, node.srv.URL, "shop.example")
+	if _, err := db.Exec("UPDATE caddy_nodes SET wg_ip = '10.66.0.2' WHERE id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+
+	// The old leader pushed the internal endpoint even to mesh nodes.
+	svc := &Service{DB: db, Logger: slog.Default(), AskURL: "http://app:8080/internal/ask"}
+	old, err := svc.buildNodePush(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.mu.Lock()
+	node.servedCfg = old.cfg
+	node.mu.Unlock()
+
+	// The upgraded replica became leader after the boot push window.
+	svc.RemoteAskURL = "https://panel.example/internal/ask"
+	svc.ReconcileDrift(ctx)
+	if got := node.loadCount(); got != 1 {
+		t.Fatalf("endpoint-only drift triggered %d loads, want 1", got)
+	}
+	node.mu.Lock()
+	endpoint, _ := lookupConfigPath(node.servedCfg, "apps/tls/automation/on_demand/permission/endpoint")
+	node.mu.Unlock()
+	if endpoint != svc.RemoteAskURL {
+		t.Fatalf("loaded endpoint = %v, want %s", endpoint, svc.RemoteAskURL)
+	}
+	svc.ReconcileDrift(ctx)
+	if got := node.loadCount(); got != 1 {
+		t.Fatalf("matching endpoint triggered another load (%d total)", got)
+	}
 }
 
 // TestReconcileDrift_RepushesANodeThatCameBackEmpty is the "old node returns"

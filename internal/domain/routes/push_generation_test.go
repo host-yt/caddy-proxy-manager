@@ -322,3 +322,33 @@ func TestPushIsolatesInvalidStoredSettings(t *testing.T) {
 		t.Fatalf("corrected routes missing: %s", live)
 	}
 }
+
+func TestPushSelectsAskByNode(t *testing.T) {
+	db := newPushTestDB(t)
+	id := seedNodeAndRoute(t, db, "https://edge.example:2021", "app.example")
+	svc := &Service{DB: db, Logger: slog.Default(), AskURL: "http://app:8080/internal/ask", RemoteAskURL: "https://panel.example/internal/ask"}
+	check := func(want string) {
+		t.Helper()
+		np, err := svc.buildNodePush(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if np.settings.AskURL != want {
+			t.Fatalf("ask endpoint = %q, want %q", np.settings.AskURL, want)
+		}
+	}
+	check(svc.RemoteAskURL) // Manual registration omits wg_ip.
+	for _, tc := range []struct{ apiURL, meshIP, want string }{
+		{"http://10.66.0.2:2021", "", svc.RemoteAskURL},
+		{"http://caddy:2019", "", svc.AskURL},
+		{"http://[::1]:2019", "", svc.AskURL},
+		{"unix:///run/caddy.sock", "", svc.AskURL},
+		{"http://caddy:2019", "10.66.0.2", svc.RemoteAskURL},
+		{"http://10.66.0.2:2021", "10.66.0.2", svc.RemoteAskURL},
+	} {
+		if _, err := db.Exec("UPDATE caddy_nodes SET api_url = ?, wg_ip = NULLIF(?, '') WHERE id = ?", tc.apiURL, tc.meshIP, id); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.want)
+	}
+}

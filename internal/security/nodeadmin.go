@@ -62,6 +62,12 @@ func remoteAdminHost(host string) bool {
 	return strings.Contains(h, ".")
 }
 
+// RemoteNodeAdminURL includes remote nodes behind the authenticated agent proxy.
+func RemoteNodeAdminURL(apiURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(apiURL))
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && remoteAdminHost(u.Hostname())
+}
+
 // UnauthenticatedNodeAdminURL reports whether apiURL addresses a remote Caddy
 // admin endpoint that nothing authenticates (SEC-002).
 //

@@ -179,10 +179,8 @@ if ! HPG_PSK="$psk" awk -v pub="$peer_pub" '
   rm -f "$tmp"
   die "no [Peer] block with the manager public key $peer_pub in $CONF"
 fi
-mv "$tmp" "$CONF"
-# From here on wg0.conf holds a key the panel has not committed. A Ctrl-C in
-# this window would otherwise leave it there and break the next `wg-quick up`.
 trap 'rollback; exit 1' ERR INT TERM
+mv "$tmp" "$CONF"
 
 # Heal a config written by a node-join.sh from before ListenPort was pinned.
 # Without it the kernel picks a new random source port on every `wg syncconf`,
@@ -200,28 +198,40 @@ if ! wg syncconf "$IFACE" <(wg-quick strip "$IFACE"); then
   die "wg syncconf failed"
 fi
 
-# 3. Tell the panel to switch its own side. Until this returns the panel is
-#    still on the old key, so the mesh is only consistent again afterwards.
-#    Confirm is idempotent on the panel (a committed key keeps answering 204
-#    even after the token expires), so a lost response is retried rather than rolled back: rolling back after the
-#    panel committed would split the mesh with no way to recover.
+# The panel may commit before curl returns. Only a definite rejection can
+# justify restoring the backup once confirmation starts.
 log "Confirming with the panel"
 ok=0
-denied=0
+may_have_committed=0
+confirm_in_flight=0
+confirm_interrupted() {
+  if [[ "$confirm_in_flight" -eq 0 && "$may_have_committed" -eq 0 && "$ok" -eq 0 ]]; then
+    rollback || die "confirm interrupted and rollback failed - follow the recovery instructions above"
+    die "confirm interrupted before acceptance - restored the previous key"
+  fi
+  die "confirm interrupted - keeping the new key; check the panel and re-run if pending"
+}
+trap confirm_interrupted ERR INT TERM
 code=000
 for attempt in 1 2 3 4 5; do
+  confirm_in_flight=1
   code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST -K - \
            "${PANEL}/api/node/psk/confirm" < <(auth_header) 2>/dev/null) || code=000
   case "$code" in
-    2??)          ok=1; break ;;
-    408|429|5??)  warn "confirm attempt ${attempt}: HTTP ${code} - retrying" ;;
-    4??)          denied=1; break ;;
-    *)            warn "confirm attempt ${attempt}: no usable response (${code}) - retrying" ;;
+    2??) ok=1 ;;
+    429) ;; # The panel rate-limits before committing.
+    408) may_have_committed=1 ;;
+    4??) confirm_in_flight=0; break ;;
+    *)   may_have_committed=1 ;;
   esac
+  confirm_in_flight=0
+  if [[ "$ok" -eq 1 ]]; then break; fi
+  warn "confirm attempt ${attempt}: HTTP ${code} - retrying"
   sleep $((attempt * 3))
 done
 
-if [[ "$denied" -eq 1 ]]; then
+# A later refusal cannot rule out a commit on an earlier ambiguous attempt.
+if [[ "$ok" -ne 1 && "$may_have_committed" -eq 0 ]]; then
   if rollback; then
     die "panel rejected the confirm (HTTP ${code}) - this node is back on its previous key, re-run with a fresh token"
   fi
@@ -229,11 +239,8 @@ if [[ "$denied" -eq 1 ]]; then
 fi
 trap - ERR INT TERM
 if [[ "$ok" -ne 1 ]]; then
-  # Unknown outcome: the panel may or may not have committed. Rolling back
-  # would brick the mesh in the "committed" case, so leave the node on the
-  # new key - re-running this exact command is safe and finishes the job.
   warn "No definite answer from the panel (last HTTP ${code}). The node keeps the new key."
-  die "confirm outcome unknown - re-run this same command (confirm is idempotent) while the token is still valid"
+  die "confirm outcome unknown - check the panel and re-run with a valid token if the key is still pending"
 fi
 
 # 4. WireGuard keeps the current session until the next handshake (120 s), so

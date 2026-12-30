@@ -24,6 +24,16 @@ func TestAgentComposeForwardsTunnelOverride(t *testing.T) {
 		if !found || !strings.Contains(env, `      HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"`) {
 			t.Errorf("%s: missing agent tunnel override with safe default", path)
 		}
+		if strings.Contains(path, "docker-compose.example") {
+			continue
+		}
+		if !strings.Contains(env, "HPG_WSTUNNEL_BIND_ADDR: ${HPG_WSTUNNEL_BIND_ADDR:-172.18.0.1}") ||
+			!strings.Contains(string(b), "host.docker.internal:172.18.0.1") {
+			t.Errorf("%s: WSS listener and Caddy gateway must match", path)
+		}
+		if !strings.Contains(path, ".lite.") && !strings.Contains(string(b), "DNS01_AVAILABLE: ${DNS01_AVAILABLE:-0}") {
+			t.Errorf("%s: missing DNS-01 opt-in", path)
+		}
 	}
 }
 
@@ -154,6 +164,64 @@ func TestNodePSKKeepsKeyOutOfArgv(t *testing.T) {
 	}
 }
 
+func TestNodePSKConfirmRollback(t *testing.T) {
+	script, err := ScriptsFS.ReadFile("scripts/node-psk.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(script), "trap 'rollback; exit 1'")
+	if start < 0 {
+		t.Fatal("missing config switch")
+	}
+	steps, _, _ := strings.Cut(string(script[start:]), "# 4. WireGuard")
+	const setup = `
+set -euo pipefail
+tmp=new CONF=wg0.conf IFACE=wg0 PANEL=https://panel.test
+echo 'ListenPort = 51820' > "$tmp"
+log() { :; }
+warn() { :; }
+die() { echo "$*"; exit 1; }
+auth_header() { :; }
+wg-quick() { :; }
+wg() { [[ "$scenario" != apply ]]; }
+rollback() { echo rollback-called; }
+sleep() {
+  case "$scenario:$attempt" in
+    limited-signal:1|mixed-signal:2) kill -TERM "$$" ;;
+  esac
+}
+curl() {
+  case "$scenario" in
+    signal) kill -TERM "$$"; echo 204 ;;
+    rejected) echo 403 ;;
+    limited) if [[ "$attempt" == 1 ]]; then echo 429; else echo 404; fi ;;
+    exhausted|limited-signal) echo 429 ;;
+    mixed|mixed-signal) case "$attempt" in 1) echo 503 ;; 2) echo 429 ;; *) echo 404 ;; esac ;;
+    uncertain) if [[ "$attempt" == 1 ]]; then echo 000; else echo 404; fi ;;
+  esac
+}
+`
+	for scenario, restore := range map[string]bool{
+		"apply": true, "rejected": true, "limited": true, "exhausted": true,
+		"signal": false, "uncertain": false, "mixed": false,
+		"limited-signal": true, "mixed-signal": false,
+	} {
+		cmd := exec.Command("bash", "-c", setup+steps)
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "scenario="+scenario)
+		out, err := cmd.CombinedOutput()
+		if err == nil || strings.Contains(string(out), "rollback-called") != restore {
+			t.Errorf("%s: err=%v output=%s", scenario, err, out)
+		}
+		if strings.HasSuffix(scenario, "-signal") && !strings.Contains(string(out), "confirm interrupted") {
+			t.Errorf("%s: expected interruption during retry sleep, got %s", scenario, out)
+		}
+		if scenario == "limited" && !strings.Contains(string(out), "HTTP 404") {
+			t.Errorf("expected a retry after HTTP 429, got %s", out)
+		}
+	}
+}
+
 // node-join.sh writes the join response into root-applied config files. A
 // value carrying a newline (a wg-quick PostUp hook) or a quote (an extra
 // compose key) must stop the join before anything is written.
@@ -162,9 +230,6 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("%s not available", bin)
 		}
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("would write /etc/wireguard if the guard regressed")
 	}
 	script, err := ScriptsFS.ReadFile("scripts/node-join.sh")
 	if err != nil {
@@ -175,6 +240,10 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 		"quote in admin listen":        `"admin_listen":"10.66.0.5\"\n    privileged: true\n    x: \""`,
 		"brace in acme email":          `"acme_email":"a@b.c }\n:9999 {"`,
 		"clean":                        `"acme_email":"a@b.c"`,
+		"live":                         `"acme_email":"a@b.c"`,
+		"existing":                     `"acme_email":"a@b.c"`,
+		"concurrent":                   `"acme_email":"a@b.c"`,
+		"bad key":                      `"preshared_key":"bad"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -193,12 +262,31 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				}
 			}
 			fakes := map[string]string{
-				"id":       "#!/bin/sh\necho 0\n",
-				"curl":     "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n200' '" + strings.ReplaceAll(resp, "'", `'\''`) + "'\n",
-				"wg":       "#!/bin/sh\nexit 0\n",
-				"wg-quick": "#!/bin/sh\nexit 0\n",
-				"docker":   "#!/bin/sh\nexit 0\n",
+				"id":        "#!/bin/sh\necho 0\n",
+				"curl":      "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n200' '" + strings.ReplaceAll(resp, "'", `'\''`) + "'\n",
+				"wg":        "#!/bin/sh\nexit 1\n",
+				"wg-quick":  "#!/bin/sh\nexit 0\n",
+				"docker":    "#!/bin/sh\nexit 0\n",
+				"systemctl": "#!/bin/sh\nexit 0\n",
 			}
+			wgDir := filepath.Join(dir, "wireguard")
+			conf := filepath.Join(wgDir, "wg0.conf")
+			if err := os.Mkdir(wgDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "live":
+				fakes["wg"] = "#!/bin/sh\nexit 0\n"
+			case "existing":
+				if err := os.WriteFile(conf, []byte("old"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "concurrent":
+				fakes["curl"] += "printf old > \"$CONF\"\n"
+			case "bad key":
+				fakes["curl"] = strings.Replace(fakes["curl"], `"public_key"`, field+`,"public_key"`, 1)
+			}
+			fakes["curl"] += "touch \"$CONF.requested\"\n"
 			for n, body := range fakes {
 				if err := os.WriteFile(filepath.Join(bin, n), []byte(body), 0o755); err != nil {
 					t.Fatal(err)
@@ -210,12 +298,29 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 			}
 			cmd := exec.Command("bash", "-s", "--", "--manager", "https://panel.example", "--token-file", tokenFile,
 				"--install-dir", filepath.Join(dir, "node"))
-			cmd.Stdin = strings.NewReader(string(script))
-			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(script), "/etc/wireguard", wgDir))
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CONF="+conf)
 			out, err := cmd.CombinedOutput()
-			if name == "clean" {
-				// Gets past the check; it stops later at writing /etc/wireguard.
-				if !strings.Contains(string(out), "Registered as n1") {
+			data, readErr := os.ReadFile(conf)
+			switch name {
+			case "live":
+				if _, requested := os.Stat(conf + ".requested"); err == nil || !os.IsNotExist(requested) || !os.IsNotExist(readErr) {
+					t.Fatalf("live wg0 was not preserved: %v\n%s", err, out)
+				}
+				return
+			case "existing", "concurrent":
+				_, requestErr := os.Stat(conf + ".requested")
+				if err == nil || string(data) != "old" || (requestErr == nil) != (name == "concurrent") {
+					t.Fatalf("unexpected join result: %v\n%s", err, out)
+				}
+				return
+			case "bad key":
+				if err == nil || !os.IsNotExist(readErr) || !strings.Contains(string(out), "malformed preshared key") {
+					t.Fatalf("bad key left a partial config: %v\n%s", err, out)
+				}
+				return
+			case "clean":
+				if err != nil || !strings.Contains(string(data), "PrivateKey = k") {
 					t.Fatalf("clean response refused:\n%s", out)
 				}
 				return

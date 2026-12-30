@@ -148,9 +148,11 @@ func loadConfig() (config, error) {
 		ForwardTailOnly: os.Getenv("HPG_FORWARD_TAIL_ONLY") == "1",
 	}
 	if d := os.Getenv("HPG_POLL_INTERVAL"); d != "" {
-		if v, err := time.ParseDuration(d); err == nil {
-			c.PollInterval = v
+		v, err := time.ParseDuration(d)
+		if err != nil || v <= 0 {
+			return c, fmt.Errorf("invalid HPG_POLL_INTERVAL %q: expected a positive duration", d)
 		}
+		c.PollInterval = v
 	}
 	c.TunnelTransport = envOr("HPG_TUNNEL_TRANSPORT", "udp")
 	switch c.TunnelTransport {
@@ -1179,129 +1181,97 @@ type peerStat struct {
 	Endpoint      string `json:"endpoint"` // "(none)" mapped to ""
 }
 
-// forwardAccessLogs tails the shared Caddy access-log file and POSTs new NDJSON
-// lines to the panel's authenticated /internal/access-log. Caddy can't POST
-// logs itself (stock has no HTTP writer), so the agent bridges file -> panel,
-// authenticating with the node token. Poll-based tail survives log rotation:
-// a replacement or truncated file starts at 0. The offset only advances
-// past COMPLETE lines (last '\n'), so a half-written line Caddy is mid-flushing
-// is left unconsumed and re-read once complete - no truncated-JSON data loss.
+// forwardAccessLogs uses the same rotation-aware tail as WAF, but the panel
+// deduplicates access logs by exact request body. Freeze each batch before
+// posting so appends, rotation and restarts cannot change a retry.
 func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 	endpoint := strings.TrimRight(c.PanelURL, "/") + "/internal/access-log"
-	const maxBatch = 8 << 20 // matches the panel ingest body cap
-	// A batch is one DB transaction with a 9s budget; full 8 MiB batches could
-	// miss it on every retry, so ship ~1 MiB of whole lines at a time.
-	const softBatch = 1 << 20
 	posPath := forwardPosPath(c.StateDir, c.AccessLogPath)
-	var offset, retryEnd int64
-	var previous os.FileInfo
-	warnedMissing := false
-	warnedPos := false
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
-	deliver := func(p *accessPosition) bool {
-		for !postAccessLogBatch(ctx, c, endpoint, p.batch) {
-			log.Warn("access-log forward failed, will retry", "bytes", len(p.batch))
-			select {
-			case <-ctx.Done():
-				return false
-			case <-t.C:
-			}
-		}
-		// Commit against the original identity even if the path has rotated.
-		p.start, p.end, p.batch = p.end, 0, nil
-		if err := p.write(posPath); err != nil && !warnedPos {
-			log.Warn("cannot persist forward offset; a restart will replay the log. "+
-				"Set HPG_AGENT_STATE_DIR to a writable volume", "path", posPath, "err", err)
-			warnedPos = true
-		}
-		return true
-	}
-	// Drain a frozen batch even if the current log hasn't been recreated yet.
+	tail := logTail{path: c.AccessLogPath, posPath: posPath, log: log}
+	defer tail.close()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	// A pending batch can outlive its log file. Replay it before observe
+	// opens the current log and replaces the checkpoint.
 	saved := readAccessPosition(posPath)
-	if len(saved.batch) > 0 && !deliver(&saved) {
-		return
+	var retryEnd int64
+	if saved.identity != "" {
+		if len(saved.batch) > 0 {
+			for !postAccessLogBatch(ctx, c, endpoint, saved.batch) {
+				log.Warn("access-log forward failed, will retry", "bytes", len(saved.batch))
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+			saved.start = saved.end
+		} else {
+			retryEnd = saved.end
+		}
+		// Also migrate committed checkpoints from the identity-first format.
+		if err := writeForwardPos(posPath, forwardPos{saved.start, saved.identity}); err != nil {
+			log.Warn("cannot persist access-log offset; replaying from start", "path", posPath, "err", err)
+			c.ForwardTailOnly = false
+		}
+	} else if pos := readForwardPos(posPath); pos.id == "" {
+		// Older agents stored the frozen end beside a decimal offset.
+		retryEnd = readForwardPos(posPath + ".end").offset
 	}
+
+	const softBatch = 1 << 20
+	var pending accessPosition
+	warned := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-ticker.C:
 		}
-		f, err := os.Open(c.AccessLogPath)
-		if err != nil {
-			if !warnedMissing {
-				log.Warn("access-log file not present yet; waiting (set ACCESS_LOG_URL on the panel to enable)", "path", c.AccessLogPath)
-				warnedMissing = true
+		// Keep pinning rotations during an outage without rereading pending bytes.
+		err := tail.observe(c.ForwardTailOnly)
+		if err != nil && !warned {
+			log.Warn("cannot open current log; will retry", "path", tail.path, "err", err)
+		}
+		warned = err != nil
+		if len(pending.batch) == 0 {
+			batch, err := tail.batch()
+			if err != nil {
+				log.Warn("cannot read log; will retry", "path", tail.path, "err", err)
+				continue
 			}
-			continue
-		}
-		warnedMissing = false
-		fi, err := f.Stat()
-		if err != nil {
-			f.Close()
-			continue
-		}
-		if previous == nil {
-			offset, retryEnd = saved.offsets(posPath, fi, c.ForwardTailOnly)
-			log.Info("access-log forwarder start", "path", c.AccessLogPath,
-				"start_offset", offset, "size", fi.Size(), "tail_only", c.ForwardTailOnly)
-		} else if !os.SameFile(previous, fi) || fi.Size() < offset {
-			offset, retryEnd = 0, 0
-		}
-		previous = fi
-		if fi.Size() == offset {
-			f.Close()
-			continue // nothing new
-		}
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			f.Close()
-			continue
-		}
-		limit := int64(maxBatch)
-		if retryEnd > offset && retryEnd <= fi.Size() {
-			limit = min(limit, retryEnd-offset)
-		}
-		buf, err := io.ReadAll(io.LimitReader(f, limit))
-		f.Close()
-		if err != nil || len(buf) == 0 {
-			continue
-		}
-		retryEnd = 0 // Rotation can leave the old boundary inside a new line.
-		// Forward only through the last complete line. A trailing partial line
-		// (Caddy mid-write) stays unconsumed: offset advances by exactly the
-		// bytes we shipped, so the remainder is re-read next tick. A record
-		// that fills the whole window without a newline (e.g. huge response
-		// headers) is over the panel's line cap anyway: skip it, or it would
-		// block every later record. Its unterminated tail lands at the start of
-		// the next batch as one malformed line, which the panel drops.
-		batchLen, skip := wafBatchBounds(buf, len(buf) >= maxBatch)
-		if skip {
-			log.Warn("access-log record exceeds read window; skipping to avoid stall", "skip_bytes", len(buf))
-			offset += int64(len(buf))
-			continue
-		}
-		if batchLen == 0 {
-			continue // no complete line yet
-		}
-		batch := buf[:batchLen]
-		if len(batch) > softBatch {
-			if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
-				batch = batch[:i+1]
+			if len(batch) == 0 {
+				continue
+			}
+			// A legacy boundary may fall inside a line after rotation.
+			if n := retryEnd - tail.offset; n > 0 && n < int64(len(batch)) && batch[n-1] == '\n' {
+				batch = batch[:n]
+			}
+			retryEnd = 0
+			// Limit transaction size to keep ingestion within the panel's DB budget.
+			if len(batch) > softBatch {
+				if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
+					batch = batch[:i+1]
+				}
+			}
+			pending = accessPosition{
+				identity: tail.files[0].id,
+				start:    tail.offset,
+				end:      tail.offset + int64(len(batch)),
+				batch:    batch,
+			}
+			if err := pending.write(posPath); err != nil && !tail.warnedPos {
+				log.Warn("cannot persist access-log batch; rotation during a restart may lose it", "err", err)
+				tail.warnedPos = true
 			}
 		}
-		// The panel deduplicates by exact body. Freeze the bytes before sending
-		// so a restart can retry even after the original file disappears.
-		end := offset + int64(len(batch))
-		p := accessPosition{identity: accessFileID(fi), start: offset, end: end, batch: batch}
-		if err := p.write(posPath); err != nil && !warnedPos {
-			log.Warn("cannot persist access-log batch; rotation during a restart may lose it", "err", err)
-			warnedPos = true
+		if !postAccessLogBatch(ctx, c, endpoint, pending.batch) {
+			log.Warn("access-log forward failed, will retry", "bytes", len(pending.batch))
+			continue
 		}
-		if !deliver(&p) {
-			return
-		}
-		offset = end
+		tail.save(pending.end)
+		pending = accessPosition{}
 	}
 }
 
@@ -1311,18 +1281,25 @@ type accessPosition struct {
 	batch      []byte
 }
 
-func accessFileID(fi os.FileInfo) string {
-	stat := fi.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
-}
-
 // One private atomic replacement covers both the cursor and any pending NDJSON.
 func (p accessPosition) write(path string) error {
-	data := fmt.Appendf(nil, "%s %d %d\n", p.identity, p.start, p.end)
-	if err := os.WriteFile(path+".tmp", append(data, p.batch...), 0o600); err != nil {
+	// Never reuse a fixed .tmp left with looser permissions by an old agent.
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(path+".tmp", path)
+	defer os.Remove(tmp.Name())
+	_, err = fmt.Fprintf(tmp, "%s %d %d\n", p.identity, p.start, p.end)
+	if err == nil {
+		_, err = tmp.Write(p.batch)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func readAccessPosition(path string) accessPosition {
@@ -1341,76 +1318,15 @@ func readAccessPosition(path string) accessPosition {
 	return p
 }
 
-func (p accessPosition) offsets(path string, fi os.FileInfo, tailOnly bool) (int64, int64) {
-	if p.identity == "" {
-		// Upgrade from the numeric offset and separate frozen end.
-		return initForwardOffset(path, fi.Size(), tailOnly), readForwardPos(path + ".end")
-	}
-	if p.identity != accessFileID(fi) || p.start > fi.Size() || p.end > fi.Size() {
-		return 0, 0
-	}
-	return p.start, p.end
-}
-
-// readForwardPos reads a persisted tail offset from path; returns -1 when the
-// sidecar is absent or unparseable (treated as "first run").
-func readForwardPos(path string) int64 {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return -1
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil || n < 0 {
-		return -1
-	}
-	return n
-}
-
-// writeForwardPos persists the tail offset so a restart resumes where it left
-// off instead of re-reading the whole log from byte 0. Without this a node-agent
-// restart replays the entire accumulated log and re-ships every historical
-// event, which is why "Clear events" in the panel never stuck. Returns an error
-// so the caller can warn when the target is unwritable (the common cause: the
-// log dir is mounted read-only and HPG_AGENT_STATE_DIR was not set).
-func writeForwardPos(path string, off int64) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strconv.FormatInt(off, 10)), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
 // forwardPosPath returns where a forwarder persists its read offset. When a
 // writable state dir is configured the sidecar lives there (the log volume is
 // typically read-only); otherwise it falls back next to the log file (legacy).
 func forwardPosPath(stateDir, logPath string) string {
+	logPath = filepath.Clean(logPath)
 	if stateDir == "" {
 		return logPath + ".hpgpos"
 	}
 	return filepath.Join(stateDir, filepath.Base(logPath)+".hpgpos")
-}
-
-// initForwardOffset decides where a forwarder starts on its first tick:
-//   - resume from the persisted offset when present and within the file;
-//   - reset to 0 if the saved offset is past EOF (file rotated/truncated);
-//   - with no saved position (first run, or an unreadable/corrupt sidecar),
-//     start at 0 so the existing backlog is forwarded ONCE - the persisted
-//     offset then prevents any replay on later restarts. Defaulting to EOF here
-//     would silently discard accumulated access/WAF logs on upgrade or first
-//     start, so EOF is only used when the operator opts into tailOnly.
-func initForwardOffset(posPath string, size int64, tailOnly bool) int64 {
-	p := readForwardPos(posPath)
-	switch {
-	case p < 0:
-		if tailOnly {
-			return size // explicit opt-in: skip existing backlog
-		}
-		return 0 // forward existing backlog once (no silent data loss)
-	case p <= size:
-		return p // resume where we left off
-	default:
-		return 0 // file shrank while down: rotated, read the new file
-	}
 }
 
 // postAccessLogBatch ships one NDJSON batch; returns true on 2xx.
@@ -1676,98 +1592,16 @@ func wafBatchBounds(buf []byte, atCap bool) (batchLen int, skip bool) {
 	return 0, false // partial trailing line still being written -> wait
 }
 
-// forwardWAFEvents tails the Coraza audit log and POSTs parsed events to the panel.
-// Same poll pattern as forwardAccessLogs; posts in panel-sized chunks (wafChunks).
 func forwardWAFEvents(ctx context.Context, log *slog.Logger, c config) {
-	// 8MB: must exceed the largest single audit line (body-logging configs can be
-	// MBs) or wafBatchBounds skips it as oversized and drops the event. The panel
-	// now keeps up per batch, so a big window drains a backlog fast.
-	const maxRead = 8 << 20
-	posPath := forwardPosPath(c.StateDir, c.WAFAuditLogPath)
-	var offset int64
-	inited := false
-	warnedMissing := false
-	warnedPos := false
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		f, err := os.Open(c.WAFAuditLogPath)
-		if err != nil {
-			if !warnedMissing {
-				log.Warn("WAF audit-log not present yet; waiting", "path", c.WAFAuditLogPath)
-				warnedMissing = true
-			}
-			continue
-		}
-		warnedMissing = false
-		fi, err := f.Stat()
-		if err != nil {
-			f.Close()
-			continue
-		}
-		if !inited {
-			inited = true
-			offset = initForwardOffset(posPath, fi.Size(), c.ForwardTailOnly)
-			log.Info("WAF forwarder start", "path", c.WAFAuditLogPath,
-				"start_offset", offset, "size", fi.Size(), "tail_only", c.ForwardTailOnly)
-		}
-		if fi.Size() < offset {
-			offset = 0 // rotated/truncated
-		}
-		if fi.Size() == offset {
-			f.Close()
-			continue
-		}
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			f.Close()
-			continue
-		}
-		buf, err := io.ReadAll(io.LimitReader(f, maxRead))
-		f.Close()
-		if err != nil || len(buf) == 0 {
-			continue
-		}
-		// Advance only through the last complete line. If a single record fills
-		// the whole read window with no newline, skip it so one oversized audit
-		// entry can't deadlock forwarding forever.
-		batchLen, skip := wafBatchBounds(buf, int64(len(buf)) >= maxRead)
-		if skip {
-			log.Warn("WAF audit record exceeds read window; skipping to avoid stall", "skip_bytes", len(buf))
-			offset += int64(len(buf))
-			continue
-		}
-		if batchLen == 0 {
-			continue // incomplete trailing line; wait for the rest
-		}
-		batch := buf[:batchLen]
-		events := parseCorazaLines(batch)
-		ok := true
-		// Ship in chunks the panel accepts (event count and body size). A
-		// retry after a partial failure re-sends earlier chunks; the panel
-		// drops those as duplicates.
-		for _, chunk := range wafChunks(events) {
+	forwardLog(ctx, log, c, c.WAFAuditLogPath, func(batch []byte) int {
+		// The panel deduplicates earlier chunks on a partial retry.
+		for _, chunk := range wafChunks(parseCorazaLines(batch)) {
 			if !postWAFBatch(ctx, c, chunk) {
-				ok = false
-				break
+				return 0
 			}
 		}
-		if ok {
-			offset += int64(len(batch))
-			if err := writeForwardPos(posPath, offset); err != nil && !warnedPos {
-				log.Warn("cannot persist WAF forward offset; a restart will replay the log "+
-					"and resurrect cleared events. Set HPG_AGENT_STATE_DIR to a writable volume",
-					"path", posPath, "err", err)
-				warnedPos = true
-			}
-		} else {
-			log.Warn("WAF event forward failed, will retry", "bytes", len(batch))
-		}
-	}
+		return len(batch)
+	})
 }
 
 // geoSyncInterval throttles the GeoIP DB check so it runs ~every 30 min, not

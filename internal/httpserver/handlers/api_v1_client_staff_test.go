@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,28 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
+
+func TestClientCreateReturnsBothIDs(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (9, 'owner@example.test', 'x', 'super_admin')")
+	h := &APIHandlers{DB: func() *sql.DB { return db }, Logger: discardLoggerWP3()}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/clients", strings.NewReader(
+		`{"name":"Acme","email":"new@example.test","password":"correct-horse-1"}`))
+	ctx := middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 9, Role: "super_admin"})
+	rec := httptest.NewRecorder()
+	h.ClientCreate(rec, req.WithContext(ctx))
+	var created apiClient
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var id, uid int64
+	if err := db.QueryRow("SELECT c.id, u.id FROM clients c JOIN users u ON u.id=c.user_id WHERE u.email='new@example.test'").Scan(&id, &uid); err != nil {
+		t.Fatal(err)
+	}
+	if id == uid || created.ID != id || created.UserID != uid {
+		t.Fatalf("create returned %s, want client %d and user %d", rec.Body.String(), id, uid)
+	}
+}
 
 // A staff self-client (ensureAdminClient) must not let client management
 // re-email or delete the staff login behind it. Ordinary clients still work.

@@ -734,10 +734,13 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 					// Default access logger name is "http.log.access" (no suffix,
 					// since we don't set logger_names on srv0).
 					"include": []any{"http.log.access"},
+					// Compression replaces the inode the node-agent needs
+					// to resume a retained rotation after a restart.
 					"writer": map[string]any{
 						"output":         "file",
 						"filename":       AccessLogFilePath,
 						"roll":           true,
+						"roll_compress":  false,
 						"roll_size_mb":   20,
 						"roll_keep":      3,
 						"roll_keep_days": 7,

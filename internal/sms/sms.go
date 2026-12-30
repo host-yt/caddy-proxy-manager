@@ -104,6 +104,13 @@ func New(db *sql.DB, logger *slog.Logger) *Sender {
 	return &Sender{DB: db, Logger: logger}
 }
 
+// SetDB switches pools and clears any configuration cached before installation.
+func (s *Sender) SetDB(db *sql.DB) {
+	s.mu.Lock()
+	s.DB, s.cfg = db, nil
+	s.mu.Unlock()
+}
+
 // Invalidate drops the cached Config so the next Send re-reads settings.
 // Call after the admin saves the SMS form.
 func (s *Sender) Invalidate() {
@@ -162,17 +169,19 @@ func (s *Sender) CurrentConfig(ctx context.Context) (Config, error) {
 
 func (s *Sender) loadConfig(ctx context.Context) (*Config, error) {
 	s.mu.RLock()
-	c := s.cfg
+	c, db := s.cfg, s.DB
 	s.mu.RUnlock()
 	if c != nil {
 		return c, nil
 	}
-	loaded, err := loadFromDB(ctx, s.DB, s.State)
+	loaded, err := loadFromDB(ctx, db, s.State)
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.cfg = loaded
+	if s.DB == db {
+		s.cfg = loaded
+	}
 	s.mu.Unlock()
 	return loaded, nil
 }
