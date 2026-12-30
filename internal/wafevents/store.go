@@ -416,6 +416,7 @@ func (s *Store) Filtered(ctx context.Context, f Filter) ([]Event, error) {
 	}
 
 	where, args := wafFilterWhere(f)
+	//nolint:gosec // where holds only fixed fragments; values are bound
 	q := `SELECT id,node_id,route_id,ts,severity,rule_id,action,remote_ip,host,uri,message,created_at,
 	             acknowledged_at,acknowledged_by
 	      FROM waf_events` + where + ` ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`
