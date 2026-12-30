@@ -108,4 +108,50 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 			}
 		}
 	}
+	// Route 9's resolver is only on the source. An internal pool makes
+	// it unnecessary, but cannot replace route 6's missing SSO peer.
+	if _, err := db.Exec(`INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES
+		(6, '10.0.0.8', 80, 1), (9, '10.0.0.8', 80, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		change string
+		move   bool
+	}{
+		{"UPDATE routes SET upstream_external = 0 WHERE id = 9", false},
+		{"UPDATE route_upstreams SET enabled = 1 WHERE route_id = 9", true},
+		{"UPDATE routes SET upstream_external = 1 WHERE id = 9", false},
+		{"UPDATE routes SET upstream_external = 0 WHERE id = 9", true},
+	} {
+		if _, err := db.Exec(tc.change); err != nil {
+			t.Fatal(err)
+		}
+		movable, err := FailoverMovableRoutes(t.Context(), db, 1, 2)
+		if err != nil || movable[9] != tc.move || movable[6] {
+			t.Fatalf("%s: movable=%v err=%v", tc.change, movable, err)
+		}
+	}
+	e.tryAutoFailover(t.Context(), db, 1)
+	var node int
+	if err := db.QueryRow("SELECT caddy_node_id FROM routes WHERE id = 9").Scan(&node); err != nil || node != 2 {
+		t.Fatalf("pooled route on node %d, err=%v", node, err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id,email,password_hash,role) VALUES (1,'ops@example.org','x','super_admin')`,
+		`INSERT INTO clients (id,user_id,display_name) VALUES (1,1,'operator')`,
+		`UPDATE routes SET via_wg_peer_id=7 WHERE id=5`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for restricted := range 2 {
+		if _, err := db.Exec("UPDATE users SET is_restricted=? WHERE id=1", restricted); err != nil {
+			t.Fatal(err)
+		}
+		movable, err := FailoverMovableRoutes(t.Context(), db, 1, 2)
+		if err != nil || movable[5] != (restricted == 0) {
+			t.Fatalf("restricted=%d movable=%v err=%v", restricted, movable, err)
+		}
+	}
 }

@@ -758,7 +758,7 @@ func TestAdminImportServiceRollback(t *testing.T) {
 	}
 	if countRows(t, db, `SELECT COUNT(*) FROM routes r JOIN services s ON s.id=r.service_id
 		JOIN clients c ON c.id=s.client_id WHERE c.user_id=2 AND c.reseller_id=7
-		AND r.domain_verified=0 AND LENGTH(r.verify_token)=32`) != 2 {
+		AND s.backend_ip='0.0.0.0' AND r.domain_verified=0 AND LENGTH(r.verify_token)=32`) != 2 {
 		t.Fatal("imported redirects must belong to the reseller's self-client and require DNS proof")
 	}
 }

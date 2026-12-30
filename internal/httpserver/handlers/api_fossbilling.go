@@ -338,7 +338,7 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
-		fbErr(w, http.StatusBadRequest, "backend_ip not allowed")
+		fbErr(w, http.StatusBadRequest, "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 

@@ -119,3 +119,46 @@ func TestStreamHostMatchersOnCreateAndUpdate(t *testing.T) {
 		t.Fatalf("saved %q %q err=%v redirect=%s", values, address, err, rec.Header().Get("Location"))
 	}
 }
+
+func TestStreamsCreateChecksTunnelBeforeProvisioning(t *testing.T) {
+	db := hostTunnelPlacementDB(t)
+	if _, err := db.Exec(`INSERT INTO customer_wg_peer (node_id, client_id, name, assigned_ip)
+	    VALUES (1, 2, 'extra', '100.96.0.3')`); err != nil {
+		t.Fatal(err)
+	}
+	h := editFormHandlers(t, db)
+	h.Routes.Layer4ModuleAvailable = true
+	listen := "15500"
+	post := func(host, extra string) string {
+		form := url.Values{
+			"protocol": {"tcp"}, "listen_port": {listen}, "upstream_port": {"9000"},
+			"backend_ip": {host}, "node_id": {"1"}, "upstreams_raw": {extra},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/admin/streams", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		ctx := middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"})
+		rec := httptest.NewRecorder()
+		h.StreamsCreate(rec, req.WithContext(ctx))
+		return rec.Header().Get("Location")
+	}
+	if loc := post("100.96.0.3", ""); !strings.Contains(loc, "tunnel+address") {
+		t.Fatalf("primary: %s", loc)
+	}
+	if loc := post("100.96.0.4", "100.96.0.3:9000"); !strings.Contains(loc, "tunnel+address") {
+		t.Fatalf("extra: %s", loc)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM services").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("services after refusal = %d err=%v", n, err)
+	}
+	if loc := post("100.96.0.4", ""); strings.Contains(loc, "err=") {
+		t.Fatalf("own: %s", loc)
+	}
+	if _, err := db.Exec("UPDATE users SET role='super_admin' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	listen = "15501"
+	if loc := post("100.96.0.3", "100.96.0.3:9001"); !strings.Contains(loc, "created") {
+		t.Fatalf("operator self-client: %s", loc)
+	}
+}

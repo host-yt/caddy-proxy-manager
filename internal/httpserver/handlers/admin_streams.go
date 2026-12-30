@@ -992,7 +992,7 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		ProxyProtoIn: ppIn, ProxyProtoOut: ppOut, ProxyProtoTrusted: joinCSV(ppTrusted),
 		CIDRAllow: joinCSV(cidrAllow), CIDRDeny: joinCSV(cidrDeny),
 		Dest: dest, ServiceBackendIP: cur.serviceBackendIP, ListenPort: listenPort, NodeID: cur.nodeID,
-		Protocol: cur.protocol, ClientID: cur.clientID,
+		Protocol: cur.protocol, ClientID: cur.clientID, Revision: cur.revision,
 	}
 	// Screening runs inside the save, so a quarantine can only lift together
 	// with a destination that actually passes it.
@@ -1153,6 +1153,7 @@ type streamUpdate struct {
 	ListenPort        int
 	NodeID            int64
 	ClientID          int64
+	Revision          int64
 	Protocol          string // the stream's own; edits never change it
 	// ServiceBackendIP is services.backend_ip; the per-stream override is only
 	// stored when the destination differs, so shared services stay untouched.
@@ -1188,17 +1189,16 @@ func loadInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*str
 	return infra, nil
 }
 
-// A pool replaces the single backend. Check all answers before selecting a pin.
+// A save must cover the stored primary as well as every pool member.
 func screenOwnedStreamUpstreams(ctx context.Context, db *sql.DB, infra *streamguard.InfraTargets, logger *slog.Logger, nodeID, clientID int64, backend string, upstreams []upstreamEntry) ([]upstreamEntry, error) {
-	if len(upstreams) == 0 {
-		err := routes.CheckNodeBackends(ctx, db, nodeID, clientID, backend)
-		if err == nil || errors.Is(err, routes.ErrForeignTunnel) {
-			return nil, err
-		}
-	} else if local, err := routes.StreamTargets(ctx, db, infra, nodeID, clientID); err == nil {
-		return screenStreamUpstreamsWith(ctx, local, logger, upstreams)
+	local, err := routes.StreamTargets(ctx, db, infra, nodeID, clientID)
+	if err != nil {
+		return nil, errors.New("destination screening unavailable, try again")
 	}
-	return nil, errors.New("destination screening unavailable, try again")
+	if err := local.ScreenTarget(0, backend); err != nil {
+		return nil, err
+	}
+	return screenStreamUpstreamsWith(ctx, local, logger, upstreams)
 }
 
 // screenStreamDestination is the single write-path policy for a whole stream
@@ -1369,6 +1369,10 @@ func coversCIDRs(outer, inner string) bool {
 	return true
 }
 
+// Only release the exact destination and owner that passed screening.
+const screenedStreamWhere = ` WHERE id = ? AND revision = ? AND caddy_node_id = ?
+	AND service_id IN (SELECT id FROM services WHERE client_id = ? AND backend_ip = ?)`
+
 // saveStreamUpdate screens the destination and writes the whole edit in one
 // transaction. The quarantine columns clear only here, so an operator (or a
 // tenant) cannot release a stream without a destination that passes screening.
@@ -1398,20 +1402,23 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 	} else if msg != "" {
 		return errors.New(msg)
 	}
-	if _, err := tx.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`UPDATE stream_routes
 		 SET match_mode=?, match_values=?, share_key=?, lb_policy=?,
 		     proxy_proto_in=?, proxy_proto_out=?, proxy_proto_trusted=?,
 		     cidr_allow=?, cidr_deny=?,
 		     backend_ip_override=?, upstream_port=?, listen_port=?,
 		     quarantined_at=NULL, quarantine_reason=NULL,
-		     revision=revision+1, updated_at=`+store.Now()+`
-		 WHERE id=?`,
+		     revision=revision+1, updated_at=`+store.Now()+screenedStreamWhere,
 		u.MatchMode, u.MatchValues, streamShareKey(u.MatchMode, u.ListenPort, parseCSVList(u.MatchValues)), u.LBPolicy,
 		u.ProxyProtoIn, u.ProxyProtoOut, u.ProxyProtoTrusted,
 		u.CIDRAllow, u.CIDRDeny,
-		override, u.Dest.UpstreamPort, u.ListenPort, id); err != nil {
+		override, u.Dest.UpstreamPort, u.ListenPort, id, u.Revision, u.NodeID, u.ClientID, u.ServiceBackendIP)
+	if err != nil {
 		return fmt.Errorf("update failed: %s", sanitizeErr(err))
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.New("stream changed, retry")
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM stream_upstreams WHERE stream_route_id = ?", id); err != nil {
 		return fmt.Errorf("upstream delete: %s", sanitizeErr(err))
@@ -1452,7 +1459,8 @@ func recheckStreamQuarantine(ctx context.Context, db *sql.DB, logger *slog.Logge
 	res, err := db.ExecContext(ctx,
 		`UPDATE stream_routes SET revision = revision + 1,
 		        quarantined_at = CASE WHEN ? THEN COALESCE(quarantined_at, CURRENT_TIMESTAMP) ELSE NULL END,
-		        quarantine_reason = ? WHERE id = ? AND revision = ?`, reason.Valid, reason, id, cur.revision)
+		        quarantine_reason = ?`+screenedStreamWhere,
+		reason.Valid, reason, id, cur.revision, cur.nodeID, cur.clientID, cur.serviceBackendIP)
 	if err != nil {
 		return false, "", fmt.Errorf("recheck failed: %s", sanitizeErr(err))
 	}

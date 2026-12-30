@@ -3188,7 +3188,7 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, clientID, backendIP); err != nil {
-		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 
@@ -3270,12 +3270,6 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	// Same backend screen as the API service create.
-	if err := screenBackendHost(ctx, db, backendIP, 0); err != nil {
-		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
-		return
-	}
-
 	// IDOR guard: must own both the existing service and the target client (no
 	// moving a service into or out of another tenant's scope).
 	sess := middleware.SessionFromContext(r.Context())
@@ -3293,6 +3287,11 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 	// Reject a port range that overlaps another service on the same backend IP.
 	if overlap, err := servicePortOverlap(ctx, db, backendIP, portStart, portEnd, id); err != nil || overlap {
 		redirectWithFlash(w, r, "/admin/services", "", "port range overlaps an existing service on this backend IP")
+		return
+	}
+	answers, err := routes.PrepareServiceUpdate(ctx, db, id, clientID, backendIP)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 	// Lock the service row so no route write can commit a port against the old
@@ -3345,8 +3344,8 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
 		return
 	}
-	if err := routes.CheckServiceBackend(ctx, tx, id, nodeGroupID, clientID, backendIP); err != nil {
-		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
+	if err := routes.CheckServiceUpdate(ctx, tx, id, nodeGroupID, clientID, backendIP, answers); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 	var extRef sql.NullString

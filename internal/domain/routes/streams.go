@@ -138,7 +138,7 @@ func (s *Service) screenOwnedStreamSet(ctx context.Context, nodeID int64, infra 
 	var mu sync.Mutex
 	next := make(streamDNSRound)
 	unfinished := false
-	infra = infra.WithStreamLookup(func(ctx context.Context, host string) ([]netip.Addr, error) {
+	roundLookup := func(ctx context.Context, host string) ([]netip.Addr, error) {
 		key := strings.ToLower(host)
 		answer := previous[key]
 		if !answer.tried {
@@ -157,8 +157,8 @@ func (s *Service) screenOwnedStreamSet(ctx context.Context, nodeID int64, infra 
 		next[key] = answer
 		mu.Unlock()
 		return answer.addrs, nil
-	})
-	out, rejected := pinStreamTargets(dnsCtx, infra, in, owners, clients)
+	}
+	out, rejected := pinStreamTargets(dnsCtx, infra, in, owners, clients, roundLookup)
 	if ctx.Err() == nil {
 		if !unfinished {
 			// Start refreshing again on the next build, retaining successes
@@ -187,7 +187,8 @@ func (s *Service) screenOwnedStreamSet(ctx context.Context, nodeID int64, infra 
 
 // Primaries and pool members share the same workers. Even after the DNS
 // deadline, literals and completed answers can still pass screening.
-func pinStreamTargets(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute, owners *tunnelOwners, clients map[int64]int64) ([]caddyapi.StreamRoute, []streamReject) {
+func pinStreamTargets(ctx context.Context, infra *streamguard.InfraTargets, in []caddyapi.StreamRoute, owners *tunnelOwners, clients map[int64]int64, lookup hostLookup) ([]caddyapi.StreamRoute, []streamReject) {
+	infra = infra.WithStreamLookup(lookup)
 	jobs := make(chan func())
 	var workers sync.WaitGroup
 	for range buildDNSWorkers {
@@ -207,20 +208,26 @@ func pinStreamTargets(ctx context.Context, infra *streamguard.InfraTargets, in [
 			continue
 		}
 		r.MatchValues = values
-		local := owners.streamTargets(infra, clients[r.ID])
-		failures[i] = make([]error, max(1, len(r.Upstreams)))
-		// A nonempty pool replaces the legacy dial entirely.
+		client := clients[r.ID]
+		local := owners.streamTargets(infra, client)
+		failures[i] = make([]error, len(r.Upstreams)+1)
 		if len(r.Upstreams) == 0 {
 			jobs <- func() {
 				r.UpstreamIP, failures[i][0] = local.ScreenAndPin(ctx, r.UpstreamIP, r.UpstreamPort)
 			}
 			continue
 		}
+		// A pool never dials the stored primary. Only tunnel ownership applies.
+		if owners.active() && r.UpstreamIP != "" {
+			jobs <- func() {
+				failures[i][0] = owners.checkHost(ctx, lookup, client, r.UpstreamIP)
+			}
+		}
 		r.Upstreams = slices.Clone(r.Upstreams)
 		for j := range r.Upstreams {
 			jobs <- func() {
 				u := &r.Upstreams[j]
-				u.Address, failures[i][j] = local.ScreenAndPinAddress(ctx, u.Address)
+				u.Address, failures[i][j+1] = local.ScreenAndPinAddress(ctx, u.Address)
 			}
 		}
 	}

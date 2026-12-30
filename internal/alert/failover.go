@@ -90,7 +90,7 @@ const failoverRoutesSQL = `SELECT r.id FROM routes r
 		  WHERE r.caddy_node_id = ? AND r.status = 'active'
 		    AND (r.via_wg_peer_id IS NULL OR EXISTS (
 	         SELECT 1 FROM services sv
-	           JOIN customer_wg_peer pb ON pb.id = r.via_wg_peer_id AND pb.client_id = sv.client_id
+	           JOIN customer_wg_peer pb ON pb.id = r.via_wg_peer_id AND (pb.client_id = sv.client_id OR sv.client_id IN (` + routes.OperatorClientsSQL + `))
 	           JOIN customer_wg_peer pu ON pu.node_id = ? AND pu.status <> 'revoked'
 	                AND pu.client_id = pb.client_id
 	                AND (pu.id = pb.id OR pu.peer_group_id = pb.peer_group_id)
@@ -98,7 +98,7 @@ const failoverRoutesSQL = `SELECT r.id FROM routes r
 	          WHERE sv.id = r.service_id))
 		    AND (COALESCE(r.sso_provider_url, '') = '' OR (r.sso_via_wg_peer_id IS NULL OR EXISTS (
 	         SELECT 1 FROM services sv
-	           JOIN customer_wg_peer pb ON pb.id = r.sso_via_wg_peer_id AND pb.client_id = sv.client_id
+	           JOIN customer_wg_peer pb ON pb.id = r.sso_via_wg_peer_id AND (pb.client_id = sv.client_id OR sv.client_id IN (` + routes.OperatorClientsSQL + `))
 	           JOIN customer_wg_peer pu ON pu.node_id = ? AND pu.status <> 'revoked'
 	                AND pu.client_id = pb.client_id
 	                AND (pu.id = pb.id OR pu.peer_group_id = pb.peer_group_id)
@@ -106,9 +106,11 @@ const failoverRoutesSQL = `SELECT r.id FROM routes r
 	          WHERE sv.id = r.service_id)))
 		    AND (COALESCE(r.dns_resolver_ip, '') <> ''
 		         OR (COALESCE(r.backend_resolve_node_side, 0) = 0 AND COALESCE(r.upstream_external, 0) = 0)
+		         OR (COALESCE(r.upstream_external, 0) = 0 AND r.kind <> 'redirect'
+		             AND EXISTS (SELECT 1 FROM route_upstreams u WHERE u.route_id = r.id AND u.enabled = 1))
 		         OR (r.dns_resolver_via_wg_peer_id IS NULL OR EXISTS (
 	         SELECT 1 FROM services sv
-	           JOIN customer_wg_peer pb ON pb.id = r.dns_resolver_via_wg_peer_id AND pb.client_id = sv.client_id
+	           JOIN customer_wg_peer pb ON pb.id = r.dns_resolver_via_wg_peer_id AND (pb.client_id = sv.client_id OR sv.client_id IN (` + routes.OperatorClientsSQL + `))
 	           JOIN customer_wg_peer pu ON pu.node_id = ? AND pu.status <> 'revoked'
 	                AND pu.client_id = pb.client_id
 	                AND (pu.id = pb.id OR pu.peer_group_id = pb.peer_group_id)

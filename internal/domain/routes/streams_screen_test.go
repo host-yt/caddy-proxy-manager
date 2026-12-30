@@ -165,13 +165,18 @@ func TestSharedStreamDNSChecksEachOwner(t *testing.T) {
 		calls.Add(1)
 		return []netip.Addr{netip.MustParseAddr("10.0.0.5"), peer}, nil
 	}
+	pool := []caddyapi.StreamUpstream{{Address: "10.0.0.8:80"}}
 	in := []caddyapi.StreamRoute{
 		{ID: 1, ListenPort: 5000, UpstreamIP: "shared.example", UpstreamPort: 80},
 		{ID: 2, ListenPort: 5001, Upstreams: []caddyapi.StreamUpstream{{Address: "shared.example:81"}}},
+		{ID: 3, ListenPort: 5002, UpstreamIP: "shared.example", UpstreamPort: 2019, Upstreams: pool},
+		{ID: 4, ListenPort: 5003, UpstreamIP: "shared.example", UpstreamPort: 2019, Upstreams: pool},
 	}
 	owners := &tunnelOwners{peers: map[netip.Addr]int64{peer: 1}}
-	got, rejected := (&Service{}).screenOwnedStreamSet(t.Context(), 1, streamguard.New(), in, owners, map[int64]int64{1: 1, 2: 2})
-	if calls.Load() != 1 || len(got) != 1 || got[0].ID != 1 || len(rejected) != 1 || !errors.Is(rejected[0].cause, ErrForeignTunnel) {
+	clients := map[int64]int64{1: 1, 2: 2, 3: 1, 4: 2}
+	got, rejected := (&Service{}).screenOwnedStreamSet(t.Context(), 1, streamguard.New(), in, owners, clients)
+	if calls.Load() != 1 || len(got) != 2 || got[0].ID != 1 || got[1].ID != 3 ||
+		len(rejected) != 2 || !errors.Is(rejected[0].cause, ErrForeignTunnel) || !errors.Is(rejected[1].cause, ErrForeignTunnel) {
 		t.Fatalf("calls=%d kept=%+v rejected=%+v", calls.Load(), got, rejected)
 	}
 }

@@ -183,6 +183,7 @@ func TestStoredStreamScreensReservedPrimaryOnlyWithoutPool(t *testing.T) {
 	t.Setenv("APP_INTERNAL_HOST", "10.0.0.2")
 	t.Setenv("CADDY_ADMIN_URL", "")
 	for _, q := range []string{
+		`UPDATE caddy_nodes SET tunnel_subnet = '100.96.0.0/16' WHERE id = 1`,
 		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port, status)
 		   VALUES (1, 1, 1, 'tcp', 15000, 10001, 'active'), (2, 1, 1, 'tcp', 15001, 10001, 'active')`,
 		`INSERT INTO stream_upstreams (stream_route_id, address) VALUES (1, '10.0.0.9:10002')`,
