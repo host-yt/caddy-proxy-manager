@@ -1443,7 +1443,7 @@ func (h *AdminHandlers) NodesDrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Tunneled routes stay; the disabled flag keeps AutoFailover off this node.
-	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, true)
+	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, drainNode)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("drain stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
@@ -1486,7 +1486,12 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, false)
+	force := r.FormValue("force") == "1"
+	mode := decommissionNode
+	if force {
+		mode = forceDecommissionNode
+	}
+	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, mode)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("decommission stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
@@ -1499,7 +1504,6 @@ func (h *AdminHandlers) NodesDecommission(w http.ResponseWriter, r *http.Request
 		cerr = h.Routes.ClearNode(cctx, id, apiURL)
 		ccancel()
 	}
-	force := r.FormValue("force") == "1"
 	if cerr != nil && !force {
 		redirectWithFlash(w, r, "/admin/nodes", "",
 			fmt.Sprintf("routes moved (%d) but clearing the node failed: %s - retry, or force-decommission an offline node", moved, sanitizeErr(cerr)))

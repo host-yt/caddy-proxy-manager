@@ -188,6 +188,13 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		return
 	}
 
+	ids := make([]int64, 0, len(cands))
+	for _, c := range cands {
+		if !c.viaPeerID.Valid {
+			ids = append(ids, c.id)
+		}
+	}
+	plans := ResolveFailoverPlacements(ctx, s.DB, ids)
 	movedByDest := map[int64]int{}
 	for _, c := range cands {
 		select {
@@ -216,7 +223,7 @@ func (s *Service) AutoFailover(ctx context.Context) {
 			continue
 		}
 
-		dest, err := s.failoverRoute(ctx, c.id, c.fromNodeID, c.groupID)
+		dest, err := s.failoverRoute(ctx, c.id, c.fromNodeID, c.groupID, plans[c.id])
 		if err != nil {
 			s.Logger.Warn("autofailover: route not moved", "route_id", c.id, "group_id", c.groupID, "err", err)
 			continue
@@ -259,16 +266,75 @@ func (s *Service) AutoFailover(ctx context.Context) {
 
 var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 
+// Prefer warm copies in priority order, then siblings with a free slot in
+// load order. Read the full list before checking placement on the same tx.
+func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS) (int64, bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT n.id, a.node_id IS NOT NULL
+		   FROM caddy_nodes n
+		   LEFT JOIN route_node_assignments a ON a.node_id = n.id AND a.route_id = ?
+		  WHERE n.id <> ? AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
+		    AND (a.node_id IS NOT NULL OR (n.node_group_id = ? AND n.current_routes < n.max_routes))
+		  ORDER BY a.node_id IS NULL,
+		           CASE WHEN a.node_id IS NULL THEN n.current_routes / GREATEST(n.max_routes,1) ELSE 0 END,
+		           n.priority DESC, n.id ASC`, routeID, fromNode, groupID)
+	if err != nil {
+		return 0, false, err
+	}
+	defer rows.Close()
+	type candidate struct {
+		id      int64
+		standby bool
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.standby); err != nil {
+			return 0, false, err
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, false, err
+	}
+	for _, c := range candidates {
+		err := CheckRoutePlacement(ctx, tx, routeID, c.id, false, answers)
+		if errors.Is(err, ErrForeignTunnel) || errors.Is(err, ErrTunnelNotOnNode) {
+			continue
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		if c.standby {
+			return c.id, false, nil
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE caddy_nodes SET current_routes = current_routes + 1
+			  WHERE id = ? AND node_group_id = ? AND current_routes < max_routes
+			    AND is_enabled = 1 AND approved_at IS NOT NULL AND health_status = 'healthy'`, c.id, groupID)
+		if err != nil {
+			return 0, false, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, false, err
+		}
+		if n == 1 {
+			return c.id, true, nil
+		}
+	}
+	return 0, false, errNoFailoverPeer
+}
+
 // failoverRoute moves one route off fromNode in a single transaction and
 // returns its new node. The destination slot is claimed with a conditional
 // UPDATE per route: picking a node once and pouring every route onto it is how
 // a peer with one free slot used to receive hundreds. The source counter only
 // drops once the route row actually moved, so a failed move leaves both
 // counters as they were.
-func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID int64) (int64, error) {
-	answers, err := ResolveRoutePlacement(ctx, s.DB, routeID, false)
-	if err != nil {
-		return 0, err
+func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement) (int64, error) {
+	if plan.Err != nil {
+		return 0, plan.Err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -276,29 +342,8 @@ func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID 
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	// A fan-out route may already have a copy on a healthy peer (the warm
-	// standby); that node holds its slot already, so it takes over without a
-	// new claim.
-	var dest int64
-	claimed := false
-	err = tx.QueryRowContext(ctx,
-		`SELECT a.node_id FROM route_node_assignments a
-		   JOIN caddy_nodes n ON n.id = a.node_id
-		  WHERE a.route_id = ? AND a.node_id <> ?
-		    AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
-		  ORDER BY n.priority DESC, n.id ASC LIMIT 1`, routeID, fromNode).Scan(&dest)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		var ok bool
-		if dest, ok = claimNodeWithCapacity(ctx, tx, groupID, fromNode, true); !ok {
-			return 0, errNoFailoverPeer
-		}
-		claimed = true
-	case err != nil:
-		return 0, fmt.Errorf("standby lookup: %w", err)
-	}
-
-	if err := CheckRoutePlacement(ctx, tx, routeID, dest, false, answers); err != nil {
+	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers)
+	if err != nil {
 		return 0, err
 	}
 	// Conditional on the old node: a concurrent edit or drain that already

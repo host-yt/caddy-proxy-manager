@@ -547,6 +547,8 @@ func screenHTTPRoutes(ctx, dnsCtx context.Context, infra *streamguard.InfraTarge
 		primaryMode := modePin
 		if poolActive {
 			primaryMode = modeLiteral
+		} else if dynamic && nodeResolvesHost(r, r.UpstreamIP) {
+			primaryMode = modeScreen
 		}
 		var primary result
 		check(&primary, r.UpstreamIP, r.UpstreamPort, primaryMode)
@@ -757,7 +759,9 @@ func screenerFor(ctx context.Context, infra *streamguard.InfraTargets, r caddyap
 						return host, "", err
 					}
 				}
-				if mode == modeScreen {
+				// Panel answers screen destinations. An explicit node-side
+				// choice must still use the node's view of the name.
+				if mode == modeScreen || r.ResolveNodeSide {
 					return host, "", nil
 				}
 				return preferredAddress(addrs, r.DNSAddressFamily == "ipv6"), host, nil

@@ -214,10 +214,18 @@ func (owners *tunnelOwners) checkAddrs(clientID int64, addrs []netip.Addr) error
 	return nil
 }
 
+type bindingMode uint8
+
+const (
+	newBinding bindingMode = iota
+	existingBinding
+)
+
 // checkTunnelPlacement returns the selected address used for override
 // deduplication. Each placement dials its own member, whose allocation can
-// conflict only with another client on that same node.
-func checkTunnelPlacement(ctx context.Context, db tunnelQuerier, clientID, peerID int64, nodes []int64) (string, error) {
+// conflict only with another client on that same node. As in the builder,
+// a revoked base can still identify an existing binding's HA group.
+func checkTunnelPlacement(ctx context.Context, db tunnelQuerier, clientID, peerID int64, nodes []int64, mode bindingMode) (string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT p_base.assigned_ip, p_use.node_id, p_use.assigned_ip, other.assigned_ip
 		  FROM customer_wg_peer p_base
@@ -226,7 +234,8 @@ func checkTunnelPlacement(ctx context.Context, db tunnelQuerier, clientID, peerI
 		   AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
 		  LEFT JOIN customer_wg_peer other ON other.node_id = p_use.node_id
 		   AND other.client_id <> p_use.client_id
-		 WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'`, peerID, clientID)
+		 WHERE p_base.id = ? AND p_base.client_id = ?
+		   AND (? OR p_base.status <> 'revoked')`, peerID, clientID, mode == existingBinding)
 	if err != nil {
 		return "", err
 	}
@@ -290,7 +299,7 @@ func (s *Service) CheckHostEditTargets(ctx context.Context, routeID, clientID in
 			return err
 		}
 		if targets.PeerID > 0 {
-			base, err := checkTunnelPlacement(ctx, s.DB, clientID, targets.PeerID, nodes)
+			base, err := checkTunnelPlacement(ctx, s.DB, clientID, targets.PeerID, nodes, newBinding)
 			if err != nil {
 				return err
 			}
@@ -300,7 +309,7 @@ func (s *Service) CheckHostEditTargets(ctx context.Context, routeID, clientID in
 		}
 		for _, peerID := range targets.OtherPeerIDs {
 			if peerID != targets.PeerID {
-				if _, err := checkTunnelPlacement(ctx, s.DB, clientID, peerID, nodes); err != nil {
+				if _, err := checkTunnelPlacement(ctx, s.DB, clientID, peerID, nodes, newBinding); err != nil {
 					return err
 				}
 			}
@@ -336,7 +345,7 @@ func CheckNewHostBackend(ctx context.Context, db *sql.DB, groupID, clientID, pee
 		if err != nil {
 			return err
 		}
-		base, err := checkTunnelPlacement(ctx, db, clientID, peerID, nodes)
+		base, err := checkTunnelPlacement(ctx, db, clientID, peerID, nodes, newBinding)
 		if err != nil {
 			return err
 		}

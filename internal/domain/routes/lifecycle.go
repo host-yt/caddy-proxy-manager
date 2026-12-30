@@ -515,7 +515,7 @@ func planCreatePlacement(ctx context.Context, db placementQueries, groupID, clie
 		return p, err
 	}
 	if pool, ok := db.(*sql.DB); ok {
-		p.tunnelPeerIP, err = checkTunnelPlacement(ctx, pool, clientID, peerID, p.nodes)
+		p.tunnelPeerIP, err = checkTunnelPlacement(ctx, pool, clientID, peerID, p.nodes, newBinding)
 		return p, err
 	}
 	// A foreign peer with the same group ID cannot supply a missing member.
@@ -591,7 +591,7 @@ func (s *Service) reserveRouteNodes(ctx context.Context, tx *sql.Tx, routeID int
 		// as a whole), where the caller retries instead.
 		alt, ok := int64(0), false
 		if p.mode == "single" && p.peerID == 0 {
-			alt, ok = claimNodeWithCapacity(ctx, tx, p.groupID, nodeID, false)
+			alt, ok = claimNodeWithCapacity(ctx, tx, p.groupID, nodeID)
 		}
 		if !ok {
 			return nil, ErrNodeAtCapacity

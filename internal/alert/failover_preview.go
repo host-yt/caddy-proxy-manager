@@ -17,28 +17,33 @@ func FailoverMovableRoutes(ctx context.Context, db *sql.DB, nodeID, siblingID in
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[int64]bool{}
+	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out[id] = true
+		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for id := range out {
-		answers, err := routes.ResolveRoutePlacement(ctx, db, id, false)
+	out := make(map[int64]bool, len(ids))
+	for id, plan := range routes.ResolveFailoverPlacements(ctx, db, ids) {
+		if errors.Is(plan.Err, context.DeadlineExceeded) && ctx.Err() == nil {
+			continue // The shared DNS budget expired before this route's turn.
+		}
+		if plan.Err != nil {
+			return nil, plan.Err
+		}
+		err = routes.CheckRoutePlacement(ctx, db, id, siblingID, true, plan.Answers)
+		if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		err = routes.CheckRoutePlacement(ctx, db, id, siblingID, true, answers)
-		if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
-			delete(out, id)
-		} else if err != nil {
-			return nil, err
-		}
+		out[id] = true
 	}
 	return out, nil
 }

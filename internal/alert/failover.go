@@ -80,8 +80,9 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 	}
 
 	// Move each route and write an audit trail.
+	plans := routes.ResolveFailoverPlacements(ctx, db, routeIDs)
 	for _, rid := range routeIDs {
-		if err := moveFailoverRoute(ctx, db, rid, nodeID, siblingID); err != nil {
+		if err := moveFailoverRoute(ctx, db, rid, nodeID, siblingID, plans[rid]); err != nil {
 			if e.Logger != nil {
 				e.Logger.Warn("auto_failover: route update failed", "route_id", rid, "err", err)
 			}
@@ -105,17 +106,16 @@ func (e *Evaluator) tryAutoFailover(ctx context.Context, db *sql.DB, nodeID int6
 	}
 }
 
-func moveFailoverRoute(ctx context.Context, db *sql.DB, rid, src, dest int64) error {
-	answers, err := routes.ResolveRoutePlacement(ctx, db, rid, false)
-	if err != nil {
-		return err
+func moveFailoverRoute(ctx context.Context, db *sql.DB, rid, src, dest int64, plan routes.FailoverPlacement) error {
+	if plan.Err != nil {
+		return plan.Err
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if err := routes.CheckRoutePlacement(ctx, tx, rid, dest, true, answers); err != nil {
+	if err := routes.CheckRoutePlacement(ctx, tx, rid, dest, true, plan.Answers); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx,

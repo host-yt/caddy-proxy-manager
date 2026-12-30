@@ -51,17 +51,21 @@ func deleteNode(ctx context.Context, db *sql.DB, nodeID int64) (sql.Result, erro
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM customer_wg_peer WHERE node_id = ?"+store.ForUpdate(), nodeID)
+	const peers = "SELECT id FROM customer_wg_peer WHERE node_id = ?"
+	query := peers
+	if store.ForUpdate() != "" {
+		query = peers + " FOR UPDATE"
+	}
+	rows, err := tx.QueryContext(ctx, query, nodeID)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
 			return nil, err
 		}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -86,13 +90,21 @@ type nodeMove struct {
 	shared      bool // dest already serves the route: no new slot, source row dropped
 }
 
+type nodeMigrationMode uint8
+
+const (
+	decommissionNode nodeMigrationMode = iota
+	forceDecommissionNode
+	drainNode
+)
+
 // migrateNodeRoutes moves a node's route memberships (anchor and fan-out
 // assignments) onto same-group peers that do not already serve the route,
-// spreading them by free capacity, and pushes every destination. Any
-// reservation or push failure puts everything back on the source.
-// drain=true picks only healthy peers, leaves WG-tunneled routes behind and
-// re-syncs the source so it stops serving what moved.
-func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, group int64, drain bool) (int, []int64, error) {
+// spreading them by free capacity. Reservation or destination push failures
+// put everything back on the source. A drain picks only healthy peers,
+// leaves WG-tunneled routes behind and re-syncs the source.
+func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, group int64, mode nodeMigrationMode) (int, []int64, error) {
+	drain := mode == drainNode
 	where := ` WHERE (r.caddy_node_id = ? OR EXISTS (SELECT 1 FROM route_node_assignments s
 		        WHERE s.route_id = r.id AND s.node_id = ?))`
 	type routeRow struct {
@@ -101,6 +113,7 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 		bound      bool
 	}
 	var rts []routeRow
+	var candidates []int64
 	members := map[int64]map[int64]bool{} // route -> assigned nodes
 	//nolint:gosec // Fixed membership predicate with bound node IDs.
 	routeRows, err := db.QueryContext(ctx, "SELECT r.id, COALESCE(r.caddy_node_id, 0), r.route_binding, r.via_wg_peer_id IS NOT NULL FROM routes r"+where+" ORDER BY r.id", src, src)
@@ -114,6 +127,10 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 			return 0, nil, err
 		}
 		rts = append(rts, r)
+		// Bound anchors stay put. Only decommission can drop a bound replica.
+		if !r.bound || (!drain && r.anchor != src) {
+			candidates = append(candidates, r.id)
+		}
 		members[r.id] = map[int64]bool{}
 	}
 	if err := routeRows.Err(); err != nil {
@@ -173,20 +190,30 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 		return 0, nil, fmt.Errorf("list peers: %w", err)
 	}
 
+	plans := routes.ResolveFailoverPlacements(ctx, db, candidates)
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
 	moves := make([]nodeMove, 0, len(rts))
 	dests := make([]int64, 0, min(len(peers), len(rts)))
-	var left []int64
+	var left, unfinished []int64
 	seen := map[int64]bool{}
 	for _, r := range rts {
-		m := nodeMove{route: r.id, binding: r.binding, anchor: r.anchor == src, srcRow: members[r.id][src]}
-		if r.bound && (drain || m.anchor) {
+		plan, ok := plans[r.id]
+		if !ok {
 			left = append(left, r.id)
 			continue
 		}
-		m.replica = r.bound
-		m.answers, err = routes.ResolveRoutePlacement(ctx, db, r.id, false)
-		if err != nil {
-			return 0, nil, err
+		if errors.Is(plan.Err, context.DeadlineExceeded) {
+			unfinished = append(unfinished, r.id)
+			continue
+		}
+		if plan.Err != nil {
+			return 0, nil, plan.Err
+		}
+		m := nodeMove{
+			route: r.id, binding: r.binding, anchor: r.anchor == src, srcRow: members[r.id][src],
+			replica: r.bound, answers: plan.Answers,
 		}
 		// Prefer a free slot, then an existing copy. A bound replica
 		// can only be removed in favour of an existing, usable copy.
@@ -236,7 +263,7 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 			dests = append(dests, m.dest)
 		}
 	}
-	if len(moves)+len(left) < len(rts) {
+	if len(moves)+len(left)+len(unfinished) < len(rts) {
 		return 0, nil, fmt.Errorf("peers in the same group have room for %d of %d route(s) - add capacity first",
 			len(moves), len(rts))
 	}
@@ -244,6 +271,9 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 	var remaining error
 	if len(left) > 0 {
 		remaining = fmt.Errorf("%w - rebind tunnel or change destination for routes %v left on node %d", errNodeHasRoutes, left, src)
+	}
+	if len(unfinished) > 0 {
+		remaining = errors.Join(remaining, fmt.Errorf("%w - DNS preflight timed out for routes %v left on node %d, retry migration", errNodeHasRoutes, unfinished, src))
 	}
 	if !drain {
 		if err := checkNodeBindings(ctx, db, src); err != nil {
@@ -269,6 +299,11 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 	}
 	for i, d := range targets {
 		if perr := h.ResyncNode(ctx, d); perr != nil {
+			// A forced partial decommission keeps the source row for the
+			// remaining bindings. An offline source cannot undo a handoff.
+			if d == src && mode == forceDecommissionNode {
+				return len(moves), dests, fmt.Errorf("source node %d may still serve moved routes. %w (sync failed: %w)", src, remaining, perr)
+			}
 			if rerr := applyNodeMoves(ctx, db, src, moves, true); rerr != nil {
 				return 0, nil, fmt.Errorf("push to node %d failed (%v) and rollback failed: %w", d, perr, rerr)
 			}
