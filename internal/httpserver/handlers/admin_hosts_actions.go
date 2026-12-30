@@ -144,7 +144,7 @@ func chiURLParamHosts(r *http.Request, key string) string { return chi.URLParam(
 // fields (custom_config, waf_directives) whose write is super_admin-gated - a
 // clone must not be a way around that gate.
 var cloneSkipColumns = map[string]bool{
-	"id": true, "created_at": true, "updated_at": true,
+	"id": true, "created_at": true, "updated_at": true, "route_binding": true,
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
 	"custom_config": true, "waf_directives": true,
 	"waf_quarantined_at": true, "waf_quarantine_reason": true, "waf_quarantine_fingerprint": true,
@@ -186,7 +186,7 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
-	defer colRows.Close()
+	defer func() { _ = colRows.Close() }()
 	var allCols []string
 	for colRows.Next() {
 		var c string
@@ -202,7 +202,8 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		"status":           `'inactive'`,
 		"maintenance_mode": `0`,
 	}
-	var insertCols, selectExprs []string
+	insertCols := make([]string, 0, len(allCols))
+	selectExprs := make([]string, 0, len(allCols))
 	for _, c := range allCols {
 		if skip[c] {
 			continue
@@ -229,10 +230,11 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	// The copied port must still be inside the service range, checked under the
 	// same service lock a range change takes.
 	var st routes.RouteState
-	var serviceID int64
+	var serviceID, nodeID int64
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
 	if err := tx.QueryRowContext(ctx,
-		"SELECT service_id, COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port FROM routes WHERE id=?", id,
-	).Scan(&serviceID, &st.Kind, &st.External, &st.UpstreamPort); err != nil {
+		"SELECT service_id, caddy_node_id, COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port FROM routes WHERE id=?"+store.ForUpdate(), id,
+	).Scan(&serviceID, &nodeID, &st.Kind, &st.External, &st.UpstreamPort); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
@@ -258,7 +260,21 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	newID, _ := res.LastInsertId()
+	newID, err := res.LastInsertId()
+	if n, countErr := res.RowsAffected(); err != nil || countErr != nil || newID <= 0 || n != 1 {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed")
+		return
+	}
+	claim, err := tx.ExecContext(ctx,
+		"UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes < max_routes", nodeID)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	if n, err := claim.RowsAffected(); err != nil || n != 1 {
+		redirectWithFlash(w, r, "/admin/hosts", "", routes.ErrNodeAtCapacity.Error())
+		return
+	}
 	if err := routes.DetachRetiredRouteID(ctx, tx, newID); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return

@@ -629,6 +629,7 @@
         <div>
           <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_hosts">Gate only these hosts</label>
           <input id="f-sso_hosts" aria-describedby="f-sso_hosts-help" name="sso_hosts" value="{{.SSOHosts}}" placeholder="s1.example.com, s2.example.com" class="r-input w-full font-mono text-xs">
+          {{with index .FieldErrors "sso_hosts"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
           <p id="f-sso_hosts-help" class="t-caption text-muted mt-1">Comma/space-separated subset of the route's hosts + aliases. Empty = gate every host this route serves.</p>
         </div>
       </fieldset>
@@ -795,6 +796,7 @@ X-Authentik-Meta-Version</pre>
         <label class="block">
           <span id="hpg-lb-header-label" class="block t-caption font-medium text-[rgb(var(--text))] mb-1">{{if eq .LBPolicy "query"}}Query parameter name{{else}}Header name{{end}}</span>
           <input type="text" name="lb_header_field" id="hpg-lb-header-input" value="{{.LBHeaderField}}" placeholder="{{if eq .LBPolicy "query"}}user{{else}}X-User-ID{{end}}" class="r-input w-full text-sm">
+          {{with index .FieldErrors "lb_header_field"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
         </label>
       </div>
       <div id="hpg-lb-cookie-row" class="{{if ne .LBPolicy "cookie"}}hidden{{end}} space-y-3">
@@ -804,17 +806,26 @@ X-Authentik-Meta-Version</pre>
         </label>
         <label class="block">
           <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Cookie HMAC secret (optional)</span>
-          <input type="text" name="lb_cookie_secret" value="{{.LBCookieSecret}}" placeholder="leave empty to disable signing" class="r-input w-full text-sm">
+          <input type="password" name="lb_cookie_secret" autocomplete="new-password" placeholder="{{if .HasLBCookieSecret}}Leave blank to keep the saved secret{{else}}Leave blank to disable signing{{end}}" class="r-input w-full text-sm">
         </label>
+        {{if .FieldErrors}}<p class="t-caption text-muted">If you entered a new secret, enter it again.</p>{{end}}
+        {{if .HasLBCookieSecret}}
+        <label class="r-toggle">
+          <input type="checkbox" name="lb_cookie_secret_clear" value="1" {{if .ClearLBCookieSecret}}checked{{end}}>
+          <span></span>
+          <span class="t-body ml-2">Clear the saved secret and disable cookie signing</span>
+        </label>
+        {{end}}
       </div>
       {{if not .WeightedLBAvail}}<p class="t-caption text-warning">Weighted round-robin needs the custom Caddy image (WEIGHTED_LB_AVAILABLE); hidden until the fleet runs it.</p>{{end}}
 
-      <details class="r-card mt-2">
+      <details class="r-card mt-2"{{if index .FieldErrors "health_uri"}} open{{end}}>
         <summary class="t-eyebrow cursor-pointer py-1">Active health check</summary>
         <div class="pt-3 space-y-3">
           <p class="t-caption text-muted">Probes backends on a timer.</p>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <label class="block"><span class="block t-caption text-muted mb-1">Probe path</span><input type="text" name="health_uri" value="{{.HealthURI}}" placeholder="/healthz" class="r-input w-full text-sm"></label>
+            {{with index .FieldErrors "health_uri"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
             <label class="block"><span class="block t-caption text-muted mb-1">Interval (s)</span><input type="number" name="health_interval" value="{{.HealthInterval}}" min="1" max="300" class="r-input w-full text-sm"></label>
             <label class="block"><span class="block t-caption text-muted mb-1">Timeout (s)</span><input type="number" name="health_timeout" value="{{.HealthTimeout}}" min="1" max="60" class="r-input w-full text-sm"></label>
             <label class="block"><span class="block t-caption text-muted mb-1">Expect status (0=any)</span><input type="number" name="health_expect_status" value="{{.HealthStatus}}" min="0" max="599" class="r-input w-full text-sm"></label>

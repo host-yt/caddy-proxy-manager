@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // ErrUserGone means the users row no longer exists. Callers must deny: a
@@ -116,33 +118,57 @@ func (m *Manager) MarkUserDeleted(ctx context.Context, userID int64) (int, error
 // epochValid reports whether every identity carried by the session still holds
 // the epoch it was minted with.
 func (m *Manager) epochValid(ctx context.Context, s *Session) (bool, error) {
-	ok, err := m.epochOK(ctx, s.UserID, s.Epoch)
+	ok, err := SessionValid(ctx, m.db, s.UserID, s.Epoch, s.Binding)
 	if err != nil || !ok {
 		return false, err
 	}
 	if s.ImpersonatorUserID > 0 {
-		return m.epochOK(ctx, s.ImpersonatorUserID, s.ImpersonatorEpoch)
+		return SessionValid(ctx, m.db, s.ImpersonatorUserID, s.ImpersonatorEpoch, s.ImpersonatorBinding)
 	}
 	return true, nil
 }
 
-// epochOK resolves the stamped epoch against the authoritative row on every
-// call. A missing user or a mismatch is a definitive denial; an unreadable row
-// is returned as an error so callers deny the request WITHOUT destroying a
-// session that may still be valid once the database recovers.
-func (m *Manager) epochOK(ctx context.Context, userID, stamped int64) (bool, error) {
-	if m.db == nil {
-		// Indeterminate, never permissive: an installed panel whose DB never
-		// reconnected must not accept a stale session for DB-independent
-		// privileged screens.
+// SessionBinding gives each SQLite account a stable identity even when two
+// rows share an ID and creation second. Concurrent logins keep the first value.
+func SessionBinding(ctx context.Context, db *sql.DB, userID, epoch int64, email string) (string, error) {
+	if store.Driver() != "sqlite3" {
+		return "", nil
+	}
+	if db == nil {
+		return "", errors.New("auth: no epoch source wired")
+	}
+	var binding string
+	err := db.QueryRowContext(ctx,
+		`UPDATE users SET session_binding = COALESCE(session_binding, hex(randomblob(16)))
+		  WHERE id = ? AND auth_epoch = ? AND is_active = 1 AND email = ? COLLATE NOCASE
+		  RETURNING session_binding`, userID, epoch, email).Scan(&binding)
+	return binding, err
+}
+
+// Credential writes repeat the session check in the statement that stores
+// the credential, since the account may change after the request starts.
+func sessionCondition(userID, epoch int64, binding string) (string, []any) {
+	q := "id = ? AND auth_epoch = ? AND is_active = 1"
+	args := []any{userID, epoch}
+	if store.Driver() == "sqlite3" {
+		q += " AND session_binding = ? AND session_binding <> ''"
+		args = append(args, binding)
+	}
+	return q, args
+}
+
+// SessionValid distinguishes a revoked identity from a transient read error
+// so callers can retain the session during a database outage.
+func SessionValid(ctx context.Context, db *sql.DB, userID, epoch int64, binding string) (bool, error) {
+	if db == nil {
 		return false, errors.New("auth: no epoch source wired")
 	}
-	cur, err := UserEpoch(ctx, m.db, userID)
-	if errors.Is(err, ErrUserGone) {
+	where, args := sessionCondition(userID, epoch, binding)
+	var one int
+	//nolint:gosec // sessionCondition selects fixed SQL and returns values separately.
+	err := db.QueryRowContext(ctx, "SELECT 1 FROM users WHERE "+where, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return cur == stamped, nil
+	return err == nil, err
 }

@@ -154,6 +154,24 @@ func NormalizeHost(h string) string {
 	return h
 }
 
+// NormalizeHostMatchers validates before folding names so a malformed scope
+// cannot turn into a different, narrower set of matchers.
+func NormalizeHostMatchers(hosts []string) ([]string, bool) {
+	out := make([]string, 0, len(hosts))
+	seen := make(map[string]bool, len(hosts))
+	for _, host := range hosts {
+		if !ValidHostMatcher(host) {
+			return nil, false
+		}
+		h := NormalizeHost(host)
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out, true
+}
+
 // HostsOverlap reports whether two host matchers can match the same request
 // host. Single source of truth: the full-config ordering and the incremental
 // clash probe must never disagree, or a permissive wildcard silently shadows a

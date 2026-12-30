@@ -48,6 +48,16 @@ func hmacHex(secret string) string {
 // CreateAPIKey issues a new key for userID with the supplied name + scopes.
 // Returns the plaintext key (shown ONCE to the user) and DB id.
 func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes string) (plain string, id int64, prefix string, err error) {
+	return createAPIKey(ctx, db, name, scopes, "id = ?", []any{userID})
+}
+
+// CreateAPIKey binds the new key to the login that requested it.
+func (s *Session) CreateAPIKey(ctx context.Context, db *sql.DB, name, scopes string) (string, int64, string, error) {
+	where, args := sessionCondition(s.UserID, s.Epoch, s.Binding)
+	return createAPIKey(ctx, db, name, scopes, where, args)
+}
+
+func createAPIKey(ctx context.Context, db *sql.DB, name, scopes, where string, args []any) (plain string, id int64, prefix string, err error) {
 	prefixBytes := make([]byte, 6)
 	if _, err := rand.Read(prefixBytes); err != nil {
 		return "", 0, "", err
@@ -75,10 +85,18 @@ func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes st
 	for attempt := 0; attempt < 5; attempt++ {
 		// Stamp the owner's current epoch in the same statement: a privilege
 		// change racing the insert must not mint a key that outlives it.
-		res, err = db.ExecContext(ctx,
-			"INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_hmac, scopes, auth_epoch) VALUES (?, ?, ?, ?, ?, ?, (SELECT auth_epoch FROM users WHERE id = ?))",
-			userID, name, prefix, hash, nullableStr(mac), scopes, userID)
+		//nolint:gosec // Both callers supply fixed predicates and bind all values separately.
+		res, err = db.ExecContext(ctx, `INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_hmac, scopes, auth_epoch)
+			 SELECT id, ?, ?, ?, ?, ?, auth_epoch FROM users WHERE `+where,
+			append([]any{name, prefix, hash, nullableStr(mac), scopes}, args...)...)
 		if err == nil {
+			n, err := res.RowsAffected()
+			if err != nil {
+				return "", 0, "", err
+			}
+			if n != 1 {
+				return "", 0, "", ErrUserGone
+			}
 			break
 		}
 		if !strings.Contains(err.Error(), "Duplicate") {
@@ -92,7 +110,10 @@ func CreateAPIKey(ctx context.Context, db *sql.DB, userID int64, name, scopes st
 	if err != nil {
 		return "", 0, "", err
 	}
-	id, _ = res.LastInsertId()
+	id, err = res.LastInsertId()
+	if err != nil {
+		return "", 0, "", err
+	}
 	return plain, id, prefix, nil
 }
 

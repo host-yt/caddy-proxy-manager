@@ -3,6 +3,8 @@ package caddyapi
 import (
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // tenantPlaceholderNS is the ALLOW-LIST: the only Caddy replacer namespace a
@@ -189,6 +191,21 @@ func literalPathMatchers(paths []string) []string {
 	return out
 }
 
+// ValidBasicAuthUsername limits new writes to 128 characters and rejects all braces.
+func ValidBasicAuthUsername(name string) bool {
+	return utf8.RuneCountInString(name) <= 128 && !strings.ContainsAny(name, "{}") &&
+		validStoredBasicAuthUsername(name)
+}
+
+// Older accounts can contain literal braces or exceed 128 characters on
+// SQLite, which does not enforce VARCHAR widths. No placeholder, even a
+// request placeholder, may expand in an account name.
+func validStoredBasicAuthUsername(name string) bool {
+	return strings.TrimSpace(name) != "" && utf8.ValidString(name) &&
+		!strings.Contains(name, ":") && strings.IndexFunc(name, unicode.IsControl) < 0 &&
+		len(scanPlaceholderSpans(name)) == 0
+}
+
 // TenantTemplateQuarantine returns why a route's stored strings cannot be
 // emitted, or "" when they are safe.
 func TenantTemplateQuarantine(r Route) string {
@@ -207,6 +224,15 @@ func TenantTemplateQuarantine(r Route) string {
 			if hasPathPlaceholder(path) {
 				return "portal_public_paths contains braces"
 			}
+		}
+	}
+	// Only the active account source can affect provisioning.
+	if len(r.BasicAuthUsers) == 0 && r.BasicAuthBcrypt != "" && !validStoredBasicAuthUsername(r.BasicAuthUser) {
+		return "invalid basic auth username"
+	}
+	for _, u := range r.BasicAuthUsers {
+		if !validStoredBasicAuthUsername(u.Username) {
+			return "invalid basic auth username"
 		}
 	}
 	check := func(what, v string) string {

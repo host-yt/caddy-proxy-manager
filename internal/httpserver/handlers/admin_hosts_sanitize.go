@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
+	"net/netip"
 	"net/url"
 	"runtime/debug"
 	"strconv"
@@ -185,7 +185,7 @@ func sanitizeAliases(raw, primary, wildcardZone string) (string, error) {
 		}
 		// Aliases become host matchers too, so they must satisfy the same
 		// shape rules as a primary domain and stay modellable for overlap.
-		if !routes.ValidDomain(d) || !caddyapi.ValidHostMatcher(d) {
+		if !routes.ValidDomain(d) {
 			return "", fmt.Errorf("invalid alias %q", p)
 		}
 		seen[d] = true
@@ -338,27 +338,12 @@ func sanitizePathList(raw string) (string, error) {
 	return strings.Join(out, ","), nil
 }
 
-// sanitizeHostList accepts comma/space/newline-separated host names.
-// Lower-cased + deduped; per-token <=253 chars. Used by per-route SSO
-// scope so the operator can gate just one alias.
-func sanitizeHostList(raw string) string {
-	if strings.TrimSpace(raw) == "" {
-		return ""
+func sanitizeHostList(raw string) (string, error) {
+	hosts, ok := caddyapi.NormalizeHostMatchers(splitHostCSV(raw))
+	if !ok {
+		return "", fmt.Errorf("invalid SSO host name")
 	}
-	splitter := func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ';'
-	}
-	seen := map[string]bool{}
-	out := make([]string, 0, 4)
-	for _, h := range strings.FieldsFunc(raw, splitter) {
-		h = strings.ToLower(strings.TrimSpace(h))
-		if h == "" || len(h) > 253 || seen[h] {
-			continue
-		}
-		seen[h] = true
-		out = append(out, h)
-	}
-	return strings.Join(out, ",")
+	return strings.Join(hosts, ","), nil
 }
 
 // sanitizeCIDRList parses an operator-supplied CIDR list (newline-,
@@ -376,21 +361,15 @@ func sanitizeCIDRList(raw string) (string, error) {
 	out := make([]string, 0, 8)
 	seen := map[string]bool{}
 	for _, p := range strings.FieldsFunc(raw, splitter) {
-		// Accept either a bare IP or a CIDR; expand bare IPs to /32 (v4)
-		// or /128 (v6) so Caddy's remote_ip matcher gets consistent input.
-		token := p
-		if !strings.Contains(token, "/") {
-			if ip := net.ParseIP(token); ip != nil {
-				if ip.To4() != nil {
-					token += "/32"
-				} else {
-					token += "/128"
-				}
+		prefix, err := netip.ParsePrefix(p)
+		if err != nil {
+			ip, ipErr := netip.ParseAddr(p)
+			if ipErr != nil || ip.Zone() != "" {
+				return "", fmt.Errorf("invalid CIDR: %q", p)
 			}
+			prefix = netip.PrefixFrom(ip, ip.BitLen())
 		}
-		if _, _, err := net.ParseCIDR(token); err != nil {
-			return "", fmt.Errorf("invalid CIDR: %q", p)
-		}
+		token := prefix.String()
 		if seen[token] {
 			continue
 		}

@@ -180,6 +180,102 @@ func TestHostsUpdate_ValidationErrorKeepsSubmittedValues(t *testing.T) {
 	}
 }
 
+func TestHostsUpdate_CookieSecretSurvivesValidationRetry(t *testing.T) {
+	for _, tc := range []struct {
+		field, invalid, valid string
+		keepBasicAuth         bool
+	}{
+		{"health_uri", "/%zz", "/healthz", false},
+		{"sso_hosts", "xn--z.example.com", "locked.example", true},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			db := mtlsTLSEditDB(t)
+			h := editFormHandlers(t, db)
+			if _, err := db.Exec(`UPDATE routes SET lb_policy = 'cookie', lb_cookie_secret = 'sealed-original' WHERE id = 7`); err != nil {
+				t.Fatal(err)
+			}
+			form := baseEditForm()
+			form.Set("lb_policy", "cookie")
+			form.Set("lb_cookie_secret", "unsaved-replacement")
+			form.Set(tc.field, tc.invalid)
+			if tc.keepBasicAuth {
+				// Exercise the other UPDATE branch.
+				form.Set("basic_auth_user", "alice")
+				form.Set("basic_auth_keep", "1")
+			}
+			rec := postHostEditRec(h, form)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("invalid edit status = %d, want 422", rec.Code)
+			}
+			body := rec.Body.String()
+			if strings.Contains(body, "sealed-original") || strings.Contains(body, "unsaved-replacement") {
+				t.Fatal("validation response exposed a cookie secret")
+			}
+			if !strings.Contains(body, `name="lb_cookie_secret"`) || !strings.Contains(body, `name="lb_cookie_secret_clear"`) {
+				t.Fatal("retry form lost the saved cookie secret controls")
+			}
+			if strings.Contains(body, `name="lb_cookie_secret_clear" value="1" checked`) {
+				t.Fatal("retry selected clear without an explicit request")
+			}
+
+			// Correct only the invalid field. The browser submits the redacted input empty.
+			form.Set(tc.field, tc.valid)
+			form.Set("lb_cookie_secret", "")
+			rec = postHostEditRec(h, form)
+			if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "flash=") {
+				t.Fatalf("retry failed: status %d, location %q", rec.Code, rec.Header().Get("Location"))
+			}
+			var stored string
+			if err := db.QueryRow("SELECT lb_cookie_secret FROM routes WHERE id = 7").Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != "sealed-original" {
+				t.Fatal("retry changed the saved cookie secret")
+			}
+		})
+	}
+}
+
+func TestHostsUpdate_CookieSecretReplaceAndClear(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	h.Routes.EncryptSecret = func(s string) (string, error) { return "sealed-" + s, nil }
+	if _, err := db.Exec(`UPDATE routes SET lb_policy = 'cookie', lb_cookie_secret = 'legacy-value' WHERE id = 7`); err != nil {
+		t.Fatal(err)
+	}
+	form := baseEditForm()
+	form.Set("lb_policy", "cookie")
+	form.Set("lb_cookie_secret", "new-secret")
+	postHostEditRec(h, form)
+	checkStored := func(want string) {
+		t.Helper()
+		var stored string
+		if err := db.QueryRow("SELECT lb_cookie_secret FROM routes WHERE id = 7").Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored != want {
+			t.Fatal("unexpected stored cookie secret")
+		}
+	}
+	checkStored("sealed-new-secret")
+	body := getHostEditRec(h).Body.String()
+	if strings.Contains(body, "new-secret") || !strings.Contains(body, `name="lb_cookie_secret_clear"`) {
+		t.Fatal("edit form should offer to clear the saved secret without revealing it")
+	}
+
+	form.Set("lb_cookie_secret", "")
+	form.Set("lb_cookie_secret_clear", "1")
+	form.Set("health_uri", "/%zz")
+	rec := postHostEditRec(h, form)
+	if !strings.Contains(rec.Body.String(), `name="lb_cookie_secret_clear" value="1" checked`) {
+		t.Fatal("retry lost the explicit clear request")
+	}
+	checkStored("sealed-new-secret")
+	form.Set("health_uri", "/healthz")
+	postHostEditRec(h, form)
+	checkStored("")
+}
+
 // A stored basic-auth username must not steer the removal form's action
 // (e.g. "../../x#" re-targets it), and removal is keyed by row id on the route.
 func TestHostsEdit_BasicAuthRemovalKeyedByID(t *testing.T) {
@@ -219,5 +315,113 @@ func TestHostsEdit_BasicAuthRemovalKeyedByID(t *testing.T) {
 	}
 	if own != 0 || other != 1 {
 		t.Fatalf("accounts left (route 7, route 8) = (%d, %d), want (0, 1)", own, other)
+	}
+}
+
+func TestHostEditRejectsInvalidSettings(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	for _, tc := range []struct {
+		field, value string
+		flash        bool
+	}{
+		{"basic_auth_user", "{x}", true},
+		{"basic_auth_user", strings.Repeat("a", 65), true},
+		{"access_deny", "10.0.0.0/08", false},
+		{"sso_hosts", "xn--z.example.com", false},
+		{"health_uri", "/%zz", false},
+		{"lb_policy", "header", false},
+		{"lb_policy", "query", false},
+		{"rate_window", "0s", true},
+		{"rate_window", "-1m", true},
+	} {
+		form := baseEditForm()
+		form.Set("port", "10002")
+		form.Set("basic_auth_keep", "1")
+		if tc.field == "rate_window" && tc.value == "0s" {
+			form.Set("rate_enabled", "1")
+		}
+		form.Set(tc.field, tc.value)
+		rec := postHostEditRec(h, form)
+		if tc.flash {
+			if !strings.Contains(rec.Header().Get("Location"), "err=") {
+				t.Errorf("%s=%q missing error redirect", tc.field, tc.value)
+			}
+		} else if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s=%q returned %d", tc.field, tc.value, rec.Code)
+		}
+		var port int
+		if err := db.QueryRow("SELECT upstream_port FROM routes WHERE id = 7").Scan(&port); err != nil {
+			t.Fatal(err)
+		}
+		if port != 10001 {
+			t.Fatalf("%s=%q changed the route", tc.field, tc.value)
+		}
+	}
+}
+
+func TestBasicAuthAddUserRejectsPlaceholder(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	form := url.Values{"username": {"{x}"}, "password": {"test-password"}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/hosts/7/basic-auth", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "7")
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+	ctx = middleware.ContextWithSession(ctx, &auth.Session{UserID: 1, Role: "super_admin"})
+	rec := httptest.NewRecorder()
+	h.BasicAuthAddUser(rec, req.WithContext(ctx))
+
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM route_basic_auth_users WHERE route_id = 7").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 || !strings.Contains(rec.Header().Get("Location"), "err=") {
+		t.Fatalf("unexpected account count %d or redirect %q", count, rec.Header().Get("Location"))
+	}
+}
+
+func TestClientEditRejectsInvalidHostMatcher(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := &ClientHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default()}
+	form := url.Values{"domain": {"xn--z.example.com"}, "upstream_port": {"10001"}}
+	req := httptest.NewRequest(http.MethodPost, "/app/routes/7/edit", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "7")
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+	ctx = middleware.ContextWithSession(ctx, &auth.Session{UserID: 1, Role: "client"})
+	rec := httptest.NewRecorder()
+	h.RouteEditSave(rec, req.WithContext(ctx))
+
+	var domain string
+	if err := db.QueryRow("SELECT domain FROM routes WHERE id = 7").Scan(&domain); err != nil {
+		t.Fatal(err)
+	}
+	if domain != "locked.example" || !strings.Contains(rec.Header().Get("Location"), "err=invalid+domain") {
+		t.Fatalf("domain %q, redirect %q", domain, rec.Header().Get("Location"))
+	}
+}
+
+func TestHostAndStreamRanges(t *testing.T) {
+	for _, raw := range []string{"10.0.0.0/08", "2001:db8::/032", "fe80::1%en0", "bogus"} {
+		if _, err := sanitizeCIDRList(raw); err == nil {
+			t.Errorf("host accepted %q", raw)
+		}
+		if _, err := parseCIDRList(raw); err == nil {
+			t.Errorf("stream accepted %q", raw)
+		}
+	}
+	got, err := sanitizeCIDRList("10.0.0.0/8,192.0.2.1 2001:DB8::/32\n2001:db8::/32")
+	if err != nil || got != "10.0.0.0/8,192.0.2.1/32,2001:db8::/32" {
+		t.Fatalf("normalized list %q, error %v", got, err)
+	}
+}
+
+func TestSSOHostNames(t *testing.T) {
+	got, err := sanitizeHostList("Bücher.example, xn--bcher-kva.example; alias.example")
+	if err != nil || got != "xn--bcher-kva.example,alias.example" {
+		t.Fatalf("normalized names %q, error %v", got, err)
 	}
 }

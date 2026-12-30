@@ -178,7 +178,7 @@
           "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
           "waf_blocking": { "type": "boolean", "description": "Admin only. false = detection only." },
           "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
-          "rate_limit_window": { "type": "string", "example": "1m", "description": "Go duration, default 1m." },
+          "rate_limit_window": { "type": "string", "example": "1m", "description": "Stored window. Invalid or nonpositive durations default to 1m at emission, subject to the plan cap." },
           "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
           "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Stored key. Capped plans use client IP for keys other than IP or global counters." },
           "caddy_node_id": { "type": "integer", "format": "int64", "example": 1 },
@@ -836,7 +836,7 @@
                   "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
                   "waf_blocking": { "type": "boolean", "description": "Admin only. false = detection only." },
                   "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
-                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Go duration, default 1m." },
+                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Positive Go duration. Defaults to 1m if empty or omitted." },
                   "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
                   "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Capped plans keep IP keys and static. Other keys use client IP at publish time." },
                   "upstream_url": { "type": "string", "example": "https://console.example.net/base", "description": "Admin only. External https origin (allowlisted host). Overrides upstream_port; its path is prepended upstream; Host and SNI are set to its host." },
@@ -852,7 +852,7 @@
             "description": "Route created",
             "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer", "format": "int64" } } } } }
           },
-          "400": { "description": "Invalid domain, path prefix or port out of allowed range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "400": { "description": "Invalid domain or path prefix, port outside the allowed range, or invalid route settings such as a malformed or nonpositive rate limit window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Service not yours", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "409": { "description": "Domain already mapped, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
@@ -904,7 +904,7 @@
                   "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
                   "waf_blocking": { "type": "boolean", "description": "Admin only. false = detection only." },
                   "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
-                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Go duration, default 1m." },
+                  "rate_limit_window": { "type": "string", "example": "1m", "description": "Positive Go duration. Empty resets to 1m. Omit to keep the current window." },
                   "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
                   "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Capped plans keep IP keys and static. Other keys use client IP at publish time." }
                 }
@@ -1624,7 +1624,7 @@
         "tags": ["Clients"],
         "summary": "Delete a client",
         "operationId": "clientDelete",
-        "description": "Admin-only. Deletes user + client rows. Fails with 409 if the client has active services.",
+        "description": "Admin-only. Deletes the client login and its services, routes and streams. Revokes sessions, releases node capacity and queues configuration updates. Staff logins must be managed under Users.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -1634,7 +1634,7 @@
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Client has active services", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "409": { "description": "A dependent record prevents deletion", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },

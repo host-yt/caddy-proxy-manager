@@ -88,19 +88,28 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		lbPolicy = ""
 	}
 	lbHeaderField := strings.TrimSpace(r.FormValue("lb_header_field"))
+	if !caddyapi.ValidLBField(lbPolicy, lbHeaderField) {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "lb_header_field", "Enter a header name or query key for this policy.")
+		return
+	}
 	lbCookieName := strings.TrimSpace(r.FormValue("lb_cookie_name"))
-	lbCookieSecret := strings.TrimSpace(r.FormValue("lb_cookie_secret"))
-	// Encrypt the LB sticky-cookie signing secret at rest (SECRET-02); the
-	// Caddy push path decrypts it. Form carries the plaintext (edit view
-	// decrypts for display), so a re-save re-seals cleanly.
-	if lbCookieSecret != "" && h.Routes.EncryptSecret != nil {
-		if enc, eerr := h.Routes.EncryptSecret(lbCookieSecret); eerr == nil {
-			lbCookieSecret = enc
+	// The form never echoes secrets, including on validation retries. NULL
+	// keeps the stored value via COALESCE; only an explicit clear writes "".
+	lbCookieSecret := nullableString(strings.TrimSpace(r.PostFormValue("lb_cookie_secret")))
+	if r.PostFormValue("lb_cookie_secret_clear") == "1" {
+		lbCookieSecret = sql.NullString{Valid: true}
+	} else if lbCookieSecret.Valid && h.Routes.EncryptSecret != nil {
+		if enc, eerr := h.Routes.EncryptSecret(lbCookieSecret.String); eerr == nil {
+			lbCookieSecret.String = enc
 		}
 	}
 	healthURI := strings.TrimSpace(r.FormValue("health_uri"))
 	if healthURI != "" && !strings.HasPrefix(healthURI, "/") {
 		healthURI = "/" + healthURI
+	}
+	if healthURI != "" && !caddyapi.ValidHealthURI(healthURI) {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "health_uri", "Enter a valid health check path.")
+		return
 	}
 	healthInterval := clampInt(atoiDefault(r.FormValue("health_interval"), 10), 1, 300)
 	healthTimeout := clampInt(atoiDefault(r.FormValue("health_timeout"), 5), 1, 60)
@@ -161,7 +170,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Rate limiting (A3). Window must be a valid Go duration when enabled.
+	// Rate limiting (A3). The window is stored even when disabled.
 	rateEnabled := r.FormValue("rate_enabled") == "1"
 	rateWindow := strings.TrimSpace(r.FormValue("rate_window"))
 	if rateWindow == "" {
@@ -184,15 +193,13 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "rate limit key: "+sanitizeErr(err))
 		return
 	}
-	if rateEnabled {
-		if _, derr := time.ParseDuration(rateWindow); derr != nil {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "rate limit: invalid window (e.g. 1m, 30s)")
-			return
-		}
-		if rateMaxEvents < 1 || rateMaxEvents > 1000000 {
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "rate limit: max events must be 1-1000000")
-			return
-		}
+	if !caddyapi.ValidRateWindow(rateWindow) {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "Use a positive rate limit window such as 1m or 30s.")
+		return
+	}
+	if rateEnabled && (rateMaxEvents < 1 || rateMaxEvents > 1000000) {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "rate limit: max events must be 1-1000000")
+		return
 	}
 	// WAF (A4). Detection-only unless blocking is also ticked.
 	wafEnabled := r.FormValue("waf_enabled") == "1"
@@ -244,13 +251,12 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "require_client_cert needs an mTLS CA assigned")
 		return
 	}
+	var caPEM string
 	if requireClientCert && mtlsCAID > 0 {
 		// Reject if CA has no uploaded certificate or is not active.
-		var caCount int
-		_ = h.DB().QueryRowContext(r.Context(),
-			"SELECT COUNT(*) FROM mtls_cas WHERE id=? AND status='active' AND cert_pem IS NOT NULL AND cert_pem != ''",
-			mtlsCAID).Scan(&caCount)
-		if caCount == 0 {
+		if err := h.DB().QueryRowContext(r.Context(),
+			"SELECT cert_pem FROM mtls_cas WHERE id=? AND status='active'",
+			mtlsCAID).Scan(&caPEM); err != nil || caPEM == "" {
 			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected mTLS CA is not active - upload a certificate first")
 			return
 		}
@@ -526,7 +532,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "sso_paths", pathErr.Error())
 		return
 	}
-	ssoHosts := sanitizeHostList(r.FormValue("sso_hosts"))
+	ssoHosts, errHosts := sanitizeHostList(r.FormValue("sso_hosts"))
+	if errHosts != nil {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "sso_hosts", errHosts.Error())
+		return
+	}
 	ssoViaPeerID, _ := strconv.ParseInt(r.FormValue("sso_via_wg_peer_id"), 10, 64)
 	// Built-in portal toggle + selected group IDs.
 	portalProtect := r.FormValue("portal_protect") == "1"
@@ -610,8 +620,9 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	keepPass := r.FormValue("basic_auth_keep") == "1"
 	var basicHashUpdate sql.NullString
 	var basicUserUpdate sql.NullString
-	if len(basicUser) > 64 {
-		basicUser = basicUser[:64]
+	if basicUser != "" && (len(basicUser) > 64 || !caddyapi.ValidBasicAuthUsername(basicUser)) {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "Use a basic auth username of up to 64 bytes without braces, colons or control characters.")
+		return
 	}
 	if basicUser == "" {
 		// Clearing user clears the whole gate.
@@ -646,7 +657,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Same shape check Create enforces: an unvalidated edit let a verified route
 	// be re-pointed at any hostname (domain takeover). ValidHostMatcher also
 	// keeps out forms the shadow-ordering predicate cannot model.
-	if !routes.ValidDomain(domain) || !caddyapi.ValidHostMatcher(domain) {
+	if !routes.ValidDomain(domain) {
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "domain", "invalid domain")
 		return
 	}
@@ -1153,6 +1164,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }() // no-op once committed
 
+	if requireClientCert && !routes.LockedCAValid(ctx, tx, mtlsCAID, caPEM) {
+		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "selected mTLS CA is not active - upload a certificate first")
+		return
+	}
+
 	// The port check above ran unlocked; a concurrent range change could have
 	// narrowed the service since.
 	if err := routes.CheckLockedPort(ctx, tx, serviceID, routes.RouteState{
@@ -1199,7 +1215,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			   http2_enabled = ?, http3_enabled = ?,
 			   cache_enabled = ?, cache_ttl_secs = ?, cache_public = ?,
 			   compress_disabled = ?,
-			   lb_policy = ?, lb_header_field = ?, lb_cookie_name = ?, lb_cookie_secret = ?,
+			   lb_policy = ?, lb_header_field = ?, lb_cookie_name = ?, lb_cookie_secret = COALESCE(?, lb_cookie_secret),
 			   health_active_uri = ?, health_active_interval = ?, health_active_timeout = ?,
 			   health_active_status = ?, health_active_fails = ?,
 			   health_passive_enabled = ?, health_passive_fail_dur = ?, health_passive_max_fail = ?,
@@ -1277,7 +1293,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			   http2_enabled = ?, http3_enabled = ?,
 			   cache_enabled = ?, cache_ttl_secs = ?, cache_public = ?,
 			   compress_disabled = ?,
-			   lb_policy = ?, lb_header_field = ?, lb_cookie_name = ?, lb_cookie_secret = ?,
+			   lb_policy = ?, lb_header_field = ?, lb_cookie_name = ?, lb_cookie_secret = COALESCE(?, lb_cookie_secret),
 			   health_active_uri = ?, health_active_interval = ?, health_active_timeout = ?,
 			   health_active_status = ?, health_active_fails = ?,
 			   health_passive_enabled = ?, health_passive_fail_dur = ?, health_passive_max_fail = ?,

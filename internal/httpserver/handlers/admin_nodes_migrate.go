@@ -13,6 +13,7 @@ import (
 // nodeMove is one route membership leaving the source for dest.
 type nodeMove struct {
 	route, dest int64
+	binding     string
 	anchor      bool // source is the route's caddy_node_id
 	srcRow      bool // source has a route_node_assignments row to carry over
 	shared      bool // dest already serves the route: no new slot, source row dropped
@@ -30,45 +31,48 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 	if drain {
 		where += " AND r.via_wg_peer_id IS NULL"
 	}
-	type routeRow struct{ id, anchor int64 }
+	type routeRow struct {
+		id, anchor int64
+		binding    string
+	}
 	var rts []routeRow
 	members := map[int64]map[int64]bool{} // route -> assigned nodes
-	rows, err := db.QueryContext(ctx, "SELECT r.id, COALESCE(r.caddy_node_id, 0) FROM routes r"+where+" ORDER BY r.id", src, src)
+	//nolint:gosec // The drain flag selects between fixed predicates. Both node IDs are bound.
+	routeRows, err := db.QueryContext(ctx, "SELECT r.id, COALESCE(r.caddy_node_id, 0), r.route_binding FROM routes r"+where+" ORDER BY r.id", src, src)
 	if err != nil {
 		return 0, nil, fmt.Errorf("list routes: %w", err)
 	}
-	for rows.Next() {
+	defer func() { _ = routeRows.Close() }()
+	for routeRows.Next() {
 		var r routeRow
-		if err := rows.Scan(&r.id, &r.anchor); err != nil {
-			rows.Close()
+		if err := routeRows.Scan(&r.id, &r.anchor, &r.binding); err != nil {
 			return 0, nil, err
 		}
 		rts = append(rts, r)
 		members[r.id] = map[int64]bool{}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := routeRows.Err(); err != nil {
 		return 0, nil, fmt.Errorf("list routes: %w", err)
 	}
 	if len(rts) == 0 {
 		return 0, nil, nil
 	}
-	rows, err = db.QueryContext(ctx,
+	//nolint:gosec // Same fixed drain predicates as the route lookup.
+	rows, err := db.QueryContext(ctx,
 		"SELECT a.route_id, a.node_id FROM route_node_assignments a JOIN routes r ON r.id = a.route_id"+where, src, src)
 	if err != nil {
 		return 0, nil, fmt.Errorf("list assignments: %w", err)
 	}
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var rid, nid int64
 		if err := rows.Scan(&rid, &nid); err != nil {
-			rows.Close()
 			return 0, nil, err
 		}
 		if m := members[rid]; m != nil {
 			m[nid] = true
 		}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, nil, fmt.Errorf("list assignments: %w", err)
 	}
@@ -79,30 +83,33 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 	if drain {
 		cq += " AND health_status = 'healthy'"
 	}
-	rows, err = db.QueryContext(ctx, cq+" ORDER BY (current_routes / GREATEST(max_routes,1)) ASC, priority DESC, id ASC", group, src)
+	//nolint:gosec // The drain flag adds only a fixed health filter.
+	peerRows, err := db.QueryContext(ctx, cq+" ORDER BY (current_routes / GREATEST(max_routes,1)) ASC, priority DESC, id ASC", group, src)
 	if err != nil {
 		return 0, nil, fmt.Errorf("list peers: %w", err)
 	}
+	defer func() { _ = peerRows.Close() }()
 	type peer struct {
 		id   int64
 		free int
 	}
 	var peers []*peer
-	for rows.Next() {
+	for peerRows.Next() {
 		p := &peer{}
-		if err := rows.Scan(&p.id, &p.free); err != nil {
-			rows.Close()
+		if err := peerRows.Scan(&p.id, &p.free); err != nil {
 			return 0, nil, err
 		}
 		peers = append(peers, p)
 	}
-	rows.Close()
+	if err := peerRows.Err(); err != nil {
+		return 0, nil, fmt.Errorf("list peers: %w", err)
+	}
 
-	var moves []nodeMove
-	var dests []int64
+	moves := make([]nodeMove, 0, len(rts))
+	dests := make([]int64, 0, min(len(peers), len(rts)))
 	seen := map[int64]bool{}
 	for _, r := range rts {
-		m := nodeMove{route: r.id, anchor: r.anchor == src, srcRow: members[r.id][src]}
+		m := nodeMove{route: r.id, binding: r.binding, anchor: r.anchor == src, srcRow: members[r.id][src]}
 		for _, p := range peers {
 			if p.free > 0 && p.id != r.anchor && !members[r.id][p.id] {
 				m.dest = p.id
@@ -177,7 +184,7 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer func() { _ = tx.Rollback() }()
 	// Forward moves must hit exactly one row; revert is best-effort.
 	exec := func(msg, q string, args ...any) error {
 		res, err := tx.ExecContext(ctx, q, args...)
@@ -190,7 +197,22 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 		return nil
 	}
 	const changed = "routes changed during migration, retry"
+	count := 0
 	for _, m := range moves {
+		// Deletion during a push already released the destination slot.
+		var binding string
+		//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+		err := tx.QueryRowContext(ctx, "SELECT route_binding FROM routes WHERE id = ?"+store.ForUpdate(), m.route).Scan(&binding)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err != nil || binding != m.binding {
+			if revert {
+				continue
+			}
+			return errors.New(changed)
+		}
+		count++
 		from, to := src, m.dest
 		if revert {
 			from, to = m.dest, src
@@ -227,7 +249,7 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 	if revert {
 		srcSQL = "UPDATE caddy_nodes SET current_routes = current_routes + ? WHERE id = ?"
 	}
-	if _, err := tx.ExecContext(ctx, srcSQL, len(moves), src); err != nil {
+	if _, err := tx.ExecContext(ctx, srcSQL, count, src); err != nil {
 		return err
 	}
 	return tx.Commit()

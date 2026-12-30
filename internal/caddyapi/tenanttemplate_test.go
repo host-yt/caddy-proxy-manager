@@ -49,6 +49,60 @@ func TestScreenTenantTemplateAllowList(t *testing.T) {
 	}
 }
 
+func TestStoredBasicAuthLiteralBraces(t *testing.T) {
+	for _, name := range []string{"alice}", "alice{", "}alice{", `alice\{x}`} {
+		if ValidBasicAuthUsername(name) {
+			t.Errorf("new username %q should be rejected", name)
+		}
+		quoted, err := json.Marshal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []Route{
+			{BasicAuthUser: name, BasicAuthBcrypt: "hash"},
+			{BasicAuthUsers: []BasicAuthUser{{Username: name, Hash: "hash"}}},
+		} {
+			s := mustJSON(r)
+			if strings.Contains(s, "X-Hpg-Quarantine") || !strings.Contains(s, `"http_basic"`) ||
+				!strings.Contains(s, `"username":`+string(quoted)) {
+				t.Errorf("stored username %q lost its basic auth gate: %s", name, s)
+			}
+		}
+	}
+}
+
+func TestBasicAuthUsernameWriteLimit(t *testing.T) {
+	name := strings.Repeat("é", 128)
+	if !ValidBasicAuthUsername(name) {
+		t.Error("rejected a 128-character username")
+	}
+	if ValidBasicAuthUsername(name + "x") {
+		t.Error("accepted a 129-character username")
+	}
+}
+
+func TestBasicAuthLiteralUsernames(t *testing.T) {
+	for _, name := range []string{"", "{x}", "{env.X}", "{http.request.host}", "a:b", "a\nb"} {
+		for _, r := range []Route{
+			{BasicAuthUser: name, BasicAuthBcrypt: "hash"},
+			{BasicAuthUsers: []BasicAuthUser{{Username: "alice", Hash: "hash"}, {Username: name, Hash: "hash"}}},
+		} {
+			s := mustJSON(r)
+			if !strings.Contains(s, "X-Hpg-Quarantine") || strings.Contains(s, "http_basic") || strings.Contains(s, "reverse_proxy") {
+				t.Errorf("username %q did not quarantine the route: %s", name, s)
+			}
+		}
+	}
+	for _, r := range []Route{
+		{BasicAuthUser: "alice", BasicAuthBcrypt: "hash"},
+		{BasicAuthUser: "{x}", BasicAuthBcrypt: "old", BasicAuthUsers: []BasicAuthUser{{Username: "alice", Hash: "hash"}}},
+	} {
+		if s := mustJSON(r); !strings.Contains(s, `"username":"alice"`) {
+			t.Errorf("active user missing: %s", s)
+		}
+	}
+}
+
 // A custom error page is HTML: its CSS braces are literal text and must survive,
 // while a provider placeholder must come out inert.
 func TestNeutralizeTenantTemplate(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/wafevents"
 )
 
@@ -64,20 +65,28 @@ func appendWAFDirectives(base, extra string) string {
 	return base + "\n" + extra
 }
 
-// DetachRetiredRouteID unlinks WAF rows left behind by a deleted route whose
-// numeric ID a new route has just taken. waf_events and waf_rule_suppressions
-// hold route_id as a soft reference (no FK), and SQLite's INTEGER PRIMARY KEY
-// reuses the highest ID after it is deleted, so without this the new route's
-// owner would read the old route's history and inherit its rule suppressions.
-// History is kept (route_id NULL, visible to super_admin); a stale route-scoped
-// suppression is dropped. Run it in the transaction that inserted routeID; on
-// MariaDB (IDs never reused) it matches nothing.
+// DetachRetiredRouteID also covers IDs freed before delete-time cleanup.
+// Keep WAF history unlinked and discard traffic attributed only by route ID.
 func DetachRetiredRouteID(ctx context.Context, tx *sql.Tx, routeID int64) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE waf_events SET route_id = NULL WHERE route_id = ?`, routeID); err != nil {
-		return fmt.Errorf("detach retired waf events: %w", err)
+	// Only SQLite reuses route IDs. Avoid scans and gap locks on MariaDB.
+	if store.Driver() != "sqlite3" {
+		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM waf_rule_suppressions WHERE route_id = ?`, routeID); err != nil {
-		return fmt.Errorf("drop retired waf suppressions: %w", err)
+	// In-flight writers must distinguish the new route from its predecessor.
+	if _, err := tx.ExecContext(ctx, "UPDATE routes SET route_binding = hex(randomblob(16)) WHERE id = ?", routeID); err != nil {
+		return err
+	}
+	if err := detachDeletedRoute(ctx, tx, routeID); err != nil {
+		return fmt.Errorf("detach retired route: %w", err)
+	}
+	for _, q := range []string{
+		"DELETE FROM waf_rule_suppressions WHERE route_id = ?",
+		"DELETE FROM host_access_log WHERE route_id = ?",
+		"DELETE FROM log_rollups WHERE route_id = ?",
+	} {
+		if _, err := tx.ExecContext(ctx, q, routeID); err != nil {
+			return fmt.Errorf("drop retired route data: %w", err)
+		}
 	}
 	return nil
 }
