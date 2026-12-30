@@ -88,6 +88,14 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 			in.UpstreamPort = 443
 		}
 	}
+	// Provisioning may take SQLite's only connection.
+	var infra *streamguard.InfraTargets
+	if !in.External && in.Kind != "redirect" {
+		infra, err = streamguard.LoadInfraTargets(ctx, s.DB)
+		if err != nil {
+			return 0, errScreenUnavailable
+		}
+	}
 	var db placementQueries = s.DB
 	var tx *sql.Tx
 	if provision != nil {
@@ -282,6 +290,12 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 			(in.ViaWGPeerID > 0 && in.BackendResolveNodeSide && !tunnelAddr(backendIP).IsValid()) ||
 			tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
 			target = ""
+		}
+		if !in.External {
+			host := tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP)
+			if err := checkBackendPort(ctx, infra, host, in.UpstreamPort, in.BackendResolveNodeSide, in.ViaWGPeerID > 0, lookup); err != nil {
+				return 0, err
+			}
 		}
 		if target != "" {
 			// This creates a route without changing any sibling's backend.
@@ -909,6 +923,7 @@ func retireClaims(ctx context.Context, tx *sql.Tx, winner int64, domain, path st
 		return nil, err
 	}
 	retired := make(map[int64][]int64, len(ids))
+	slots := make(nodeReleases)
 	for _, id := range ids {
 		nodes, err := evictUnverifiedRoute(ctx, tx, id)
 		if err != nil {
@@ -918,6 +933,10 @@ func retireClaims(ctx context.Context, tx *sql.Tx, winner int64, domain, path st
 			return nil, sql.ErrNoRows
 		}
 		retired[id] = nodes
+		slots.add(nodes)
+	}
+	if _, err := slots.apply(ctx, tx); err != nil {
+		return nil, err
 	}
 	return retired, nil
 }
@@ -1302,9 +1321,7 @@ func (s *Service) fanOutNodes(ctx context.Context, routeID, primaryNodeID int64)
 	return ids, rows.Err()
 }
 
-// evictUnverifiedRoute deletes an unverified route and releases its slot on
-// every node holding it (anchor + fan-out peers). Returns the nodes released,
-// nil when the row was already gone or got verified meanwhile.
+// The caller needs every placement to release slots across all claims in lock order.
 func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int64, error) {
 	var anchor sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
@@ -1335,11 +1352,6 @@ func evictUnverifiedRoute(ctx context.Context, tx *sql.Tx, routeID int64) ([]int
 		return nil, err
 	}
 	if err := detachDeletedRoute(ctx, tx, routeID); err != nil {
-		return nil, err
-	}
-	slots := make(nodeReleases)
-	slots.add(nodes)
-	if _, err := slots.apply(ctx, tx); err != nil {
 		return nil, err
 	}
 	if nodes == nil {

@@ -149,9 +149,15 @@ func TestEnsureAdminServiceEnforcesResellerServiceCap(t *testing.T) {
 func hostTunnelPlacementDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := mtlsTLSEditDB(t)
+	seedTunnelPlacement(t, db)
+	return db
+}
+
+func seedTunnelPlacement(t *testing.T, db *sql.DB) {
+	t.Helper()
 	for _, q := range []string{
-		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'b@b.c', 'x', 'client')`,
-		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 2, 'other')`,
+		`INSERT INTO users (id, email, password_hash, role) VALUES (4, 'b@b.c', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (2, 4, 'other')`,
 		`UPDATE node_groups SET mode = 'active_active' WHERE id = 1`,
 		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, max_routes, is_enabled, approved_at)
 		   VALUES (2, 'edge2', 'http://127.0.0.1:2', 1, 10, 1, CURRENT_TIMESTAMP)`,
@@ -165,11 +171,15 @@ func hostTunnelPlacementDB(t *testing.T) *sql.DB {
 			t.Fatal(err)
 		}
 	}
-	return db
 }
 
 func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
-	db := hostTunnelPlacementDB(t)
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	seedTunnelPlacement(t, db)
+	post := func(form url.Values) string {
+		return packagePost(h.HostsUpdate, sess, "7", form).Header().Get("Location")
+	}
 	if _, err := db.Exec("INSERT INTO route_node_assignments (route_id, node_id) VALUES (7, 2)"); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +206,7 @@ func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
 			for key, value := range tc.fields {
 				form.Set(key, value)
 			}
-			loc := postHostEdit(t, db, form)
+			loc := post(form)
 			if !strings.Contains(loc, url.QueryEscape(routes.ErrForeignTunnel.Error())) {
 				t.Fatalf("expected tunnel refusal, got %s", loc)
 			}
@@ -211,7 +221,7 @@ func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
 	form := baseEditForm()
 	form.Set("backend_ip", "100.96.0.4")
 	form.Set("via_wg_peer_id", "1")
-	if loc := postHostEdit(t, db, form); strings.Contains(loc, "err=") {
+	if loc := post(form); loc == "" || strings.Contains(loc, "err=") {
 		t.Fatalf("valid local members rejected: %s", loc)
 	}
 	var peerID int64
@@ -220,7 +230,7 @@ func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
 	}
 	form.Set("backend_ip", "100.96.0.5")
 	form.Set("via_wg_peer_id", "2")
-	if loc := postHostEdit(t, db, form); strings.Contains(loc, "err=") {
+	if loc := post(form); loc == "" || strings.Contains(loc, "err=") {
 		t.Fatalf("HA member on the secondary rejected: %s", loc)
 	}
 	form.Set("via_wg_peer_id", "1")
@@ -228,7 +238,7 @@ func TestHostsUpdateChecksTunnelOwnershipBeforeWriting(t *testing.T) {
 	if _, err := db.Exec("UPDATE customer_wg_peer SET status = 'revoked' WHERE id = 2"); err != nil {
 		t.Fatal(err)
 	}
-	if loc := postHostEdit(t, db, form); !strings.Contains(loc, url.QueryEscape(routes.ErrTunnelNotOnNode.Error())) {
+	if loc := post(form); !strings.Contains(loc, url.QueryEscape(routes.ErrTunnelNotOnNode.Error())) {
 		t.Fatalf("missing fan-out member accepted: %s", loc)
 	}
 }

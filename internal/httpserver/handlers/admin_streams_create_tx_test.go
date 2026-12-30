@@ -35,6 +35,12 @@ func TestStreamsCreateRejectsForeignPoolMember(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM stream_routes").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("stream count=%d, err=%v", count, err)
 	}
+	form.Set("backend_ip", "100.96.0.7")
+	form.Set("upstreams_raw", "10.0.0.11:9000")
+	rec = packagePost(h.StreamsCreate, &auth.Session{UserID: 1, Role: "super_admin"}, "", form)
+	if countRows(t, db, "SELECT COUNT(*) FROM stream_routes r JOIN services s ON s.id=r.service_id WHERE r.backend_ip_override='100.96.0.7' AND s.backend_ip='10.0.0.11'") != 1 {
+		t.Fatalf("owned pool rejected: %s", rec.Header().Get("Location"))
+	}
 }
 
 // A failure partway through the upstream list must leave neither the stream

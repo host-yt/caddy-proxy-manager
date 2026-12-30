@@ -964,6 +964,8 @@ type nodeEditData struct {
 	OutboundIPs    string // newline-separated for the textarea
 	Error          string
 
+	ModulesDeclared bool
+
 	// Capability flags - reflect caddy_nodes columns set by node probe.
 	HasWAF       bool
 	HasL4        bool
@@ -993,16 +995,13 @@ func (h *AdminHandlers) NodesEdit(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	var outboundIPsJSON sql.NullString
-	// Prefill capability checkboxes with the EFFECTIVE value (per-node flag when
-	// the node was declared, else the fleet-wide env flag) so a routine save does
-	// not silently flip env-backed protections off. Mirrors probedOr in
-	// routes.Service.buildNodePush.
+	// A fleet default cannot confirm that this node supports WSS rate limiting.
 	if err := db.QueryRowContext(ctx,
 		`SELECT name, api_url, COALESCE(public_hostname,''), COALESCE(public_ip,''), outbound_ips,
 		        COALESCE(CASE WHEN modules_probed_at IS NOT NULL THEN has_waf        END, ?),
 		        COALESCE(CASE WHEN modules_probed_at IS NOT NULL THEN has_l4         END, ?),
 		        COALESCE(CASE WHEN modules_probed_at IS NOT NULL THEN has_dns_module END, ?),
-		        COALESCE(CASE WHEN modules_probed_at IS NOT NULL THEN has_rate_limit END, ?),
+		        modules_probed_at IS NOT NULL, modules_probed_at IS NOT NULL AND has_rate_limit=1,
 		        COALESCE(CASE WHEN modules_probed_at IS NOT NULL THEN has_geoip      END, ?), COALESCE(caddy_version,''),
 		        proxy_protocol_in, proxy_protocol_allow, proxy_protocol_timeout_ms,
 		        COALESCE(allow_unauthenticated_admin,0)
@@ -1010,10 +1009,9 @@ func (h *AdminHandlers) NodesEdit(w http.ResponseWriter, r *http.Request) {
 		b2i(h.Routes != nil && h.Routes.WAFModuleAvailable),
 		b2i(h.Routes != nil && h.Routes.Layer4ModuleAvailable),
 		b2i(h.Routes != nil && h.Routes.DNS01ModuleAvailable),
-		b2i(h.Routes != nil && h.Routes.RateLimitModuleAvailable),
 		b2i(h.Routes != nil && h.Routes.GeoModuleAvailable), id,
 	).Scan(&d.Name, &d.APIURL, &d.PublicHostname, &d.PublicIP, &outboundIPsJSON,
-		&d.HasWAF, &d.HasL4, &d.HasDNSModule, &d.HasRateLimit, &d.HasGeoIP, &d.CaddyVersion,
+		&d.HasWAF, &d.HasL4, &d.HasDNSModule, &d.ModulesDeclared, &d.HasRateLimit, &d.HasGeoIP, &d.CaddyVersion,
 		&d.ProxyProtocolIn, &d.ProxyProtocolAllow, &d.ProxyProtocolTimeoutMs,
 		&d.AllowUnauthAdmin); err != nil {
 		d.Error = "node not found"
@@ -1076,12 +1074,13 @@ func (h *AdminHandlers) NodesUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Parse capability checkboxes and caddy_version from form.
-	hasWAF := r.FormValue("has_waf") == "1"
-	hasL4 := r.FormValue("has_l4") == "1"
-	hasDNSModule := r.FormValue("has_dns_module") == "1"
-	hasRateLimit := r.FormValue("has_rate_limit") == "1"
-	hasGeoIP := r.FormValue("has_geoip") == "1"
+	// Only forms with the override control can clear a declaration. Older
+	// forms may post stale module checkboxes alongside an unrelated edit.
+	modulesForm := r.PostFormValue("modules_form_version") == "1"
+	declare := r.PostFormValue("declare_modules") == "1"
+	module := func(name string) sql.NullBool {
+		return sql.NullBool{Bool: declare && r.PostFormValue(name) == "1", Valid: modulesForm}
+	}
 	caddyVersion := strings.TrimSpace(r.FormValue("caddy_version"))
 
 	// Inbound PROXY protocol: reuse the geo allow-list sanitizer so invalid
@@ -1104,18 +1103,19 @@ func (h *AdminHandlers) NodesUpdate(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	// Set modules_probed_at so these operator-declared flags become authoritative
-	// over the fleet-wide env defaults (see probedOr in routes.Service).
+	// Preserve the stored flags and their timestamp atomically on legacy saves.
 	if _, err := db.ExecContext(ctx,
 		`UPDATE caddy_nodes SET outbound_ips = ?, api_url = COALESCE(NULLIF(?, ''), api_url),
-		        has_waf = ?, has_l4 = ?, has_dns_module = ?,
-		        has_rate_limit = ?, has_geoip = ?, caddy_version = ?,
+		        has_waf = COALESCE(?, has_waf), has_l4 = COALESCE(?, has_l4),
+		        has_dns_module = COALESCE(?, has_dns_module), has_rate_limit = COALESCE(?, has_rate_limit),
+		        has_geoip = COALESCE(?, has_geoip), caddy_version = ?,
 		        proxy_protocol_in = ?, proxy_protocol_allow = ?, proxy_protocol_timeout_ms = ?,
 		        allow_unauthenticated_admin = ?,
-		        modules_probed_at = NOW()
+		        modules_probed_at = CASE WHEN NOT ? THEN modules_probed_at WHEN ? THEN NOW() END
 		 WHERE id = ?`,
-		outboundIPsVal, apiURL, hasWAF, hasL4, hasDNSModule, hasRateLimit, hasGeoIP, caddyVersion,
-		proxyProtocolIn, proxyProtocolAllow, proxyProtocolTimeoutMs, allowUnauthAdmin, id); err != nil {
+		outboundIPsVal, apiURL, module("has_waf"), module("has_l4"), module("has_dns_module"),
+		module("has_rate_limit"), module("has_geoip"), caddyVersion,
+		proxyProtocolIn, proxyProtocolAllow, proxyProtocolTimeoutMs, allowUnauthAdmin, modulesForm, declare, id); err != nil {
 		redirectWithFlash(w, r, editPath, "", "update failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
 	}

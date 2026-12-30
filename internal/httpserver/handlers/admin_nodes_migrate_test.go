@@ -102,6 +102,24 @@ func TestMigrateNodeRoutesRefusesOverfill(t *testing.T) {
 	}
 }
 
+func TestRollbackGroupsCounterWrites(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, "UPDATE caddy_nodes SET current_routes=2")
+	packageExec(t, db, "INSERT INTO caddy_nodes (id,name,api_url,node_group_id,current_routes) VALUES (2,'source','http://127.0.0.1:2',1,0)")
+	packageExec(t, db, "INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port) VALUES (8,1,1,'other.example',10002)")
+	packageExec(t, db, "CREATE TABLE writes (node_id INTEGER, remaining INTEGER)")
+	packageExec(t, db, `CREATE TRIGGER record_counter AFTER UPDATE OF current_routes ON caddy_nodes
+		BEGIN INSERT INTO writes VALUES (NEW.id, NEW.current_routes); END`)
+	moves := []nodeMove{{route: 7, dest: 1, anchor: true}, {route: 8, dest: 1, anchor: true}, {route: 9, dest: 1, anchor: true}}
+	if err := applyNodeMoves(t.Context(), db, 2, moves, true); err != nil {
+		t.Fatal(err)
+	}
+	var writes string
+	if err := db.QueryRow("SELECT group_concat(node_id || ':' || remaining) FROM (SELECT * FROM writes ORDER BY rowid)").Scan(&writes); err != nil || writes != "1:0,2:2" {
+		t.Fatalf("rollback writes=%q err=%v", writes, err)
+	}
+}
+
 // A failed destination push rolls every assignment and counter back.
 func TestMigrateNodeRoutesRollsBackOnPushFailure(t *testing.T) {
 	db, gid, src, peers := migrateFixture(t, 4, 2, 3)

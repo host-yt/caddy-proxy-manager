@@ -359,7 +359,9 @@ before replacing any containers or stopping the old panel.
   need public addresses. Ordinary DNS pins are lost on panel restart.
 - Review [legacy domain claims](docs/ROUTES.md#upgrading-older-primary-domains)
   in `route_domain_legacy_claims`. Migration 00182 resets proof on some old
-  TLS routes pending DNS or disabled by suspension with no deployment evidence.
+  HTTP and TLS routes pending DNS or disabled by suspension with no deployment evidence.
+  Claims with only a DNS timestamp retain verification. Review ownership
+  for `review_required=1` before resetting proof or resuming service.
   For `proof_reset=1`, publish the TXT value and choose Re-check or Retry.
   A first check creates any missing token. Review retained names before
   enabling them. Resolve duplicate pending claims before downgrading past

@@ -146,10 +146,25 @@ var cloneSkipColumns = map[string]bool{
 	"id": true, "created_at": true, "updated_at": true, "route_binding": true, "telemetry_since": true,
 	"disabled_reason": true, "expires_at": true,
 	"last_error": true, "last_push_at": true, "proxy_secret_hash": true,
-	"custom_config": true, "waf_directives": true,
+	"custom_config": true, "waf_directives": true, "custom_headers": true,
 	"waf_quarantined_at": true, "waf_quarantine_reason": true, "waf_quarantine_fingerprint": true,
 	"aliases": true, "aliases_verified": true,
 	"domain_verified": true, "verify_token": true, "upstream_port": true, "claim_scope": true,
+}
+
+// Older drafts may contain headers the editor no longer accepts.
+func cloneHeaders(raw string) sql.NullString {
+	var headers map[string]string
+	if json.Unmarshal([]byte(raw), &headers) != nil {
+		return sql.NullString{}
+	}
+	for name, value := range headers {
+		if !caddyapi.ValidUpstreamHeaderName(name) || caddyapi.ScreenTenantTemplate(name+": "+value) != nil {
+			delete(headers, name)
+		}
+	}
+	data, _ := json.Marshal(headers)
+	return sql.NullString{String: string(data), Valid: len(headers) > 0}
 }
 
 // Release the schema query's connection before starting the clone transaction.
@@ -209,8 +224,8 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	}
 	insertCols := make([]string, 0, len(allCols))
 	selectExprs := make([]string, 0, len(allCols))
-	insertCols = append(insertCols, "verify_token", "upstream_port")
-	selectExprs = append(selectExprs, "?", "?")
+	insertCols = append(insertCols, "verify_token", "upstream_port", "custom_headers")
+	selectExprs = append(selectExprs, "?", "?", "?")
 	for _, c := range allCols {
 		if skip[c] {
 			continue
@@ -225,6 +240,11 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	//nolint:gosec // Only schema column names and fixed expressions.
 	cloneSQL := "INSERT INTO routes (" + strings.Join(insertCols, ",") + ") SELECT " +
 		strings.Join(selectExprs, ",") + " FROM routes WHERE id=?"
+	checkPort, err := routes.PrepareRoutePort(ctx, db, serviceID, id)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: destination screening unavailable")
+		return
+	}
 	answers, err := routes.ResolveRoutePlacement(ctx, db, id, true)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
@@ -252,12 +272,12 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	// CheckDomainQuotas locks the service first, matching the lock order for edits.
 	var st routes.RouteState
 	var ephemeral bool
-	var ssoPaths, publicPaths string
+	var ssoPaths, publicPaths, headers string
 	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
 		`SELECT COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port, expires_at IS NOT NULL,
-		        COALESCE(path_prefix,''), COALESCE(sso_paths,''), COALESCE(portal_public_paths,'')
+		        COALESCE(path_prefix,''), COALESCE(sso_paths,''), COALESCE(portal_public_paths,''), COALESCE(custom_headers,'')
 		 FROM routes WHERE id=? AND service_id=?`+store.ForUpdate(), id, serviceID,
-	).Scan(&st.Kind, &st.External, &st.UpstreamPort, &ephemeral, &st.PathPrefix, &ssoPaths, &publicPaths); err != nil {
+	).Scan(&st.Kind, &st.External, &st.UpstreamPort, &ephemeral, &st.PathPrefix, &ssoPaths, &publicPaths, &headers); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
@@ -278,7 +298,11 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
 	}
-	res, err := tx.ExecContext(ctx, cloneSQL, token, port, id) //nolint:gosec // Schema columns and fixed expressions.
+	if err := checkPort(tx, port); err != nil {
+		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	res, err := tx.ExecContext(ctx, cloneSQL, token, port, cloneHeaders(headers), id) //nolint:gosec // Schema columns and fixed expressions.
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return

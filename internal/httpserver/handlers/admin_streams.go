@@ -476,7 +476,17 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope.ClientID = ownerID
+	var override sql.NullString
 	serviceID, err := ensureAdminService(ctx, tx, h.Quota, ownerID, form.BackendIP, upstreamPort, planID, nodeGroupID)
+	if errors.Is(err, routes.ErrForeignTunnel) && len(extraUpstreams) > 0 {
+		// The service backend can be inherited by other routes. Use a screened
+		// member there and keep the unused primary local to this stream.
+		host, _, splitErr := net.SplitHostPort(extraUpstreams[0].Address)
+		if splitErr == nil {
+			serviceID, err = ensureAdminService(ctx, tx, h.Quota, ownerID, host, upstreamPort, planID, nodeGroupID)
+			override = sql.NullString{String: form.BackendIP, Valid: true}
+		}
+	}
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin service")
 		return
@@ -499,14 +509,14 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		`INSERT INTO stream_routes
 		   (service_id, caddy_node_id, protocol, listen_port, upstream_port, status, tag,
 		    match_mode, match_values, share_key, lb_policy, proxy_proto_in, proxy_proto_out,
-		    cidr_allow, cidr_deny, proxy_proto_trusted)
+		    cidr_allow, cidr_deny, proxy_proto_trusted, backend_ip_override)
 		 VALUES (?, ?, ?, ?, ?, 'active', ?,
 		         ?, ?, ?, ?, ?, ?,
-		         ?, ?, ?)`,
+		         ?, ?, ?, ?)`,
 		serviceID, nodeID, form.Protocol, listenPort, upstreamPort, tagVal,
 		form.MatchMode, joinCSV(matchValues), streamShareKey(form.MatchMode, listenPort, matchValues),
 		form.LBPolicy, form.ProxyProtoIn, form.ProxyProtoOut,
-		joinCSV(cidrAllow), joinCSV(cidrDeny), joinCSV(ppTrusted))
+		joinCSV(cidrAllow), joinCSV(cidrDeny), joinCSV(ppTrusted), override)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") {
 			redirectWithFlash(w, r, "/admin/streams", "", fmt.Sprintf("port %d/%s already mapped on this node", listenPort, form.Protocol))
@@ -1189,14 +1199,14 @@ func loadInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*str
 	return infra, nil
 }
 
-// A save must cover the stored primary as well as every pool member.
+// A nonempty pool replaces the primary on the listener.
 func screenOwnedStreamUpstreams(ctx context.Context, db *sql.DB, infra *streamguard.InfraTargets, logger *slog.Logger, nodeID, clientID int64, backend string, upstreams []upstreamEntry) ([]upstreamEntry, error) {
 	local, err := routes.StreamTargets(ctx, db, infra, nodeID, clientID)
 	if err != nil {
 		return nil, errors.New("destination screening unavailable, try again")
 	}
-	if err := local.ScreenTarget(0, backend); err != nil {
-		return nil, err
+	if len(upstreams) == 0 {
+		return nil, local.ScreenTarget(0, backend)
 	}
 	return screenStreamUpstreamsWith(ctx, local, logger, upstreams)
 }
@@ -1294,8 +1304,7 @@ func (u streamUpdate) checkGrant(ctx context.Context, tx *sql.Tx, id int64) erro
 			}
 		}
 	}
-	if port != u.ListenPort || wider || (allow != "" && (u.CIDRAllow == "" || !coversCIDRs(allow, u.CIDRAllow))) ||
-		!coversCIDRs(u.CIDRDeny, deny) {
+	if port != u.ListenPort || wider || !streamAccessCovered(allow, deny, u.CIDRAllow, u.CIDRDeny) {
 		if err := reseller.RequireFeatures(ctx, tx, rid, "l4"); err != nil {
 			return errors.New("stream listeners are outside your package bounds")
 		}
@@ -1325,14 +1334,40 @@ func streamHostCovers(old, next string) bool {
 	}
 }
 
-func coversCIDRs(outer, inner string) bool {
-	if outer == inner {
+func streamAccessCovered(allow, deny, nextAllow, nextDeny string) bool {
+	if nextAllow == "" {
+		nextAllow = "0.0.0.0/0,::/0"
+	}
+	// Every added address must be denied. Previous exclusions only
+	// matter where they intersect the new allow list.
+	if allow != "" && !coversCIDRs(allow+","+nextDeny, nextAllow) {
+		return false
+	}
+	if deny == "" || deny == nextDeny {
 		return true
 	}
+	excluded := cidrCoverage(nextDeny)
+	// Overlapping prefixes are nested, so their intersection is the
+	// smaller prefix. Check both directions without a cross product.
+	for _, pair := range [][2]string{{deny, nextAllow}, {nextAllow, deny}} {
+		other := cidrCoverage(pair[1])
+		for _, raw := range parseCSVList(pair[0]) {
+			p, err := netip.ParsePrefix(raw)
+			if err != nil || (other.contains(p) && !excluded.contains(p)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type prefixCoverage map[netip.Prefix]bool
+
+func cidrCoverage(outer string) prefixCoverage {
 	// A true entry covers the whole prefix. A false entry records one
 	// fully covered child. Each child is promoted only once, so reaching
 	// the same parent again completes the pair, even with duplicate CIDRs.
-	covered := make(map[netip.Prefix]bool)
+	covered := make(prefixCoverage)
 	for _, raw := range parseCSVList(outer) {
 		p, err := netip.ParsePrefix(raw)
 		if err != nil {
@@ -1352,18 +1387,26 @@ func coversCIDRs(outer, inner string) bool {
 		}
 	}
 
-	// Every inner prefix must be covered directly or by an ancestor.
-	for _, raw := range parseCSVList(inner) {
-		p, err := netip.ParsePrefix(raw)
-		if err != nil {
+	return covered
+}
+
+func (covered prefixCoverage) contains(p netip.Prefix) bool {
+	p = p.Masked()
+	for !covered[p] {
+		if p.Bits() == 0 {
 			return false
 		}
-		p = p.Masked()
-		for !covered[p] {
-			if p.Bits() == 0 {
-				return false
-			}
-			p = netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
+		p = netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
+	}
+	return true
+}
+
+func coversCIDRs(outer, inner string) bool {
+	covered := cidrCoverage(outer)
+	for _, raw := range parseCSVList(inner) {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil || !covered.contains(p) {
+			return false
 		}
 	}
 	return true

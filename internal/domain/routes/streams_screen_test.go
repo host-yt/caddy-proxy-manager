@@ -175,8 +175,9 @@ func TestSharedStreamDNSChecksEachOwner(t *testing.T) {
 	owners := &tunnelOwners{peers: map[netip.Addr]int64{peer: 1}}
 	clients := map[int64]int64{1: 1, 2: 2, 3: 1, 4: 2}
 	got, rejected := (&Service{}).screenOwnedStreamSet(t.Context(), 1, streamguard.New(), in, owners, clients)
-	if calls.Load() != 1 || len(got) != 2 || got[0].ID != 1 || got[1].ID != 3 ||
-		len(rejected) != 2 || !errors.Is(rejected[0].cause, ErrForeignTunnel) || !errors.Is(rejected[1].cause, ErrForeignTunnel) {
+	// Streams 3 and 4 dial only the literal pool, regardless of who owns the stored primary.
+	if calls.Load() != 1 || len(got) != 3 || got[0].ID != 1 || got[1].ID != 3 || got[2].ID != 4 ||
+		len(rejected) != 1 || rejected[0].route.ID != 2 || !errors.Is(rejected[0].cause, ErrForeignTunnel) {
 		t.Fatalf("calls=%d kept=%+v rejected=%+v", calls.Load(), got, rejected)
 	}
 }

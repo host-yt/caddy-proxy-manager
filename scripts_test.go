@@ -4,10 +4,38 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestWorkflowScannerPins(t *testing.T) {
+	pin := regexp.MustCompile(`^aquasec/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$`)
+	var scanner string
+	for file, want := range map[string]int{"ci.yml": 2, "release.yml": 4} {
+		data, err := os.ReadFile(filepath.Join(".github/workflows", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for field := range strings.FieldsSeq(string(data)) {
+			if !strings.Contains(field, "aquasec/trivy") {
+				continue
+			}
+			if scanner == "" {
+				scanner = field
+			}
+			if !pin.MatchString(field) || field != scanner {
+				t.Errorf("%s: inconsistent or unpinned scanner %q", file, field)
+			}
+			count++
+		}
+		if count != want {
+			t.Errorf("%s: got %d scanner references, want %d", file, count, want)
+		}
+	}
+}
 
 func TestAgentComposeForwardsTunnelOverride(t *testing.T) {
 	image, err := os.ReadFile("deploy/node-agent/Dockerfile")

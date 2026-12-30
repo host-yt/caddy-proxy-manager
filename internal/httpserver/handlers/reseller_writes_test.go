@@ -153,6 +153,17 @@ func TestPackageCloneRejectsUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestCloneFiltersLegacyHeaders(t *testing.T) {
+	h, _ := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, `UPDATE routes SET custom_headers='{"x-Forwarded-FOR":"old","X-App":"keep"}' WHERE id=7`)
+	rec := packagePost(h.HostsClone, &auth.Session{UserID: 1, Role: "super_admin"}, "7", nil)
+	var headers string
+	if err := db.QueryRow("SELECT custom_headers FROM routes WHERE id<>7").Scan(&headers); err != nil || headers != `{"X-App":"keep"}` {
+		t.Fatalf("headers=%q err=%v response=%s", headers, err, rec.Header().Get("Location"))
+	}
+}
+
 func TestAdminCloneProofAndPort(t *testing.T) {
 	h, _ := packageHandlers(t)
 	db := h.DB()
@@ -378,6 +389,19 @@ func TestPackageStreamGrants(t *testing.T) {
 	post(h.StreamsUpdate, strconv.FormatInt(id, 10), true)
 	form.Set("cidr_allow", "10.0.0.0/9")
 	form.Set("listen_port", "15442")
+	post(h.StreamsUpdate, strconv.FormatInt(id, 10), true)
+	form.Set("listen_port", "15441")
+	form.Set("cidr_deny", "10.1.0.0/16,10.64.0.0/10")
+	post(h.StreamsUpdate, strconv.FormatInt(id, 10), false)
+	form.Set("cidr_allow", "10.0.0.0/10")
+	form.Set("cidr_deny", "10.1.0.0/16")
+	post(h.StreamsUpdate, strconv.FormatInt(id, 10), false)
+	form.Set("cidr_allow", "10.0.0.0/9")
+	post(h.StreamsUpdate, strconv.FormatInt(id, 10), true)
+	form.Set("cidr_deny", "10.1.0.0/16,10.64.0.0/10")
+	post(h.StreamsUpdate, strconv.FormatInt(id, 10), false)
+	form.Set("cidr_allow", "10.1.0.0/24")
+	form.Del("cidr_deny")
 	post(h.StreamsUpdate, strconv.FormatInt(id, 10), true)
 }
 
@@ -700,6 +724,48 @@ func TestAdminPlanPerPool(t *testing.T) {
 	}
 }
 
+func checkAdminPlanCollisions(t *testing.T, db *sql.DB, base, pool string) {
+	t.Helper()
+	// The first fallback belongs to the platform but counts against reseller allocations.
+	packageExec(t, db, `INSERT INTO plans (name,reseller_id,node_group_id,kind) VALUES
+		(?,7,1,'npm'),(?,7,1,'npm'),('_admin-self-0-1-1',NULL,1,'restricted')`, base, pool)
+	id, err := ensureAdminPlan(t.Context(), db, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := ensureAdminPlan(t.Context(), db, 1); err != nil || again != id {
+		t.Fatalf("plan after collision=%d, retry=%d err=%v", id, again, err)
+	}
+	var platform bool
+	if err := db.QueryRow("SELECT reseller_id IS NULL AND node_group_id=1 AND kind='npm' FROM plans WHERE id=?", id).Scan(&platform); err != nil || !platform {
+		t.Fatalf("platform plan=%v err=%v", platform, err)
+	}
+}
+
+func TestAdminPlanExistingCollisions(t *testing.T) {
+	h, sess := packageHandlers(t)
+	db := h.DB()
+	checkAdminPlanCollisions(t, db, "_admin-self", "_admin-self-1")
+	packageExec(t, db, "UPDATE resellers SET overselling_allowed=0 WHERE id=7")
+	packageExec(t, db, "UPDATE reseller_plans SET max_domains_total=2 WHERE id=9")
+	packageExec(t, db, "UPDATE plans SET max_domains=1 WHERE id=1")
+	form := url.Values{
+		"domain": {"fallback.example"}, "node_group_id": {"1"},
+		"kind": {"redirect"}, "redirect_url": {"https://target.example/"},
+	}
+	rec := packagePost(h.HostsCreate, sess, "", form)
+	if countRows(t, db, `SELECT COUNT(*) FROM routes r JOIN services s ON s.id=r.service_id
+		JOIN plans p ON p.id=s.plan_id JOIN clients c ON c.id=s.client_id
+		WHERE r.domain='fallback.example' AND p.name='_admin-self-0-1-2' AND p.kind='npm'
+		AND p.reseller_id IS NULL AND c.reseller_id=7 AND c.user_id=2`) != 1 {
+		t.Fatalf("fallback provisioning failed: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	form.Set("domain", "over-quota.example")
+	if rec := packagePost(h.HostsCreate, sess, "", form); !strings.Contains(rec.Body.String(), "domain limit reached") {
+		t.Fatalf("expected the real domain cap to apply, got %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 func TestPackageExternalHostProvisioning(t *testing.T) {
 	h, sess := packageHandlers(t)
 	db := h.DB()
@@ -834,6 +900,10 @@ func TestAdminPlanNamesMySQL(t *testing.T) {
 	if err := check(allowed); err != nil {
 		t.Errorf("name %q: %v", allowed, err)
 	}
+	packageExec(t, db, "DROP TEMPORARY TABLE plans")
+	packageExec(t, db, "CREATE TEMPORARY TABLE plan_fixture LIKE plans")
+	packageExec(t, db, "CREATE TEMPORARY TABLE plans LIKE plan_fixture")
+	checkAdminPlanCollisions(t, db, "_ÁDMIN-self", "_admin-sélf-1")
 }
 
 func TestPackageClientCreateWithCustomFields(t *testing.T) {
@@ -1475,6 +1545,39 @@ func TestPackageAPIPolicyGrants(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM routes WHERE id=7 AND waf_enabled=1 AND waf_blocking=0
 		AND rate_max_events=70 AND rate_window='60s'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("policy rollback: n=%d err=%v", n, err)
+	}
+}
+
+func TestRoutePortScreensEffectiveBackend(t *testing.T) {
+	t.Setenv("REDIS_ADDR", "10.9.9.9:10002")
+	h, _ := packageHandlers(t)
+	db := h.DB()
+	client := &ClientHandlers{DB: h.DB, Logger: h.Logger, Routes: h.Routes}
+	form := url.Values{"domain": {"locked.example"}, "upstream_port": {"10002"}}
+	for _, query := range []string{
+		"UPDATE routes SET backend_ip_override=NULL",
+		"UPDATE routes SET backend_ip_override='::ffff:10.9.9.9'",
+	} {
+		packageExec(t, db, query)
+		if rec := patchRoute7(t, db, `{"upstream_port":10002}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("API edit: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		rec := packagePost(client.RouteEditSave, &auth.Session{UserID: 1, Role: "client"}, "7", form)
+		if !strings.Contains(rec.Header().Get("Location"), "upstream+target+is+not+allowed") {
+			t.Fatalf("client edit: %s", rec.Header().Get("Location"))
+		}
+		if countRows(t, db, "SELECT COUNT(*) FROM routes WHERE id=7 AND upstream_port=10001") != 1 {
+			t.Fatal("refused edit changed the port")
+		}
+	}
+	packageExec(t, db, "UPDATE services SET allowed_port_start=10001, allowed_port_end=10002")
+	packagePost(h.HostsClone, &auth.Session{UserID: 1, Role: "super_admin"}, "7", nil)
+	if countRows(t, db, "SELECT COUNT(*) FROM routes") != 1 {
+		t.Fatal("clone reserved a blocked endpoint")
+	}
+	packageExec(t, db, "UPDATE routes SET backend_ip_override='10.9.9.8'")
+	if rec := patchRoute7(t, db, `{"upstream_port":10002}`); rec.Code != http.StatusOK {
+		t.Fatalf("independent override: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
