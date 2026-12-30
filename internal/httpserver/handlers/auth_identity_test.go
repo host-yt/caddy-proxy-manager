@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,10 +23,42 @@ import (
 
 	proxygateway "github.com/host-yt/caddy-proxy-manager"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/config"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+func TestSettingsOAuthCallbacksAndInvitationsUseRuntimeURL(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	state, err := installstate.New(t.TempDir(), rand.Text()+rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Save(&installstate.State{App: &installstate.AppState{URL: "http://panel.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	packageExec(t, db, store.UpsertSettingSQL(), "oidc.redirect_url", "https://id.example/custom", 0)
+	h := editFormHandlers(t, db)
+	h.State, h.AppURL = state, "https://panel.example/"
+	req := httptest.NewRequest(http.MethodGet, "/admin/settings", nil)
+	req = req.WithContext(middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"}))
+	rec := httptest.NewRecorder()
+	if got := h.invitationURL(req, "sample"); got != "https://panel.example/auth/reset?token=sample" {
+		t.Errorf("invitation after HTTPS upgrade: %q", got)
+	}
+	h.SettingsPage(rec, req)
+	html := rec.Body.String()
+	for _, provider := range []string{"github", "google"} {
+		path := "/auth/" + provider + "/callback"
+		if !strings.Contains(html, `value="https://panel.example`+path+`"`) || strings.Contains(html, "http://panel.example"+path) {
+			t.Errorf("incorrect %s callback after HTTPS upgrade (status %d)", provider, rec.Code)
+		}
+	}
+	if !strings.Contains(html, `value="https://id.example/custom"`) {
+		t.Error("saved OIDC redirect was lost")
+	}
+}
 
 func TestProviderEmailMatch(t *testing.T) {
 	h, db := registerTestHandlers(t, "provider-match.db")
@@ -81,6 +114,45 @@ func TestProviderEmailMatch(t *testing.T) {
 	}
 }
 
+func TestVerifiedLegacyOIDCLink(t *testing.T) {
+	h, db := registerTestHandlers(t, "legacy-link.db")
+	ident := providerIdentity{"oidc", "subject", "owner@example.com", "https://issuer.example"}
+	packageExec(t, db, "REPLACE INTO settings (`key`, value) VALUES ('oidc.password_login_disabled','1'), ('oidc.enabled','1'), ('oidc.issuer',?)", ident.issuer)
+	packageExec(t, db, `INSERT INTO users (id,email,password_hash,role,email_verified,sso_adopted)
+		VALUES (7,?,'original','client',1,NULL)`, ident.email)
+	if _, err := h.saveProviderIdentity(t.Context(), 7, 0, ident, true, nil); !errors.Is(err, errProviderLinkRequired) {
+		t.Fatalf("email match: %v", err)
+	}
+	script, err := os.ReadFile("../../../scripts/link-legacy-oidc.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created string
+	if err := db.QueryRow("SELECT CAST(created_at AS CHAR) FROM users WHERE id=7").Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	link := func(issuer, subject string, epoch, want int64) {
+		t.Helper()
+		res, err := db.Exec(string(script), issuer, subject, 7, ident.email, created, epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != want {
+			t.Fatalf("linked %d rows, want %d: %v", n, want, err)
+		}
+	}
+	link("https://other.example", ident.subject, 0, 0)
+	link(ident.issuer, ident.subject, 1, 0)
+	link(ident.issuer, ident.subject, 0, 1)
+	link(ident.issuer, "another", 0, 0)
+	if _, err := h.saveProviderIdentity(t.Context(), 7, 0, ident, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE sso_adopted=1 AND password_hash='original' AND auth_epoch=0") != 1 {
+		t.Fatal("expected a linked sign-in with existing credentials preserved")
+	}
+}
+
 func TestRecoveryKeepsSSOAdoption(t *testing.T) {
 	h, db := registerTestHandlers(t, "sso-recovery.db")
 	ctx := t.Context()
@@ -129,6 +201,7 @@ func checkRecoveryUpgrade(t *testing.T, pruned bool) {
 		req := httptest.NewRequest(http.MethodGet, "/auth/oidc/callback", nil)
 		if _, ok := h.prepareProviderLogin(t.Context(), rec, req, 7, epoch, "client", ident.email, ident, true); ok ||
 			rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "link+this+provider+in+Account") ||
+			!strings.Contains(rec.Header().Get("Location"), "contact+your+administrator") ||
 			countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND sso_adopted IS NULL") != 1 ||
 			countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 {
 			t.Fatal("email match with pruned history must require an explicit account link")
@@ -182,7 +255,10 @@ func TestProviderLoginChallenge(t *testing.T) {
 	rdb := portalTestRedis(t)
 	h, db := registerTestHandlers(t, "provider-challenge.db")
 	h.RDB = rdb
-	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", true, "lax", time.Minute)
+	t.Setenv("APP_ENV", "production")
+	policy := config.LoadUnvalidated().Security
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", policy.SessionCookieSecure, "lax", time.Minute)
+	h.Sessions.SetStrictSecure(policy.SessionCookieSecureStrict)
 	h.Sessions.SetEpochSource(db)
 	const email = "owner@example.com"
 	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, email_verified, totp_enabled)
@@ -190,6 +266,9 @@ func TestProviderLoginChallenge(t *testing.T) {
 	for _, provider := range []string{"github", "google", "oidc"} {
 		rec := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, "https://panel.example/auth/"+provider+"/callback", nil)
+		if provider == "oidc" {
+			r.TLS = nil
+		}
 		ident := providerIdentity{provider, "subject", email, provider}
 		_, ok := h.prepareProviderLogin(r.Context(), rec, r, 7, 0, "client", email, ident, true)
 		pending := cookieNamed(rec, "hpg_2fa_pending")

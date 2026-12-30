@@ -28,10 +28,9 @@ import (
 // Mirrors oidcStateTTL.
 const oauth2StateTTL = 10 * time.Minute
 
-// oauth2CallbackPath builds this provider's callback URL from the configured
-// AppURL. The IdP must have this exact URL whitelisted on its side.
-func (h *AuthHandlers) oauth2CallbackPath(provider string) string {
-	return strings.TrimRight(h.AppURL, "/") + "/auth/" + provider + "/callback"
+// Settings, authorization and token exchange must use the exact same URL.
+func oauth2CallbackURL(appURL, provider string) string {
+	return strings.TrimRight(appURL, "/") + "/auth/" + provider + "/callback"
 }
 
 // oauth2StateCookie names the per-provider CSRF state cookie so two flows in
@@ -55,7 +54,7 @@ func (h *AuthHandlers) OAuth2Start(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	authURL, verifier, err := h.OAuth2X.AuthURL(ctx, provider, h.oauth2CallbackPath(provider), state)
+	authURL, verifier, err := h.OAuth2X.AuthURL(ctx, provider, oauth2CallbackURL(h.AppURL, provider), state)
 	if err != nil {
 		h.Logger.Warn("oauth2 start", "provider", provider, "err", err)
 		http.Redirect(w, r, "/auth/login?flash="+oauth2Label(provider)+"+unavailable", http.StatusSeeOther)
@@ -136,7 +135,7 @@ func (h *AuthHandlers) OAuth2Callback(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	info, err := h.OAuth2X.Exchange(ctx, provider, h.oauth2CallbackPath(provider), code, s.Verifier)
+	info, err := h.OAuth2X.Exchange(ctx, provider, oauth2CallbackURL(h.AppURL, provider), code, s.Verifier)
 	if err != nil {
 		clearCookie()
 		h.Logger.Warn("oauth2 exchange", "provider", provider, "err", err)
@@ -377,7 +376,7 @@ func randToken(n int) (string, error) {
 // loadOAuthProviderViews builds the settings-form view for each supported
 // social provider. Missing rows render as a blank, disabled form. The secret
 // is never decrypted here - we only report whether one is stored.
-func (h *AdminHandlers) loadOAuthProviderViews(ctx context.Context, db *sql.DB, appURL string) []oauthProviderView {
+func (h *AdminHandlers) loadOAuthProviderViews(ctx context.Context, db *sql.DB) []oauthProviderView {
 	order := []string{oauth2x.ProviderGitHub, oauth2x.ProviderGoogle}
 	stored := map[string]oauthProviderView{}
 	rows, err := db.QueryContext(ctx,
@@ -405,7 +404,6 @@ func (h *AdminHandlers) loadOAuthProviderViews(ctx context.Context, db *sql.DB, 
 			}
 		}
 	}
-	base := strings.TrimRight(appURL, "/")
 	out := make([]oauthProviderView, 0, len(order))
 	for _, p := range order {
 		v := stored[p]
@@ -414,7 +412,7 @@ func (h *AdminHandlers) loadOAuthProviderViews(ctx context.Context, db *sql.DB, 
 		if v.DefaultRole == "" {
 			v.DefaultRole = "client"
 		}
-		v.DefaultRedirect = base + "/auth/" + p + "/callback"
+		v.DefaultRedirect = oauth2CallbackURL(h.AppURL, p)
 		out = append(out, v)
 	}
 	return out

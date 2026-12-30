@@ -24,6 +24,8 @@ func openNodeApprovalDB(t *testing.T) *sql.DB {
 	for _, q := range []string{
 		`CREATE TABLE caddy_nodes (id INTEGER PRIMARY KEY, name TEXT UNIQUE, is_enabled INTEGER, approved_at DATETIME)`,
 		`INSERT INTO caddy_nodes VALUES (1, 'a', 0, '2024-01-01'), (2, 'b', 0, NULL), (3, 'c', 1, '2024-01-01')`,
+		`ALTER TABLE caddy_nodes ADD COLUMN is_draining INTEGER DEFAULT 0`,
+		`INSERT INTO caddy_nodes VALUES (5, 'e', 1, '2024-01-01', 1)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -59,6 +61,7 @@ func TestNodeUpdateEnableRequiresApproval(t *testing.T) {
 		{"unapproved disable allowed", "2", `{"is_enabled":false}`, http.StatusOK, "b", false},
 		{"approved enable allowed", "1", `{"is_enabled":true}`, http.StatusOK, "a", true},
 		{"already enabled is not a conflict", "3", `{"is_enabled":true}`, http.StatusOK, "c", true},
+		{"draining disable refused whole", "5", `{"name":"new","is_enabled":false}`, http.StatusConflict, "e", true},
 		{"missing node", "99", `{"is_enabled":true}`, http.StatusNotFound, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -86,7 +89,7 @@ func TestNodeUpdateEnableRequiresApproval(t *testing.T) {
 func TestNodesToggleEnableRequiresApproval(t *testing.T) {
 	db := openNodeApprovalDB(t)
 	// A legacy row: enabled without approval. It may still be disabled.
-	if _, err := db.Exec(`INSERT INTO caddy_nodes VALUES (4, 'd', 1, NULL)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO caddy_nodes VALUES (4, 'd', 1, NULL, 0)`); err != nil {
 		t.Fatal(err)
 	}
 	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default()}
@@ -96,6 +99,15 @@ func TestNodesToggleEnableRequiresApproval(t *testing.T) {
 		return rr.Header().Get("Location")
 	}
 
+	if loc := toggle("5"); !strings.Contains(loc, "err=") {
+		t.Fatalf("toggle during migration: %s", loc)
+	}
+	h.WriteWGConfig = func(context.Context) error { t.Error("rewrote mesh during migration"); return nil }
+	rec := httptest.NewRecorder()
+	h.NodesBulk(rec, httptest.NewRequest(http.MethodPost, "/admin/nodes/bulk?action=disable&ids=5", nil))
+	if _, enabled := approvalNodeRow(t, db, 5); !enabled || !strings.Contains(rec.Header().Get("Location"), "1+failed") {
+		t.Fatal("draining node must stay enabled after toggle and bulk disable")
+	}
 	if loc := toggle("2"); !strings.Contains(loc, "err=") {
 		t.Fatalf("enabling an unapproved node: want an error flash, got %q", loc)
 	}

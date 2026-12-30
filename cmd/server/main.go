@@ -142,8 +142,27 @@ func main() {
 	}
 
 	if err := run(cfg, logger); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Error("server exited with error", "err", err)
+		logger.Error("server exited with error", "reason", startupMessage(err))
 		os.Exit(1)
+	}
+}
+
+// Driver and URL errors can contain configuration values.
+type startupFailure string
+
+func (e startupFailure) Error() string { return string(e) }
+
+func startupMessage(err error) string {
+	if failure, ok := err.(startupFailure); ok {
+		return failure.Error()
+	}
+	switch {
+	case errors.Is(err, installstate.ErrPlaintextRemoteDB):
+		return installstate.ErrPlaintextRemoteDB.Error()
+	case errors.Is(err, store.ErrTelemetryDrain):
+		return store.ErrTelemetryDrain.Error()
+	default:
+		return "unexpected server failure"
 	}
 }
 
@@ -151,26 +170,27 @@ func reconnectDatabase(ctx context.Context, wizard *handlers.Wizard) error {
 	s := wizard.State.Get()
 	if s.DB == nil {
 		if s.Installed {
-			return errors.New("installed database configuration missing")
+			return startupFailure("installed database configuration missing")
 		}
 		return nil
 	}
 	if err := wizard.Connect(ctx); err != nil {
 		if errors.Is(err, installstate.ErrPlaintextRemoteDB) {
-			wizard.Logger.Error("refusing to start: remote database without TLS and DB_REQUIRE_TLS=true; enable TLS or unset DB_REQUIRE_TLS", "host", s.DB.Host)
 			return installstate.ErrPlaintextRemoteDB
 		}
 		// Once installed, the wizard is locked and cannot retry a failed connection.
 		if s.Installed {
-			return fmt.Errorf("reconnect installed database: %w", err)
+			return startupFailure("installed database reconnection failed, check saved database settings and connectivity")
 		}
-		wizard.Logger.Warn("reconnect db failed (wizard can retry and shows the reason)")
+		wizard.Logger.Warn("Database reconnection failed. Retry the database step in the setup wizard.")
 		return nil
 	}
 	wizard.Logger.Info("db reconnected from saved state", "host", s.DB.Host, "name", s.DB.Name)
 	if err := store.RunMigrations(ctx, wizard.DB(), wizard.Migrations, wizard.MigDir); err != nil {
-		wizard.Logger.Error("auto-migrate on boot failed — refusing to start", "err", err)
-		return fmt.Errorf("migrate: %w", err)
+		if errors.Is(err, store.ErrTelemetryDrain) {
+			return store.ErrTelemetryDrain
+		}
+		return startupFailure("database migration failed, check schema and TRIGGER privileges (docs/INSTALL.md)")
 	}
 	wizard.Logger.Info("migrations up-to-date")
 	return nil
@@ -210,9 +230,13 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 
+	siemFwd, err := audit.NewForwarder(cfg.Security.SIEMWebhook, logger)
+	if err != nil {
+		return startupFailure("invalid AUDIT_SIEM_WEBHOOK")
+	}
 	state, err := installstate.New(stateDir, cfg.App.Secret)
 	if err != nil {
-		return err
+		return startupFailure("could not load installation state")
 	}
 
 	rdb := redis.NewClient(&redis.Options{
@@ -221,7 +245,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		DB:       cfg.Redis.DB,
 	})
 	if err := pingRedis(rootCtx, rdb, 15*time.Second); err != nil {
-		return err
+		return startupFailure("Redis connection failed")
 	}
 	logger.Info("redis connected", "addr", cfg.Redis.Addr)
 
@@ -236,23 +260,23 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 
 	installTpls, err := view.LoadInstallTemplates()
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded templates")
 	}
 	authTpls, err := view.LoadAuthTemplates()
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded templates")
 	}
 	adminTpls, err := view.LoadAdminTemplates()
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded templates")
 	}
 	appTpls, err := view.LoadAppTemplates()
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded templates")
 	}
 	statusTpls, err := view.LoadStatusTemplates()
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded templates")
 	}
 
 	wizard := &handlers.Wizard{
@@ -464,11 +488,6 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		Logger:        logger,
 		DecryptSecret: state.Decrypt,
 	}
-	// SIEM audit forwarder (nil-safe; disabled when AUDIT_SIEM_WEBHOOK empty).
-	siemFwd, err := audit.NewForwarder(cfg.Security.SIEMWebhook, logger)
-	if err != nil {
-		return fmt.Errorf("AUDIT_SIEM_WEBHOOK invalid: %w", err)
-	}
 	// Register process-wide so every audit.Write forwards (149 call-sites).
 	audit.SetDefaultForwarder(siemFwd)
 	// Access log store + live-tail broker. Attribution is scoped to the routes
@@ -512,6 +531,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	wafStore := wafevents.New(wizard.DB)
 	adminH := &handlers.AdminHandlers{
 		DB: wizard.DB, Sessions: sessions, Templates: adminTpls, Logger: logger,
+		AppURL: authH.AppURL,
 		State: state, Mailer: mailer, OIDC: oidcSvc, Cloudflare: cfSvc, Captcha: captchaV,
 		Joiner: joinSvc, WG: wgSvc, Backups: backupSvc, Webhooks: whSvc, SMS: smsSvc,
 		RDB: rdb, Metrics: mtr,
@@ -531,7 +551,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// Bash bootstrap script served at GET /install/node.sh.
 	scriptBody, err := handlers.LoadScriptFromFS(proxygateway.ScriptsFS, "scripts/node-join.sh")
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded node scripts")
 	}
 	joinH := &handlers.NodeJoinHandler{
 		DB:          wizard.DB,
@@ -547,7 +567,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 	pskScript, err := handlers.LoadScriptFromFS(proxygateway.ScriptsFS, "scripts/node-psk.sh")
 	if err != nil {
-		return err
+		return startupFailure("could not load embedded node scripts")
 	}
 	pskH := &handlers.NodePSKHandler{
 		DB:            wizard.DB,
@@ -603,7 +623,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// Passkey/WebAuthn (nil-safe). Requires a valid App.URL to derive RPID.
 	var passkeyH *handlers.PasskeyHandlers
 	if wa, err := auth.NewWebAuthn(cfg.App.URL, "Hostyt Proxy Gateway"); err != nil {
-		logger.Warn("passkeys disabled: bad App.URL for WebAuthn RPID", "err", err)
+		logger.Warn("passkeys disabled: bad App.URL for WebAuthn RPID")
 	} else {
 		passkeyH = &handlers.PasskeyHandlers{
 			DB: wizard.DB, RDB: rdb, Sessions: sessions, Logger: logger, WA: wa, Auth: authH,
@@ -745,7 +765,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// fleet into a permanent drain.
 	ln, lnErr := net.Listen("tcp", cfg.App.Bind)
 	if lnErr != nil {
-		return fmt.Errorf("bind %s: %w", cfg.App.Bind, lnErr)
+		return startupFailure("could not bind HTTP listener, check APP_BIND")
 	}
 	defer ln.Close()
 	serveGate := obs.NewServingGate(servingSettle)
@@ -987,7 +1007,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		serveErr := httpSrv.Serve(ln)
 		serveGate.MarkStopped(serveErr)
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			logger.Error("http server error", "err", serveErr)
+			logger.Error("http server error")
 			stop()
 		}
 	}()
@@ -1012,6 +1032,9 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	err = httpSrv.Shutdown(shutdownCtx)
 	// HTTP drained: now cancel background pushes so they don't outlive exit.
 	bgCancel()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return startupFailure("HTTP shutdown failed")
+	}
 	return err
 }
 

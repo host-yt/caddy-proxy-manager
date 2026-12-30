@@ -411,10 +411,8 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var nodeGroupID int64
-	if err := db.QueryRowContext(ctx,
-		"SELECT node_group_id FROM caddy_nodes WHERE id = ? AND approved_at IS NOT NULL AND is_enabled = 1",
-		nodeID).Scan(&nodeGroupID); err != nil {
-		redirectWithFlash(w, r, "/admin/streams", "", "node not found or not approved")
+	if err := db.QueryRowContext(ctx, placementNodeGroupSQL, nodeID).Scan(&nodeGroupID); err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", "node not found, not approved, disabled or draining")
 		return
 	}
 	if err := h.checkPlacement(ctx, sess, nodeGroupID); err != nil {
@@ -464,6 +462,12 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackTx(tx)
+	// The node may have started draining or changed groups during preflight.
+	lockedGroup, err := lockPlacementGroup(ctx, tx, nodeID)
+	if err != nil || !lockedGroup.Valid || lockedGroup.Int64 != nodeGroupID {
+		redirectWithFlash(w, r, "/admin/streams", "", "node unavailable, draining or moved to another group")
+		return
+	}
 	// A missing self-client owned no tunnels during screening. If an existing
 	// client was replaced, its screened destinations cannot be reused.
 	ownerID, err := ensureAdminClientTx(ctx, tx, sess.UserID, sess.ResellerID)

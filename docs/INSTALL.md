@@ -154,10 +154,10 @@ All variables live in `.env` (copied from `.env.example`). Values in the **Defau
 | Variable | Default | Required | Description |
 |---|---|---|---|
 | `APP_ENV` | `production` | no | `production` or `development` |
-| `APP_URL` | - | **yes** | Public URL of the panel, e.g. `https://panel.example.com` |
+| `APP_URL` | - | **yes** | Public panel URL. Production requires HTTPS, e.g. `https://panel.example.com` |
 | `APP_BIND` | `0.0.0.0:8080` | no | Interface and port the Go server listens on |
 | `APP_SECRET` | - | **yes** | 64-char hex key for sessions and encryption - generate with `openssl rand -hex 32` |
-| `APP_TRUSTED_PROXIES` | - | no | Comma-separated CIDR list of trusted reverse proxies (for real-IP extraction) |
+| `APP_TRUSTED_PROXIES` | - | no | Comma-separated CIDRs of trusted reverse proxies. Include the immediate TLS proxy and have it overwrite `X-Forwarded-Proto` with the original scheme |
 | `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn`, or `error` |
 
 ### Install wizard
@@ -264,7 +264,8 @@ password empty in the Add client form and the customer gets a set-password link,
 | Variable | Default | Description |
 |---|---|---|
 | `SESSION_COOKIE_NAME` | `hpg_session` | Session cookie name |
-| `SESSION_COOKIE_SECURE` | `true` | Set `false` only for plain-HTTP local testing |
+| `SESSION_COOKIE_SECURE` | `true` | Always enabled in production. For local HTTP testing use `APP_ENV=development` |
+| `SESSION_COOKIE_SECURE_STRICT` | `true` in production | Production always sets Secure on session and challenge cookies. Development defaults to `false` |
 | `SESSION_COOKIE_SAMESITE` | `lax` | SameSite policy: `lax`, `strict`, or `none` |
 | `CSRF_COOKIE_NAME` | `hpg_csrf` | CSRF cookie name |
 | `RATE_LIMIT_LOGIN_PER_MIN` | `10` | Max login attempts per IP per minute |
@@ -384,8 +385,31 @@ Expected: `HTTP/2 200` (or `301` redirect to HTTPS). A `526` or certificate erro
 
 ## 6. Upgrade
 
-**Panel OAuth and OIDC deployments upgrading through migration 192** should
-pause sign-ins on all replicas before restarting. Back up the database.
+Production requires an HTTPS `APP_URL`. Include the TLS proxy in `APP_TRUSTED_PROXIES` and have it overwrite `X-Forwarded-Proto` with `https`. The panel rejects HTTP callbacks even for linked accounts.
+
+**Before upgrading**, compare **Admin → Settings → SSO / OIDC** with each provider’s exact registered redirect.
+
+- GitHub and Google use the runtime `APP_URL` plus `/auth/github/callback` or `/auth/google/callback`. Older panels may display the wizard’s HTTP URL. Recreate the app container to pick up environment changes and verify **Authorization callback URL** after upgrading.
+- For OIDC, explicitly save the HTTPS **Redirect URL** (usually `https://panel.example.com/auth/oidc/callback`) and update the IdP. Changing `APP_URL` leaves saved OIDC redirects intact.
+
+Test each provider over public HTTPS in a separate session. Restore SSO-only mode before inventory if you temporarily disabled it.
+
+Use the updated Compose file and candidate tags. Validate on the host. Keep `MARIADB_ROOT_PASSWORD` on the host and MariaDB service only. The app checks its runtime environment without a mounted `.env`.
+Run the candidate’s read-only doctor against the existing database. Verify the migration version and that the environment selects the wizard’s database. For SQLite add `-e DB_DRIVER=sqlite3 -e DB_SQLITE_PATH=/app/data/hpg.db` before `app doctor`, adjusting the container path.
+
+```bash
+docker compose -f deploy/docker-compose.yml --env-file .env config --quiet
+docker compose -f deploy/docker-compose.yml --env-file .env pull
+docker compose -f deploy/docker-compose.yml --env-file .env run --rm --no-deps app doctor
+```
+
+Run the [tunnel preflight](DEPLOY.md#production-upgrade-steps) on every agent host before replacing containers.
+
+### Panel OAuth and OIDC through migration 192
+
+Stop if the database or inventory check fails or **clients: SSO-only upgrade** is missing. For each listed ID, confirm access and have the client link their provider in **Account → Linked login providers**. Test passwordless access since a passkey may require a password.
+If linking must wait, verify ownership and obtain the exact OIDC identity as described below. Postpone until access or recovery is assured. Pause sign-ins and account changes on all replicas, repeat the check and back up the database.
+
 Migration 192 marks users with a provider link or retained evidence of prior
 panel SSO use. Recovery and unlinking can remove the last link. If no evidence
 remains, migration 192 leaves the account's SSO history unknown. An email
@@ -394,8 +418,8 @@ with an existing method and confirm the provider under **Account → Linked
 login providers**. Check that clients have a working sign-in method before
 enforcing SSO-only mode.
 
-After startup migrations finish, you can optionally review these accounts
-before reopening sign-ins.
+After migration, keep sign-ins paused and retrieve the current account
+details for any remaining cases.
 
 ```sql
 SELECT id, email, CAST(created_at AS CHAR) AS created, auth_epoch
@@ -406,12 +430,19 @@ SELECT id, email, CAST(created_at AS CHAR) AS created, auth_epoch
 
 Confirm prior **panel** OAuth or OIDC use for the same account against an
 archived audit log or a backup containing the provider link. A password reset,
-portal login or matching email alone is insufficient. Leave unconfirmed rows
-unchanged so the client can confirm the link in Account. For each confirmed
+portal login or matching email alone is insufficient. For each confirmed
 account, run [the backfill](../scripts/backfill-sso-adoption.sql) in a
 transaction, binding the four returned values in order. Verify one row changed
 and `sso_adopted = 1` for that ID before committing. Otherwise roll back and
 recheck the account. Record the evidence and IDs in the upgrade log.
+
+**Verified linking for SSO-only clients without history.** Keep SSO-only mode enabled. Password reset is unavailable.
+
+1. For each active client who cannot sign in, confirm ownership and the linking request through an independent existing channel such as an authenticated billing account tied to the panel client ID. Have the identity administrator verify the same person and provide the exact issuer (`iss`) and subject (`sub`) for this panel’s OIDC client. Email matches and user-supplied subjects are insufficient.
+2. With writes paused, run [link-legacy-oidc.sql](../scripts/link-legacy-oidc.sql) in a transaction. Bind the verified issuer and subject, then the four query values in order. Require one inserted row and compare `user_id`, `provider`, `issuer` and `subject` in `oauth_identities` byte for byte. Roll back on any error, conflict or mismatch. Never reassign links or change adoption flags to allow login.
+3. Commit, log the verification and account ID, notify the owner independently and let them test OIDC before restoring general access. The first linked sign-in records adoption and preserves existing credentials.
+
+### FOSSBilling
 
 **FOSSBilling deployments must complete the adapter upgrade and reference backfill
 before upgrading the panel.** Pause provisioning, suspend and delete hooks,
@@ -434,14 +465,25 @@ including queued retries. Coordinate the cutover with the billing operator.
    Resume hooks only after all collisions are resolved and both sides use
    the [updated API](API.md).
 
-Pull the latest images and restart:
+### Drain and restart
+
+**When crossing 00189 or 00193, including single-node deployments**, pause traffic and route edits. Keep the old panel and agents running while you [drain access and WAF logs](MULTI_NODE.md#drain-telemetry-before-migrations-00189-and-00193), even after deleting the last route.
+Check that every enabled forwarder finished rotated files and committed the active file’s final offset. If none are enabled, confirm there is no backlog. Postpone if an agent is offline or behind. Drain once when crossing both together, or again before 00193 from 00189–00192.
+
+After confirming the drain, stop all old app replicas and back up the database. Standalone Goose skips the check. For these migrations only, start one app with the embedded runner and wait for completion. Keep the one-time flag out of `.env`.
 
 ```bash
-docker compose -f deploy/docker-compose.yml --env-file .env pull
+HPG_TELEMETRY_DRAINED=1 docker compose -f deploy/docker-compose.yml --env-file .env up -d app
+docker compose -f deploy/docker-compose.yml --env-file .env logs -f app --tail=50
+```
+
+For all upgrades, recreate the stack without the confirmation. Add `--profile node` before `up` where enabled.
+
+```bash
 docker compose -f deploy/docker-compose.yml --env-file .env up -d
 ```
 
-Database migrations run automatically on startup (`goose up` embedded in the binary).
+Check readiness, tunnel health and any pending SSO recovery above. Resume traffic and route edits after the migration cutoff second has passed.
 
 To pin to a specific release, set `IMAGE_APP` and `IMAGE_CADDY` in `.env`:
 

@@ -51,7 +51,7 @@ services:
       dns-fake:
         condition: service_started
     environment:
-      APP_ENV: production
+      APP_ENV: development
       APP_URL: http://panel.e2e.test:8080
       APP_BIND: 0.0.0.0:8080
       APP_SECRET: e2e-fixed-dev-secret-not-for-prod-use-32c

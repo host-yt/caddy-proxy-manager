@@ -33,7 +33,7 @@ Node agent: `go build ./cmd/node-agent`. All targets: `make help`.
 ```bash
 cp .env.example .env                       # fill APP_SECRET (openssl rand -hex 32)
 docker compose -f deploy/docker-compose.yml --env-file .env up -d mariadb redis caddy
-APP_URL=http://localhost:8080 APP_SECRET=… go run ./cmd/server
+APP_ENV=development APP_URL=http://localhost:8080 APP_SECRET=… go run ./cmd/server
 # or with hot reload (install air via `make tools`):
 make dev
 ```

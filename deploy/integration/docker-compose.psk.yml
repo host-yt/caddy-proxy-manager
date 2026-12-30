@@ -45,7 +45,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      APP_ENV: production
+      APP_ENV: development
       APP_URL: http://panel:8080
       APP_BIND: 0.0.0.0:8080
       APP_SECRET: psk-fixed-dev-secret-not-for-prod-32ch

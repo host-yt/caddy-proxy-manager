@@ -8,6 +8,23 @@ import (
 	"strings"
 )
 
+// PanelHTTPS needs the socket peer before TrustedRealIP rewrites RemoteAddr.
+func PanelHTTPS(trusted []*net.IPNet) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			section, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+			if r.TLS == nil && (section == "auth" || section == "admin" || section == "app") {
+				proto := r.Header.Values("X-Forwarded-Proto")
+				if len(proto) != 1 || !strings.EqualFold(proto[0], "https") || !inAnyCIDR(stripPort(r.RemoteAddr), trusted) {
+					http.Error(w, "HTTPS required for panel access", http.StatusForbidden)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // TrustedRealIP rewrites r.RemoteAddr from X-Forwarded-For / X-Real-IP /
 // True-Client-IP only when the immediate peer is in `trustedCIDRs`. This
 // replaces chi's stock RealIP, which honors those headers unconditionally

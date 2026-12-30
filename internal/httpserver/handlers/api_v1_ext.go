@@ -1696,6 +1696,8 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 	if enabling {
 		// Enabling requires approval; the whole update is refused otherwise.
 		where += " AND approved_at IS NOT NULL"
+	} else if in.IsEnabled != nil {
+		where += " AND is_draining = 0"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -1710,17 +1712,19 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		// 0 rows: missing node, an unapproved node being enabled, or (MySQL)
-		// an update that changed nothing.
-		var approved bool
+		// Distinguish rejected state changes from a missing node or a MySQL no-op.
+		var approved, draining bool
 		err := h.DB().QueryRowContext(ctx,
-			"SELECT approved_at IS NOT NULL FROM caddy_nodes WHERE id=?", id).Scan(&approved)
+			"SELECT approved_at IS NOT NULL, is_draining FROM caddy_nodes WHERE id=?", id).Scan(&approved, &draining)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			apiErr(w, http.StatusNotFound, "not found")
 			return
 		case err != nil:
 			apiErr(w, http.StatusInternalServerError, "update failed")
+			return
+		case in.IsEnabled != nil && !enabling && draining:
+			apiErr(w, http.StatusConflict, errMigrationPending.Error())
 			return
 		case enabling && !approved:
 			apiErr(w, http.StatusConflict, "node is not approved - approve it before enabling")
@@ -1780,10 +1784,23 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	db := h.DB()
+	unlock, err := lockNodeDeletion(ctx, db, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			apiErr(w, http.StatusNotFound, "not found")
+		} else if errors.Is(err, routes.ErrMigrationBusy) || errors.Is(err, errMigrationPending) {
+			apiErr(w, http.StatusConflict, err.Error())
+		} else {
+			apiErr(w, http.StatusInternalServerError, "migration check failed")
+		}
+		return
+	}
+	defer unlock()
 
 	// Refuse deletion when the node still serves active routes.
 	var activeRoutes int
-	if err := h.DB().QueryRowContext(ctx,
+	if err := db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM routes WHERE caddy_node_id=? AND status NOT IN ('disabled','failed')", id,
 	).Scan(&activeRoutes); err != nil {
 		apiErr(w, http.StatusInternalServerError, "check failed")
@@ -1793,7 +1810,7 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusConflict, "node has "+strconv.Itoa(activeRoutes)+" active routes, reassign first")
 		return
 	}
-	if err := clearReplicaNode(ctx, h.DB(), h.Routes, id); err != nil {
+	if err := clearReplicaNode(ctx, db, h.Routes, id); err != nil {
 		if errors.Is(err, errNodeHasRoutes) {
 			apiErr(w, http.StatusConflict, "node is referenced by routes")
 			return
@@ -1801,7 +1818,7 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusConflict, "node still serves replicated routes and could not be cleared ("+sanitizeErr(err)+"); retry, or decommission it from the panel")
 		return
 	}
-	res, err := deleteNode(ctx, h.DB(), id)
+	res, err := deleteNode(ctx, db, id)
 	if err != nil {
 		if errors.Is(err, errNodeHasRoutes) || strings.Contains(err.Error(), "foreign key") {
 			apiErr(w, http.StatusConflict, "node is referenced by routes")
@@ -1814,9 +1831,9 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	routes.DropPushMarker(ctx, h.DB(), id)
+	routes.DropPushMarker(ctx, db, id)
 	uid := apiCallerID(r)
-	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, ActorType: audit.ActorAPI, Action: "node.deleted", Entity: "node",
 		EntityID: strconv.FormatInt(id, 10),
 	})

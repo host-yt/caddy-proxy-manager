@@ -5,15 +5,42 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 
+	proxygateway "github.com/host-yt/caddy-proxy-manager"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 )
+
+func TestDoctorRequiredEnvSeparatesComposeSecrets(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HPG_ENV_FILE", "")
+	for _, v := range requiredEnv {
+		t.Setenv(v.name, "configured")
+	}
+	t.Setenv("MARIADB_ROOT_PASSWORD", "")
+	if rows := doctorRequiredEnv(); len(rows) != 1 || rows[0].status != statusPass {
+		t.Fatalf("app environment should pass without database root credentials: %v", rows)
+	}
+	t.Setenv("DB_PASSWORD", "")
+	if rows := doctorRequiredEnv(); len(rows) != 1 || rows[0].status != statusFail ||
+		!strings.Contains(rows[0].detail, "DB_PASSWORD") || strings.Contains(rows[0].detail, "MARIADB_ROOT_PASSWORD") {
+		t.Fatalf("app environment must still require the panel password: %v", rows)
+	}
+	t.Setenv("DB_PASSWORD", "configured")
+	if err := os.WriteFile(".env", []byte("MARIADB_ROOT_PASSWORD=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rows := doctorRequiredEnv(); len(rows) != 1 || rows[0].status != statusFail ||
+		!strings.Contains(rows[0].detail, "MARIADB_ROOT_PASSWORD") {
+		t.Fatalf("Compose checkout must require the root password: %v", rows)
+	}
+}
 
 // openTestDB opens a real MySQL/MariaDB DB using TEST_DB_DSN, or skips - same
 // pattern as internal/domain/routes/fanout_counter_test.go.
@@ -114,6 +141,45 @@ func TestDoctorStoredRoutesInventory(t *testing.T) {
 	if waf == nil || waf.status != statusWarn || !strings.Contains(waf.detail, fmt.Sprintf("route #%d", routeID)) {
 		t.Fatalf("expected the WAF directive to be flagged, got %+v", waf)
 	}
+}
+
+func TestDoctorSSOClientsAcrossUpgrade(t *testing.T) {
+	prev := store.Driver()
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "upgrade.db"), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 191); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (id,email,password_hash,role,is_active) VALUES
+		(1,'one@example.com','','client',1),(2,'two@example.com','','client',1),
+		(3,'three@example.com','','client',1),(4,'four@example.com','','client',0),(5,'five@example.com','','admin',1);
+		INSERT INTO oauth_identities (user_id,provider,subject) VALUES (2,'github','linked');
+		INSERT INTO audit_log (user_id,actor_type,action,entity) VALUES (3,'user','oidc.login.success','auth')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctorSSOClients(ctx, db); len(got) != 1 || got[0].status != statusPass {
+		t.Fatalf("passwords allowed: %+v", got)
+	}
+	if _, err := db.Exec("REPLACE INTO settings (`key`, value) VALUES ('oidc.password_login_disabled','1')"); err != nil {
+		t.Fatal(err)
+	}
+	checkInventory := func() {
+		t.Helper()
+		got := doctorSSOClients(ctx, db)
+		if len(got) != 1 || got[0].status != statusWarn || !strings.Contains(got[0].detail, "IDs 1 before") {
+			t.Fatalf("SSO inventory: %+v", got)
+		}
+	}
+	checkInventory()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 192); err != nil {
+		t.Fatal(err)
+	}
+	checkInventory()
 }
 
 func TestDoctorTunnelTargets(t *testing.T) {

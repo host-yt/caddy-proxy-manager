@@ -45,6 +45,19 @@ func TestPortalSafeBack(t *testing.T) {
 			if got != c.want {
 				t.Errorf("portalSafeBack(%q) = %q, want %q", c.in, got, c.want)
 			}
+			w := httptest.NewRecorder()
+			redirectWithFlash(w, httptest.NewRequest(http.MethodPost, "/", nil), c.in, "a & b", "")
+			want := c.want
+			if want == "/" && c.in != "/" {
+				want = "/admin"
+			}
+			sep := "?"
+			if strings.Contains(want, "?") {
+				sep = "&"
+			}
+			if loc := w.Header().Get("Location"); loc != want+sep+"flash=a+%26+b" {
+				t.Errorf("unexpected flash redirect %q", loc)
+			}
 		})
 	}
 }

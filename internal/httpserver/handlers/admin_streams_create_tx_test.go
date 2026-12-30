@@ -14,6 +14,22 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 )
 
+func TestStreamsCreateRechecksDrainAfterPreflight(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	h.Routes.Layer4ModuleAvailable = true
+	// First-use plan creation happens after node selection, before the write transaction.
+	packageExec(t, db, `CREATE TRIGGER drain_after_selection AFTER INSERT ON plans
+		BEGIN UPDATE caddy_nodes SET is_draining=1 WHERE id=1; END`)
+	rec := packagePost(h.StreamsCreate, &auth.Session{UserID: 1, Role: "super_admin"}, "", url.Values{
+		"protocol": {"tcp"}, "listen_port": {"15500"}, "upstream_port": {"9000"},
+		"backend_ip": {"10.0.0.10"}, "node_id": {"1"},
+	})
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "draining") || countRows(t, db, "SELECT COUNT(*) FROM stream_routes") != 0 {
+		t.Fatalf("expected drain refusal, got %q", loc)
+	}
+}
+
 func TestStreamsCreateRejectsForeignPoolMember(t *testing.T) {
 	db := hostTunnelPlacementDB(t)
 	h := editFormHandlers(t, db)

@@ -197,6 +197,20 @@ func (h *AdminHandlers) HostsBulk(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, "/admin/hosts", msg, "")
 }
 
+const placementNodeGroupSQL = `SELECT node_group_id FROM caddy_nodes
+	WHERE id = ? AND approved_at IS NOT NULL AND is_enabled = 1 AND is_draining = 0`
+
+// Hold the destination row until the new membership or listener commits.
+func lockPlacementGroup(ctx context.Context, tx *sql.Tx, nodeID int64) (sql.NullInt64, error) {
+	var group sql.NullInt64
+	query := placementNodeGroupSQL
+	if store.ForUpdate() != "" {
+		query = placementNodeGroupSQL + " FOR UPDATE"
+	}
+	err := tx.QueryRowContext(ctx, query, nodeID).Scan(&group)
+	return group, err
+}
+
 // moveRouteToNode repoints a route at destNodeID and returns the previous node.
 // Destination is resolved and authorized INSIDE the tx: it must exist, be
 // approved and enabled, and - for anyone who is not a full platform admin -
@@ -224,13 +238,10 @@ func (h *AdminHandlers) moveRouteToNode(ctx context.Context, sess *auth.Session,
 		  WHERE r.id = ?`, routeID).Scan(&oldNodeID, &srcGroupID); err != nil {
 		return 0, err
 	}
-	var destGroupID sql.NullInt64
-	if err = tx.QueryRowContext(ctx,
-		`SELECT node_group_id FROM caddy_nodes
-		  WHERE id = ? AND approved_at IS NOT NULL AND is_enabled = 1`,
-		destNodeID).Scan(&destGroupID); err != nil {
+	destGroupID, err := lockPlacementGroup(ctx, tx, destNodeID)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, errors.New("destination node not found, not approved or disabled")
+			return 0, errors.New("destination node not found, not approved, disabled or draining")
 		}
 		return 0, err
 	}

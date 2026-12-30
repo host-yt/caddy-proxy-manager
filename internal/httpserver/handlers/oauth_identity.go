@@ -423,7 +423,7 @@ func (h *AuthHandlers) prepareProviderLogin(ctx context.Context, w http.Response
 	case errors.Is(err, errLocalEmailUnverified):
 		reason, flash = "local_email_unverified", "Verify+your+email+before+signing+in+with+SSO"
 	case errors.Is(err, errProviderLinkRequired):
-		reason, flash = "account_link_required", "Sign+in+with+an+existing+method+and+link+this+provider+in+Account"
+		reason, flash = "account_link_required", "Sign+in+with+an+existing+method+and+link+this+provider+in+Account.+If+you+cannot+sign+in,+contact+your+administrator."
 	case errors.Is(err, errProviderMismatch):
 		reason, flash = "subject_issuer_mismatch", "Sign+in+with+the+previously+linked+identity"
 	case errors.Is(err, ErrIdentityOwnedByOther):

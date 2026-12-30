@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -220,6 +221,9 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 	return ensureTelemetryTriggers(ctx, db, nodeHistory)
 }
 
+// ErrTelemetryDrain lets startup preserve the operator action without logging database errors.
+var ErrTelemetryDrain = errors.New("drain access and WAF logs on every node, then set HPG_TELEMETRY_DRAINED=1 for this upgrade (docs/MULTI_NODE.md)")
+
 // Only the operator can verify the offsets on every remote agent.
 func requireTelemetryDrain(ctx context.Context, db *sql.DB, nodeHistory bool) error {
 	query := "SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='routes')"
@@ -261,7 +265,7 @@ func requireTelemetryDrain(ctx context.Context, db *sql.DB, nodeHistory bool) er
 		}
 	}
 	if hasTelemetry {
-		return fmt.Errorf("before migration %05d drain access and WAF logs on every node, then set HPG_TELEMETRY_DRAINED=1 for this upgrade (docs/MULTI_NODE.md)", version)
+		return fmt.Errorf("before migration %05d %w", version, ErrTelemetryDrain)
 	}
 	return nil
 }

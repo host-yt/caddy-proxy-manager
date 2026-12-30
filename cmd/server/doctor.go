@@ -71,6 +71,7 @@ func runDoctor() int {
 	checks = append(checks, doctorRedis(ctx, rawCfg)...)
 	checks = append(checks, doctorPorts(rawCfg)...)
 	checks = append(checks, doctorNodes(ctx, db, rawCfg)...)
+	checks = append(checks, doctorSSOClients(ctx, db)...)
 	checks = append(checks, doctorSSORoutes(ctx, db)...)
 	checks = append(checks, doctorCloudflareTrust(ctx, db)...)
 	checks = append(checks, doctorStoredRoutesInventory(ctx, db)...)
@@ -78,6 +79,57 @@ func runDoctor() int {
 
 	printChecks(checks)
 	return summarize(checks)
+}
+
+// A registered passkey alone does not establish that it works without a password.
+func doctorSSOClients(ctx context.Context, db *sql.DB) []check {
+	if db == nil {
+		return nil
+	}
+	const name = "clients: SSO-only upgrade"
+	failed := []check{{name, statusFail, "cannot inventory sign-in methods, check the panel database before upgrading"}}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var disabled, migrated bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM settings WHERE `key`='oidc.password_login_disabled' AND value='1'), "+
+		"EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=192 AND is_applied=1)").Scan(&disabled, &migrated)
+	if err != nil {
+		return failed
+	}
+	if !disabled {
+		return []check{{name, statusPass, "client password sign-in enabled"}}
+	}
+	// Before migration, use the same evidence as the adoption backfill.
+	unknown := `NOT EXISTS (SELECT 1 FROM audit_log a
+		WHERE a.user_id = u.id AND a.actor_type = 'user' AND a.created_at >= u.created_at
+		AND a.action IN ('oauth.link','oauth.unlink','oauth.login.success','oidc.login.success',
+		                 'oauth.user.provisioned','oidc.user.provisioned'))`
+	if migrated {
+		unknown = "u.sso_adopted IS NULL"
+	}
+	//nolint:gosec // Both predicates are fixed for the two schema versions.
+	rows, err := db.QueryContext(ctx, `SELECT u.id FROM users u WHERE u.role = 'client' AND u.is_active = 1
+		AND NOT EXISTS (SELECT 1 FROM oauth_identities i WHERE i.user_id = u.id)
+		AND `+unknown+" ORDER BY u.id")
+	if err != nil {
+		return failed
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return failed
+		}
+		ids = append(ids, strconv.FormatInt(id, 10))
+	}
+	if rows.Err() != nil {
+		return failed
+	}
+	if len(ids) == 0 {
+		return []check{{name, statusPass, "no unlinked clients with unknown SSO history"}}
+	}
+	return []check{{name, statusWarn, "verify access for user IDs " + strings.Join(ids, ", ") + " before migration 192 or use verified linking in docs/INSTALL.md"}}
 }
 
 // doctorSSORoutes names every SSO route that gates page loads only. Run
@@ -508,9 +560,8 @@ func runHealthcheck() int {
 	return 0
 }
 
-// requiredEnv is every variable deploy/docker-compose.yml marks `:?` plus the
-// two config.Load() refuses to start without. Compose fails on the first one
-// it hits, deep inside interpolation; doctor names them all at once (OPS-004).
+// requiredEnv covers panel runtime settings and the bundled Compose file.
+// Only the host-side file check needs MariaDB's root password.
 var requiredEnv = []struct {
 	name   string
 	secret bool // generate a value to paste when it is missing
@@ -556,14 +607,17 @@ func parseEnvFile(path string) (map[string]string, error) {
 	return out, nil
 }
 
-// doctorRequiredEnv fails when a required variable is missing or empty, naming
-// every one of them and offering a generated value for the secrets. An empty
-// required var is a failure, not a default: `docker compose up` would abort.
+// A panel container gets only the app service's environment. A checkout
+// with a .env (or explicit HPG_ENV_FILE) also checks Compose-only settings.
 func doctorRequiredEnv() []check {
 	fileVals, ferr := parseEnvFile(envFilePath())
+	runtimeOnly := os.IsNotExist(ferr) && os.Getenv("HPG_ENV_FILE") == ""
 	var missing []string
 	var gen []string
 	for _, v := range requiredEnv {
+		if runtimeOnly && v.name == "MARIADB_ROOT_PASSWORD" {
+			continue
+		}
 		val := fileVals[v.name]
 		if val == "" {
 			val = os.Getenv(v.name)

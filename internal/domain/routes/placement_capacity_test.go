@@ -39,6 +39,33 @@ func seedCapacityFixture(t *testing.T, db *sql.DB, maxRoutes int) int64 {
 	return nodeID
 }
 
+func TestDrainingNodeRejectsPlacementAndStaleClaim(t *testing.T) {
+	db := newPushTestDB(t)
+	nodeID := seedCapacityFixture(t, db, 1)
+	ctx := t.Context()
+	p, err := planPlacement(ctx, db, 1, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET is_draining = 1 WHERE id = ?", nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planPlacement(ctx, db, 1, 1, 0); !errors.Is(err, ErrNoNodeFound) {
+		t.Fatalf("placement during drain: %v", err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := LockPlacementNode(ctx, tx, nodeID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("promotion during drain: %v", err)
+	}
+	if _, err := (&Service{}).reserveRouteNodes(ctx, tx, 1, "example.test", p); !errors.Is(err, ErrNodeAtCapacity) {
+		t.Fatalf("claim during drain: %v", err)
+	}
+}
+
 // TestCreate_ConcurrentCreatesRespectMaxRoutes is the placement race
 // regression: capacity used to be read (current_routes < max_routes) and then
 // incremented in two steps, so concurrent creates could hand out the same last

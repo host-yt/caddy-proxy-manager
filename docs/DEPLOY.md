@@ -24,7 +24,7 @@ Before starting the stack on a public VPS, verify every item:
 
 **TLS and cookies**
 
-- [ ] `SESSION_COOKIE_SECURE=true` (default; only set `false` for plain-HTTP local testing).
+- [ ] Production requires an HTTPS `APP_URL` and enforces secure, strict cookies. For local HTTP testing set `APP_ENV=development`.
 - [ ] `CADDY_ACME_STAGING=false` (default). Use `true` only while testing to avoid burning Let's Encrypt rate limits; flip back before going live.
 - [ ] `CADDY_ACME_EMAIL` is set to a real address. Let's Encrypt contacts it for expiry warnings and policy changes.
 
@@ -235,7 +235,7 @@ If you want the panel itself reachable at a clean hostname (e.g. `panel.example.
 APP_BIND_HOST=127.0.0.1
 APP_PORT=8080
 SESSION_COOKIE_SECURE=true
-APP_TRUSTED_PROXIES=127.0.0.1/8,::1/128
+APP_TRUSTED_PROXIES=127.0.0.1/32,::1/128,172.18.0.1/32
 ```
 `APP_BIND_HOST` and `APP_PORT` are separate vars (compose maps
 `${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8080}:8080`); `APP_BIND_HOST`
@@ -270,7 +270,7 @@ server {
 }
 ```
 
-Set `APP_TRUSTED_PROXIES` to the CIDR of the upstream proxy so the panel reads the real client IP from `X-Forwarded-For` instead of the loopback address. Without this, brute-force lockout and audit logs will record the proxy's IP, not the client's.
+Set `APP_TRUSTED_PROXIES` to the immediate proxy addresses as seen by the app. The example includes the bundled Compose bridge gateway for a host proxy. Production panel sign-in requires TLS or `X-Forwarded-Proto: https` from that proxy. Have it overwrite this header and forward the client IP in `X-Forwarded-For` for lockout and audit logs.
 
 The panel reads all `X-Forwarded-For` lines from right to left, skipping
 trusted hops. It accepts bare IPs, IPv4 with a port and bracketed IPv6 with
@@ -489,6 +489,8 @@ and the refusal latches for the life of the process. To downgrade: stop *all* re
 generation, wait ~20s for their fleet keys to expire, then start the older ones fresh.
 
 ### Production upgrade steps
+
+Before crossing migration 00192, [review SSO-only clients and arrange verified access](INSTALL.md#panel-oauth-and-oidc-through-migration-192) using the candidate image's doctor command.
 
 Before upgrading MariaDB/MySQL installations, check the [application account's `TRIGGER` grant](INSTALL.md#mariadb--mysql-default). Startup stops before migration if the account lacks this privilege. SQLite needs no grant.
 
