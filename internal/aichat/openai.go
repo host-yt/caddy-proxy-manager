@@ -45,6 +45,7 @@ type oaiReq struct {
 	Model       string    `json:"model"`
 	Messages    []oaiMsg  `json:"messages"`
 	Tools       []oaiTool `json:"tools,omitempty"`
+	ToolChoice  string    `json:"tool_choice,omitempty"`
 	MaxTokens   int       `json:"max_tokens,omitempty"`
 	Stream      bool      `json:"stream"`
 	Temperature *float64  `json:"temperature,omitempty"`
@@ -153,6 +154,9 @@ type oaiChatResp struct {
 func chatWithToolsOAI(ctx context.Context, url, apiKey, model string, msgs []Message, opts Options, tools []ToolSpec, extra map[string]string) (*Turn, error) {
 	body := buildOAIBody(model, msgs, opts, false)
 	body.Tools = oaiToolSpecs(tools)
+	if opts.DisableToolCalls {
+		body.ToolChoice = "none"
+	}
 	req, err := newOAIRequest(ctx, url, apiKey, body, extra)
 	if err != nil {
 		return nil, err

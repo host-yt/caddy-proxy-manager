@@ -193,6 +193,11 @@ func (s *Service) deleteUser(ctx context.Context, userID, expectedClient int64, 
 	}
 	deleted := serviceDeletions{routes: make(map[int64][]int64)}
 	if clientID != 0 {
+		// The client lock prevents new peers joining the cascade after this read.
+		deleted.tunnelIPs, err = lockedTunnelIPs(ctx, tx, clientID)
+		if err != nil {
+			return err
+		}
 		ids, err := lockedIDs(ctx, tx, "SELECT id FROM services WHERE client_id = ? ORDER BY id", clientID)
 		if err != nil {
 			return err
@@ -229,6 +234,27 @@ func (s *Service) deleteUser(ctx context.Context, userID, expectedClient int64, 
 type serviceDeletions struct {
 	routes      map[int64][]int64
 	streamNodes []int64
+	tunnelIPs   map[int64][]string
+}
+
+func lockedTunnelIPs(ctx context.Context, tx *sql.Tx, clientID int64) (map[int64][]string, error) {
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	rows, err := tx.QueryContext(ctx,
+		"SELECT node_id, assigned_ip FROM customer_wg_peer WHERE client_id = ?"+store.ForUpdate(), clientID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	ips := make(map[int64][]string)
+	for rows.Next() {
+		var nodeID int64
+		var ip string
+		if err := rows.Scan(&nodeID, &ip); err != nil {
+			return nil, err
+		}
+		ips[nodeID] = append(ips[nodeID], ip)
+	}
+	return ips, rows.Err()
 }
 
 // Lock the parent before enumerating children so a concurrent insert cannot
@@ -282,6 +308,9 @@ func (s *Service) commitDeletions(ctx context.Context, tx *sql.Tx, deleted servi
 	for _, id := range deleted.streamNodes {
 		slots[id] = 0
 	}
+	for id := range deleted.tunnelIPs {
+		slots[id] = 0
+	}
 	for _, peers := range deleted.routes {
 		slots.add(peers)
 	}
@@ -289,8 +318,16 @@ func (s *Service) commitDeletions(ctx context.Context, tx *sql.Tx, deleted servi
 	if err != nil {
 		return err
 	}
-	if err := s.markPushPending(ctx, tx, nodes...); err != nil {
-		return fmt.Errorf("push marker: %w", err)
+	// slots.apply returns nodes in lock order. HoldTunnelIPs also marks the
+	// push, including when a node hosts both routes and tunnels.
+	for _, id := range nodes {
+		if ips := deleted.tunnelIPs[id]; len(ips) > 0 {
+			if err := s.HoldTunnelIPs(ctx, tx, id, ips); err != nil {
+				return fmt.Errorf("hold tunnel IPs: %w", err)
+			}
+		} else if err := s.markPushPending(ctx, tx, id); err != nil {
+			return fmt.Errorf("push marker: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err

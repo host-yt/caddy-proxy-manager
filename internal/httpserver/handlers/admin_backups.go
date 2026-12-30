@@ -234,8 +234,6 @@ func (h *AdminHandlers) BackupsCreateDestination(w http.ResponseWriter, r *http.
 }
 
 // BackupsUpdateDestination POST /admin/backups/destinations/{id}.
-// Replaces name, enabled flag and config; an empty secret field keeps the
-// stored secret, so editing never needs the old password re-typed.
 func (h *AdminHandlers) BackupsUpdateDestination(w http.ResponseWriter, r *http.Request) {
 	if h.Backups == nil {
 		http.Error(w, "backup service not wired", http.StatusServiceUnavailable)

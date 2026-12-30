@@ -71,7 +71,10 @@
             {{if .PeerGroupID}}<span class="r-pill r-pill-info ml-1" style="font-size:10px;padding:1px 6px">HA</span>{{end}}
           </td>
           <td class="t-small" style="color:rgb(var(--muted))">{{.ClientEmail}}</td>
-          <td class="t-small" style="color:rgb(var(--muted))">{{.NodeName}}</td>
+          <td class="t-small" style="color:rgb(var(--muted))">
+            {{.NodeName}}
+            <div class="t-caption whitespace-nowrap" title="Tunnels for this client on this node, including revoked tunnels">Client usage {{.ClientNodeCount}} / {{if $.TunnelLimit}}{{$.TunnelLimit}}{{else}}unlimited{{end}}</div>
+          </td>
           <td class="font-mono t-small whitespace-nowrap">{{.AssignedIP}}</td>
           <td class="font-mono t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .Endpoint}}{{.Endpoint}}{{else}}&mdash;{{end}}</td>
           <td class="whitespace-nowrap">

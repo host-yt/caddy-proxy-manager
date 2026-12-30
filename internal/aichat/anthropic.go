@@ -33,13 +33,14 @@ func (c *anthropicClient) Model() string { return defaultStr(c.model, anthropicD
 // not a message role. Content is json.RawMessage so a message can be a plain
 // string (chat) or an array of content blocks (tool round-trip).
 type anthropicReq struct {
-	Model       string          `json:"model"`
-	MaxTokens   int             `json:"max_tokens"`
-	System      string          `json:"system,omitempty"`
-	Messages    []anthropicMsg  `json:"messages"`
-	Tools       []anthropicTool `json:"tools,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
-	Temperature *float64        `json:"temperature,omitempty"`
+	Model       string            `json:"model"`
+	MaxTokens   int               `json:"max_tokens"`
+	System      string            `json:"system,omitempty"`
+	Messages    []anthropicMsg    `json:"messages"`
+	Tools       []anthropicTool   `json:"tools,omitempty"`
+	ToolChoice  map[string]string `json:"tool_choice,omitempty"`
+	Stream      bool              `json:"stream,omitempty"`
+	Temperature *float64          `json:"temperature,omitempty"`
 }
 
 type anthropicMsg struct {
@@ -174,6 +175,9 @@ type anthropicResp struct {
 func (c *anthropicClient) ChatWithTools(ctx context.Context, msgs []Message, opts Options, tools []ToolSpec) (*Turn, error) {
 	body := c.buildBody(msgs, opts, false)
 	body.Tools = anthropicToolSpecs(tools)
+	if opts.DisableToolCalls {
+		body.ToolChoice = map[string]string{"type": "none"}
+	}
 	req, err := c.newRequest(ctx, body)
 	if err != nil {
 		return nil, err
