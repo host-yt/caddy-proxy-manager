@@ -563,8 +563,13 @@ that supply a prefix, and cloning reject overlapping prefixes regardless of
 case. Caddy matches prefixes with a trailing wildcard, so even `/hpg` overlaps.
 Empty prefixes and `/` remain valid host catch-alls.
 
-After the next node sync, existing public routes with conflicting prefixes
-return `503` only for matching portal paths. Public catch-alls on nodes with
+After the next node sync, Caddy sends `/hpg-portal/*` to the panel first on
+every host with a working portal, including protected roots and aliases.
+HTTPS redirects still apply. Changes to protected routes use a full node
+reload so the portal and application routes are published together.
+
+On other hosts, existing public routes with conflicting prefixes return
+`503` only for matching portal paths. Public catch-alls on nodes with
 a portal dial target also refuse `/hpg-portal/oauth/complete`. Move conflicting
 application paths outside the reserved namespace.
 

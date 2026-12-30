@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
+	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
 )
 
 // fakeRedis is an in-memory sessionRedis that can be told to fail specific
@@ -384,5 +386,84 @@ func TestDestroyAllForUserPurgesLegacyNamespace(t *testing.T) {
 	}
 	if _, ok := f.vals[legacySessionKeyPrefix+"legacy1"]; ok {
 		t.Error("legacy session survived revocation")
+	}
+}
+
+// A row's ID, email, creation second and initial epoch can all repeat.
+func TestLoadRejectsReusedSQLiteIdentity(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := sql.Open("sqlite", sqlitetest.MigratedCopy(t, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	f := newFakeRedis()
+	m := testManager(f)
+	m.SetEpochSource(db)
+	insert := func() int64 {
+		t.Helper()
+		res, err := db.Exec(`INSERT INTO users (email, password_hash, role, created_at)
+			VALUES ('same@example.test', 'x', 'client', '2026-01-01 00:00:00')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	uid := insert()
+	mint := func() *http.Request {
+		t.Helper()
+		w := httptest.NewRecorder()
+		if _, err := m.Create(ctx, w, reqWithSession(""), NewSession{
+			UserID: uid, Role: "client", Email: "same@example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resp := w.Result()
+		defer resp.Body.Close()
+		return reqWithSession(resp.Cookies()[0].Value)
+	}
+	old := mint()
+	other := mint()
+	retired, err := m.Load(ctx, old)
+	if err != nil || retired == nil {
+		t.Fatalf("second login displaced first: %v", err)
+	}
+	if _, err := db.Exec("DELETE FROM users WHERE id = ?", uid); err != nil {
+		t.Fatal(err)
+	}
+	if got := insert(); got != uid {
+		t.Fatalf("replacement id = %d, want %d", got, uid)
+	}
+	f.delErr = errors.New("unavailable")
+	if sess, err := m.Load(ctx, old); err != nil || sess != nil {
+		t.Fatalf("retired session accepted before login: %v, %v", sess, err)
+	}
+	fresh := mint()
+	storeSession(t, f, "legacy", Session{UserID: uid, Ver: sessionSchemaVer})
+	for _, req := range []*http.Request{old, other, reqWithSession("legacy")} {
+		if sess, err := m.Load(ctx, req); err != nil || sess != nil {
+			t.Fatalf("retired session accepted after login: %v, %v", sess, err)
+		}
+	}
+	cred := &webauthn.Credential{ID: []byte("id"), PublicKey: []byte("key")}
+	if _, err := retired.SaveCredential(ctx, db, cred, "old"); !errors.Is(err, ErrUserGone) {
+		t.Fatalf("retired credential write = %v", err)
+	}
+	if _, _, _, err := retired.CreateAPIKey(ctx, db, "old", "client:read"); !errors.Is(err, ErrUserGone) {
+		t.Fatalf("retired API key write = %v", err)
+	}
+	sess, err := m.Load(ctx, fresh)
+	if err != nil || sess == nil || sess.Epoch != 0 {
+		t.Fatalf("fresh session: %v, %v", sess, err)
+	}
+	if _, err := sess.SaveCredential(ctx, db, cred, "new"); err != nil {
+		t.Fatal(err)
 	}
 }
