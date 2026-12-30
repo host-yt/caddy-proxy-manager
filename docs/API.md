@@ -533,7 +533,7 @@ Create a route.
 | `service_id` | integer | yes | Service to attach the route to |
 | `upstream_port` | integer | yes | Internal proxies require a free port within the service's allowed range. Disabled routes, including cloned drafts, reserve their ports. |
 | `domain` | string | yes | Fully-qualified domain name |
-| `path_prefix` | string | no | Optional sub-path routing (e.g. `/api`). Braces are rejected |
+| `path_prefix` | string | no | Optional sub-path routing (e.g. `/api`). Braces are rejected. Non-root prefixes that overlap `/hpg-portal` (case-insensitive) return `400`. |
 | `ssl` | boolean | no | Default `true` - enables automatic HTTPS |
 | `websocket` | boolean | no | Default `false` |
 | `force_https` | boolean | no | Default `true` - redirect HTTP to HTTPS |
@@ -718,7 +718,7 @@ All fields are optional. Omit a field to leave it unchanged.
 | Field | Type | Notes |
 |-------|------|-------|
 | `upstream_port` | integer | Internal proxies require a port within the service's allowed range. Another route on the service, including a disabled draft, cannot already hold the port. |
-| `path_prefix` | string | Max 100 chars without braces. Requires the plan's path-routing feature |
+| `path_prefix` | string | Max 100 chars without braces. Requires the plan's path-routing feature. Non-root prefixes that overlap `/hpg-portal` (case-insensitive) return `400`. |
 | `ssl_enabled` | boolean | Requires the plan's SSL feature; cannot be turned off while mTLS (`require_client_cert`) is set on the route |
 | `websocket` | boolean | Requires the plan's websocket feature |
 | `force_https` | boolean | |

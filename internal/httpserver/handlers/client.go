@@ -998,7 +998,7 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	_ = r.ParseForm()
 	newDomain := strings.ToLower(strings.TrimSpace(r.FormValue("domain")))
-	newPath := strings.TrimSpace(r.FormValue("path_prefix"))
+	newPath, validPath := routes.NormalizePathPrefix(r.FormValue("path_prefix"))
 	newPort, _ := strconv.Atoi(r.FormValue("upstream_port"))
 	newWS := r.FormValue("websocket") == "1"
 	newFH := r.FormValue("force_https") == "1"
@@ -1014,14 +1014,9 @@ func (h *ClientHandlers) RouteEditSave(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, editURL, "", "invalid domain")
 		return
 	}
-	if newPath != "" {
-		if !strings.HasPrefix(newPath, "/") {
-			newPath = "/" + newPath
-		}
-		if strings.Contains(newPath, "..") || !caddyapi.ValidPathMatcher(newPath) {
-			redirectWithFlash(w, r, editURL, "", "invalid path prefix")
-			return
-		}
+	if !validPath || !caddyapi.ValidPathMatcher(newPath) {
+		redirectWithFlash(w, r, editURL, "", "invalid path prefix")
+		return
 	}
 	if newPort < 1 || newPort > 65535 {
 		redirectWithFlash(w, r, editURL, "", "port must be 1-65535")

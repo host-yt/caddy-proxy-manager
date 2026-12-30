@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -67,6 +68,12 @@ func TestVerifyBindsDecisionToExactRoute(t *testing.T) {
 	h.Verify(rec, verifyRequest("/team-a/secret?x=1"))
 	if rec.Code != http.StatusFound {
 		t.Errorf("anonymous request to the protected path: status = %d, want 302", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	h.Verify(rec, verifyRequest("/team-a/secret?q="+strings.Repeat("x", portalMaxBackLen)))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != portalLoginURL("/team-a/secret") {
+		t.Errorf("oversized query: got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 
 	rec = httptest.NewRecorder()

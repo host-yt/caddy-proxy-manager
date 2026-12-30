@@ -63,9 +63,22 @@ func TestPortalSafeBackRepeatedValidation(t *testing.T) {
 }
 
 func TestPortalSafeBackTooLong(t *testing.T) {
-	long := "/" + string(make([]byte, portalMaxBackLen+10))
-	if got := portalSafeBack(long, "h"); got != "/" {
-		t.Errorf("over-length back not rejected: %q", got)
+	const prefix = "/team-a/docs?q="
+	limit := prefix + strings.Repeat("x", portalMaxBackLen-len(prefix))
+	long := strings.Repeat("x", portalMaxBackLen)
+	for _, tc := range []struct{ raw, want string }{
+		{limit, limit},
+		{limit + "x", "/team-a/docs"},
+		{"/" + long, "/"},
+		{"/" + long + "?q=1", "/"},
+		{"//other.example/?q=" + long, "/"},
+		{"/%2Fother.example/?q=" + long, "/"},
+		{"/%5Cother.example/?q=" + long, "/"},
+		{"/%09/other.example/?q=" + long, "/"},
+	} {
+		if got := portalSafeBack(tc.raw, "h"); got != tc.want {
+			t.Errorf("back beginning %.24q: got %q, want %q", tc.raw, got, tc.want)
+		}
 	}
 }
 

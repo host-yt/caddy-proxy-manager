@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -70,6 +71,59 @@ type smsPortalFixture struct {
 	email string
 }
 
+func grantPortalHosts(t *testing.T, db *sql.DB, uid int64) {
+	t.Helper()
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (91, 'one@example.com', 'x', 'client'), (92, 'two@example.com', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id, display_name) VALUES (1, 91, 'one'), (2, 92, 'two')`,
+		`UPDATE routes SET portal_protect = 1 WHERE id = 10`,
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		   VALUES (2, 2, 'other', '10.0.0.10', 1, 65535, 1, 1)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status, domain_verified, portal_protect)
+		   VALUES (12, 2, 1, 'other.example', 8080, 'active', 1, 1)`,
+		`INSERT INTO access_groups (id, name) VALUES (1, 'both')`,
+		`INSERT INTO route_access_grants (route_id, group_id) VALUES (10, 1), (12, 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("INSERT INTO access_group_members (group_id, user_id) VALUES (1, ?)", uid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkPortalSessionHost(t *testing.T, h *PortalHandlers, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	cookie := cookieNamed(rec, portalCookie)
+	if cookie == nil {
+		t.Fatalf("no session, status %d", rec.Code)
+	}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := h.RDB.Del(ctx, portalSessPrefix+cookie.Value).Err(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"other.example", http.StatusFound},
+		{"APP.example:443", http.StatusOK},
+	} {
+		r := verifyRequest("/")
+		r.Header.Set("X-Forwarded-Host", tc.host)
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		h.Verify(w, r)
+		if w.Code != tc.want || (w.Header().Get("X-Forwarded-Email") != "") != (tc.want == http.StatusOK) {
+			t.Errorf("verify on %s: got %d, want %d with matching identity headers", tc.host, w.Code, tc.want)
+		}
+	}
+	return cookie
+}
+
 func newSMSPortalFixture(t *testing.T, email string) *smsPortalFixture {
 	t.Helper()
 	rdb := portalTestRedis(t)
@@ -83,7 +137,11 @@ func newSMSPortalFixture(t *testing.T, email string) *smsPortalFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uid, _ := res.LastInsertId()
+	uid, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantPortalHosts(t, db, uid)
 	_ = rdb.Del(context.Background(), "hpg:2fa:fail:"+itoa64(uid)).Err()
 	dbf := func() *sql.DB { return db }
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -182,8 +240,50 @@ func TestPortalLoginRequiresSMSFactor(t *testing.T) {
 
 	// A code sent for this challenge completes it.
 	f.bindSMSCode(t, challenge, nil, redis.KeepTTL)
-	if rec, ok := f.submitSMSCode(challenge); !ok {
+	rec, ok := f.submitSMSCode(challenge)
+	if !ok {
 		t.Fatalf("valid SMS code did not mint a session: status %d body %s", rec.Code, rec.Body.String())
+	}
+	checkPortalSessionHost(t, h, rec)
+}
+
+func TestPortalPasswordSessionHost(t *testing.T) {
+	f := newSMSPortalFixture(t, "host@example.com")
+	if _, err := f.db.Exec("UPDATE users SET sms_otp_enabled = 0 WHERE id = ?", f.uid); err != nil {
+		t.Fatal(err)
+	}
+	cookie := checkPortalSessionHost(t, f.h, f.login())
+
+	ctx := context.Background()
+	r := verifyRequest("/")
+	r.AddCookie(cookie)
+	s := f.h.loadPortalSession(ctx, r)
+	if s == nil {
+		t.Fatal("missing session")
+	}
+	s.Ver = 1
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rdb.Set(ctx, portalSessPrefix+cookie.Value, raw, time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if f.h.loadPortalSession(ctx, r) != nil {
+		t.Fatal("accepted old session version")
+	}
+}
+
+func TestPortalChallengeRequiresOriginalHost(t *testing.T) {
+	f := newSMSPortalFixture(t, "challenge@example.com")
+	challenge := f.challenge(t)
+	f.bindSMSCode(t, challenge, nil, redis.KeepTTL)
+	r := portalPost("/hpg-portal/2fa", url.Values{"method": {"sms"}, "code": {"654321"}}, challenge)
+	r.Host = "other.example"
+	rec := httptest.NewRecorder()
+	f.h.Portal2FASubmit(rec, r)
+	if cookieNamed(rec, portalCookie) != nil {
+		t.Fatal("challenge completed on another host")
 	}
 }
 
@@ -206,14 +306,14 @@ func TestPortalSessionBoundToProofEpoch(t *testing.T) {
 
 	// Direct issuance (password-only and OAuth paths) with a stale proof epoch.
 	rec := httptest.NewRecorder()
-	if err := f.h.createPortalSession(ctx, rec, f.uid, 0, f.email, "S", false); err != errPortalProofStale {
+	if err := f.h.createPortalSession(ctx, rec, "app.example", "/", f.uid, 0, f.email, "S", false); err != errPortalProofStale {
 		t.Fatalf("stale proof: err = %v, want errPortalProofStale", err)
 	}
 	if cookieNamed(rec, portalCookie) != nil {
 		t.Fatal("stale proof set a session cookie")
 	}
 	rec = httptest.NewRecorder()
-	if err := f.h.createPortalSession(ctx, rec, f.uid, 1, f.email, "S", false); err != nil {
+	if err := f.h.createPortalSession(ctx, rec, "app.example", "/", f.uid, 1, f.email, "S", false); err != nil {
 		t.Fatalf("current proof: %v", err)
 	}
 	if cookieNamed(rec, portalCookie) == nil {
@@ -231,5 +331,124 @@ func TestPortal2FAChallengeAbsoluteExpiry(t *testing.T) {
 	}, 0)
 	if _, ok := f.submitSMSCode(challenge); ok {
 		t.Fatal("expired 2FA challenge minted a portal session")
+	}
+}
+
+func TestPortal2FARedirect(t *testing.T) {
+	const back = "/team-a/docs?m=email&back=/public"
+	for _, tc := range []struct{ back, method, want string }{
+		{"/", "", "/hpg-portal/2fa"},
+		{"/", "email", "/hpg-portal/2fa?m=email"},
+		{back, "sms", "/hpg-portal/2fa?back=" + url.QueryEscape(back) + "&m=sms"},
+		{back, "sms&back=/public", "/hpg-portal/2fa?back=" + url.QueryEscape(back)},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/hpg-portal/2fa/send", nil)
+		redirectPortal2FA(rec, req, tc.back, tc.method)
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != tc.want {
+			t.Errorf("method %q, back %q: got %d %q, want 303 %q", tc.method, tc.back, rec.Code, got, tc.want)
+		}
+	}
+}
+
+func TestPortal2FAMissingChallengeBack(t *testing.T) {
+	db := portalVerifyDB(t)
+	h := &PortalHandlers{Portal: portal.New(func() *sql.DB { return db })}
+	for _, tc := range []struct{ back, want string }{
+		{"/team-a/docs?x=1&y=2", "/team-a/docs?x=1&y=2"},
+		{"/team-a?next=//other.example&back=/public", "/team-a?next=//other.example&back=/public"},
+		{"/public", "/"},
+		{"//other.example/team-a", "/"},
+		{"/%2Fother.example/team-a", "/"},
+	} {
+		want := portalLoginPath + "?back=" + url.QueryEscape(tc.want)
+		page := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://app.example/hpg-portal/2fa?back="+url.QueryEscape(tc.back), nil)
+		h.Portal2FAPage(page, req)
+		if got := page.Header().Get("Location"); page.Code != http.StatusSeeOther || got != want {
+			t.Errorf("GET /hpg-portal/2fa back %q: got %d %q, want 303 %q", tc.back, page.Code, got, want)
+		}
+
+		for _, path := range []string{"/hpg-portal/2fa", "/hpg-portal/2fa/send"} {
+			rec := httptest.NewRecorder()
+			req := portalPost(path, url.Values{"back": {tc.back}})
+			if path == "/hpg-portal/2fa/send" {
+				h.Portal2FASend(rec, req)
+			} else {
+				h.Portal2FASubmit(rec, req)
+			}
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+				t.Errorf("%s back %q: got %d %q", path, tc.back, rec.Code, rec.Header().Get("Location"))
+			}
+		}
+	}
+}
+
+func TestPortal2FARestartAndLogoutProtectedPrefix(t *testing.T) {
+	f := newSMSPortalFixture(t, "prefix@example.com")
+	if _, err := f.db.Exec("UPDATE routes SET portal_protect = 0 WHERE id = 10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("INSERT INTO route_access_grants (route_id, group_id) VALUES (11, 1)"); err != nil {
+		t.Fatal(err)
+	}
+	const back = "/team-a/docs?x=1&y=2"
+	// A stale cookie also reaches the retry redirect after the Redis lookup.
+	stale := &http.Cookie{Name: portal2FACookie, Value: "missing-challenge"}
+	retry := httptest.NewRecorder()
+	f.h.Portal2FASubmit(retry, portalPost("/hpg-portal/2fa", url.Values{"back": {back}}, stale))
+	if retry.Code != http.StatusSeeOther || retry.Header().Get("Location") != portalLoginPath+"?back="+url.QueryEscape(back) {
+		t.Fatalf("missing challenge: got %d %q", retry.Code, retry.Header().Get("Location"))
+	}
+
+	login := func() *http.Cookie {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.h.LoginSubmit(rec, portalPost(portalLoginPath, url.Values{
+			"email": {f.email}, "password": {portalTestPassword}, "back": {back},
+		}))
+		challenge := cookieNamed(rec, portal2FACookie)
+		if challenge == nil || rec.Header().Get("Location") != "/hpg-portal/2fa?back="+url.QueryEscape(back) {
+			t.Fatalf("login: got %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		return challenge
+	}
+	challenge := login()
+	page := httptest.NewRequest(http.MethodGet, "https://app.example/hpg-portal/2fa?back=/public", nil)
+	page.AddCookie(challenge)
+	rec := httptest.NewRecorder()
+	f.h.Portal2FAPage(rec, page)
+	body := html.UnescapeString(rec.Body.String())
+	if strings.Count(body, `name="back" value="`+back+`"`) != 2 {
+		t.Fatal("send and verify forms must both preserve the challenge destination")
+	}
+	_, link, _ := strings.Cut(body, `href="/hpg-portal/login?back=`)
+	rawBack, _, _ := strings.Cut(link, `"`)
+	if got, err := url.QueryUnescape(rawBack); err != nil || got != back {
+		t.Fatalf("back to sign in: got %q, %v", got, err)
+	}
+
+	f.bindSMSCode(t, challenge, func(st *portal2FAState) {
+		st.ExpiresAt = time.Now().Add(-time.Second).Unix()
+	}, time.Minute)
+	rec, ok := f.submitSMSCode(challenge)
+	if ok || rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != portalLoginURL(back) {
+		t.Fatalf("expired challenge: got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	challenge = login()
+	f.bindSMSCode(t, challenge, nil, redis.KeepTTL)
+	rec, ok = f.submitSMSCode(challenge)
+	if !ok || rec.Header().Get("Location") != back {
+		t.Fatalf("retry: got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	session := cookieNamed(rec, portalCookie)
+	rec = httptest.NewRecorder()
+	f.h.Logout(rec, portalPost("/hpg-portal/logout", url.Values{}, session))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != portalLoginURL("/team-a/docs") {
+		t.Fatalf("logout: got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if n, err := f.rdb.Exists(context.Background(), portalSessPrefix+session.Value).Result(); err != nil || n != 0 {
+		t.Fatalf("logout: session exists = %d, err = %v", n, err)
 	}
 }

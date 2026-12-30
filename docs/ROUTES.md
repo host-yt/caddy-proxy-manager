@@ -556,7 +556,26 @@ inference. On upgrade, a protected route whose assets used to load
 anonymously starts sending every one of those requests to the verifier -
 list the paths explicitly first, or an SPA hard-refresh stampedes it.
 
+### Reserved paths
+
+The panel reserves `/hpg-portal` and its descendants. Route creation, edits
+that supply a prefix, and cloning reject overlapping prefixes regardless of
+case. Caddy matches prefixes with a trailing wildcard, so even `/hpg` overlaps.
+Empty prefixes and `/` remain valid host catch-alls.
+
+After the next node sync, existing public routes with conflicting prefixes
+return `503` only for matching portal paths. Public catch-alls on nodes with
+a portal dial target also refuse `/hpg-portal/oauth/complete`. Move conflicting
+application paths outside the reserved namespace.
+
 ### Sessions
+
+Password and social login require a live protected destination and a group
+grant. OAuth checks the route at start and checks membership before issuing
+and redeeming a single-use ticket. Both login methods require an enrolled
+local second factor when configured. The pending challenge and session
+belong to the original hostname, including when it is an alias. Sign in
+again on each hostname after upgrading from session version 1.
 
 A portal session is minted with the account's authorization epoch
 (`users.auth_epoch`) and re-checked on every verify, the same mechanism

@@ -951,10 +951,8 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 	if !s.IncrementalPush || (op == routeRemove && store.Driver() == "sqlite3") {
 		return s.pushNodeConfig(ctx, nodeID)
 	}
-	// Wildcard, mTLS and PQ-only routes drive TLS config outside the per-route
-	// @id surface (automation and connection policies, strict_sni_host); an
-	// incremental op would publish the route without them. Force a full /load
-	// so route and policy land together. Cheap (rare).
+	// Install the route together with its TLS policies or host-level portal
+	// passthrough, which are outside the per-route @id surface.
 	if s.routeNeedsFullLoad(ctx, routeID) {
 		return s.pushNodeConfig(ctx, nodeID)
 	}
@@ -996,8 +994,11 @@ func (s *Service) pushRouteIncremental(ctx context.Context, nodeID, routeID int6
 		}
 		obj := caddyapi.BuildRoute(built)
 		present, sharesHost, perr := s.routePresenceAndHostClash(ctx, client, routeID, built.Hosts)
+		// Even an in-place replacement can need a new host-level passthrough
+		// when upgrading a node with a legacy portal prefix.
+		sharedPortal := sharesHost && (built.PortalProtect || caddyapi.OverlapsPortalPath(built.PathPrefix))
 		switch {
-		case perr != nil:
+		case perr != nil || sharedPortal:
 			return s.pushNodeConfigLocked(ctx, nodeID)
 		case present:
 			// Replace in place (preserves index/order) - shape-agnostic.

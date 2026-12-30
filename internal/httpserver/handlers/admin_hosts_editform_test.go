@@ -185,6 +185,7 @@ func TestHostsUpdate_CookieSecretSurvivesValidationRetry(t *testing.T) {
 		field, invalid, valid string
 		keepBasicAuth         bool
 	}{
+		{"path_prefix", "/HPG-Portal/oauth/complete", "", false},
 		{"health_uri", "/%zz", "/healthz", false},
 		{"sso_hosts", "xn--z.example.com", "locked.example", true},
 	} {
