@@ -43,6 +43,13 @@ credential under DNS providers (`Zone → Zone → Read` + `Zone → DNS → Edi
 The token is stored encrypted at rest (`AES-256-GCM`, `settings` table,
 `cloudflare.api_token`). Leave the field blank on save to keep the existing token.
 
+## Panel caching
+
+Panel responses default to `Cache-Control: no-store`, including admin and
+client CSV exports. Respect origin headers on the panel hostname and purge
+any previously cached exports when upgrading. Static assets keep their own
+public cache policy.
+
 ## Trust CF-Connecting-IP
 
 When your hostnames are proxied through Cloudflare (orange cloud), every request

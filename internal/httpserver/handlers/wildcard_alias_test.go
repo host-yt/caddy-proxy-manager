@@ -76,11 +76,10 @@ func TestAskDeniesWildcardSubdomain(t *testing.T) {
 		}
 	}
 	h := &AskHandler{DB: func() *sql.DB { return db }}
-	ctx := context.Background()
-	if h.domainAllowed(ctx, db, "demo.shop.example") {
+	if askStatus(h, "demo.shop.example", "192.0.2.1") != 403 {
 		t.Error("wildcard subdomain allowed on-demand: one cert per subdomain")
 	}
-	if !h.domainAllowed(ctx, db, "shop.example") {
+	if askStatus(h, "shop.example", "192.0.2.1") != 200 {
 		t.Error("verified apex denied")
 	}
 }

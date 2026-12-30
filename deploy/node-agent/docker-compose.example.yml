@@ -27,8 +27,8 @@ services:
       HPG_WG_LISTEN_PORT: "51821"                     # default; match panel's tunnel_listen_port
       HPG_WG_INTERFACE: "wg-tun0"                     # default
       HPG_POLL_INTERVAL: "30s"                        # default
-      # Optional: hard-fail if nftables rule install fails (paranoid mode).
-      HPG_REQUIRE_NFTABLES: "0"
+      # Only override when equivalent isolation is enforced outside the agent.
+      HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: "udp"             # udp|wss|auto — wss/auto starts wstunnel
       HPG_WSTUNNEL_PORT: ""                    # loopback port for wstunnel server (e.g. 51823)
       # Access-log forwarding: tail Caddy's access log and POST to the panel's

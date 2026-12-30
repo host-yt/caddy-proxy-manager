@@ -84,6 +84,7 @@ type NodeWAFIngestHandler struct {
 	WAFEvents *wafevents.Store
 	Logger    *slog.Logger
 	Metrics   wafMetrics
+	PanelHost string
 }
 
 // authNode verifies the per-node bearer token against caddy_nodes.agent_token_hash.
@@ -173,9 +174,12 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 	idx, err := h.loadRouteIndex(ctx, nodeID)
 	if err != nil {
 		h.Logger.Warn("waf ingest route index", "err", err)
-		idx = wafRouteIndex{} // degrade to unattributed, same as the old per-event error path
+		// A retry can recover attribution before the replay key is recorded.
+		http.Error(w, "ingest incomplete; retry", http.StatusServiceUnavailable)
+		return
 	}
 
+	source := sql.NullInt64{Int64: nodeID, Valid: true}
 	evs := make([]wafevents.Event, 0, len(items))
 	keys := make([]string, 0, len(items))
 	legacy := make([]string, 0, len(items))
@@ -194,6 +198,7 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		} else {
 			e.RouteID = sql.NullInt64{}
 		}
+		e.NodeID = source
 		evs = append(evs, e)
 		keys = append(keys, wafEventKey(nodeID, e, item.TxID))
 		// An agent upgraded to send tx_id re-reads lines the old one already
@@ -212,17 +217,12 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("waf ingest batch insert", "err", insErr)
 	}
 	accepted := 0
-	prunedRoutes := map[int64]struct{}{} // distinct routes to trim once after the batch
-	insertedUnattributed := false        // any NULL-route event stored this batch
+	prunedRoutes := map[sql.NullInt64]struct{}{}
 	for i, ok := range inserted {
 		if !ok {
 			continue // duplicate / replay / already cleared
 		}
-		if evs[i].RouteID.Valid {
-			prunedRoutes[evs[i].RouteID.Int64] = struct{}{}
-		} else {
-			insertedUnattributed = true
-		}
+		prunedRoutes[evs[i].RouteID] = struct{}{}
 		if h.Metrics != nil {
 			h.Metrics.WAFEvent(evs[i].Severity, evs[i].Action)
 		}
@@ -234,19 +234,19 @@ func (h *NodeWAFIngestHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 	// loop can't starve the trim (it is the only bound on the rows just written).
 	pctx, pcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	for rid := range prunedRoutes {
-		if err := h.WAFEvents.PruneRoute(pctx, rid); err != nil {
-			h.Logger.Warn("waf ingest prune route", "route_id", rid, "err", err)
+		if err := h.WAFEvents.Prune(pctx, source, rid); err != nil {
+			h.Logger.Warn("waf ingest prune", "node_id", nodeID, "route_id", rid.Int64, "err", err)
 		}
 	}
-	// NULL-route rows have no per-route bound; cap them globally when any landed.
-	if insertedUnattributed {
-		if err := h.WAFEvents.PruneUnattributed(pctx); err != nil {
-			h.Logger.Warn("waf ingest prune unattributed", "err", err)
+	// Even a matched-only batch should trim legacy unmatched events.
+	if _, unmatched := prunedRoutes[sql.NullInt64{}]; accepted > 0 && !unmatched {
+		if err := h.WAFEvents.Prune(pctx, sql.NullInt64{}, sql.NullInt64{}); err != nil {
+			h.Logger.Warn("waf ingest prune legacy unmatched", "err", err)
 		}
 	}
 	pcancel()
 
-	h.maybePruneSeen()
+	h.maybePruneHistory()
 
 	// If the batch tx failed or the insert budget expired, the batch was not
 	// stored. Return non-2xx so the node re-ships (committed rows dedup out)
@@ -285,9 +285,9 @@ func wafEventKey(nodeID int64, e wafevents.Event, txID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// maybePruneSeen prunes the dedup ledger at most once per wafSeenPruneEvery,
-// off the request path. The CAS guard means concurrent ingests never double-run.
-func (h *NodeWAFIngestHandler) maybePruneSeen() {
+// Sweep former placements alongside the hourly ledger prune, off the request
+// path. The CAS guard means concurrent ingests never double-run.
+func (h *NodeWAFIngestHandler) maybePruneHistory() {
 	if h.WAFEvents == nil {
 		return
 	}
@@ -301,9 +301,14 @@ func (h *NodeWAFIngestHandler) maybePruneSeen() {
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		if err := h.WAFEvents.PruneSeen(ctx, wafSeenKeep); err != nil {
 			h.Logger.Warn("waf seen-ledger prune", "err", err)
+		}
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := h.WAFEvents.PruneOrphans(ctx); err != nil {
+			h.Logger.Warn("waf orphan prune", "err", err)
 		}
 	}()
 }
@@ -340,7 +345,7 @@ func splitVerifiedAliases(s string) []string {
 func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64) (wafRouteIndex, error) {
 	db := h.DB()
 	if db == nil {
-		return wafRouteIndex{}, nil
+		return nil, sql.ErrConnDone
 	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''),
@@ -357,7 +362,7 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 	defer rows.Close()
 	idx := wafRouteIndex{}
 	add := func(host string, ent wafRouteEntry) {
-		host = strings.ToLower(strings.TrimSpace(host))
+		host = accesslog.NormalizeHost(host)
 		if host != "" {
 			idx[host] = append(idx[host], ent)
 		}
@@ -375,6 +380,10 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 			add(a, ent)
 		}
 	}
+	// The panel self-route takes precedence over tenant aliases.
+	if host := accesslog.NormalizeHost(h.PanelHost); host != "" {
+		idx[host] = nil
+	}
 	// Longest prefix first preserves the old ORDER BY CHAR_LENGTH(...) DESC pick.
 	for _, list := range idx {
 		sort.SliceStable(list, func(a, b int) bool { return len(list[a].prefix) > len(list[b].prefix) })
@@ -387,11 +396,8 @@ func (h *NodeWAFIngestHandler) loadRouteIndex(ctx context.Context, nodeID int64)
 // longest matching path_prefix, fallback to a bare-domain (” or '/') route.
 // Returns 0 when no route matches.
 func (idx wafRouteIndex) resolve(host, uri string) int64 {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if i := strings.IndexByte(host, ':'); i >= 0 {
-		host = host[:i] // strip :port
-	}
-	if host == "" {
+	host = accesslog.NormalizeHost(host)
+	if entries, found := idx[host]; host == "" || (found && entries == nil) {
 		return 0
 	}
 	path := uri
@@ -501,11 +507,15 @@ func toWAFEvent(item wafIngestItem) (wafevents.Event, bool) {
 	}
 
 	ts, err := time.Parse(time.RFC3339, item.TS)
-	if err != nil {
+	if err != nil || ts.UTC().Year() < 1000 {
 		// A malformed timestamp is a permanent data error - skip rather than guess.
 		return wafevents.Event{}, false
 	}
 
+	// Legacy keys already excluded tunnel queries but included auth queries.
+	if strings.HasPrefix(item.URI, "/api/wg/") {
+		item.URI = accesslog.RedactURI(item.URI)
+	}
 	e := wafevents.Event{
 		TS:       ts,
 		Severity: item.Severity,
@@ -513,7 +523,7 @@ func toWAFEvent(item wafIngestItem) (wafevents.Event, bool) {
 		Action:   item.Action,
 		RemoteIP: trunc(item.RemoteIP, 64),
 		Host:     trunc(item.Host, 255),
-		URI:      trunc(accesslog.RedactURI(item.URI), 512),
+		URI:      trunc(item.URI, 512),
 		Message:  trunc(item.Message, 512),
 	}
 	if item.RouteID > 0 {

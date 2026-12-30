@@ -371,7 +371,7 @@ func TestBuildRouteRateLimitGated(t *testing.T) {
 		RateLimitEnabled: true, RateLimitModuleAvailable: true}
 	// client_ip, not remote.host: behind Cloudflare the peer is the edge IP, so
 	// keying on it would put every visitor in one bucket.
-	if s := mustJSON(def); !strings.Contains(s, `"window":"1m"`) || !strings.Contains(s, `"max_events":100`) || !strings.Contains(s, `{http.request.client_ip}`) {
+	if s := mustJSON(def); !strings.Contains(s, `"window":"1m"`) || !strings.Contains(s, `"max_events":100`) || !strings.Contains(s, `{http.vars.client_ip}`) {
 		t.Errorf("rate_limit defaults missing\nfull: %s", s)
 	}
 }
@@ -457,7 +457,7 @@ func TestBuildRoutePortalForwardAuth(t *testing.T) {
 		`"dial":"app:8080"`,
 		// The panel derives the authorization subject from these, and only
 		// from `set`: a `default`/`add` spelling makes the portal deny all.
-		`"set":{"Host":["{http.request.host}"],"X-Forwarded-Host":["{http.request.host}"],"X-Forwarded-Method":["{http.request.method}"],"X-Forwarded-Proto":["{http.request.scheme}"],"X-Forwarded-Uri":["{http.request.orig_uri}"],"X-Hpg-Portal-Route":["55"],"X-Real-IP":["{http.request.client_ip}"]}`,
+		`"set":{"Host":["{http.request.host}"],"X-Forwarded-Host":["{http.request.host}"],"X-Forwarded-Method":["{http.request.method}"],"X-Forwarded-Proto":["{http.request.scheme}"],"X-Forwarded-Uri":["{http.request.orig_uri}"],"X-Hpg-Portal-Route":["55"],"X-Real-IP":["{http.vars.client_ip}"]}`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("portal emission missing %q\nfull: %s", want, s)
@@ -709,6 +709,33 @@ func TestBuildNodeConfigNeverEnablesH3(t *testing.T) {
 	}, NodeSettings{ACMEEmail: "x@x"})
 	if strings.Contains(jsonStr(cfg), `"h3"`) {
 		t.Fatal("h3 must never appear in protocols")
+	}
+}
+
+func TestWstunnelRateLimitByClientIP(t *testing.T) {
+	for _, available := range []bool{false, true} {
+		cfg := BuildNodeConfig(nil, NodeSettings{
+			RateLimitModuleAvailable: true, // global fallback alone cannot enable WSS limiting
+			WstunnelRateLimit:        available,
+			WstunnelRoute:            &WstunnelRoute{NodeID: 7, Hostname: "wg.example.com", Port: 51823},
+		})
+		srv := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["srv0"].(map[string]any)
+		route := srv["routes"].([]any)[0].(map[string]any)
+		handlers := route["handle"].([]any)
+		if available {
+			limit := handlers[0].(map[string]any)
+			if limit["handler"] != "rate_limit" {
+				t.Fatalf("missing limiter before proxy: %v", handlers)
+			}
+			zone := limit["rate_limits"].(map[string]any)["hpg_wstunnel_7"].(map[string]any)
+			if zone["key"] != "{http.vars.client_ip}" || zone["window"] != "3s" || zone["max_events"] != 30 {
+				t.Fatalf("unexpected WSS limit: %v", zone)
+			}
+			handlers = handlers[1:]
+		}
+		if len(handlers) != 1 || handlers[0].(map[string]any)["handler"] != "reverse_proxy" {
+			t.Fatalf("module available=%v: %v", available, handlers)
+		}
 	}
 }
 
@@ -1018,7 +1045,7 @@ func TestPanelSelfRouteStripsSpoofableRealIPHeaders(t *testing.T) {
 	if !strings.Contains(s, `"delete":["True-Client-IP","X-Real-IP"]`) {
 		t.Errorf("panel self-route must delete both spoofable headers\nfull: %s", s)
 	}
-	if !strings.Contains(s, `"X-Real-IP":["{http.request.client_ip}"]`) {
+	if !strings.Contains(s, `"X-Real-IP":["{http.vars.client_ip}"]`) {
 		t.Errorf("panel self-route must re-stamp X-Real-IP from Caddy's own client_ip\nfull: %s", s)
 	}
 
