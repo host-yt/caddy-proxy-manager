@@ -82,15 +82,14 @@ func TestAskDeniesUnverifiedAlias(t *testing.T) {
 		}
 	}
 	h := &AskHandler{DB: func() *sql.DB { return db }}
-	ctx := context.Background()
 
-	if h.domainAllowed(ctx, db, "victim.example") {
+	if askStatus(h, "victim.example", "192.0.2.1") != 403 {
 		t.Error("unproven alias was cert-eligible via the parent route")
 	}
-	if !h.domainAllowed(ctx, db, "proven.example") {
+	if askStatus(h, "proven.example", "192.0.2.1") != 200 {
 		t.Error("proven alias lost its certificate eligibility")
 	}
-	if !h.domainAllowed(ctx, db, "owned.example") {
+	if askStatus(h, "owned.example", "192.0.2.1") != 200 {
 		t.Error("verified primary domain was denied")
 	}
 }

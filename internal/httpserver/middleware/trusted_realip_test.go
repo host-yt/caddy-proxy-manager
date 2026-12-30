@@ -59,6 +59,40 @@ func TestTrustedRealIP_PrefersVerifiedXFFEntry(t *testing.T) {
 	}
 }
 
+func TestTrustedRealIPForwardedChain(t *testing.T) {
+	mwFn := TrustedRealIP(ParseCIDRList([]string{"172.18.0.0/16"}), ParseTrustHeaders([]string{"X-Real-IP"}))
+	const peer = "172.18.0.5:12345"
+	for _, tc := range []struct {
+		lines []string
+		want  string
+	}{
+		{[]string{"198.51.100.66", "203.0.113.7"}, "203.0.113.7"},
+		{[]string{"198.51.100.66, 203.0.113.7:51234"}, "203.0.113.7"},
+		{[]string{"198.51.100.66", "[2001:db8::1]:443, 172.18.0.9:80"}, "2001:db8::1"},
+		{[]string{"198.51.100.66, unknown"}, peer},
+		{[]string{"172.18.0.9"}, "198.51.100.11"},
+		{[]string{"198.51.100.66", "", "172.18.0.9"}, peer},
+		{[]string{"198.51.100.66, 203.0.113.7:65536"}, peer},
+	} {
+		r := trustedPeerReq(map[string]string{"X-Real-IP": "198.51.100.11"})
+		for _, line := range tc.lines {
+			r.Header.Add("X-Forwarded-For", line)
+		}
+		if got := finalRemoteAddr(t, mwFn, r); got != tc.want {
+			t.Errorf("XFF %q: got %q, want %q", tc.lines, got, tc.want)
+		}
+	}
+	relay := TrustedRealIPWithPortal(ParseCIDRList([]string{"172.18.0.0/16"}), ParseTrustHeaders([]string{"X-Real-IP"}),
+		func(*http.Request, string) bool { return true })
+	r := httptest.NewRequest(http.MethodGet, "/hpg-portal/login", nil)
+	r.RemoteAddr = "10.9.0.2:4000"
+	r.Header.Set("X-Forwarded-For", "172.18.0.9")
+	r.Header.Set("X-Real-IP", "198.51.100.11")
+	if got := finalRemoteAddr(t, relay, r); got != "10.9.0.2:4000" {
+		t.Errorf("relay must not gain the header opt-in: got %q", got)
+	}
+}
+
 // TestTrustedRealIP_HonorsExplicitlyTrustedHeader: an operator who names
 // X-Real-IP (their edge appliance overwrites it) gets it honored - but only
 // that header, not True-Client-IP, which stays untrusted.

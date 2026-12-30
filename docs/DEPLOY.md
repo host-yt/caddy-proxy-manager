@@ -256,6 +256,14 @@ server {
 
 Set `APP_TRUSTED_PROXIES` to the CIDR of the upstream proxy so the panel reads the real client IP from `X-Forwarded-For` instead of the loopback address. Without this, brute-force lockout and audit logs will record the proxy's IP, not the client's.
 
+The panel reads all `X-Forwarded-For` lines from right to left, skipping
+trusted hops. It accepts bare IPs, IPv4 with a port and bracketed IPv6 with
+a port. An empty or invalid hop before the client address stops the search.
+If the chain yields no verified client, the panel keeps the socket peer.
+Headers enabled via `APP_TRUST_REALIP_HEADERS` apply when the chain is absent,
+or when a trusted proxy sent a chain made only of trusted hops. [Portal relays](MULTI_NODE.md#portal-logins-through-remote-nodes)
+have a separate, path-specific trust check.
+
 ---
 
 ## 5. Caddy module gates

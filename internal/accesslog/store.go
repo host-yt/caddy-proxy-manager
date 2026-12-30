@@ -111,7 +111,7 @@ func (s *Store) InsertBatch(ctx context.Context, batchID string, es []Entry) err
 	routes := map[int64]bool{}
 	for _, e := range es {
 		if _, err := ins.ExecContext(ctx,
-			e.RouteID, e.TS, e.Method, e.URI, e.Status, e.LatencyMS, e.RemoteIP, e.UserAgent, e.BytesResp, e.BytesReq, e.Proto, e.Country, e.ASNOrg,
+			e.RouteID, e.TS, e.Method, RedactURI(e.URI), e.Status, e.LatencyMS, e.RemoteIP, e.UserAgent, e.BytesResp, e.BytesReq, e.Proto, e.Country, e.ASNOrg,
 		); err != nil {
 			return err
 		}
