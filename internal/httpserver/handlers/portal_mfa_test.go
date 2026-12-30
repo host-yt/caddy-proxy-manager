@@ -334,6 +334,23 @@ func TestPortal2FAChallengeAbsoluteExpiry(t *testing.T) {
 	}
 }
 
+func TestPortal2FARedirect(t *testing.T) {
+	const back = "/team-a/docs?m=email&back=/public"
+	for _, tc := range []struct{ back, method, want string }{
+		{"/", "", "/hpg-portal/2fa"},
+		{"/", "email", "/hpg-portal/2fa?m=email"},
+		{back, "sms", "/hpg-portal/2fa?back=" + url.QueryEscape(back) + "&m=sms"},
+		{back, "sms&back=/public", "/hpg-portal/2fa?back=" + url.QueryEscape(back)},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/hpg-portal/2fa/send", nil)
+		redirectPortal2FA(rec, req, tc.back, tc.method)
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != tc.want {
+			t.Errorf("method %q, back %q: got %d %q, want 303 %q", tc.method, tc.back, rec.Code, got, tc.want)
+		}
+	}
+}
+
 func TestPortal2FAMissingChallengeBack(t *testing.T) {
 	db := portalVerifyDB(t)
 	h := &PortalHandlers{Portal: portal.New(func() *sql.DB { return db })}

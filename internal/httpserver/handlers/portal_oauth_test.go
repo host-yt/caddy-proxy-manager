@@ -157,7 +157,7 @@ func TestPortalOAuthHandoffRetryBack(t *testing.T) {
 	// While the ticket exists, only its own destination can reach the challenge.
 	rec = complete("/team-a/other")
 	challenge := cookieNamed(rec, portal2FACookie)
-	if challenge == nil || rec.Header().Get("Location") != portal2FAURL(payload.Back, "") {
+	if challenge == nil || rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/hpg-portal/2fa?back="+url.QueryEscape(payload.Back) {
 		t.Fatalf("live ticket: got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	defer f.rdb.Del(context.Background(), portal2FARedisPfx+challenge.Value)

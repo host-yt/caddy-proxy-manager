@@ -416,7 +416,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.Auth.clearFails(ctx, email, ip)
-		http.Redirect(w, r, portal2FAURL(back, ""), http.StatusSeeOther)
+		redirectPortal2FA(w, r, back, "")
 		return
 	}
 
@@ -512,18 +512,23 @@ func (h *PortalHandlers) loadPortal2FA(ctx context.Context, r *http.Request) (st
 
 // The browser carries a fallback for when the Redis challenge has expired.
 // Only the challenge itself supplies the destination for a successful login.
-func portal2FAURL(back, method string) string {
+func redirectPortal2FA(w http.ResponseWriter, r *http.Request, back, method string) {
+	const path = "/hpg-portal/2fa"
 	q := url.Values{}
 	if back != "/" {
 		q.Set("back", back)
 	}
-	if method != "" {
-		q.Set("m", method)
+	switch method {
+	case "sms":
+		q.Set("m", "sms")
+	case "email":
+		q.Set("m", "email")
 	}
 	if len(q) == 0 {
-		return "/hpg-portal/2fa"
+		http.Redirect(w, r, path, http.StatusSeeOther)
+		return
 	}
-	return "/hpg-portal/2fa?" + q.Encode()
+	http.Redirect(w, r, path+"?"+q.Encode(), http.StatusSeeOther)
 }
 
 func (h *PortalHandlers) portalRetryBack(r *http.Request) string {
@@ -535,9 +540,8 @@ func (h *PortalHandlers) portalRetryBack(r *http.Request) string {
 	return back
 }
 
-func (h *PortalHandlers) redirectPortalRetry(w http.ResponseWriter, r *http.Request) {
-	target := portalLoginURL(h.portalRetryBack(r))
-	http.Redirect(w, r, target, http.StatusSeeOther) //nolint:gosec // G710: fixed local login path, back is an escaped query value.
+func redirectPortalLogin(w http.ResponseWriter, r *http.Request, back string) {
+	http.Redirect(w, r, portalLoginURL(back), http.StatusSeeOther)
 }
 
 // portal2FAView fills the enrolled-factor picker for the challenge, selecting want
@@ -566,7 +570,7 @@ func (h *PortalHandlers) portal2FAView(ctx context.Context, st *portal2FAState, 
 func (h *PortalHandlers) Portal2FAPage(w http.ResponseWriter, r *http.Request) {
 	_, st := h.loadPortal2FA(r.Context(), r)
 	if st == nil {
-		h.redirectPortalRetry(w, r)
+		redirectPortalLogin(w, r, h.portalRetryBack(r))
 		return
 	}
 	d := h.portal2FAView(r.Context(), st, r.URL.Query().Get("m"))
@@ -584,7 +588,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	nonce, st := h.loadPortal2FA(ctx, r)
 	if st == nil {
-		h.redirectPortalRetry(w, r)
+		redirectPortalLogin(w, r, h.portalRetryBack(r))
 		return
 	}
 	method := r.FormValue("method")
@@ -615,7 +619,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	remaining := time.Until(time.Unix(st.ExpiresAt, 0))
 	if remaining <= 0 {
 		h.clearPortal2FACookie(w)
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	}
 	st.OTPMethod, st.OTPTicket = method, ticket
@@ -623,7 +627,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 	kept, err := h.RDB.SetXX(ctx, portal2FARedisPfx+nonce, b, remaining).Result()
 	if err == nil && !kept {
 		h.clearPortal2FACookie(w)
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	}
 	if err != nil {
@@ -631,7 +635,7 @@ func (h *PortalHandlers) Portal2FASend(w http.ResponseWriter, r *http.Request) {
 		h.render2FA(w, r, http.StatusInternalServerError, d)
 		return
 	}
-	http.Redirect(w, r, portal2FAURL(st.Back, method), http.StatusSeeOther)
+	redirectPortal2FA(w, r, st.Back, method)
 }
 
 // verifyPortal2FA runs after checking enrolment and reserving an attempt.
@@ -684,7 +688,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 
 	c, err := r.Cookie(portal2FACookie)
 	if err != nil || c.Value == "" || h.Auth == nil || h.RDB == nil {
-		h.redirectPortalRetry(w, r)
+		redirectPortalLogin(w, r, h.portalRetryBack(r))
 		return
 	}
 	nonce := c.Value
@@ -696,14 +700,14 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	var st portal2FAState
 	if err != nil || json.Unmarshal(raw, &st) != nil || st.Host == "" || st.Host != host {
 		h.clearPortal2FACookie(w)
-		h.redirectPortalRetry(w, r)
+		redirectPortalLogin(w, r, h.portalRetryBack(r))
 		return
 	}
 	// ExpiresAt is the absolute bound; a record that outlived its Redis TTL
 	// (or lost it) must not complete a login.
 	if !time.Now().Before(time.Unix(st.ExpiresAt, 0)) || !h.portalLoginAllowed(ctx, host, st.Back, st.UserID) {
 		h.clearPortal2FACookie(w)
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	}
 
@@ -716,7 +720,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	}
 	if st.Attempts >= portal2FAMaxAttempts {
 		h.clearPortal2FACookie(w)
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	}
 	d := h.portal2FAView(ctx, &st, method)
@@ -739,7 +743,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	allowed, last := h.Auth.reserve2FA(ctx, st.UserID, "", refundID)
 	if !allowed {
 		h.clearPortal2FACookie(w)
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	}
 
@@ -759,7 +763,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 		if last || st.Attempts >= portal2FAMaxAttempts {
 			// Consumed by GetDel above; do not re-mint. Force re-login.
 			h.clearPortal2FACookie(w)
-			http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+			redirectPortalLogin(w, r, st.Back)
 			return
 		}
 		d.Error = "Invalid code. Try again."
@@ -770,7 +774,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
 	if err := h.createPortalSession(ctx, w, host, st.Back, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	} else if err != nil {
 		h.render2FA(w, r, http.StatusInternalServerError, portal2FAViewData{Host: host, Back: st.Back, Error: "Could not create session."})
@@ -792,7 +796,7 @@ func (h *PortalHandlers) retryPortal2FA(w http.ResponseWriter, r *http.Request, 
 	b, err := json.Marshal(st)
 	if err != nil || remaining <= 0 || h.RDB.Set(ctx, portal2FARedisPfx+nonce, b, remaining).Err() != nil {
 		h.clearPortal2FACookie(w)
-		http.Redirect(w, r, portalLoginURL(st.Back), http.StatusSeeOther)
+		redirectPortalLogin(w, r, st.Back)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure and SameSite follow the deployment settings
@@ -923,7 +927,7 @@ func (h *PortalHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 		Name: portalCookie, Value: "", Path: "/", HttpOnly: true,
 		Secure: h.Secure, SameSite: h.SameSite, MaxAge: -1,
 	})
-	http.Redirect(w, r, portalLoginURL(back), http.StatusSeeOther)
+	redirectPortalLogin(w, r, back)
 }
 
 // portalLogoutTmpl mirrors portalLoginTmpl's minimal self-contained style.

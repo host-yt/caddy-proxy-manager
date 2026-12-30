@@ -313,7 +313,7 @@ func (h *PortalHandlers) PortalOAuthComplete(w http.ResponseWriter, r *http.Requ
 			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
 			return
 		}
-		http.Redirect(w, r, portal2FAURL(back, ""), http.StatusSeeOther)
+		redirectPortal2FA(w, r, back, "")
 		return
 	}
 
