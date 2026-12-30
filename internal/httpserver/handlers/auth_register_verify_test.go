@@ -70,6 +70,40 @@ func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 	}
 }
 
+func TestRegisterSubmitDiscardsReusedUserTokens(t *testing.T) {
+	h, db := registerTestHandlers(t, "register-reuse.db")
+	registerRateMu.Lock()
+	delete(registerRateMap, "192.0.2.212")
+	registerRateMu.Unlock()
+	for _, q := range []string{
+		"INSERT INTO settings (`key`, value) VALUES ('auth.allow_self_registration', '1')",
+		`INSERT INTO users (id, email, password_hash, role)
+		 VALUES (1, 'keep@example.com', 'x', 'client'), (2, 'old@example.com', 'x', 'client')`,
+		`INSERT INTO email_verifications (user_id, token_hash, expires_at)
+		 VALUES (1, 'keep', '2099-01-01'), (2, 'old', '2099-01-01')`,
+		`DELETE FROM users WHERE id = 2`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	form := url.Values{"email": {"new@example.com"}, "password": {"long enough pw"}, "confirm_password": {"long enough pw"}}
+	r := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.RemoteAddr = "192.0.2.212:1234"
+	rec := httptest.NewRecorder()
+	h.RegisterSubmit(rec, r)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("register: status %d", rec.Code)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 2 AND email = 'new@example.com'") != 1 ||
+		countRows(t, db, "SELECT COUNT(*) FROM email_verifications WHERE user_id = 2") != 1 ||
+		countRows(t, db, "SELECT COUNT(*) FROM email_verifications WHERE token_hash = 'old'") != 0 ||
+		countRows(t, db, "SELECT COUNT(*) FROM email_verifications WHERE user_id = 1 AND token_hash = 'keep'") != 1 {
+		t.Fatal("expected only the new verification token and the other user's token")
+	}
+}
+
 // A signup link followed after an admin suspended the pending account must
 // confirm the email but leave the suspension in place.
 func TestVerifyEmailKeepsSuspension(t *testing.T) {

@@ -203,6 +203,20 @@ func (s *Service) DeleteCA(ctx context.Context, id int64) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Match route creation's lock order (CA before routes).
+	var locked int64
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	err = tx.QueryRowContext(ctx, "SELECT id FROM mtls_cas WHERE id = ?"+store.ForUpdate(), id).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock CA: %w", err)
+	}
+	// SQLite omits the later SET NULL constraint. Keep enforcement enabled.
+	if _, err := tx.ExecContext(ctx, "UPDATE routes SET mtls_ca_id = NULL WHERE mtls_ca_id = ?", id); err != nil {
+		return fmt.Errorf("detach CA: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM mtls_issued_certs WHERE ca_id = ?", id); err != nil {
 		return fmt.Errorf("delete issued: %w", err)
 	}

@@ -193,7 +193,16 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		internalErr("register insert user", err)
 		return
 	}
-	userID, _ := res.LastInsertId()
+	userID, err := res.LastInsertId()
+	if err != nil {
+		internalErr("register user id", err)
+		return
+	}
+	// A reused SQLite ID may still have tokens from before delete-time cleanup.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM email_verifications WHERE user_id = ?", userID); err != nil {
+		internalErr("register clear old verification tokens", err)
+		return
+	}
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO clients (user_id, display_name) VALUES (?, ?)",
 		userID, email,

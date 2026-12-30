@@ -10,7 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // A staff self-client (created by host/tunnel self-provisioning) links to an
@@ -18,8 +20,14 @@ import (
 // the v1 API - must never change or delete that login; only user management
 // (with its role and last-super_admin guards) may.
 func TestClientManagementLeavesStaffLoginsAlone(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db := openLimitedAdminDB(t)
 	for _, q := range []string{
+		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
+		`CREATE TABLE email_verifications (user_id INTEGER)`,
+		`CREATE TABLE idempotency_keys (user_id INTEGER)`,
 		`INSERT INTO users (id, email, role, full_name) VALUES (4, 'owner@x', 'super_admin', 'Owner')`,
 		`INSERT INTO users (id, email, role, full_name) VALUES (5, 'cust@x', 'client', 'Cust')`,
 		`INSERT INTO clients (id, user_id, display_name) VALUES (40, 4, 'admin (self)'), (50, 5, 'Cust')`,
@@ -29,7 +37,8 @@ func TestClientManagementLeavesStaffLoginsAlone(t *testing.T) {
 		}
 	}
 	h := limitedAdminHandlers(db)
-	api := &APIHandlers{DB: h.DB, Logger: h.Logger, AdminScope: h.AdminScope}
+	h.Routes = &routes.Service{DB: db, Logger: h.Logger}
+	api := &APIHandlers{DB: h.DB, Logger: h.Logger, AdminScope: h.AdminScope, Routes: h.Routes}
 	router := chi.NewRouter()
 	router.Post("/admin/clients/{id}/edit", h.ClientsUpdate)
 	router.Post("/admin/clients/{id}/delete", h.ClientsDelete)

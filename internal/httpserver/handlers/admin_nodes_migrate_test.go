@@ -292,3 +292,27 @@ func TestMigrateNodeRoutesDropsRedundantReplica(t *testing.T) {
 		t.Fatalf("p1 counter %d -> %d on a shared handoff", p1, c1)
 	}
 }
+
+func TestMoveRollbackSkipsDeletedRoute(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET current_routes = 0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, current_routes)
+		VALUES (2, 'edge2', 'http://127.0.0.1:2', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET caddy_node_id = 2, route_binding = 'replacement' WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	moves := []nodeMove{{route: 7, dest: 2, anchor: true}}
+	if err := applyNodeMoves(context.Background(), db, 1, moves, true); err != nil {
+		t.Fatal(err)
+	}
+	if n, slots := nodeLoad(t, db, 2); n != 1 || slots != 1 {
+		t.Fatalf("replacement routes=%d slots=%d", n, slots)
+	}
+	if n, slots := nodeLoad(t, db, 1); n != 0 || slots != 0 {
+		t.Fatalf("source routes=%d slots=%d", n, slots)
+	}
+}

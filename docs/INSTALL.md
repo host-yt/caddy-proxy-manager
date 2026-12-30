@@ -188,6 +188,20 @@ Set `DB_DRIVER=sqlite3` in `.env` **before** running the install wizard, or choo
 
 SQLite is intended for homelab and single-node installs. It requires no credentials or separate service. For production multi-node deployments use MariaDB/MySQL.
 
+**Upgrading through migration 00179.** SQLite panel and forward-auth users
+must sign in again. Review existing basic-auth accounts, manual certificate
+links, traffic history and mTLS CA selections on sites whose IDs may have
+been reused. The migration cannot identify links already pointing at a
+different live record. A missing CA is unlinked with client-certificate
+enforcement preserved. The route remains denied unless `mtls.fail_open` is set.
+
+On both database backends the migration recounts node slots, removes orphaned
+basic-auth accounts and detaches orphaned manual certificates. Deleting a
+route removes its basic-auth accounts and detaches manual certificates.
+Reusing a route ID clears its previous access logs and hourly rollups.
+Cloning a route now requires a free slot on its node. SQLite reloads the
+node configuration on removal so a delayed update preserves a new route.
+
 ### Redis
 
 | Variable | Default | Required | Description |

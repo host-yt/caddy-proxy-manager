@@ -204,3 +204,117 @@ func TestDeleteLosingRaceKeepsCounters(t *testing.T) {
 		t.Errorf("current_routes = %d (err %v), want 3", n, err)
 	}
 }
+
+func TestDeleteClientRollsBackBeforeRetry(t *testing.T) {
+	db := newPushTestDB(t)
+	seedCapacityFixture(t, db, 3)
+	ctx := context.Background()
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'other@example.com', 'x', 'client')`,
+		`INSERT INTO email_verifications (user_id, token_hash, expires_at)
+		 VALUES (1, 'old', CURRENT_TIMESTAMP), (2, 'keep', CURRENT_TIMESTAMP)`,
+		`INSERT INTO idempotency_keys (idem_key, user_id, method, path, response_body, expires_at)
+		 VALUES ('same', 1, 'POST', '/', 'old', CURRENT_TIMESTAMP), ('same', 2, 'POST', '/', 'keep', CURRENT_TIMESTAMP)`,
+		`INSERT INTO routes (service_id, caddy_node_id, domain, upstream_port) VALUES (1, 1, 'one.example', 10001)`,
+		"UPDATE caddy_nodes SET current_routes = 1",
+		`CREATE TRIGGER stop_delete BEFORE DELETE ON users BEGIN SELECT RAISE(ABORT, 'busy'); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.DeleteClient(ctx, 1, 1, "a@b.c"); err == nil {
+		t.Fatal("expected a failed deletion")
+	}
+	var routes, slots, pending int
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM routes), current_routes,
+		(SELECT COUNT(*) FROM node_push_pending) FROM caddy_nodes`).Scan(&routes, &slots, &pending); err != nil {
+		t.Fatal(err)
+	}
+	if routes != 1 || slots != 1 || pending != 0 {
+		t.Fatalf("after rollback: routes=%d slots=%d pending=%d", routes, slots, pending)
+	}
+	checkLoginRows := func(want int) {
+		t.Helper()
+		for _, table := range []string{"email_verifications", "idempotency_keys"} {
+			var deleted, other int
+			//nolint:gosec // Table names come from the fixed test list above.
+			if err := db.QueryRow("SELECT SUM(user_id = 1), SUM(user_id = 2) FROM " + table).Scan(&deleted, &other); err != nil {
+				t.Fatal(err)
+			}
+			if deleted != want || other != 1 {
+				t.Fatalf("%s rows = (%d, %d), want (%d, 1)", table, deleted, other, want)
+			}
+		}
+	}
+	checkLoginRows(1)
+	if _, err := db.Exec("DROP TRIGGER stop_delete"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteClient(ctx, 1, 1, "a@b.c"); err != nil {
+		t.Fatal(err)
+	}
+	checkLoginRows(0)
+	if err := svc.DeleteClient(ctx, 1, 1, "a@b.c"); err != sql.ErrNoRows {
+		t.Fatalf("repeat delete = %v", err)
+	}
+}
+
+func TestDeleteClientReleasesSharedNodesOnceInOrder(t *testing.T) {
+	db := newPushTestDB(t)
+	seedCapacityFixture(t, db, 10)
+	for _, q := range []string{
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		 VALUES (2, 1, 'second', '10.9.9.8', 10000, 20000, 1, 1)`,
+		`UPDATE caddy_nodes SET current_routes = 5 WHERE id = 1`,
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, current_routes)
+		 VALUES (2, 'edge2', 'http://127.0.0.1:2', 1, 1)`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port)
+		 VALUES (10, 1, 2, 'first.example', 10001), (11, 2, 1, 'second.example', 10002),
+		        (12, 2, 1, 'third.example', 10003)`,
+		`INSERT INTO route_node_assignments (route_id, node_id) VALUES (10, 2), (10, 1), (11, 1), (11, 2)`,
+		`CREATE TABLE counter_writes (node_id INTEGER, remaining INTEGER)`,
+		`CREATE TRIGGER record_counter AFTER UPDATE OF current_routes ON caddy_nodes
+		 BEGIN INSERT INTO counter_writes VALUES (NEW.id, NEW.current_routes); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	if err := svc.DeleteClient(context.Background(), 1, 1, "a@b.c"); err != nil {
+		t.Fatal(err)
+	}
+	// Node 1 releases three slots. Node 2 has a stale low counter and clamps at zero.
+	var writes string
+	if err := db.QueryRow(`SELECT group_concat(node_id || ':' || remaining)
+		FROM (SELECT * FROM counter_writes ORDER BY rowid)`).Scan(&writes); err != nil || writes != "1:2,2:0" {
+		t.Fatalf("counter writes = %q, want 1:2,2:0 (err %v)", writes, err)
+	}
+}
+
+func TestLockCreateOwnerRejectsMovedService(t *testing.T) {
+	db := newPushTestDB(t)
+	seedCapacityFixture(t, db, 3)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role) VALUES (2, 'new@example.com', 'x', 'client')`,
+		`INSERT INTO clients (id, user_id) VALUES (2, 2)`,
+		`UPDATE services SET client_id = 2 WHERE id = 1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockCreateOwner(context.Background(), tx, 1, 1); err != ErrServiceNotYours {
+		t.Fatalf("old owner = %v, want ErrServiceNotYours", err)
+	}
+	if err := lockCreateOwner(context.Background(), tx, 2, 1); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -10,8 +10,9 @@ import (
 // routeEntry is one candidate route for a hostname: its id plus the path prefix
 // it is mounted on ("" or "/" = the whole host).
 type routeEntry struct {
-	id     int64
-	prefix string
+	id      int64
+	prefix  string
+	binding string
 }
 
 // NodeRouteIndex maps a lowercase hostname (primary domain or a *verified*
@@ -40,7 +41,7 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRout
 		return idx, nil
 	}
 	rows, err := db.QueryContext(ctx, `
-		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,'')
+		SELECT r.id, LOWER(r.domain), COALESCE(r.path_prefix,''), COALESCE(r.aliases_verified,''), r.route_binding
 		  FROM routes r
 		 WHERE (r.caddy_node_id = ?
 		        OR EXISTS (SELECT 1 FROM route_node_assignments rna
@@ -50,14 +51,14 @@ func LoadNodeRouteIndex(ctx context.Context, db *sql.DB, nodeID int64) (NodeRout
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
 			ent     routeEntry
 			domain  string
 			aliases string
 		)
-		if rows.Scan(&ent.id, &domain, &ent.prefix, &aliases) != nil {
+		if rows.Scan(&ent.id, &domain, &ent.prefix, &aliases, &ent.binding) != nil {
 			continue
 		}
 		idx.add(domain, ent)

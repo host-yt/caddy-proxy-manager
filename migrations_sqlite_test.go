@@ -283,3 +283,61 @@ func checkNodeApprovedBackfill(ctx context.Context, t *testing.T, db *sql.DB) {
 		}
 	}
 }
+
+func TestMigrationRetiredIDsSQLite(t *testing.T) {
+	prev := store.Driver()
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := context.Background()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "upgrade.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 178); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO node_groups (id, name) VALUES (1, 'g')",
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, current_routes)
+		 VALUES (1, 'a', 'http://a', 1, 8), (2, 'b', 'http://b', 1, 0), (3, 'c', 'http://c', 1, 9)`,
+		"INSERT INTO users (id, email, password_hash, role) VALUES (1, 'a@b.c', 'x', 'client')",
+		"INSERT INTO clients (id, user_id) VALUES (1, 1)",
+		"INSERT INTO plans (id, name, node_group_id) VALUES (1, 'p', 1)",
+		`INSERT INTO services (id, client_id, name, backend_ip, allowed_port_start, allowed_port_end, plan_id, node_group_id)
+		 VALUES (1, 1, 'svc', '10.9.9.9', 1, 65535, 1, 1)`,
+		`INSERT INTO mtls_cas (id, name, common_name, cert_pem, key_pem_enc, not_before, not_after, status)
+		 VALUES (1, 'ca', 'ca', 'pem', 'key', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'active')`,
+		`INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, require_client_cert, mtls_ca_id)
+		 VALUES (1, 1, 1, 'one.example', 80, 1, 1), (2, 1, 1, 'two.example', 81, 1, 8)`,
+		"INSERT INTO route_node_assignments (route_id, node_id) VALUES (1, 1), (1, 2)",
+		"INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash) VALUES (1, 'keep', 'a'), (8, 'old', 'b')",
+		"INSERT INTO route_alias_legacy_claims (route_id, aliases) VALUES (1, 'keep.example'), (8, 'old.example')",
+		`INSERT INTO email_verifications (user_id, token_hash, expires_at)
+		 VALUES (1, 'keep', CURRENT_TIMESTAMP), (8, 'old', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 179); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"SELECT COUNT(*) FROM caddy_nodes WHERE id = 1 AND current_routes = 2",
+		"SELECT COUNT(*) FROM caddy_nodes WHERE id = 2 AND current_routes = 1",
+		"SELECT COUNT(*) FROM caddy_nodes WHERE id = 3 AND current_routes = 0",
+		"SELECT COUNT(*) FROM routes WHERE id = 1 AND require_client_cert = 1 AND mtls_ca_id = 1",
+		"SELECT COUNT(*) FROM routes WHERE id = 2 AND require_client_cert = 1 AND mtls_ca_id IS NULL",
+		"SELECT COUNT(*) FROM route_basic_auth_users",
+		"SELECT COUNT(*) FROM route_basic_auth_users WHERE route_id = 1",
+		"SELECT COUNT(*) FROM route_alias_legacy_claims",
+		"SELECT COUNT(*) FROM route_alias_legacy_claims WHERE route_id = 1",
+		"SELECT COUNT(*) FROM email_verifications",
+		"SELECT COUNT(*) FROM email_verifications WHERE user_id = 1",
+	} {
+		var n int
+		if err := db.QueryRow(q).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s = %d, want 1, err = %v", q, n, err)
+		}
+	}
+}

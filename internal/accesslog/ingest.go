@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // maxIngestBody caps the request body. Caddy nodes batch NDJSON; 8 MiB is far
@@ -146,7 +147,16 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
 	}
-	err = h.Store.InsertBatch(ctx, hex.EncodeToString(hash.Sum(nil)), batch)
+	var bindings map[int64]string
+	if store.Driver() == "sqlite3" {
+		bindings = make(map[int64]string)
+		for _, entries := range idx {
+			for _, entry := range entries {
+				bindings[entry.id] = entry.binding
+			}
+		}
+	}
+	err = h.Store.insertBatch(ctx, hex.EncodeToString(hash.Sum(nil)), batch, bindings)
 	if errors.Is(err, ErrDuplicateBatch) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -157,7 +167,9 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, e := range batch {
-		h.Broker.Publish(e)
+		if _, ok := bindings[e.RouteID]; bindings == nil || ok {
+			h.Broker.Publish(e)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

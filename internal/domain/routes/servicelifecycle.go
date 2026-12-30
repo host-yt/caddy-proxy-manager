@@ -131,51 +131,163 @@ func (s *Service) setServiceState(ctx context.Context, serviceID int64, target s
 }
 
 // DeleteService removes a service and everything under it, so no node keeps
-// serving it. Routes go through Delete (node counters, per-node removal); the
+// serving it. Routes share Delete's cleanup and counter updates. The
 // service's streams cascade with its row, so their nodes get a push marker in
 // the same transaction. Every service delete (panel, bulk, REST, FOSSBilling)
 // calls this; a bare DELETE FROM services would leave listeners deployed.
-// ponytail: a route created between the enumeration and the delete cascades
-// without its node counter decrement; ReconcileDrift still removes it.
 func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
 	if s == nil || s.DB == nil {
 		return errors.New("route service not ready")
 	}
-	routeIDs, err := s.serviceRouteIDs(ctx, serviceID)
-	if err != nil {
-		return err
-	}
-	routeNodes := make(map[int64][]int64, len(routeIDs))
-	for _, rid := range routeIDs {
-		n, err := s.routeNodes(ctx, 0, rid)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("route %d delete: %w", rid, err)
-		}
-		if err == nil {
-			routeNodes[rid] = n
-		}
-	}
-	nodes, err := s.serviceNodes(ctx, serviceID)
-	if err != nil {
-		return err
-	}
-	// One transaction: a failure leaves the service whole, never half-deleted.
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	for rid, n := range routeNodes {
-		if err := s.deleteRouteTx(ctx, tx, rid, n); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	defer func() { _ = tx.Rollback() }()
+	deleted := serviceDeletions{routes: make(map[int64][]int64)}
+	if err := deleteServiceTx(ctx, tx, serviceID, &deleted); err != nil {
+		return err
+	}
+	return s.commitDeletions(ctx, tx, deleted)
+}
+
+// DeleteClient requires the same client login that passed the caller's checks.
+func (s *Service) DeleteClient(ctx context.Context, clientID, userID int64, email string) error {
+	if clientID <= 0 {
+		return sql.ErrNoRows
+	}
+	return s.deleteUser(ctx, userID, clientID, "client", email)
+}
+
+// DeleteUser includes any self-provisioned client owned by a staff login.
+func (s *Service) DeleteUser(ctx context.Context, userID int64, role, email string) error {
+	return s.deleteUser(ctx, userID, 0, role, email)
+}
+
+func (s *Service) deleteUser(ctx context.Context, userID, expectedClient int64, role, email string) error {
+	if s == nil || s.DB == nil {
+		return errors.New("route service not ready")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var currentEmail string
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	if err := tx.QueryRowContext(ctx,
+		"SELECT email FROM users WHERE id = ? AND role = ?"+store.ForUpdate(), userID, role).Scan(&currentEmail); err != nil {
+		return err
+	}
+	if currentEmail != email {
+		return sql.ErrNoRows
+	}
+	var clientID int64
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	err = tx.QueryRowContext(ctx, "SELECT id FROM clients WHERE user_id = ?"+store.ForUpdate(), userID).Scan(&clientID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if expectedClient != 0 && clientID != expectedClient {
+		return sql.ErrNoRows
+	}
+	deleted := serviceDeletions{routes: make(map[int64][]int64)}
+	if clientID != 0 {
+		ids, err := lockedIDs(ctx, tx, "SELECT id FROM services WHERE client_id = ? ORDER BY id", clientID)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := deleteServiceTx(ctx, tx, id, &deleted); err != nil {
+				return err
+			}
+		}
+	}
+	// Neither table has a cascading foreign key to users.
+	for _, q := range []string{
+		"DELETE FROM email_verifications WHERE user_id = ?",
+		"DELETE FROM idempotency_keys WHERE user_id = ?",
+	} {
+		if _, err := tx.ExecContext(ctx, q, userID); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id = ? AND role = ?", userID, role)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return sql.ErrNoRows
+	}
+	return s.commitDeletions(ctx, tx, deleted)
+}
+
+type serviceDeletions struct {
+	routes      map[int64][]int64
+	streamNodes []int64
+}
+
+// Lock the parent before enumerating children so a concurrent insert cannot
+// cascade away without releasing its slot. Push only after the outer commit.
+func deleteServiceTx(ctx context.Context, tx *sql.Tx, serviceID int64, deleted *serviceDeletions) error {
+	var id int64
+	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
+	err := tx.QueryRowContext(ctx, "SELECT id FROM services WHERE id = ?"+store.ForUpdate(), serviceID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrServiceNotFound
+	}
+	if err != nil {
+		return err
+	}
+	ids, err := lockedIDs(ctx, tx, "SELECT id FROM routes WHERE service_id = ? ORDER BY id", serviceID)
+	if err != nil {
+		return err
+	}
+	nodes, err := lockedIDs(ctx, tx,
+		"SELECT caddy_node_id FROM stream_routes WHERE service_id = ? AND caddy_node_id IS NOT NULL", serviceID)
+	if err != nil {
+		return err
+	}
+	deleted.streamNodes = append(deleted.streamNodes, nodes...)
+	for _, rid := range ids {
+		n, err := routeNodes(ctx, tx, 0, rid)
+		if err != nil {
+			return err
+		}
+		if err := deleteRouteTx(ctx, tx, rid, n); err != nil {
 			return fmt.Errorf("route %d delete: %w", rid, err)
 		}
+		deleted.routes[rid] = n
 	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM services WHERE id = ?", serviceID)
 	if err != nil {
 		return fmt.Errorf("service delete: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
 		return ErrServiceNotFound
+	}
+	return nil
+}
+
+func (s *Service) commitDeletions(ctx context.Context, tx *sql.Tx, deleted serviceDeletions) error {
+	slots := make(nodeReleases)
+	for _, id := range deleted.streamNodes {
+		slots[id] = 0
+	}
+	for _, peers := range deleted.routes {
+		slots.add(peers)
+	}
+	nodes, err := slots.apply(ctx, tx)
+	if err != nil {
+		return err
 	}
 	if err := s.markPushPending(ctx, tx, nodes...); err != nil {
 		return fmt.Errorf("push marker: %w", err)
@@ -183,8 +295,10 @@ func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	for rid, n := range routeNodes {
-		s.removeFromNodes(rid, n)
+	if s.IncrementalPush && store.Driver() != "sqlite3" {
+		for rid, peers := range deleted.routes {
+			s.removeFromNodes(rid, peers)
+		}
 	}
 	for _, n := range nodes {
 		s.SchedulePush(n)
@@ -192,19 +306,18 @@ func (s *Service) DeleteService(ctx context.Context, serviceID int64) error {
 	return nil
 }
 
-// serviceRouteIDs lists every route of the service. A short list would delete
-// the service while leaving routes serving, so any scan error aborts.
-func (s *Service) serviceRouteIDs(ctx context.Context, serviceID int64) ([]int64, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id FROM routes WHERE service_id = ?", serviceID)
+func lockedIDs(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]int64, error) {
+	//nolint:gosec // All callers pass literal SELECTs and ForUpdate supplies a fixed suffix.
+	rows, err := tx.QueryContext(ctx, query+store.ForUpdate(), args...)
 	if err != nil {
-		return nil, fmt.Errorf("service routes: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("service routes: %w", err)
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
