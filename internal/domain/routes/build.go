@@ -35,15 +35,21 @@ func validTunnelHostname(h string) bool {
 }
 
 // buildOneRoute returns the built, emit-ready Route for routeID on nodeID and
-// whether it is eligible to be emitted. It reuses buildRoutesForNode (then
+// whether it is eligible to be emitted. It reuses buildRoutesWithPinStatus (then
 // filters) so the emitted object is byte-identical to a full /load element -
 // which keeps drift hashing consistent. ok=false means the route is in DB but
 // filtered out (not active, revoked tunnel, disallowed external, undecryptable
 // secret) and should therefore be absent on the node.
 func (s *Service) buildOneRoute(ctx context.Context, nodeID, routeID int64) (caddyapi.Route, bool, error) {
-	built, ids, err := s.buildRoutesForNode(ctx, nodeID)
+	built, ids, unfinished, err := s.buildRoutesWithPinStatus(ctx, nodeID)
 	if err != nil {
 		return caddyapi.Route{}, false, err
+	}
+	if unfinished {
+		// An incremental write cannot acknowledge a full snapshot or its DNS retry.
+		if err := s.markPushPending(ctx, s.DB, nodeID); err != nil {
+			return caddyapi.Route{}, false, err
+		}
 	}
 	branding := s.loadErrorBranding(ctx)
 	// Mirror the full /load module gating (probe OR env): the WAF/Geo/RateLimit

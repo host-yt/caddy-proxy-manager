@@ -51,6 +51,51 @@ func (n *recordingNode) lastLoad() []string {
 	return n.loads[len(n.loads)-1]
 }
 
+func TestHealthProbeRestoresMissingFailoverStandby(t *testing.T) {
+	db := newPushTestDB(t)
+	primary := seedCapacityFixture(t, db, 2)
+	anchor, peer := newRecordingNode(t), newRecordingNode(t)
+	if _, err := db.Exec("UPDATE node_groups SET mode='failover'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", anchor.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, is_enabled, health_status, approved_at)
+		VALUES ('standby', ?, 1, 1, 1, 'down', CURRENT_TIMESTAMP)`, peer.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary, _ := res.LastInsertId()
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	for i := range 2 {
+		if _, err := svc.Create(t.Context(), 0, CreateInput{
+			ServiceID: 1, Domain: fmt.Sprintf("app%d.example", i), UpstreamPort: 10001 + i, Disabled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("UPDATE routes SET domain_verified=1, status='active'"); err != nil {
+		t.Fatal(err)
+	}
+	svc.markHealth(secondary, "down")
+	for range 2 {
+		svc.HealthProbe(t.Context())
+		var anchored, assigned, slots int
+		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM routes WHERE caddy_node_id=?),
+			(SELECT COUNT(*) FROM route_node_assignments WHERE node_id=?), current_routes FROM caddy_nodes WHERE id=?`,
+			primary, secondary, secondary).Scan(&anchored, &assigned, &slots); err != nil || anchored != 2 || assigned != 1 || slots != 1 {
+			t.Fatalf("anchored=%d assigned=%d standby slots=%d err=%v", anchored, assigned, slots, err)
+		}
+	}
+	if marker, pending := readPending(t, db, secondary); !pending || marker.seq != 1 {
+		t.Fatalf("expected one durable standby push: %+v", marker)
+	}
+	if built, _, err := svc.buildRoutesForNode(t.Context(), secondary); err != nil || len(built) != 1 || built[0].TargetRejected {
+		t.Fatalf("standby routes=%d err=%v", len(built), err)
+	}
+}
+
 func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {
 	db := newPushTestDB(t)
 	healthy := seedCapacityFixture(t, db, 10)

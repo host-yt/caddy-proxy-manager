@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,6 +157,51 @@ func TestNodesDecommissionRequiresCleanup(t *testing.T) {
 	post(url.Values{"force": {"1"}})
 	if exists() {
 		t.Fatal("force decommission did not delete the node")
+	}
+}
+
+func TestDecommissionKeepsEmptySourceDisabledThroughDeletion(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("DELETE FROM routes WHERE caddy_node_id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER require_disabled BEFORE DELETE ON caddy_nodes
+		WHEN OLD.is_enabled <> 0 BEGIN SELECT RAISE(ABORT, 'node still eligible'); END`); err != nil {
+		t.Fatal(err)
+	}
+	var clears atomic.Int32
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/load" {
+			http.NotFound(w, r)
+			return
+		}
+		var enabled bool
+		if err := db.QueryRow("SELECT is_enabled FROM caddy_nodes WHERE id=1").Scan(&enabled); err != nil || enabled {
+			t.Errorf("during cleanup: enabled=%v err=%v", enabled, err)
+		}
+		if clears.Add(1) == 1 {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+		}
+	}))
+	defer node.Close()
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=? WHERE id=1", node.URL); err != nil {
+		t.Fatal(err)
+	}
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.Default(), Routes: &routes.Service{DB: db}}
+	post := func() {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "1")
+		h.NodesDecommission(httptest.NewRecorder(), req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+	}
+	post()
+	var enabled bool
+	if err := db.QueryRow("SELECT is_enabled FROM caddy_nodes WHERE id=1").Scan(&enabled); err != nil || enabled {
+		t.Fatalf("after failed cleanup: enabled=%v err=%v", enabled, err)
+	}
+	post()
+	if err := db.QueryRow("SELECT is_enabled FROM caddy_nodes WHERE id=1").Scan(&enabled); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected deletion after cleanup retry, got %v", err)
 	}
 }
 
@@ -396,6 +442,160 @@ func TestPartialDecommissionPushFailure(t *testing.T) {
 				t.Fatalf("remaining binding on node %d, err=%v", source, err)
 			}
 		})
+	}
+}
+
+func TestMigrationExcludesSourceDuringStandbyReconciliation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     nodeMigrationMode
+		enabled  bool
+		failPush bool
+	}{
+		{"drain", drainNode, true, false},
+		{"cancelled drain", drainNode, true, true},
+		{"already disabled", drainNode, false, true},
+		{"decommission", decommissionNode, true, false},
+		{"forced decommission", forceDecommissionNode, true, false},
+		{"cancelled decommission", decommissionNode, true, true},
+		{"already disabled decommission", forceDecommissionNode, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := mtlsTLSEditDB(t)
+			node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{}"))
+			}))
+			defer node.Close()
+			for _, q := range []string{
+				"UPDATE node_groups SET mode='failover'",
+				`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,health_status,max_routes,current_routes)
+				 VALUES (2,'peer','http://127.0.0.1:2',1,1,CURRENT_TIMESTAMP,'healthy',1,1)`,
+				"INSERT INTO route_node_assignments (route_id,node_id) VALUES (7,1),(7,2)",
+			} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?, is_enabled=? WHERE id=1", node.URL, tc.enabled); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("UPDATE caddy_nodes SET api_url=? WHERE id=2", node.URL); err != nil {
+				t.Fatal(err)
+			}
+			svc := &routes.Service{DB: db, Logger: slog.Default()}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			swept := false
+			h := &AdminHandlers{ResyncNode: func(ctx context.Context, id int64) error {
+				// Decommission only pushes the destination before cleanup.
+				if !swept && (id == 1 || tc.mode != drainNode) {
+					swept = true
+					// The source has just lost its copy and is the only spare peer.
+					svc.HealthProbe(ctx)
+					if tc.failPush {
+						cancel()
+						return ctx.Err()
+					}
+				}
+				return nil
+			}}
+			moved, _, err := h.migrateNodeRoutes(ctx, db, 1, 1, tc.mode)
+			if !swept || (err != nil) != tc.failPush {
+				t.Fatalf("swept=%v moved=%d err=%v", swept, moved, err)
+			}
+			var enabled bool
+			var copies, slots, anchor int
+			if err := db.QueryRow(`SELECT is_enabled, current_routes,
+				(SELECT COUNT(*) FROM route_node_assignments WHERE node_id=1),
+				(SELECT caddy_node_id FROM routes WHERE id=7) FROM caddy_nodes WHERE id=1`).
+				Scan(&enabled, &slots, &copies, &anchor); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if tc.failPush {
+				want = 1
+			}
+			if enabled != (tc.failPush && tc.enabled) || copies != want || slots != want || anchor != 2-want || moved != 1-want {
+				t.Fatalf("enabled=%v copies=%d slots=%d anchor=%d moved=%d", enabled, copies, slots, anchor, moved)
+			}
+		})
+	}
+}
+
+func TestDrainDuringStandbyPreflightWithoutAssignments(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer node.Close()
+	if _, err := db.Exec("UPDATE node_groups SET mode='failover'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", node.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO caddy_nodes (id,name,api_url,node_group_id,is_enabled,approved_at,health_status,max_routes)
+		VALUES (2,'peer',?,1,1,CURRENT_TIMESTAMP,'healthy',2)`, node.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	// Route 7 has only an anchor. Pause the first sweep after it selects
+	// the route, then let the drain read the empty membership list.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	selected, listed, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var reads, rechecks atomic.Int32
+	setMTLSSQLHook(t, func(_ func(string) error, query string) error {
+		switch {
+		case strings.Contains(query, "SELECT g.id FROM node_groups g"):
+			rechecks.Add(1)
+		case strings.Contains(query, "r.backend_resolve_node_side") && reads.Add(1) == 1:
+			close(selected)
+			select {
+			case <-listed:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		case strings.Contains(query, "SELECT id, max_routes - current_routes"):
+			close(listed)
+			select {
+			case <-done:
+				if reads.Load() != 1 || rechecks.Load() != 1 {
+					return fmt.Errorf("want one preflight and locked recheck across two sweeps, got %d and %d", reads.Load(), rechecks.Load())
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+	svc := &routes.Service{DB: db, Logger: slog.Default(), BgCtx: ctx}
+	go func() {
+		defer close(done)
+		svc.HealthProbe(ctx) // Must recheck the stale candidate under lock.
+		svc.HealthProbe(ctx) // Must skip the disabled anchor at selection.
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case <-selected:
+	case <-done:
+		t.Fatal("standby preflight never selected route 7")
+	}
+	db.SetMaxOpenConns(2) // The paused sweep holds the first connection.
+	moved, _, err := (&AdminHandlers{}).migrateNodeRoutes(ctx, db, 1, 1, drainNode)
+	if err != nil || moved != 1 {
+		t.Fatalf("moved=%d err=%v", moved, err)
+	}
+	var copies int
+	if err := db.QueryRow("SELECT COUNT(*) FROM route_node_assignments WHERE route_id=7").Scan(&copies); err != nil || copies != 0 {
+		t.Fatalf("unexpected assignments=%d err=%v", copies, err)
+	}
+	for id, want := range map[int64]int{1: 0, 2: 1} {
+		if n, slots := nodeLoad(t, db, id); n != want || slots != want {
+			t.Fatalf("node %d routes=%d slots=%d, want %d", id, n, slots, want)
+		}
 	}
 }
 

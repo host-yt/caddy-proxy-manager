@@ -1413,6 +1413,15 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
+		if errors.Is(err, errPublishBusy) {
+			// The other publisher may have built its snapshot before dns_ok.
+			retry, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if err := s.markPushPending(retry, s.DB, nodeID); err != nil {
+				s.Logger.Warn("publish retry marker not written", "node_id", nodeID, "err", err)
+			}
+			return
+		}
 		if err == errWAFProbePending || errors.Is(err, errSnapshotRead) {
 			// Keep dns_ok eligible for the next full push and Reconcile.
 			return
