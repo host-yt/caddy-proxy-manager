@@ -38,14 +38,22 @@ type tunnelCreds struct {
 // resyncTunnelNode pushes the node's full Caddy config in the background after
 // a tunnel change, so the synthetic /wg-tunnel WSS route actually goes live.
 func (h *AdminHandlers) resyncTunnelNode(nodeID int64) {
-	if h.Routes == nil {
+	resync := h.ResyncNode
+	bg := context.Background()
+	if h.Routes != nil {
+		bg = h.Routes.BackgroundCtx()
+		if resync == nil {
+			resync = h.Routes.Resync
+		}
+	}
+	if resync == nil {
 		return
 	}
 	go func() {
 		defer recoverBg(h.Logger, "tunnel-resync")
-		ctx, cancel := context.WithTimeout(h.Routes.BackgroundCtx(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(bg, 30*time.Second)
 		defer cancel()
-		if err := h.Routes.Resync(ctx, nodeID); err != nil {
+		if err := resync(ctx, nodeID); err != nil {
 			h.Logger.Error("tunnel resync failed", "node_id", nodeID, "err", err)
 		}
 	}()

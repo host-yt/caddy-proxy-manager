@@ -251,7 +251,13 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 			h.renderHostsNewErr(w, r, form, ierr.Error())
 			return
 		}
-		if err := screenBackendWith(ctx, infra, form.BackendIP, port, form.ResolveNodeSide); err != nil {
+		var err error
+		if viaWGPeerID > 0 && form.ResolveNodeSide {
+			err = infra.ScreenHTTPTargetLiteral(form.BackendIP, port)
+		} else {
+			err = screenBackendWith(ctx, infra, form.BackendIP, port, form.ResolveNodeSide)
+		}
+		if err != nil {
 			h.Logger.Warn("backend host screen failed", "err", err)
 			h.renderHostsNewErr(w, r, form, unresolvedHint(err, "backend host is not reachable or not allowed"))
 			return
@@ -325,8 +331,9 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 	if form.BackendIP == "" && viaWGPeerID > 0 {
 		var peerIP string
 		_ = db.QueryRowContext(ctx,
-			"SELECT COALESCE(assigned_ip,'') FROM customer_wg_peer WHERE id = ? AND client_id = ? AND status <> 'revoked'",
-			viaWGPeerID, clientID).Scan(&peerIP)
+			`SELECT COALESCE(assigned_ip,'') FROM customer_wg_peer WHERE id = ?
+			  AND (client_id = ? OR ? IN (`+routes.OperatorClientsSQL+`)) AND status <> 'revoked'`,
+			viaWGPeerID, clientID, clientID).Scan(&peerIP)
 		if peerIP == "" {
 			h.renderHostsNewErr(w, r, form, "selected tunnel not found or not yours")
 			return

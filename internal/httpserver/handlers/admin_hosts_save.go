@@ -43,9 +43,14 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// Needed up front: a validation failure anywhere below re-renders the edit
 	// form, which needs this route's owning client to reload its reference data.
-	var ownerClientID int64
+	var ownerClientID, screenedServiceID int64
+	var serviceBackend string
+	var stored routes.HostEditPeers
 	if err := h.DB().QueryRowContext(r.Context(),
-		`SELECT s.client_id FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = ?`, id).Scan(&ownerClientID); err != nil {
+		`SELECT s.id, s.client_id, s.backend_ip, COALESCE(r.via_wg_peer_id,0),
+		        COALESCE(r.sso_via_wg_peer_id,0), COALESCE(r.dns_resolver_via_wg_peer_id,0)
+		   FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = ?`, id,
+	).Scan(&screenedServiceID, &ownerClientID, &serviceBackend, &stored.Backend, &stored.SSO, &stored.DNS); err != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -796,39 +801,81 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// mTLS implies HTTPS-only: the node redirects :80 for an enforced host
 	// whatever the box says (BuildRoute derives it), so store what is served.
 	forceHTTPS = forceHTTPS || requireClientCert
-	// SSRF screen: EVERY tenant-controlled dial target of this save - primary
-	// backend, extra upstreams and path-rule upstreams - goes through the same
-	// fail-closed screener. Redirect routes never dial, so skip them.
+	// The selected peer can live on another node. Screen and audit the
+	// local member, and let each fan-out copy follow its own member.
+	peerForRoute := func(peerID, previous int64) (base, local string, err error) {
+		if peerID <= 0 {
+			return "", "", nil
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		err = h.DB().QueryRowContext(ctx, `SELECT p.assigned_ip, m.assigned_ip FROM routes r
+			JOIN customer_wg_peer p ON p.id = ? AND (p.id = ? OR p.status <> 'revoked')
+			 AND (p.client_id = ? OR ? IN (`+routes.OperatorClientsSQL+`))
+			JOIN customer_wg_peer m ON m.node_id = r.caddy_node_id AND m.client_id = p.client_id
+			 AND m.status <> 'revoked' AND (m.id = p.id OR m.peer_group_id = p.peer_group_id)
+			WHERE r.id = ?`, peerID, previous, ownerClientID, ownerClientID, id).Scan(&base, &local)
+		return base, local, err
+	}
+	basePeerIP, localPeerIP, peerErr := peerForRoute(viaPeerID, stored.Backend)
+	_, ssoPeerIP, ssoErr := peerForRoute(ssoViaPeerID, stored.SSO)
+	if peerErr != nil || ssoErr != nil {
+		redirectWithFlash(w, r, editPath, "", routes.ErrTunnelNotOnNode.Error())
+		return
+	}
+	poolActive := false
 	if kind == "proxy" {
 		screenHost := backendIP
-		screenPort := port
-		if external {
+		localBinding := viaPeerID > 0 && (backendIP == "" || routes.SamePeerAddress(backendIP, basePeerIP))
+		switch {
+		case external:
 			screenHost = externalHost
+		case localBinding:
+			screenHost = localPeerIP
+		case screenHost == "":
+			screenHost = serviceBackend
 		}
 		sctx, scancel := context.WithTimeout(r.Context(), 10*time.Second)
 		infra, ierr := loadInfraOrFail(sctx, h.DB(), h.Logger)
 		if ierr != nil {
 			scancel()
-			redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", ierr.Error())
+			redirectWithFlash(w, r, editPath, "", ierr.Error())
 			return
 		}
-		// Only the operator's node-side-resolution opt-in waives the
-		// resolving step, and it never waives the deny set.
-		serr := screenBackendWith(sctx, infra, screenHost, screenPort, resolveNodeSide)
+		scoped, ierr := routes.HostEditInfra(sctx, h.DB(), infra, id, ownerClientID)
+		if ierr != nil {
+			scancel()
+			redirectWithFlash(w, r, editPath, "", "destination screening unavailable, try again")
+			return
+		}
+		var serr error
 		for _, u := range newUpstreams {
-			if serr != nil {
+			if !u.Enabled || external {
+				continue
+			}
+			poolActive = true
+			if serr = screenBackendWith(sctx, scoped, u.Host, u.Port, resolveNodeSide); serr != nil {
 				break
 			}
-			serr = screenBackendWith(sctx, infra, u.Host, u.Port, resolveNodeSide)
+		}
+		if !poolActive {
+			// CheckHostEditTargets validates the peer on each copy separately.
+			if localBinding {
+				serr = infra.ScreenHTTPTargetLiteral(screenHost, port)
+			} else if viaPeerID > 0 && resolveNodeSide {
+				serr = scoped.ScreenHTTPTargetLiteral(screenHost, port)
+			} else {
+				serr = screenBackendWith(sctx, scoped, screenHost, port, resolveNodeSide)
+			}
 		}
 		for _, lr := range newLocationRules {
 			if serr != nil {
 				break
 			}
-			if lr.Action != "proxy" {
+			if lr.Action != "proxy" && lr.Action != "" {
 				continue
 			}
-			serr = screenBackendWith(sctx, infra, lr.UpstreamHost, lr.UpstreamPort, resolveNodeSide)
+			serr = screenBackendWith(sctx, scoped, lr.UpstreamHost, lr.UpstreamPort, resolveNodeSide)
 		}
 		// A tenant-set Host naming infrastructure is how a screened dial gets
 		// re-aimed at a vhost of the control plane; nobody needs it.
@@ -857,15 +904,10 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// the operator hears about it at save time instead of losing the host.
 	if ssoProviderURL != "" {
 		octx, ocancel := context.WithTimeout(r.Context(), 10*time.Second)
-		var ssoPeerIP string
-		if ssoViaPeerID > 0 {
-			// The bound peer replaces the URL host, so that is what gets dialed.
-			_ = h.DB().QueryRowContext(octx,
-				"SELECT COALESCE(assigned_ip,'') FROM customer_wg_peer WHERE id = ? AND status <> 'revoked'",
-				ssoViaPeerID).Scan(&ssoPeerIP)
+		infra, oerr := loadInfraOrFail(octx, h.DB(), h.Logger)
+		if oerr == nil && ssoViaPeerID == 0 {
+			infra, oerr = routes.HostEditInfra(octx, h.DB(), infra, id, ownerClientID)
 		}
-		infra, ierr := loadInfraOrFail(octx, h.DB(), h.Logger)
-		oerr := ierr
 		if oerr == nil {
 			oerr = screenSSOTarget(octx, infra, ssoProviderURL, ssoPeerIP)
 		}
@@ -907,6 +949,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 
 	var nodeID, serviceID int64
 	var currentBackendIP string
+	var currentOwner int64
 	var prevOverride sql.NullString
 	var prevRequireClientCert bool
 	var prevDNSSteeringEnabled bool
@@ -921,9 +964,13 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		        COALESCE(r.rate_enabled, 0), COALESCE(r.rate_window, ''), COALESCE(r.rate_max_events, 0)
 		 FROM routes r JOIN services s ON s.id = r.service_id
 		 WHERE r.id = ?`, id,
-	).Scan(&nodeID, &serviceID, &ownerClientID, &currentBackendIP, &prevOverride, &prevRequireClientCert, &prevDNSSteeringEnabled,
+	).Scan(&nodeID, &serviceID, &currentOwner, &currentBackendIP, &prevOverride, &prevRequireClientCert, &prevDNSSteeringEnabled,
 		&prevSSOStrict, &prevRateEnabled, &prevRateWindow, &prevRateMax); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "route not found")
+		return
+	}
+	if serviceID != screenedServiceID || currentOwner != ownerClientID || currentBackendIP != serviceBackend {
+		redirectWithFlash(w, r, editPath, "", "service changed, retry")
 		return
 	}
 	ssoStrictMode := ssoStrictFromForm(r.Form, prevSSOStrict)
@@ -961,24 +1008,25 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	case external:
 		// External route: the override column carries the upstream FQDN.
 		newOverride = sql.NullString{String: externalHost, Valid: true}
-	case kind == "proxy" && backendIP != "":
+	case kind == "proxy" && backendIP != "" && !routes.SamePeerAddress(backendIP, basePeerIP):
 		newOverride = sql.NullString{String: backendIP, Valid: true}
 	}
 	newEffective := currentBackendIP
+	if localPeerIP != "" {
+		newEffective = localPeerIP
+	}
 	if newOverride.Valid && newOverride.String != "" {
 		newEffective = newOverride.String
 	}
-	targets := routes.HostEditTargets{PeerID: viaPeerID, ResolveNodeSide: resolveNodeSide}
 	// Validate stored bindings even when the current route does not dial them.
-	if dnsResolverViaWGID > 0 {
-		targets.OtherPeerIDs = append(targets.OtherPeerIDs, dnsResolverViaWGID)
-	}
-	if ssoViaPeerID > 0 {
-		targets.OtherPeerIDs = append(targets.OtherPeerIDs, ssoViaPeerID)
+	targets := routes.HostEditTargets{
+		Peers:           routes.HostEditPeers{Backend: viaPeerID, SSO: ssoViaPeerID, DNS: dnsResolverViaWGID},
+		Stored:          stored,
+		ResolveNodeSide: resolveNodeSide,
 	}
 	if kind == "proxy" {
 		// A cleared override falls back to the local peer before the service.
-		if newOverride.Valid || viaPeerID == 0 {
+		if !poolActive && (newOverride.Valid || viaPeerID == 0) {
 			targets.Backend = newEffective
 		}
 		for _, u := range newUpstreams {
@@ -1114,6 +1162,15 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var lockedClient int64
+	var lockedBackend string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT client_id, backend_ip FROM services WHERE id = ?"+store.ForUpdate(), serviceID,
+	).Scan(&lockedClient, &lockedBackend); err != nil || lockedClient != ownerClientID || lockedBackend != serviceBackend {
+		redirectWithFlash(w, r, editPath, "", "service changed, retry")
+		return
+	}
+
 	// The port check above ran unlocked; a concurrent range change could have
 	// narrowed the service since.
 	if err := routes.CheckLockedPort(ctx, tx, serviceID, id, routes.RouteState{
@@ -1140,11 +1197,14 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	// also keeps alias proofs current through either UPDATE branch below.
 	var liveDomain, livePath, liveAliases, liveVerified string
 	var verified, hasToken bool
+	var livePeers routes.HostEditPeers
 	if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
 		`SELECT LOWER(domain), COALESCE(path_prefix,''), COALESCE(aliases,''), COALESCE(aliases_verified,''),
-		        domain_verified, COALESCE(verify_token,'') <> ''
+		        domain_verified, COALESCE(verify_token,'') <> '', COALESCE(via_wg_peer_id,0),
+		        COALESCE(sso_via_wg_peer_id,0), COALESCE(dns_resolver_via_wg_peer_id,0)
 		   FROM routes WHERE id=? AND service_id=?`+store.ForUpdate(), id, serviceID,
-	).Scan(&liveDomain, &livePath, &liveAliases, &liveVerified, &verified, &hasToken); err != nil ||
+	).Scan(&liveDomain, &livePath, &liveAliases, &liveVerified, &verified, &hasToken,
+		&livePeers.Backend, &livePeers.SSO, &livePeers.DNS); err != nil || livePeers != stored ||
 		liveDomain != oldDomain || livePath != oldPath || liveAliases != oldAliases {
 		redirectWithFlash(w, r, editPath, "", "route changed during edit, reload and retry")
 		return

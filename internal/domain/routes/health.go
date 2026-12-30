@@ -291,7 +291,7 @@ var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 // A warm copy already occupies its slot.
 type FailoverReservations map[int64]int64
 
-func (reserved FailoverReservations) CanMove(ctx context.Context, db *sql.DB, routeID, fromNode, groupID int64, answers PlacementDNS) (bool, error) {
+func (reserved FailoverReservations) CanMove(ctx context.Context, db *sql.DB, routeID, fromNode, groupID int64, answers *PlacementDNS) (bool, error) {
 	dest, claimed, err := failoverDestination(ctx, db, routeID, fromNode, groupID, answers, true, reserved)
 	if errors.Is(err, errNoFailoverPeer) {
 		return false, nil
@@ -305,7 +305,9 @@ func (reserved FailoverReservations) CanMove(ctx context.Context, db *sql.DB, ro
 	return true, nil
 }
 
-func failoverDestination(ctx context.Context, db placementQueries, routeID, fromNode, groupID int64, answers PlacementDNS, alertDriven bool, reserved FailoverReservations) (int64, bool, error) {
+// Prefer warm copies in priority order, then siblings with a free slot in
+// load order. Read all candidates before checking placement on the same connection.
+func failoverDestination(ctx context.Context, db placementQueries, routeID, fromNode, groupID int64, answers *PlacementDNS, alertDriven bool, reserved FailoverReservations) (int64, bool, error) {
 	// Keep the database's load ordering and tie breaks as simulated slots fill.
 	load := "n.current_routes"
 	args := []any{routeID, fromNode, alertDriven, groupID, groupID}

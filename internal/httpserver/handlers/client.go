@@ -457,7 +457,8 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 	// Even on self-service npm plans, never let a client point the node at
 	// loopback, link-local/cloud-metadata or the control plane - that would
 	// proxy to node-local services or leak the node's cloud credentials.
-	if err := screenBackendHost(ctx, db, backendIP, 0); err != nil {
+	answers, err := routes.PrepareServiceUpdate(ctx, db, id, clientID, backendIP)
+	if err != nil {
 		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed: "+sanitizeErr(err))
 		return
 	}
@@ -474,7 +475,7 @@ func (h *ClientHandlers) ServiceEdit(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/services", "", "service not found")
 		return
 	}
-	if err := routes.CheckServiceBackend(ctx, tx, id, 0, clientID, backendIP); err != nil {
+	if err := routes.CheckServiceUpdate(ctx, tx, id, 0, clientID, backendIP, answers); err != nil {
 		redirectWithFlash(w, r, "/app/services", "", "backend IP not allowed")
 		return
 	}

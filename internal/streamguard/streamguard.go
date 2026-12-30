@@ -41,6 +41,7 @@ type InfraTargets struct {
 	// A control-plane service can share its address with customer backends.
 	addrPorts map[netip.AddrPort]struct{}
 	checkIP   func(netip.Addr) error
+	preferV6  bool
 	lookup    func(context.Context, string) ([]netip.Addr, error)
 }
 
@@ -55,6 +56,15 @@ func (t InfraTargets) WithStreamLookup(lookup func(context.Context, string) ([]n
 func (t InfraTargets) WithAddressCheck(check func(netip.Addr) error) *InfraTargets {
 	t.checkIP = check
 	return &t
+}
+
+func (t *InfraTargets) checkAddress(host string) error {
+	if t.checkIP != nil {
+		if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err == nil {
+			return t.checkIP(addr.WithZone("").Unmap())
+		}
+	}
+	return nil
 }
 
 // New returns an empty deny set.
@@ -278,6 +288,9 @@ func (t *InfraTargets) ScreenTarget(port int, hosts ...string) error {
 		return fmt.Errorf("port %d is reserved for the node admin API", port)
 	}
 	for _, h := range hosts {
+		if err := t.checkAddress(h); err != nil {
+			return err
+		}
 		if t.blockedAt(h, port) {
 			return fmt.Errorf("%s is a managed node or control-plane address", h)
 		}
@@ -308,12 +321,10 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 	if t.blockedAt(host, port) {
 		return "", fmt.Errorf("%s is a managed node or control-plane address", host)
 	}
+	if err := t.checkAddress(host); err != nil {
+		return "", err
+	}
 	if ip := net.ParseIP(host); ip != nil {
-		if t.checkIP != nil {
-			if err := t.checkIP(netip.MustParseAddr(host)); err != nil {
-				return "", err
-			}
-		}
 		if security.IsDangerousProxyBackend(ip) {
 			return "", fmt.Errorf("address %s is not allowed", host)
 		}
@@ -329,7 +340,7 @@ func (t *InfraTargets) ScreenAndPin(ctx context.Context, host string, port int) 
 	}
 	for _, a := range addrs {
 		if t.checkIP != nil {
-			if err := t.checkIP(a.Unmap()); err != nil {
+			if err := t.checkIP(a.WithZone("").Unmap()); err != nil {
 				return "", err
 			}
 		}

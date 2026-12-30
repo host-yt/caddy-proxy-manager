@@ -450,8 +450,8 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 			result.add(kind, name, npmActionManual, "has advanced_config (raw nginx) - re-express it as route settings")
 		}
 
-		// Redirects never dial, so key their service on the redirect target.
-		provision := h.adminServiceProvisioner(ctx, sess, target, 0, planID, nodeGroupID)
+		// Share the host form's bookkeeping service for redirects.
+		provision := h.adminServiceProvisioner(ctx, sess, "0.0.0.0", 0, planID, nodeGroupID)
 		for _, domain := range rh.DomainNames {
 			if domain == "" {
 				continue

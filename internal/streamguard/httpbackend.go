@@ -37,11 +37,17 @@ func (t *InfraTargets) ScreenHTTPBackend(ctx context.Context, host string, port 
 	return err
 }
 
+// WithIPv6Preference changes selection only. Both families are still screened.
+func (t InfraTargets) WithIPv6Preference(prefer bool) *InfraTargets {
+	t.preferV6 = prefer
+	return &t
+}
+
 // PinHTTPBackend screens like ScreenHTTPBackend and returns the address to
 // dial: an IP literal unchanged, a hostname replaced by the address it
 // screened to. Dialing the pinned address is what stops a later DNS answer
 // from moving an already-approved destination. Several addresses collapse to
-// the lowest one so repeated pushes stay byte-identical.
+// the lowest one in the preferred family so repeated pushes stay byte-identical.
 func (t *InfraTargets) PinHTTPBackend(ctx context.Context, host string, port int) (string, error) {
 	return t.PinHTTPBackendWithLookup(ctx, host, port, lookupAddrs)
 }
@@ -74,6 +80,9 @@ func (t *InfraTargets) PinHTTPBackendWithLookup(ctx context.Context, host string
 	if t.blockedAt(host, port) {
 		return "", fmt.Errorf("%s is a managed node or control-plane address", host)
 	}
+	if err := t.checkAddress(host); err != nil {
+		return "", err
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if security.IsDangerousProxyBackend(ip) {
 			return "", fmt.Errorf("address %s is not allowed", host)
@@ -89,6 +98,11 @@ func (t *InfraTargets) PinHTTPBackendWithLookup(ctx context.Context, host string
 	}
 	pin := ""
 	for _, a := range addrs {
+		if t.checkIP != nil {
+			if err := t.checkIP(a.WithZone("").Unmap()); err != nil {
+				return "", err
+			}
+		}
 		lit := a.Unmap().String()
 		if security.IsDangerousProxyBackend(net.IP(a.Unmap().AsSlice())) {
 			return "", fmt.Errorf("host %s resolves to a blocked address", host)
@@ -96,11 +110,20 @@ func (t *InfraTargets) PinHTTPBackendWithLookup(ctx context.Context, host string
 		if t.blockedAt(lit, port) {
 			return "", fmt.Errorf("host %s resolves to %s, a managed node or control-plane address", host, lit)
 		}
-		if pin == "" || lit < pin {
-			pin = lit
-		}
+		pin = PreferredHTTPAddress(pin, lit, t.preferV6)
 	}
 	return pin, nil
+}
+
+// PreferredHTTPAddress applies the same stable family preference to live
+// DNS answers and restored origin pins. Inputs are unmapped IP literals.
+func PreferredHTTPAddress(current, candidate string, preferV6 bool) string {
+	v6 := strings.Contains(candidate, ":")
+	sameFamily := v6 == strings.Contains(current, ":")
+	if current == "" || (sameFamily && candidate < current) || (!sameFamily && v6 == preferV6) {
+		return candidate
+	}
+	return current
 }
 
 // addEnvInfra denies the control-plane services this process itself talks to.
