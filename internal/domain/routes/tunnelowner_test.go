@@ -811,7 +811,10 @@ func TestReadPlacementMixedHostCollationsMySQL(t *testing.T) {
 	defer conn.Close()
 	// Reproduce a database default different from the pool's fixed collation.
 	for _, q := range []string{
-		`CREATE TEMPORARY TABLE routes LIKE routes`,
+		// Copy the migrated schema through a distinct name because LIKE
+		// rejects using routes as both the source and the destination.
+		`CREATE TEMPORARY TABLE placement_routes LIKE routes`,
+		`CREATE TEMPORARY TABLE routes LIKE placement_routes`,
 		`CREATE TEMPORARY TABLE route_upstreams (route_id INT, enabled INT, host VARCHAR(255) NOT NULL)
 		 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		`CREATE TEMPORARY TABLE route_location_rules (route_id INT, action VARCHAR(16), upstream_host VARCHAR(255))
