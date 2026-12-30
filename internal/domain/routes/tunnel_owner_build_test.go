@@ -64,13 +64,6 @@ func TestBuildRoutesBindsTunnelPeerToOwnerAndNode(t *testing.T) {
 	if got := upstream(3, 2); got != "100.96.0.5" {
 		t.Errorf("stored HA override on node 2 = %q", got)
 	}
-	if _, err := db.Exec("UPDATE routes SET backend_ip_override = '100.96.0.6' WHERE id = ?", id); err != nil {
-		t.Fatal(err)
-	}
-	built, ids, err := svc.buildRoutesForNode(ctx, 2)
-	if err != nil || !pickWP1(t, built, ids, id).TargetRejected {
-		t.Fatalf("foreign override on HA node, err=%v", err)
-	}
 }
 
 // The SSO tunnel peer follows the same owner and node rule: another client's

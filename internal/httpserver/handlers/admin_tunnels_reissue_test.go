@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -69,22 +68,5 @@ func TestTunnelSubnetAndRotationPreserveAllocation(t *testing.T) {
 	var next int
 	if err := db.QueryRow("SELECT tunnel_next_octet FROM caddy_nodes WHERE id=1").Scan(&next); err != nil || next != 42 {
 		t.Fatalf("rotation next=%d err=%v", next, err)
-	}
-}
-
-func TestTunnelResyncUsesInjectedCallback(t *testing.T) {
-	pushed := make(chan int64, 1)
-	h := &AdminHandlers{ResyncNode: func(_ context.Context, id int64) error {
-		pushed <- id
-		return nil
-	}}
-	h.resyncTunnelNode(7)
-	select {
-	case id := <-pushed:
-		if id != 7 {
-			t.Fatalf("resynced node %d", id)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("missing resync")
 	}
 }

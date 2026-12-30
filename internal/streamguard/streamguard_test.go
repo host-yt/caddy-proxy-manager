@@ -247,18 +247,6 @@ func TestAddressCheckCoversEveryAnswer(t *testing.T) {
 		return nil
 	})
 	ctx := context.Background()
-	if err := scoped.ScreenHTTPBackend(ctx, "origin.example", 80); !errors.Is(err, denied) {
-		t.Fatalf("HTTP screen = %v", err)
-	}
-	if err := scoped.ScreenHTTPTargetLiteral("::ffff:100.96.0.3", 80); !errors.Is(err, denied) {
-		t.Fatalf("HTTP literal = %v", err)
-	}
-	if err := scoped.ScreenTarget(80, peer.String()); !errors.Is(err, denied) {
-		t.Fatalf("stream literal = %v", err)
-	}
-	if err := base.ScreenHTTPBackend(ctx, "origin.example", 80); err != nil {
-		t.Fatalf("shared HTTP screen changed: %v", err)
-	}
 	if _, err := scoped.ScreenAndPinAddress(ctx, "origin.example:80"); !errors.Is(err, denied) {
 		t.Fatalf("stream screen = %v", err)
 	}

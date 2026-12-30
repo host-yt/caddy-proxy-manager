@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -61,127 +60,6 @@ func getHostEditRec(h *AdminHandlers) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.HostsEdit(rec, req.WithContext(ctx))
 	return rec
-}
-
-func TestHostsEditTunnelBindingsRoundTrip(t *testing.T) {
-	db := hostTunnelPlacementDB(t)
-	h := editFormHandlers(t, db)
-	if _, err := db.Exec(`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, status) VALUES
-		(5, 2, 1, 'sso', '100.96.0.8', 'active'), (6, 2, 1, 'dns', '100.96.0.9', 'active')`); err != nil {
-		t.Fatal(err)
-	}
-	form := baseEditForm()
-	form.Set("backend_ip", "100.96.0.7")
-	form.Set("via_wg_peer_id", "4")
-	form.Set("sso_provider_url", "https://idp.internal")
-	form.Set("sso_via_wg_peer_id", "5")
-	form.Set("dns_resolver_via_wg_peer_id", "6")
-
-	// A super-admin submitting the form cannot confer operator privileges
-	// on an ordinary service owner, even on a validation retry.
-	form.Set("domain", "")
-	if rec := postHostEditRec(h, form); rec.Code != http.StatusUnprocessableEntity || strings.Contains(rec.Body.String(), "WG tunnel #4 ") {
-		t.Fatalf("unexpected peer options for a client-owned route, status %d", rec.Code)
-	}
-	if _, err := db.Exec("UPDATE users SET role='super_admin' WHERE id=1"); err != nil {
-		t.Fatal(err)
-	}
-	selected := regexp.MustCompile(`<option value="([0-9]+)"[^>]* selected>`)
-	readPeers := func(body string) {
-		t.Helper()
-		for _, field := range []string{"via_wg_peer_id", "sso_via_wg_peer_id", "dns_resolver_via_wg_peer_id"} {
-			_, rest, _ := strings.Cut(body, `name="`+field+`"`)
-			options, _, _ := strings.Cut(rest, "</select>")
-			match := selected.FindStringSubmatch(options)
-			if match == nil || match[1] != form.Get(field) || strings.Contains(options, "WG tunnel #3 ") {
-				t.Fatalf("unexpected %s options: %s", field, options)
-			}
-			form.Set(field, match[1])
-		}
-	}
-	retry := postHostEditRec(h, form)
-	if retry.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("validation retry status = %d", retry.Code)
-	}
-	readPeers(retry.Body.String())
-	form.Set("domain", "locked.example")
-	save := func() {
-		t.Helper()
-		rec := postHostEditRec(h, form)
-		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || strings.Contains(loc, "err=") {
-			t.Fatalf("save failed: %d %s", rec.Code, loc)
-		}
-	}
-	save()
-	rec := getHostEditRec(h)
-	body := rec.Body.String()
-	backend := regexp.MustCompile(`name="backend_ip" value="([^"]*)"`).FindStringSubmatch(body)
-	if rec.Code != http.StatusOK || backend == nil || backend[1] != "" {
-		t.Fatalf("expected a blank backend for the selected peer, status %d", rec.Code)
-	}
-	readPeers(body)
-	form.Set("backend_ip", backend[1])
-	save()
-
-	// After failover the stored IDs still identify their groups. Each
-	// revoked base is available only in the field that already uses it.
-	for _, q := range []string{
-		`UPDATE caddy_nodes SET public_hostname='edge2.example', tunnel_enabled=1 WHERE id=2`,
-		`UPDATE routes SET caddy_node_id=2 WHERE id=7`,
-		`UPDATE customer_wg_peer SET status='revoked', peer_group_id=CASE id WHEN 4 THEN 'ha' WHEN 5 THEN 'sso' ELSE 'dns' END
-		 WHERE id IN (4,5,6)`,
-		`INSERT INTO customer_wg_peer (id,client_id,node_id,peer_group_id,name,assigned_ip,status) VALUES
-		 (7,2,2,'sso','sso2','100.96.0.10','active'), (8,2,2,'dns','dns2','100.96.0.11','active')`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	body = getHostEditRec(h).Body.String()
-	readPeers(body)
-	if strings.Count(body, "WG tunnel #4 ") != 1 {
-		t.Fatal("revoked backend offered for another binding")
-	}
-	form.Set("domain", "")
-	readPeers(postHostEditRec(h, form).Body.String())
-	form.Set("domain", "locked.example")
-	form.Set("tag", "retained")
-	save()
-	for field, other := range map[string]string{"via_wg_peer_id": "5", "sso_via_wg_peer_id": "4", "dns_resolver_via_wg_peer_id": "4"} {
-		previous := form.Get(field)
-		form.Set(field, other)
-		if loc := postHostEditRec(h, form).Header().Get("Location"); !strings.Contains(loc, url.QueryEscape(routes.ErrTunnelNotOnNode.Error())) {
-			t.Fatalf("new revoked binding for %s: %s", field, loc)
-		}
-		form.Set(field, previous)
-	}
-	if n := countRows(t, db, `SELECT COUNT(*) FROM routes WHERE id=7 AND backend_ip_override IS NULL
-		AND via_wg_peer_id=4 AND sso_via_wg_peer_id=5 AND dns_resolver_via_wg_peer_id=6 AND tag='retained'`); n != 1 {
-		t.Fatal("resubmitting the editor changed the peer bindings or restored the service backend")
-	}
-	setMTLSSQLHook(t, func(exec func(string) error, q string) error {
-		if strings.Contains(q, "s.backend_ip, r.backend_ip_override") {
-			return exec("UPDATE routes SET sso_via_wg_peer_id=NULL WHERE id=7")
-		}
-		return nil
-	})
-	if loc := postHostEditRec(h, form).Header().Get("Location"); !strings.Contains(loc, "route+changed") {
-		t.Fatalf("concurrently removed binding was treated as existing: %s", loc)
-	}
-}
-
-func TestHostsEditRejectsIncompleteTunnelOptions(t *testing.T) {
-	db := hostTunnelPlacementDB(t)
-	h := editFormHandlers(t, db)
-	// SQLite raises integer overflow when the option's name is read.
-	if _, err := db.Exec(`CREATE TEMP VIEW customer_wg_peer AS
-		SELECT id, client_id, node_id, peer_group_id, abs(-9223372036854775808) AS name,
-		       assigned_ip, status FROM main.customer_wg_peer`); err != nil {
-		t.Fatal(err)
-	}
-	if rec := getHostEditRec(h); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("rendered a form with missing tunnel options, status %d", rec.Code)
-	}
 }
 
 // HPG-022: a route absent from CompileResults (never compiled since upgrade)

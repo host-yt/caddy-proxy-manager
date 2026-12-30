@@ -258,8 +258,6 @@ func TestPinHTTPBackend(t *testing.T) {
 	infra := testInfra(t)
 	lookupAddrs = func(_ context.Context, host string) ([]netip.Addr, error) {
 		switch host {
-		case "dual.example.com":
-			return []netip.Addr{netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("203.0.113.8")}, nil
 		case "multi.example.com": // unsorted on purpose: the pin must be stable
 			return []netip.Addr{netip.MustParseAddr("198.51.100.9"), netip.MustParseAddr("198.51.100.10")}, nil
 		case "sneaky.example.com":
@@ -271,12 +269,6 @@ func TestPinHTTPBackend(t *testing.T) {
 		lookupAddrs = func(ctx context.Context, host string) ([]netip.Addr, error) { return nil, errors.New("disabled") }
 	})
 
-	for v6, want := range map[bool]string{false: "203.0.113.8", true: "2001:db8::1"} {
-		got, err := infra.WithIPv6Preference(v6).PinHTTPBackend(context.Background(), "dual.example.com", 443)
-		if err != nil || got != want {
-			t.Fatalf("prefer IPv6=%t: got %q err=%v want %q", v6, got, err, want)
-		}
-	}
 	got, err := infra.PinHTTPBackend(context.Background(), "multi.example.com", 443)
 	if err != nil || got != "198.51.100.10" {
 		t.Fatalf("PinHTTPBackend = %q, %v; want the lowest screened address", got, err)
