@@ -344,8 +344,8 @@ func (s *Server) routes() {
 		r.Post("/login", s.deps.Auth.LoginSubmit)
 		r.Get("/register", s.deps.Auth.RegisterPage)
 		r.Post("/register", s.deps.Auth.RegisterSubmit)
-		// Double opt-in: self-registered accounts stay inactive until this link is hit.
 		r.Get("/verify", s.deps.Auth.VerifyEmail)
+		r.Post("/verify", s.deps.Auth.VerifyEmailSubmit)
 		r.Post("/logout", s.deps.Auth.Logout)
 		r.Post("/end-impersonation", s.deps.Auth.EndImpersonation)
 		r.Get("/forgot", s.deps.Auth.ForgotPage)

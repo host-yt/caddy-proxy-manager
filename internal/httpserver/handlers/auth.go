@@ -204,6 +204,7 @@ func (h *AuthHandlers) stampTOTP(r *http.Request, d totpViewData) totpViewData {
 	return d
 }
 func (h *AuthHandlers) stampForgot(r *http.Request, d forgotViewData) forgotViewData {
+	d.VerifyMailbox = r.URL.Query().Get("verify") == "1"
 	d.CSPNonce, d.Lang = authBase(r)
 	if db := h.DB(); db != nil {
 		d.Brand = LoadBranding(r.Context(), db)
@@ -508,18 +509,7 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	// Any 2FA enrolled → unified picker at /auth/2fa.
 	if totpEnabled || smsOTPEnabled || emailOTPEnabled {
-		ticket, err := h.issuePending2FAAt(ctx, userID, email, role, clientID, proofEpoch)
-		if err != nil {
-			h.Logger.Error("pending 2fa issue", "err", err)
-			h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: "Server error."}))
-			return
-		}
-		http.SetCookie(w, &http.Cookie{
-			Name: "hpg_2fa_pending", Value: ticket, Path: "/", HttpOnly: true,
-			Secure: h.Sessions.SecureForRequest(r), SameSite: http.SameSiteLaxMode,
-			Expires: time.Now().Add(pending2FATTL),
-		})
-		http.Redirect(w, r, "/auth/2fa", http.StatusSeeOther)
+		h.startLogin2FA(ctx, w, r, userID, proofEpoch, clientID, email, role, "password")
 		return
 	}
 
@@ -649,6 +639,38 @@ func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseW
 		dest = "/app"
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// Email matches and jump links must fail closed if enrollment cannot be read.
+func loginOTPRequired(ctx context.Context, db rowQuerier, uid, epoch int64, email string) (bool, error) {
+	var stored string
+	var totp, sms, mail bool
+	err := db.QueryRowContext(ctx, `SELECT email, totp_enabled, sms_otp_enabled, email_otp_enabled
+		FROM users WHERE id = ? AND is_active = 1 AND auth_epoch = ?`, uid, epoch).Scan(&stored, &totp, &sms, &mail)
+	if err != nil {
+		return false, err
+	}
+	if !strings.EqualFold(stored, email) {
+		return false, auth.ErrUserGone
+	}
+	return totp || sms || mail, nil
+}
+
+func (h *AuthHandlers) startLogin2FA(ctx context.Context, w http.ResponseWriter, r *http.Request,
+	uid, epoch, clientID int64, email, role, via string) bool {
+	ticket, err := h.issuePending2FAAt(ctx, uid, email, role, clientID, epoch, via)
+	if err != nil {
+		h.Logger.Error("pending 2fa issue", "err", err)
+		http.Error(w, "Could not start 2FA challenge.", http.StatusServiceUnavailable)
+		return false
+	}
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure follows the session manager's TLS and strict-mode policy.
+		Name: "hpg_2fa_pending", Value: ticket, Path: "/", HttpOnly: true,
+		Secure: h.Sessions.SecureForRequest(r), SameSite: http.SameSiteLaxMode,
+		Expires: time.Now().Add(pending2FATTL),
+	})
+	http.Redirect(w, r, "/auth/2fa", http.StatusSeeOther)
+	return true
 }
 
 // ---- 2FA challenge ------------------------------------------------------
@@ -1346,12 +1368,13 @@ func (h *AuthHandlers) EndImpersonation(w http.ResponseWriter, r *http.Request) 
 
 type forgotViewData struct {
 	captchaViewData
-	Email    string
-	Flash    string
-	Error    string
-	CSPNonce string
-	Lang     string
-	Brand    Branding
+	VerifyMailbox bool
+	Email         string
+	Flash         string
+	Error         string
+	CSPNonce      string
+	Lang          string
+	Brand         Branding
 }
 
 func (h *AuthHandlers) renderForgot(w http.ResponseWriter, status int, d forgotViewData) {
@@ -1390,7 +1413,12 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Email: email, Error: "Server unavailable."}))
 		return
 	}
-	h.renderForgot(w, http.StatusOK, h.stampForgot(r, forgotViewData{Flash: "If that email exists, a reset link is on its way."}))
+	verify := r.URL.Query().Get("verify") == "1"
+	flash := "If that email exists, a reset link is on its way."
+	if verify {
+		flash = "If your account needs verification, check your email for a link."
+	}
+	h.renderForgot(w, http.StatusOK, h.stampForgot(r, forgotViewData{Flash: flash}))
 
 	// Keep all account-dependent work off the response path. Copy only
 	// the request metadata used for token issuance and auditing.
@@ -1402,6 +1430,10 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			defer func() { <-resetMailSlots }()
 			ctx, cancel := context.WithTimeout(base, 35*time.Second)
 			defer cancel()
+			if verify {
+				h.sendMailboxVerification(ctx, db, email)
+				return
+			}
 			h.sendPasswordReset(ctx, db, meta, email)
 		}()
 	default:
@@ -1446,11 +1478,13 @@ func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *htt
 }
 
 type resetViewData struct {
-	Token    string
-	Error    string
-	CSPNonce string
-	Lang     string
-	Brand    Branding
+	Verify        bool
+	VerifyMailbox bool
+	Token         string
+	Error         string
+	CSPNonce      string
+	Lang          string
+	Brand         Branding
 }
 
 func (h *AuthHandlers) renderReset(w http.ResponseWriter, status int, d resetViewData) {
@@ -2027,10 +2061,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		if full == "" {
 			full = email
 		}
-		// email_verified=1: the IdP already vouched for this email (the
-		// verified-email gate above ran), so a fresh OIDC-provisioned row is
-		// trusted - unlike a self-registered local row.
-		uid, ierr := provisionSSOUser(ctx, db, email, role, full, true, "oidc", info.Subject, info.Email, info.Issuer)
+		uid, ierr := provisionSSOUser(ctx, db, email, role, full, info.EmailVerified, "oidc", info.Subject, info.Email, info.Issuer)
 		if ierr != nil {
 			h.Logger.Error("oidc auto-provision", "err", ierr)
 			http.Redirect(w, r, "/auth/login?flash=Provisioning+failed", http.StatusSeeOther)
@@ -2099,26 +2130,12 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ident := providerIdentity{"oidc", info.Subject, info.Email, info.Issuer}
-	proofEpoch, saveErr := h.saveProviderIdentity(ctx, userID, proofEpoch, ident, linkedUID == 0, nil)
-	if saveErr != nil {
-		if errors.Is(saveErr, ErrIdentityOwnedByOther) {
-			audit.Write(ctx, db, h.Logger, r, audit.Entry{
-				UserID: &userID, Action: "oidc.login.denied", Entity: "auth", EntityID: email,
-				Meta: map[string]any{"reason": "identity_owned_by_other", "issuer": info.Issuer},
-			})
-			http.Redirect(w, r, "/auth/login?flash=OIDC+identity+belongs+to+another+account", http.StatusSeeOther)
-			return
-		}
-		h.Logger.Warn("oidc login: save identity", "err", saveErr, "user_id", userID)
-		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+	h.Sessions.ClearCookie(w, r, "hpg_oidc_state")
+	proofEpoch, ok := h.prepareProviderLogin(ctx, w, r, userID, proofEpoch, role, email, ident, linkedUID == 0)
+	if !ok {
 		return
 	}
 
-	// Clear the state cookie now that we're done with it.
-	h.Sessions.ClearCookie(w, r, "hpg_oidc_state")
-
-	// SSO IdP already performed any MFA it owns - don't double-prompt with
-	// our local TOTP. Same trust model as passkey login.
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &userID, Action: "oidc.login.success", Entity: "auth", EntityID: email,
 		Meta: map[string]any{"issuer": info.Issuer, "role": role},
@@ -2300,6 +2317,10 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Replay protection: nonce stored in Redis with TTL until exp+60s.
+	if h.RDB == nil || h.Sessions == nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
 	nonceKey := "sso_jump:nonce:" + sig
 	ttl := time.Until(exp) + 60*time.Second
 	set, err := h.RDB.SetNX(ctx, nonceKey, "1", ttl).Result()
@@ -2369,28 +2390,22 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 	// its own it would let anyone holding that secret bypass an admin's TOTP
 	// and RequireAdmin2FA. Mirror the password path: if a second factor is
 	// enrolled, bounce through /auth/2fa instead of minting a full session.
-	totpEnabled, smsEnabled, emailEnabled, _, _ := h.twoFAOptions(ctx, userID)
-	if totpEnabled || smsEnabled || emailEnabled {
-		ticket, err := h.issuePending2FAAt(ctx, userID, email, role, clientID, epoch, "sso")
-		if err != nil {
-			h.Logger.Error("sso_jump: pending 2fa issue", "err", err)
-			http.Error(w, "server error", http.StatusInternalServerError)
+	challenge, err := loginOTPRequired(ctx, db, userID, epoch, email)
+	if err != nil {
+		http.Error(w, "Service unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	if challenge {
+		if !h.startLogin2FA(ctx, w, r, userID, epoch, clientID, email, role, "sso") {
 			return
 		}
-		http.SetCookie(w, &http.Cookie{
-			Name: "hpg_2fa_pending", Value: ticket, Path: "/", HttpOnly: true,
-			Secure: h.Sessions.SecureForRequest(r), SameSite: http.SameSiteLaxMode,
-			Expires: time.Now().Add(pending2FATTL),
-		})
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &userID, Action: "sso_jump.2fa_required", Entity: "auth", EntityID: email,
 			Meta: map[string]any{"role": role, "ip": security.ClientIP(r)},
 		})
-		http.Redirect(w, r, "/auth/2fa", http.StatusSeeOther)
 		return
 	}
 
-	// No second factor enrolled - create session and redirect.
 	claims, cerr := loadSessionClaims(ctx, db, userID)
 	if cerr == nil && (claims.Epoch != epoch || claims.Role != role) {
 		cerr = auth.ErrUserGone

@@ -53,7 +53,7 @@ func VerifyCSRF(next http.Handler) http.Handler {
 		}
 		// No session yet. Login enforces its own double-submit token
 		// (AuthHandlers.verifyLoginCSRF).
-		if r.URL.Path == "/auth/login" || r.URL.Path == "/auth/forgot" || strings.HasPrefix(r.URL.Path, "/auth/reset") {
+		if r.URL.Path == "/auth/login" || r.URL.Path == "/auth/forgot" || r.URL.Path == "/auth/verify" || strings.HasPrefix(r.URL.Path, "/auth/reset") {
 			next.ServeHTTP(w, r)
 			return
 		}

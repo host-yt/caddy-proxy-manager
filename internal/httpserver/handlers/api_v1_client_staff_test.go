@@ -55,8 +55,14 @@ func TestAPIClientMutationsSkipStaffLogins(t *testing.T) {
 		t.Error("staff login was deleted")
 	}
 
+	packageExec(t, db, "UPDATE users SET email_verified = 1 WHERE id = 1")
+	packageExec(t, db, "INSERT INTO email_verifications (user_id, email, token_hash, expires_at) VALUES (1, 'old@example.test', 'old', '2099-01-01')")
 	if got := call(h.ClientUpdate, http.MethodPatch, "1", `{"email":"new@example.test"}`); got != http.StatusOK {
 		t.Errorf("client update: %d, want 200", got)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 1 AND email_verified = 0") != 1 ||
+		countRows(t, db, "SELECT COUNT(*) FROM email_verifications WHERE user_id = 1") != 0 {
+		t.Fatal("email change retained verification")
 	}
 	if email(1) != "new@example.test" {
 		t.Error("client email not updated")

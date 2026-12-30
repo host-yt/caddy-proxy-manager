@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -98,29 +99,12 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
-	password := r.FormValue("password")
-	confirm := r.FormValue("confirm_password")
 
 	renderErr := func(msg string) {
 		h.renderRegister(w, http.StatusBadRequest, h.stampRegister(r, registerViewData{Error: msg}))
 	}
-
-	// Validate fields.
-	if email == "" || password == "" || confirm == "" {
-		renderErr("All fields are required.")
-		return
-	}
-	if !emailRegexp.MatchString(email) {
+	if len(email) > 254 || !emailRegexp.MatchString(email) {
 		renderErr("Invalid email address.")
-		return
-	}
-	// AUTH-04: align with the reset flow (>=12), which is the stronger bar.
-	if len(password) < 12 {
-		renderErr("Password must be at least 12 characters.")
-		return
-	}
-	if password != confirm {
-		renderErr("Passwords do not match.")
 		return
 	}
 
@@ -139,24 +123,64 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		registerRateMu.Unlock()
 	}
 
-	// Hash first so a taken and a free address cost the same Argon2id work.
-	hash, err := auth.HashPassword(password)
-	if err != nil {
-		h.Logger.Error("register hash password", "err", err)
+	tx, err := db.BeginTx(ctx, nil)
+	internalErr := func(msg string, err error) {
+		if tx != nil {
+			rollbackLoginTx(tx, h.Logger)
+		}
+		h.Logger.Error(msg, "err", err)
 		h.renderRegister(w, http.StatusInternalServerError, h.stampRegister(r, registerViewData{Error: "Server error."}))
+	}
+	if err != nil {
+		internalErr("register begin tx", err)
 		return
 	}
+	defer rollbackLoginTx(tx, h.Logger)
 
+	// Insert first so simultaneous registrations resolve on the unique email.
+	res, err := tx.ExecContext(ctx,
+		"INSERT INTO users (email, password_hash, password_set, role, is_active, full_name, email_verified) VALUES (?, '', 0, 'client', 0, ?, 0)",
+		email, email,
+	)
+	if err != nil && !strings.Contains(err.Error(), "Duplicate entry") && !strings.Contains(err.Error(), "UNIQUE constraint") {
+		internalErr("register insert user", err)
+		return
+	}
 	// A taken address gets the same redirect as a new one, so the form does
 	// not reveal which accounts exist. Only the mailbox owner learns why: MySQL
 	// matches email case- and accent-insensitively, so the notice goes to the
 	// stored address, never the typed one.
-	var (
-		existing    int64
-		storedEmail string
-	)
-	_ = db.QueryRowContext(ctx, "SELECT id, email FROM users WHERE email = ? LIMIT 1", email).Scan(&existing, &storedEmail)
-	if existing != 0 {
+	if err != nil {
+		var (
+			existing    int64
+			storedEmail string
+			pending     bool
+		)
+		// Only a pending signup can receive another activation link.
+		//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
+		err = tx.QueryRowContext(ctx, `SELECT id, email,
+			(role = 'client' AND is_active = 0 AND email_verified = 0 AND auth_epoch = 0
+			 AND EXISTS (SELECT 1 FROM email_verifications WHERE user_id = users.id AND active_epoch IS NULL AND used_at IS NULL))
+			FROM users WHERE email = ? LIMIT 1`+store.ForUpdate(), email).Scan(&existing, &storedEmail, &pending)
+		if err != nil {
+			internalErr("register lookup", err)
+			return
+		}
+		if pending {
+			token, err := createEmailVerifyToken(ctx, tx, existing, storedEmail, nil)
+			if err != nil {
+				internalErr("register renew token", err)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				internalErr("register commit", err)
+				return
+			}
+			h.sendVerification(ctx, existing, storedEmail, token)
+			http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
+			return
+		}
+		rollbackLoginTx(tx, h.Logger)
 		if h.Mailer != nil {
 			loginURL := strings.TrimRight(h.AppURL, "/") + "/auth/login"
 			if serr := h.Mailer.Send(ctx, storedEmail, "Hostyt Proxy sign-up attempt", "notice", map[string]any{
@@ -171,30 +195,6 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// AUTH-02: self-registered accounts are attacker-chosen and unproven. Insert
-	// email_verified=0 + is_active=0 so they cannot log in and cannot be adopted
-	// by an OAuth/OIDC-by-email path until the double opt-in link is followed.
-	// Existing users were backfilled to email_verified=1 and are unaffected.
-	// User, client row and verify token commit together: a user without its
-	// client row would activate into an unusable ClientID=0 account.
-	internalErr := func(msg string, err error) {
-		h.Logger.Error(msg, "err", err)
-		h.renderRegister(w, http.StatusInternalServerError, h.stampRegister(r, registerViewData{Error: "Server error."}))
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		internalErr("register begin tx", err)
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		"INSERT INTO users (email, password_hash, password_set, role, is_active, full_name, email_verified) VALUES (?, ?, 1, 'client', 0, ?, 0)",
-		email, hash, email,
-	)
-	if err != nil {
-		internalErr("register insert user", err)
-		return
-	}
 	userID, err := res.LastInsertId()
 	if err != nil {
 		internalErr("register user id", err)
@@ -212,7 +212,7 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		internalErr("register insert client", err)
 		return
 	}
-	token, err := createEmailVerifyToken(ctx, tx, userID)
+	token, err := createEmailVerifyToken(ctx, tx, userID, email, nil)
 	if err != nil {
 		internalErr("register verify token", err)
 		return
@@ -241,19 +241,20 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"ip": ip, "actor": actor, "default_plan_id": defaultPlanID},
 	})
 
-	// Double opt-in: mint a one-time verify token and email the link. The
-	// account stays email_verified=0/is_active=0 until the link is followed.
+	h.sendVerification(ctx, userID, email, token)
+	http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
+}
+
+func (h *AuthHandlers) sendVerification(ctx context.Context, userID int64, email, token string) {
 	if h.Mailer != nil {
 		verifyURL := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
 		if serr := h.Mailer.Send(ctx, email, "Verify your Hostyt Proxy email", "notice", map[string]any{
 			"Subject": "Verify your email",
-			"Body":    "Confirm your email to activate your account:\n\n" + verifyURL + "\n\nThis link expires in 30 minutes.",
+			"Body":    "Set a password to verify your email and activate your account:\n\n" + verifyURL + "\n\nThis link expires in 30 minutes.",
 		}); serr != nil {
 			h.Logger.Warn("register verify email send", "err", serr, "user_id", userID)
 		}
 	}
-
-	http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 }
 
 // registerDoneURL is the one answer to every accepted sign-up form, whether or
@@ -263,36 +264,114 @@ const registerDoneURL = "/auth/login?flash=Check+your+email+to+verify+your+accou
 // emailVerifyTokenTTL matches the password-reset link lifetime.
 const emailVerifyTokenTTL = 30 * time.Minute
 
+// Select the confirmation form without a second query parameter in the email.
+// The token hash covers the prefix and active_epoch enforces the purpose in SQL.
+const mailboxTokenPrefix = "mailbox."
+
 // createEmailVerifyToken issues a one-time email-verification token. Stores
 // only the sha256 hash (mirrors password_resets); returns the plaintext token.
-func createEmailVerifyToken(ctx context.Context, tx *sql.Tx, userID int64) (string, error) {
+func createEmailVerifyToken(ctx context.Context, tx *sql.Tx, userID int64, email string, activeEpoch *int64) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	plain := base64.RawURLEncoding.EncodeToString(b)
+	if activeEpoch != nil {
+		plain = mailboxTokenPrefix + plain
+	}
 	sum := sha256.Sum256([]byte(plain))
 	hashHex := hex.EncodeToString(sum[:])
 	// DB-side expiry: the consume path compares against NOW(), so a Go-side UTC
 	// timestamp expires the token on issue wherever the DB runs ahead of UTC.
+	//nolint:gosec // DateAddSecondsParam supplies only a fixed dialect expression.
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, "+
+		"INSERT INTO email_verifications (user_id, email, active_epoch, token_hash, expires_at) VALUES (?, ?, ?, ?, "+
 			store.DateAddSecondsParam()+")",
-		userID, hashHex, int(emailVerifyTokenTTL/time.Second),
+		userID, email, activeEpoch, hashHex, int(emailVerifyTokenTTL/time.Second),
 	); err != nil {
 		return "", err
 	}
 	return plain, nil
 }
 
-// VerifyEmail handles GET /auth/verify?token=... - consumes a one-time token
-// and flips the user's email_verified=1 + is_active=1 so they can sign in.
-// Route wiring (GET /auth/verify -> this handler) lives in server.go, which is
-// outside this task's editable set; add it there to complete the flow.
+// Serialize requests on the account and send only to the stored address.
+func (h *AuthHandlers) mailboxTokenIfDue(ctx context.Context, db *sql.DB, email string) (string, string, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", "", err
+	}
+	defer rollbackLoginTx(tx, h.Logger)
+	var uid, epoch int64
+	var destination string
+	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
+	err = tx.QueryRowContext(ctx, `SELECT id, email, auth_epoch FROM users
+		WHERE email = ? AND is_active = 1 AND email_verified = 0`+store.ForUpdate(), email).Scan(&uid, &destination, &epoch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	var recent int
+	//nolint:gosec // DateSub uses a fixed one-minute interval.
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM email_verifications
+		WHERE user_id = ? AND active_epoch = ? AND created_at > `+store.DateSub(1, "MINUTE")+" LIMIT 1", uid, epoch).Scan(&recent)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	token, err := createEmailVerifyToken(ctx, tx, uid, destination, &epoch)
+	if err != nil {
+		return "", "", err
+	}
+	return destination, token, tx.Commit()
+}
+
+func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, email string) {
+	if h.Mailer == nil {
+		return
+	}
+	destination, token, err := h.mailboxTokenIfDue(ctx, db, email)
+	if err != nil {
+		h.Logger.Warn("issue mailbox verification", "err", err)
+		return
+	}
+	if token == "" {
+		return
+	}
+	link := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
+	if err := h.Mailer.Send(ctx, destination, "Verify your Hostyt Proxy email", "notice", map[string]any{
+		"Subject": "Verify your email for SSO",
+		"Body": "Confirm your email to allow SSO sign-in to your existing account. This link expires in 30 minutes. " +
+			"If you did not request it, ignore this message.\n\n" + link,
+	}); err != nil {
+		h.Logger.Warn("send mailbox verification", "err", err)
+	}
+}
+
+// VerifyEmail leaves the link available until the owner submits the form.
 func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if token == "" {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		return
+	}
+	h.renderReset(w, http.StatusOK, h.stampReset(r, resetViewData{
+		Verify: true, VerifyMailbox: strings.HasPrefix(token, mailboxTokenPrefix), Token: token,
+	}))
+}
+
+// VerifyEmailSubmit sets a password only for signups. Active accounts confirm the mailbox alone.
+func (h *AuthHandlers) VerifyEmailSubmit(w http.ResponseWriter, r *http.Request) {
+	if !middleware.ParseAuthForm(w, r) {
+		return
+	}
+	token := strings.TrimSpace(r.PostForm.Get("token"))
+	mailbox := strings.HasPrefix(token, mailboxTokenPrefix)
+	password := r.PostForm.Get("password")
+	if !mailbox && (token == "" || len(password) < 12 || password != r.PostForm.Get("password_confirm")) {
+		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{
+			Verify: true, Token: token, Error: "Enter the same password of at least 12 characters twice.",
+		}))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -310,31 +389,54 @@ func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer rollbackLoginTx(tx, h.Logger)
 
-	var id, userID int64
-	// FOR UPDATE row-locks the token so concurrent hits can't both pass.
+	var userID int64
+	var destination, email string
+	// Compare addresses exactly even on case- and accent-insensitive databases.
+	//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
 	err = tx.QueryRowContext(ctx,
-		`SELECT id, user_id FROM email_verifications
-		 WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW() LIMIT 1`+store.ForUpdate(),
-		hashHex,
-	).Scan(&id, &userID)
-	if err != nil {
+		`SELECT u.id, v.email, u.email FROM email_verifications v JOIN users u ON u.id = v.user_id
+		 WHERE v.token_hash = ? AND v.used_at IS NULL AND v.expires_at > NOW() AND v.email IS NOT NULL
+		   AND u.email_verified = 0 AND u.is_active = ?
+		   AND ((u.is_active = 0 AND u.role = 'client' AND v.active_epoch IS NULL)
+		     OR (u.is_active = 1 AND v.active_epoch = u.auth_epoch))`+store.ForUpdate(),
+		hashHex, mailbox,
+	).Scan(&userID, &destination, &email)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && destination != email) {
 		http.Redirect(w, r, "/auth/login?flash=Verification+link+invalid+or+expired", http.StatusSeeOther)
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE email_verifications SET used_at = NOW() WHERE id = ?", id); err != nil {
+	if err != nil {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
-	// Tokens are issued only at signup, where the account starts at epoch 0.
-	// Any later admin action (suspend, password, role) bumps the epoch, and
-	// confirming the email must not undo it: verify, but activate only an
-	// account nobody has touched since signup.
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET email_verified = 1,
-		        is_active = CASE WHEN auth_epoch = 0 THEN 1 ELSE is_active END
-		  WHERE id = ?`, userID); err != nil {
+	var res sql.Result
+	flash := "Email+verified.+Sign+in+with+SSO"
+	if mailbox {
+		res, err = tx.ExecContext(ctx, "UPDATE users SET email_verified = 1 WHERE id = ? AND is_active = 1 AND email_verified = 0", userID)
+	} else {
+		hash, hashErr := auth.HashPassword(password)
+		if hashErr != nil {
+			http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
+			return
+		}
+		// A later suspension must survive signup confirmation.
+		res, err = tx.ExecContext(ctx,
+			`UPDATE users SET email_verified = 1, password_hash = ?, password_set = 1,
+			        is_active = CASE WHEN auth_epoch = 0 THEN 1 ELSE is_active END
+			  WHERE id = ? AND email = ? AND email_verified = 0 AND is_active = 0`, hash, userID, email)
+		flash = "Email+verified+and+password+set"
+	}
+	if err != nil {
+		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		http.Redirect(w, r, "/auth/login?flash=Verification+link+invalid+or+expired", http.StatusSeeOther)
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE email_verifications SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL", userID); err != nil {
 		http.Redirect(w, r, "/auth/login?flash=Server+error", http.StatusSeeOther)
 		return
 	}
@@ -345,5 +447,5 @@ func (h *AuthHandlers) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &userID, Action: "auth.email_verified", Entity: "user", EntityID: fmt.Sprintf("%d", userID),
 	})
-	http.Redirect(w, r, "/auth/login?flash=Email+verified+-+you+can+now+sign+in", http.StatusSeeOther)
+	http.Redirect(w, r, "/auth/login?flash="+flash, http.StatusSeeOther)
 }

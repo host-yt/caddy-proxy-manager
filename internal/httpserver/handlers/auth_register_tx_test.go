@@ -40,7 +40,7 @@ func TestRegisterSubmitAtomic(t *testing.T) {
 		Templates: tpls,
 	}
 	submit := func(email string, n int) int {
-		form := url.Values{"email": {email}, "password": {"correct-horse-1"}, "confirm_password": {"correct-horse-1"}}
+		form := url.Values{"email": {email}}
 		r := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.RemoteAddr = fmt.Sprintf("192.0.2.%d:1234", n)

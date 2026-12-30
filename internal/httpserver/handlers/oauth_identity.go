@@ -347,6 +347,48 @@ type providerIdentity struct {
 	provider, subject, email, issuer string
 }
 
+var (
+	errLocalEmailUnverified = errors.New("local email unverified")
+	errProviderOTPRequired  = errors.New("provider login requires local 2FA")
+	errProviderMismatch     = errors.New("different identity already linked")
+)
+
+// A pending challenge grants no persistent link. The user can link after sign-in.
+func (h *AuthHandlers) prepareProviderLogin(ctx context.Context, w http.ResponseWriter, r *http.Request,
+	uid, epoch int64, role, email string, ident providerIdentity, byEmail bool) (int64, bool) {
+	next, err := h.saveProviderIdentity(ctx, uid, epoch, ident, byEmail, nil)
+	if err == nil {
+		return next, true
+	}
+	if errors.Is(err, errProviderOTPRequired) {
+		h.startLogin2FA(ctx, w, r, uid, epoch, 0, email, role, ident.provider)
+		return 0, false
+	}
+	action := "oauth.login.denied"
+	if ident.provider == "oidc" {
+		action = "oidc.login.denied"
+	}
+	var reason, flash string
+	switch {
+	case errors.Is(err, errLocalEmailUnverified):
+		reason, flash = "local_email_unverified", "Verify+your+email+before+signing+in+with+SSO"
+	case errors.Is(err, errProviderMismatch):
+		reason, flash = "subject_issuer_mismatch", "Sign+in+with+the+previously+linked+identity"
+	case errors.Is(err, ErrIdentityOwnedByOther):
+		reason, flash = "identity_owned_by_other", "This+account+belongs+to+another+user"
+	default:
+		h.Logger.Warn("provider login", "provider", ident.provider, "err", err, "user_id", uid)
+		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		return 0, false
+	}
+	audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+		UserID: &uid, Action: action, Entity: "auth", EntityID: maskEmail(email),
+		Meta: map[string]any{"reason": reason, "provider": ident.provider, "issuer": ident.issuer},
+	})
+	http.Redirect(w, r, "/auth/login?flash="+flash, http.StatusSeeOther)
+	return 0, false
+}
+
 // saveProviderIdentity serializes first use and explicit links with account recovery.
 // A returning provider must still own its link when the account row is locked.
 func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int64, ident providerIdentity, byEmail bool, sess *auth.Session) (int64, error) {
@@ -376,7 +418,10 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 			return 0, auth.ErrUserGone
 		}
 	case byEmail:
-		if !strings.EqualFold(email, xnorm.NFKC.String(ident.email)) || (ident.provider == "oidc" && !verified) {
+		if !verified {
+			return 0, errLocalEmailUnverified
+		}
+		if !strings.EqualFold(email, xnorm.NFKC.String(ident.email)) {
 			return 0, errIdentityNotExact
 		}
 	case fresh:
@@ -391,8 +436,15 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 		).Scan(&total, &same); err != nil {
 			return 0, err
 		}
-		if ident.provider == "oidc" && same != 0 {
-			return 0, errIdentityNotExact
+		if same != 0 {
+			return 0, errProviderMismatch
+		}
+		challenge, err := loginOTPRequired(ctx, tx, uid, epoch, email)
+		if err != nil {
+			return 0, err
+		}
+		if challenge {
+			return 0, errProviderOTPRequired
 		}
 		adopt = role == "client" && total == 0
 	}

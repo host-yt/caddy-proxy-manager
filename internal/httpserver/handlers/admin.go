@@ -3728,8 +3728,8 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	invalidating := role != curRole || !isActive || newPass != "" || email != oldEmail
 	if execErr == nil && newPass != "" {
 		_, execErr = tx.ExecContext(ctx,
-			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1 WHERE id = ?",
-			fullName, email, role, isActive, hash, id)
+			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ?, password_hash = ?, password_set = 1, email_verified = CASE WHEN ? THEN 0 ELSE email_verified END WHERE id = ?",
+			fullName, email, role, isActive, hash, email != oldEmail, id)
 	} else if execErr == nil {
 		_, execErr = tx.ExecContext(ctx,
 			"UPDATE users SET full_name = ?, email = ?, role = ?, is_active = ? WHERE id = ?",

@@ -97,7 +97,7 @@
   <section data-settings-pane="self-registration" class="hpg-settings-pane hidden r-card">
     <p class="t-eyebrow mb-1">Client self-registration</p>
     <h2 class="t-h3 mb-2">Allow public registration</h2>
-    <p class="t-small mb-4" style="color:rgb(var(--muted))">When on, <code class="text-xs">/auth/register</code> is publicly accessible and anyone can create a client account. New accounts are active immediately - no email verification step.</p>
+    <p class="t-small mb-4" style="color:rgb(var(--muted))">When on, <code class="text-xs">/auth/register</code> is publicly accessible and anyone can create a client account. New clients must follow an email link and set a password before signing in.</p>
     <form method="POST" action="/admin/settings/self-registration" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="r-toggle">

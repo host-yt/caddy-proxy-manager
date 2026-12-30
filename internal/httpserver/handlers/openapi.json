@@ -1543,7 +1543,7 @@
         "tags": ["Clients"],
         "summary": "Create a client",
         "operationId": "clientCreate",
-        "description": "Admin-only. Creates a users row (role=client) and a clients row in one transaction. Supports Idempotency-Key.",
+        "description": "Admin-only. Creates a users row (role=client) and a clients row in one transaction. The email starts unverified. Active clients can select Verify your email for SSO on the login page, including in SSO-only mode. Supports Idempotency-Key.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "header", "name": "Idempotency-Key", "required": false, "schema": { "type": "string", "maxLength": 128 } }
@@ -1594,7 +1594,7 @@
         "tags": ["Clients"],
         "summary": "Update a client",
         "operationId": "clientUpdate",
-        "description": "Admins can edit clients in their scope. Resellers can edit only their own clients. Omitted fields keep their current values. Changing the login email invalidates outstanding reset, invite and signup links, existing sessions, API keys and trusted devices.",
+        "description": "Admins can edit clients in their scope. Resellers can edit only their own clients. Omitted fields keep their current values. Changing the login email clears email verification and invalidates outstanding reset, invite and verification links, existing sessions, API keys and trusted devices.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
