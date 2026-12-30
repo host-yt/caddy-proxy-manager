@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io"
@@ -13,7 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/store/sqlitetest"
@@ -84,6 +88,8 @@ func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 
 func signupToken(t *testing.T, h *AuthHandlers, uid int64, email string) string {
 	t.Helper()
+	// These fixtures insert users directly instead of going through RegisterSubmit.
+	packageExec(t, h.DB(), "UPDATE users SET signup_pending = 1 WHERE id = ? AND is_active = 0", uid)
 	ctx := context.Background()
 	tx, err := h.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -107,6 +113,179 @@ func confirmSignup(h *AuthHandlers, token, password string) *httptest.ResponseRe
 	rec := httptest.NewRecorder()
 	h.VerifyEmailSubmit(rec, r)
 	return rec
+}
+
+func TestClientsBulkActivatePreservesPendingSignups(t *testing.T) {
+	h, db := registerTestHandlers(t, "bulk-signup.db")
+	admin := limitedAdminHandlers(db)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, is_active, email_verified) VALUES
+		(?, 'admin@example.com', 'original', 'admin', 1, 1),
+		(7, 'pending@example.com', '', 'client', 0, 0),
+		(8, 'expired@example.com', 'legacy', 'client', 0, 0),
+		(9, 'invited@example.com', 'placeholder', 'client', 1, 0),
+		(10, 'sso@example.com', '', 'client', 0, 1),
+		(11, 'active@example.com', 'original', 'client', 1, 1)`, platformSess.UserID)
+	packageExec(t, db, `INSERT INTO clients (id, user_id, display_name) VALUES
+		(70, 7, 'Pending'), (80, 8, 'Expired'), (90, 9, 'Invited'), (100, 10, 'SSO'), (110, 11, 'Active')`)
+	token := signupToken(t, h, 7, "pending@example.com")
+	signupToken(t, h, 8, "expired@example.com")
+	packageExec(t, db, "UPDATE email_verifications SET expires_at = '2000-01-01' WHERE user_id = 8")
+	if _, link, err := h.mailboxTokenIfDue(t.Context(), db, "invited@example.com"); err != nil || link == "" {
+		t.Fatalf("issue mailbox link: %v", err)
+	}
+	packageExec(t, db, "UPDATE users SET is_active = 0, auth_epoch = 1 WHERE id = 9")
+
+	rec := packagePost(admin.ClientsBulk, platformSess, "", url.Values{
+		"action": {"activate"}, "ids": {"70", "80", "90", "100", "110"},
+	})
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "flash=3+") {
+		t.Fatalf("expected three successes including the active client, got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id IN (7, 8) AND is_active = 0 AND email_verified = 0") != 2 ||
+		countRows(t, db, "SELECT COUNT(*) FROM users WHERE id IN (9, 10) AND is_active = 1") != 2 {
+		t.Fatal("only the invited and SSO clients should have been reactivated")
+	}
+	confirmSignup(h, token, "chosen-password")
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND is_active = 1 AND email_verified = 1 AND password_set = 1") != 1 {
+		t.Fatal("the original signup link must still set the password and activate the account")
+	}
+}
+
+func TestUsersTogglePreservesPendingSignup(t *testing.T) {
+	h, db := registerTestHandlers(t, "toggle-signup.db")
+	admin := limitedAdminHandlers(db)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, is_active) VALUES
+		(?, 'admin@example.com', 'original', 'admin', 1),
+		(7, 'pending@example.com', '', 'client', 0)`, platformSess.UserID)
+	token := signupToken(t, h, 7, "pending@example.com")
+
+	rec := packagePost(admin.UsersToggle, platformSess, "7", nil)
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "pending") ||
+		countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND is_active = 0 AND auth_epoch = 0") != 1 {
+		t.Fatal("a refused toggle must leave the pending signup and its epoch unchanged")
+	}
+	confirmSignup(h, token, "chosen-password")
+	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND is_active = 1 AND email_verified = 1 AND password_set = 1") != 1 {
+		t.Fatal("the original link must still complete signup")
+	}
+}
+
+func submitRegistration(h *AuthHandlers, email string) *httptest.ResponseRecorder {
+	req := portalPost("/auth/register", url.Values{"email": {email}})
+	req.RemoteAddr = "" // Skip the package-wide per-IP limiter.
+	rec := httptest.NewRecorder()
+	h.RegisterSubmit(rec, req)
+	return rec
+}
+
+func TestRegisterRenewsSignupAfterEmailEdit(t *testing.T) {
+	for _, source := range []string{"admin", "api"} {
+		t.Run(source, func(t *testing.T) {
+			h, db := registerTestHandlers(t, "edit-signup.db")
+			db.SetMaxOpenConns(1)
+			admin := limitedAdminHandlers(db)
+			packageExec(t, db, store.UpsertSettingSQL(), "auth.allow_self_registration", "1", 0)
+			packageExec(t, db, "INSERT INTO users (id, email, password_hash, role) VALUES (?, 'admin@example.com', 'original', 'admin')", platformSess.UserID)
+			const oldEmail, newEmail = "old@example.com", "new@example.com"
+			if rec := submitRegistration(h, oldEmail); rec.Code != http.StatusSeeOther {
+				t.Fatalf("signup status %d", rec.Code)
+			}
+			var uid, cid string
+			if err := db.QueryRow(`SELECT u.id, c.id FROM users u JOIN clients c ON c.user_id = u.id
+				WHERE u.email = ? AND u.signup_pending = 1`, oldEmail).Scan(&uid, &cid); err != nil {
+				t.Fatal(err)
+			}
+			if source == "admin" {
+				rec := packagePost(admin.ClientsUpdate, platformSess, cid, url.Values{"display_name": {"Pending"}, "email": {newEmail}})
+				if rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "err=") {
+					t.Fatalf("admin edit: %d %s", rec.Code, rec.Header().Get("Location"))
+				}
+			} else {
+				api := &APIHandlers{DB: h.DB, Logger: h.Logger}
+				router := chi.NewRouter()
+				router.Patch("/api/v1/clients/{id}", api.ClientUpdate)
+				req := httptest.NewRequest(http.MethodPatch, "/api/v1/clients/"+cid, strings.NewReader(`{"email":"`+newEmail+`"}`))
+				caller := &middleware.APICaller{UserID: platformSess.UserID, Role: platformSess.Role}
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req.WithContext(middleware.ContextWithAPICaller(req.Context(), caller)))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("API edit: %d %s", rec.Code, rec.Body.String())
+				}
+			}
+			if countRows(t, db, "SELECT COUNT(*) FROM email_verifications") != 0 {
+				t.Fatal("email edit retained a link to the old address")
+			}
+			packagePost(admin.ClientsBulk, platformSess, "", url.Values{"action": {"activate"}, "ids": {cid}})
+			if rec := packagePost(admin.UsersToggle, platformSess, uid, nil); !strings.Contains(rec.Header().Get("Location"), "pending") {
+				t.Fatal("pending signup lost its activation guard between links")
+			}
+			rec := submitRegistration(h, newEmail)
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != registerDoneURL ||
+				countRows(t, db, "SELECT COUNT(*) FROM users WHERE role = 'client'") != 1 {
+				t.Fatal("registration did not renew the original account")
+			}
+			const renewed = "edited-signup-token"
+			packageExec(t, db, `UPDATE email_verifications SET token_hash = ?
+				WHERE user_id = ? AND email = ? AND active_epoch IS NULL`,
+				fmt.Sprintf("%x", sha256.Sum256([]byte(renewed))), uid, newEmail)
+			confirmSignup(h, renewed, "chosen-password")
+			if countRows(t, db, `SELECT COUNT(*) FROM users WHERE email = 'new@example.com' AND signup_pending = 0
+				AND email_verified = 1 AND password_set = 1 AND is_active = 0 AND auth_epoch = 1`) != 1 {
+				t.Fatal("renewed link must confirm the new address and respect the changed epoch")
+			}
+			packagePost(admin.UsersToggle, platformSess, uid, nil)
+			if countRows(t, db, "SELECT COUNT(*) FROM users WHERE role = 'client' AND is_active = 1") != 1 {
+				t.Fatal("confirmed signup could not be activated")
+			}
+		})
+	}
+}
+
+func TestRegisterRenewsSuspendedSignup(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		invalidate string
+	}{
+		{"expired", "UPDATE email_verifications SET expires_at = '2000-01-01' WHERE user_id = 7"},
+		{"before migration 00178", "UPDATE email_verifications SET email = NULL WHERE user_id = 7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, db := registerTestHandlers(t, "renew-suspended.db")
+			admin := limitedAdminHandlers(db)
+			const email = "pending@example.com"
+			packageExec(t, db, store.UpsertSettingSQL(), "auth.allow_self_registration", "1", 0)
+			packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, is_active) VALUES
+				(?, 'admin@example.com', 'original', 'admin', 1),
+				(7, ?, '', 'client', 0)`, platformSess.UserID, email)
+			packageExec(t, db, "INSERT INTO clients (id, user_id, display_name) VALUES (70, 7, 'Pending')")
+			signupToken(t, h, 7, email)
+			packagePost(admin.ClientsBulk, platformSess, "", url.Values{"action": {"suspend"}, "ids": {"70"}})
+			packageExec(t, db, tc.invalidate)
+
+			rec := submitRegistration(h, email)
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != registerDoneURL ||
+				countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND is_active = 0 AND auth_epoch = 1 AND password_set = 0") != 1 {
+				t.Fatal("renewal must leave the pending signup suspended")
+			}
+			if countRows(t, db, "SELECT COUNT(*) FROM email_verifications WHERE user_id = 7 AND active_epoch IS NULL") != 2 {
+				t.Fatal("expected a replacement signup link")
+			}
+			// Only the hash is stored. Substitute a known token on the renewed row.
+			const renewed = "renewed-signup-token"
+			packageExec(t, db, `UPDATE email_verifications SET token_hash = ?
+				WHERE user_id = 7 AND email = ? AND expires_at > NOW() AND active_epoch IS NULL AND used_at IS NULL`,
+				fmt.Sprintf("%x", sha256.Sum256([]byte(renewed))), email)
+			confirmSignup(h, renewed, "chosen-password")
+			if countRows(t, db, `SELECT COUNT(*) FROM users WHERE id = 7 AND email_verified = 1
+				AND password_set = 1 AND is_active = 0 AND auth_epoch = 1`) != 1 {
+				t.Fatal("renewed link must set the password without lifting suspension")
+			}
+			packagePost(admin.UsersToggle, platformSess, "7", nil)
+			if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 7 AND is_active = 1 AND auth_epoch = 2") != 1 {
+				t.Fatal("admin could not reactivate the confirmed account")
+			}
+		})
+	}
 }
 
 func TestVerifyEmailKeepsSuspension(t *testing.T) {

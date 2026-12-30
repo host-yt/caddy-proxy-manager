@@ -164,7 +164,7 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	mask := fmt.Sprintf("deleted-user-%d@hpg.invalid", id)
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET email = ?, password_hash = '', password_set = 0, full_name = NULL,
-		 phone_e164 = NULL, email_verified = 0, has_passkey = 0,
+		 phone_e164 = NULL, email_verified = 0, signup_pending = 0, has_passkey = 0,
 		 totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
 		 totp_pending_secret = NULL, totp_pending_exp = NULL, totp_pending_attempts = 0,
 		 sms_otp_enabled = 0, sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL,

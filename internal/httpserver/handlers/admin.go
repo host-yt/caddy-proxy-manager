@@ -3987,9 +3987,20 @@ func (h *AdminHandlers) UsersToggle(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "update failed")
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET is_active = NOT is_active WHERE id = ?", id); err != nil {
+	res, err := tx.ExecContext(ctx, `UPDATE users SET is_active = NOT is_active
+		WHERE id = ? AND NOT `+pendingSignupSQL, id)
+	if err != nil {
 		_ = tx.Rollback()
 		redirectWithFlash(w, r, "/admin/users", "", "update failed")
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		_ = tx.Rollback()
+		msg := "update failed"
+		if err == nil && n == 0 {
+			msg = "user not found or signup still pending"
+		}
+		redirectWithFlash(w, r, "/admin/users", "", msg)
 		return
 	}
 	if _, err := auth.BumpEpochTx(ctx, tx, id); err != nil {

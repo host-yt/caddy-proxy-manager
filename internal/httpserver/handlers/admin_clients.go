@@ -447,9 +447,21 @@ func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "activate":
-			if _, err := h.DB().ExecContext(ctx, "UPDATE users SET is_active=1 WHERE id=?", userID); err != nil {
+			// Signup confirmation and renewal both require an inactive account.
+			db := h.DB()
+			res, err := db.ExecContext(ctx, `UPDATE users SET is_active = 1
+				WHERE id = ? AND role = 'client' AND is_active = 0 AND NOT `+pendingSignupSQL, userID)
+			if err != nil {
 				fail++
 				continue
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				// Repeating activation for an already active client still succeeds.
+				var active bool
+				if err := db.QueryRowContext(ctx, "SELECT is_active FROM users WHERE id = ? AND role = 'client'", userID).Scan(&active); err != nil || !active {
+					fail++
+					continue
+				}
 			}
 		default:
 			fail++

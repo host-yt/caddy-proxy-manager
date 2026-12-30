@@ -2349,7 +2349,9 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		epoch int64
 	)
 	err = db.QueryRowContext(ctx,
-		"SELECT id, role, COALESCE(client_id,0), is_active, auth_epoch FROM users WHERE LOWER(email)=? LIMIT 1",
+		`SELECT u.id, u.role, COALESCE(c.id, 0), u.is_active, u.auth_epoch
+		   FROM users u LEFT JOIN clients c ON c.user_id = u.id AND u.role = 'client'
+		  WHERE LOWER(u.email) = ? LIMIT 1`,
 		email,
 	).Scan(&userID, &role, &clientID, &isActive, &epoch)
 	if err != nil {

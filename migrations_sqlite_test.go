@@ -113,6 +113,53 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 }
 
+func TestMigrationSignupPendingBackfillSQLite(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := store.Open(t.Context(), "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	checkSignupPendingBackfill(t, db)
+}
+
+func checkSignupPendingBackfill(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 187); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, password_hash, role, is_active, auth_epoch) VALUES
+		 (1, 'pending@example.com', 'legacy', 'client', 0, 2),
+		 (2, 'mailbox@example.com', '', 'client', 0, 1),
+		 (3, 'used@example.com', '', 'client', 0, 1),
+		 (4, 'active@example.com', '', 'client', 1, 0),
+		 (5, 'unrelated@example.com', '', 'client', 0, 0)`,
+		`INSERT INTO email_verifications (user_id, token_hash, expires_at, active_epoch, used_at) VALUES
+		 (1, 'legacy', '2000-01-01', NULL, NULL),
+		 (2, 'mailbox', '2000-01-01', 0, NULL),
+		 (3, 'used', '2000-01-01', NULL, '1999-12-31'),
+		 (4, 'active', '2000-01-01', NULL, NULL)`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 188); err != nil {
+		t.Fatal(err)
+	}
+	var count, id int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MIN(id), 0) FROM users WHERE signup_pending = 1").Scan(&count, &id); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || id != 1 {
+		t.Fatalf("only the expired legacy signup should be pending, got count=%d first id=%d", count, id)
+	}
+}
+
 // Client AI chat (184) and the admin self-plan backfill (185) both precede
 // the WAF probe cursor.
 func TestMigrationWAFProbeAfter185(t *testing.T) {

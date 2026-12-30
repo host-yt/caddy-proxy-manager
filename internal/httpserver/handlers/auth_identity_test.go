@@ -2,7 +2,11 @@ package handlers
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +16,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 func TestProviderEmailMatch(t *testing.T) {
@@ -98,6 +104,59 @@ func TestProviderLoginChallenge(t *testing.T) {
 	if countRows(t, db, "SELECT COUNT(*) FROM oauth_identities") != 0 ||
 		countRows(t, db, "SELECT COUNT(*) FROM users WHERE password_hash = 'original' AND auth_epoch = 0") != 1 {
 		t.Fatal("challenge changed login methods")
+	}
+}
+
+func TestSSOJumpChallengeOnMigratedSchema(t *testing.T) {
+	rdb := portalTestRedis(t)
+	h, db := registerTestHandlers(t, "sso-jump.db")
+	h.RDB = rdb
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", true, "lax", time.Minute)
+	h.Sessions.SetEpochSource(db)
+	state, err := installstate.New(t.TempDir(), rand.Text()+rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.State = state
+	secret := rand.Text()
+	enc, err := state.Encrypt(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.enabled", "1", 0)
+	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.allow_admin_login", "1", 0)
+	packageExec(t, db, store.UpsertSettingSQL(), "sso_jump.secret_e2", enc, 1)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, totp_enabled, auth_epoch) VALUES
+		(7, 'client@example.com', 'original', 'client', 1, 3),
+		(8, 'admin@example.com', 'original', 'admin', 1, 3)`)
+	packageExec(t, db, "INSERT INTO clients (id, user_id, display_name) VALUES (42, 7, 'Client')")
+
+	for _, tc := range []struct {
+		email    string
+		userID   int64
+		clientID int64
+	}{
+		{"client@example.com", 7, 42},
+		{"admin@example.com", 8, 0},
+	} {
+		query := fmt.Sprintf("email=%s&exp=%d", url.QueryEscape(tc.email), time.Now().Add(time.Minute).Unix())
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(query))
+		target := fmt.Sprintf("https://panel.example/auth/sso/jump?%s&sig=%x", query, mac.Sum(nil))
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rec := httptest.NewRecorder()
+		h.SSOJump(rec, req)
+		pending := cookieNamed(rec, "hpg_2fa_pending")
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/auth/2fa" ||
+			pending == nil || cookieNamed(rec, "hpg_session") != nil {
+			t.Fatalf("%s: expected only a challenge, status %d", tc.email, rec.Code)
+		}
+		req.AddCookie(pending)
+		p, ok := h.readPending2FA(req)
+		if !ok || p.UserID != tc.userID || p.ClientID != tc.clientID || p.Epoch != 3 || p.Via != "sso" {
+			t.Fatalf("%s: unexpected pending challenge %+v", tc.email, p)
+		}
+		h.consumePending2FA(req)
 	}
 }
 

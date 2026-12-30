@@ -82,4 +82,27 @@ func TestRegisterSubmitAtomic(t *testing.T) {
 	if n := count("SELECT COUNT(*) FROM email_verifications v JOIN users u ON u.id = v.user_id WHERE u.email = ?", good); n != 1 {
 		t.Fatalf("verify tokens = %d, want 1", n)
 	}
+
+	t.Run("concurrent retries on InnoDB", func(t *testing.T) {
+		const retries = 8
+		start := make(chan struct{})
+		results := make(chan *httptest.ResponseRecorder, retries)
+		for range retries {
+			go func() {
+				<-start
+				results <- submitRegistration(h, good)
+			}()
+		}
+		close(start)
+		for range retries {
+			rec := <-results
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != registerDoneURL {
+				t.Errorf("retry returned %d %q", rec.Code, rec.Header().Get("Location"))
+			}
+		}
+		if n := count(`SELECT COUNT(*) FROM email_verifications v JOIN users u ON u.id = v.user_id
+			WHERE u.email = ? AND v.email = u.email AND v.used_at IS NULL AND v.active_epoch IS NULL`, good); n != retries+1 {
+			t.Fatalf("signup links = %d, want %d", n, retries+1)
+		}
+	})
 }

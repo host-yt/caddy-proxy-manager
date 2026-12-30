@@ -84,6 +84,10 @@ func (h *AuthHandlers) RegisterPage(w http.ResponseWriter, r *http.Request) {
 	h.renderRegister(w, http.StatusOK, h.stampRegister(r, registerViewData{CSPNonce: nonce, Lang: lang}))
 }
 
+// Address edits retire all links. The signup stays pending until confirmation,
+// even when an epoch change prevents automatic activation.
+const pendingSignupSQL = `(role = 'client' AND is_active = 0 AND email_verified = 0 AND signup_pending = 1)`
+
 // RegisterSubmit handles POST /auth/register.
 func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 	if !middleware.ParseAuthForm(w, r) {
@@ -139,7 +143,8 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 
 	// Insert first so simultaneous registrations resolve on the unique email.
 	res, err := tx.ExecContext(ctx,
-		"INSERT INTO users (email, password_hash, password_set, role, is_active, full_name, email_verified) VALUES (?, '', 0, 'client', 0, ?, 0)",
+		`INSERT INTO users (email, password_hash, password_set, role, is_active, full_name, email_verified, signup_pending)
+		 VALUES (?, '', 0, 'client', 0, ?, 0, 1)`,
 		email, email,
 	)
 	if err != nil && !strings.Contains(err.Error(), "Duplicate entry") && !strings.Contains(err.Error(), "UNIQUE constraint") {
@@ -151,6 +156,18 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 	// matches email case- and accent-insensitively, so the notice goes to the
 	// stored address, never the typed one.
 	if err != nil {
+		// InnoDB holds a shared lock after a duplicate insert. Release it
+		// before concurrent retries try to lock the same row for update.
+		if err := tx.Rollback(); err != nil {
+			internalErr("register rollback duplicate", err)
+			return
+		}
+		tx, err = db.BeginTx(ctx, nil)
+		if err != nil {
+			internalErr("register begin lookup", err)
+			return
+		}
+		defer rollbackLoginTx(tx, h.Logger)
 		var (
 			existing    int64
 			storedEmail string
@@ -158,10 +175,13 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		)
 		// Only a pending signup can receive another activation link.
 		//nolint:gosec // ForUpdate adds only the dialect's fixed locking clause.
-		err = tx.QueryRowContext(ctx, `SELECT id, email,
-			(role = 'client' AND is_active = 0 AND email_verified = 0 AND auth_epoch = 0
-			 AND EXISTS (SELECT 1 FROM email_verifications WHERE user_id = users.id AND active_epoch IS NULL AND used_at IS NULL))
+		err = tx.QueryRowContext(ctx, `SELECT id, email, `+pendingSignupSQL+`
 			FROM users WHERE email = ? LIMIT 1`+store.ForUpdate(), email).Scan(&existing, &storedEmail, &pending)
+		if errors.Is(err, sql.ErrNoRows) {
+			// The account was deleted or renamed between transactions.
+			http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
+			return
+		}
 		if err != nil {
 			internalErr("register lookup", err)
 			return
@@ -399,7 +419,7 @@ func (h *AuthHandlers) VerifyEmailSubmit(w http.ResponseWriter, r *http.Request)
 		`SELECT u.id, v.email, u.email FROM email_verifications v JOIN users u ON u.id = v.user_id
 		 WHERE v.token_hash = ? AND v.used_at IS NULL AND v.expires_at > NOW() AND v.email IS NOT NULL
 		   AND u.email_verified = 0 AND u.is_active = ?
-		   AND ((u.is_active = 0 AND u.role = 'client' AND v.active_epoch IS NULL)
+		   AND ((u.is_active = 0 AND u.role = 'client' AND u.signup_pending = 1 AND v.active_epoch IS NULL)
 		     OR (u.is_active = 1 AND v.active_epoch = u.auth_epoch))`+store.ForUpdate(),
 		hashHex, mailbox,
 	).Scan(&userID, &destination, &email)
@@ -423,7 +443,7 @@ func (h *AuthHandlers) VerifyEmailSubmit(w http.ResponseWriter, r *http.Request)
 		}
 		// A later suspension must survive signup confirmation.
 		res, err = tx.ExecContext(ctx,
-			`UPDATE users SET email_verified = 1, password_hash = ?, password_set = 1,
+			`UPDATE users SET email_verified = 1, password_hash = ?, password_set = 1, signup_pending = 0,
 			        is_active = CASE WHEN auth_epoch = 0 THEN 1 ELSE is_active END
 			  WHERE id = ? AND email = ? AND email_verified = 0 AND is_active = 0`, hash, userID, email)
 		flash = "Email+verified+and+password+set"
