@@ -81,11 +81,11 @@
     <form method="POST" action="/admin/settings/require-2fa" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="r-toggle">
-        <input type="checkbox" name="require_admin_2fa" value="1" {{if .Require2FA}}checked{{end}}{{if .Require2FAEnvForced}} disabled{{end}}>
+        <input type="checkbox" name="require_admin_2fa" value="1" {{if .Require2FA}}checked{{end}}{{if or .Require2FAEnvForced (ne .Role "super_admin")}} disabled{{end}}>
         <span></span>
         Require 2FA for all admin accounts
       </label>
-      {{if not .Require2FAEnvForced}}
+      {{if and (not .Require2FAEnvForced) (eq .Role "super_admin")}}
       <div class="flex justify-end">
         <button class="r-btn-primary">Save</button>
       </div>
@@ -931,6 +931,10 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <!-- hidden input kept in sync by the card-picker JS below; Go handler reads "default_provider" -->
       <input type="hidden" id="ai-provider-input" name="default_provider" value="{{.AI.DefaultProvider}}">
+      <label class="block t-small">{{T .Lang "chat.daily"}}
+        <input type="number" name="client_daily_limit" min="0" max="2147483647" value="{{.AI.ClientDailyLimit}}" class="r-input w-full">
+        <span class="t-caption">{{T .Lang "chat.daily_hint"}}</span>
+      </label>
 
       <!-- Provider cards -->
       <div>

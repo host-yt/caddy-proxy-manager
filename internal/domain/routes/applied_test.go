@@ -1,13 +1,42 @@
 package routes
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestAdvanceRouteKeepsPushDetailsOnNode(t *testing.T) {
+	t.Setenv("HPG_ADMIN_PROXY_PORTS", "2021")
+	db := newPushTestDB(t)
+	// A literal IP passes the DNS check locally. The node admin guard refuses
+	// the unauthenticated remote URL before any network request.
+	const endpoint = "http://10.66.0.2:2019"
+	nodeID := seedNodeAndRoute(t, db, endpoint, "192.0.2.1")
+	if _, err := db.Exec(`UPDATE caddy_nodes SET public_ip='192.0.2.1', allow_unauthenticated_admin=0 WHERE id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	var routeID int64
+	if err := db.QueryRow("SELECT id FROM routes WHERE caddy_node_id=?", nodeID).Scan(&routeID); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	svc.advanceRoute(context.Background(), routeID)
+	var status, message, detail string
+	if err := db.QueryRow(`SELECT r.status, r.last_error, n.config_apply_error
+		FROM routes r JOIN caddy_nodes n ON n.id=r.caddy_node_id WHERE r.id=?`, routeID).Scan(&status, &message, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || message != PushFailedMessage || !strings.Contains(detail, endpoint) || !strings.Contains(logs.String(), endpoint) {
+		t.Fatalf("status %q, route error %q, node error %q, logs %s", status, message, detail, logs.String())
+	}
+}
 
 // TestNodeApplyStates_PerNodeTruth: one route served by two nodes, one /load
 // accepted and one refused, must report each node separately, not one verdict.

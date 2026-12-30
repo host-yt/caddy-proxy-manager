@@ -255,9 +255,22 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	unavailable := wgpeer.ErrNodeUnavailable.Error()
+	nodeQuery := `SELECT n.node_group_id FROM clients c
+		JOIN caddy_nodes n ON n.id = ?
+		WHERE c.id = ? AND n.tunnel_enabled = 1`
+	// Validate every submitted node before creation, then recheck placement
+	// against the locked node groups in the allocation transaction.
+	var grants map[int64]bool
 	var check wgpeer.PlacementCheck
 	if !all {
 		if sess.ResellerID > 0 {
+			var err error
+			grants, err = h.placementGrants(ctx, sess)
+			if err != nil || len(grants) == 0 {
+				redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+				return
+			}
 			check = func(tx *sql.Tx, groupID int64) error {
 				granted, err := resellerGrantsNodeGroup(ctx, tx, sess.ResellerID, groupID)
 				if err != nil || !granted {
@@ -266,8 +279,20 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 		} else {
+			nodeQuery += ` AND EXISTS (SELECT 1 FROM services s
+				WHERE s.client_id = c.id AND s.status = 'active' AND s.node_group_id = n.node_group_id)`
 			check = clientTunnelPlacement(ctx, clientID)
 		}
+	}
+
+	nodeAllowed := func(nodeID int64) bool {
+		db := h.DB()
+		if db == nil {
+			return false
+		}
+		var groupID int64
+		err := db.QueryRowContext(ctx, nodeQuery, nodeID, clientID).Scan(&groupID)
+		return err == nil && (grants == nil || grants[groupID])
 	}
 
 	// HA path: 2+ nodes, single keypair, one bootstrap token.
@@ -275,8 +300,8 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		var nodeIDs []int64
 		for _, s := range r.Form["node_ids"] {
 			n, err := strconv.ParseInt(s, 10, 64)
-			if err != nil || n <= 0 {
-				redirectWithFlash(w, r, "/admin/tunnels", "", wgpeer.ErrNodeUnavailable.Error())
+			if err != nil || n <= 0 || !nodeAllowed(n) {
+				redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
 				return
 			}
 			nodeIDs = append(nodeIDs, n)
@@ -288,6 +313,10 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		_, peers, token, err := h.WGPeers.CreateHA(ctx, wgpeer.CreateHAInput{
 			ClientID: clientID, NodeIDs: nodeIDs, Name: name, CheckPlacement: check,
 		})
+		if errors.Is(err, wgpeer.ErrNodeUnavailable) {
+			redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+			return
+		}
 		if err != nil {
 			redirectWithFlash(w, r, "/admin/tunnels", "", "HA create failed: "+sanitizeErr(err))
 			return
@@ -302,28 +331,23 @@ func (h *AdminHandlers) TunnelsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nodeID, err := strconv.ParseInt(r.FormValue("node_id"), 10, 64)
-	if err != nil || nodeID <= 0 {
+	rawNode := r.FormValue("node_id")
+	if rawNode == "" {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "node is required (single-node mode)")
 		return
 	}
-	// Defense in depth: ensure client + node both exist + are valid
-	// before we burn a token. Prevents enumeration through Create error
-	// messages and stops orphan rows from constraint races.
-	if db := h.DB(); db != nil {
-		var ok int
-		_ = db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM clients c
-			 JOIN caddy_nodes n ON n.id = ?
-			 WHERE c.id = ? AND n.tunnel_enabled = 1`, nodeID, clientID).Scan(&ok)
-		if ok == 0 {
-			redirectWithFlash(w, r, "/admin/tunnels", "", "create failed: "+wgpeer.ErrNodeUnavailable.Error())
-			return
-		}
+	nodeID, err := strconv.ParseInt(rawNode, 10, 64)
+	if len(r.Form["node_id"]) != 1 || err != nil || nodeID <= 0 || !nodeAllowed(nodeID) {
+		redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+		return
 	}
 	peer, token, err := h.WGPeers.Create(ctx, wgpeer.CreateInput{
 		ClientID: clientID, NodeID: nodeID, Name: name, CheckPlacement: check,
 	})
+	if errors.Is(err, wgpeer.ErrNodeUnavailable) {
+		redirectWithFlash(w, r, "/admin/tunnels", "", unavailable)
+		return
+	}
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/tunnels", "", "create failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
@@ -1067,12 +1091,12 @@ func loadClientOptions(ctx context.Context, db *sql.DB) []clientOption {
 }
 
 func (h *AdminHandlers) loadTunnelNodeOptions(ctx context.Context, db *sql.DB, sess *auth.Session, all bool) []nodeOption {
+	if sess == nil || sess.Role == "reseller" && sess.ResellerID == 0 {
+		return nil
+	}
 	query := `SELECT n.id, n.name FROM caddy_nodes n WHERE n.tunnel_enabled = 1`
 	var args []any
 	if !all {
-		if sess == nil || sess.Role == "reseller" && sess.ResellerID == 0 {
-			return nil
-		}
 		if sess.ResellerID > 0 {
 			grants, err := h.placementGrants(ctx, sess)
 			if err != nil || len(grants) == 0 {

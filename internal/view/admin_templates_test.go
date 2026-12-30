@@ -25,6 +25,7 @@ func TestSettingsTemplateExecutesAI(t *testing.T) {
 	data := map[string]any{
 		"CSRF":     "x",
 		"CSPNonce": "n",
+		"Lang":     "en",
 		"AI": map[string]any{
 			"DefaultProvider": "anthropic",
 			"Providers": []map[string]any{
