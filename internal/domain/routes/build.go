@@ -284,7 +284,8 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	        -- facts: removing the last grant must deny, not republish the route
 	        -- to the public (HPG-003). The verifier re-checks membership anyway.
 	        COALESCE(r.portal_protect,0),
-	        EXISTS(SELECT 1 FROM route_access_grants rag WHERE rag.route_id=r.id),
+	        EXISTS(SELECT 1 FROM route_access_grants rag JOIN access_groups ag ON ag.id=rag.group_id
+	                WHERE rag.route_id=r.id AND (ag.client_id IS NULL OR ag.client_id=sv.client_id)),
 	        COALESCE(r.portal_public_paths,''),
 	        COALESCE(r.upstream_external, 0), COALESCE(r.upstream_host_header, ''), COALESCE(r.proxy_secret_enc, ''),
 	        COALESCE(r.strip_path_prefix, 0), COALESCE(r.upstream_path, ''),

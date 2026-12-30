@@ -126,16 +126,23 @@ func TestBuildRoutesPortalFailClosed(t *testing.T) {
 	defer cleanupNodes()
 
 	routeID := insertFailClosedRoute(t, db, ctx, nodeID, ", portal_protect", ", 1")
-	// The portal gate needs >=1 grant, else it is intentionally not enabled.
-	_, _ = db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
+	group, err := db.ExecContext(ctx, "INSERT INTO access_groups (name) VALUES ('portal-test')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gid, err := group.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := db.ExecContext(ctx, "DELETE FROM access_groups WHERE id=?", gid); err != nil {
+			t.Error(err)
+		}
+	}()
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO route_access_grants (route_id, group_id) VALUES (?, 9999)`, routeID); err != nil {
+		`INSERT INTO route_access_grants (route_id, group_id) VALUES (?, ?)`, routeID, gid); err != nil {
 		t.Fatalf("insert grant: %v", err)
 	}
-	_, _ = db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=1")
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, "DELETE FROM route_access_grants WHERE route_id = ?", routeID)
-	})
 
 	// No PanelInternalHost/Port -> verifier unavailable.
 	svc := &Service{DB: db}

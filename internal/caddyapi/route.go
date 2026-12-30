@@ -430,6 +430,18 @@ func BuildRoute(r Route) map[string]any {
 	return withStreamCloseDelay(buildRoute(r))
 }
 
+// RoutePathMatchers returns the paths served by a prefix, or nil for all paths.
+func RoutePathMatchers(prefix string, external, strip bool) []string {
+	if prefix == "" {
+		return nil
+	}
+	// A stripped prefix must end on a segment boundary: /tok never /tokX.
+	if p := strings.TrimSuffix(prefix, "/"); external && strip && p != "" {
+		return []string{p, p + "/*"}
+	}
+	return []string{prefix + "*"}
+}
+
 func buildRoute(r Route) map[string]any {
 	r, _ = StripTenantCredentialPlaceholders(r)
 	// mTLS is a property of the TLS handshake, and srv0 also listens on :80.
@@ -441,12 +453,8 @@ func buildRoute(r Route) map[string]any {
 		r.ForceHTTPS = true
 	}
 	match := map[string]any{"host": r.Hosts}
-	if r.PathPrefix != "" {
-		match["path"] = []string{r.PathPrefix + "*"}
-		// A stripped prefix must end on a segment boundary: /tok never /tokX.
-		if p := strings.TrimSuffix(r.PathPrefix, "/"); r.External && r.StripPathPrefix && p != "" {
-			match["path"] = []string{p, p + "/*"}
-		}
+	if paths := RoutePathMatchers(r.PathPrefix, r.External, r.StripPathPrefix); len(paths) > 0 {
+		match["path"] = paths
 	}
 
 	// Fail closed: a stored custom chain the allow-list rejects may have been

@@ -109,7 +109,7 @@
           "max_domains_total": { "type": "integer", "example": 1000 },
           "rate_limit_rpm_cap": { "type": "integer", "example": 600 },
           "node_group_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
-          "features": { "type": "array", "items": { "type": "string" }, "example": ["wildcard", "external_proxy"] }
+          "features": { "type": "array", "items": { "type": "string", "enum": ["ssl", "wildcard", "websocket", "path", "external", "waf", "geo", "l4", "cache", "rate_limit", "dns01", "weighted_lb", "egress"] }, "example": ["ssl", "wildcard", "dns01"] }
         }
       },
       "Error": {
@@ -610,7 +610,7 @@
         "tags": ["Services"],
         "summary": "Create a service",
         "operationId": "serviceCreate",
-        "description": "Admin-only. Links a client to a backend IP and port range. `backend_ip` can never be set by the client.",
+        "description": "Admin-only. Links a client to a backend IP and port range. The plan must be global or owned by the client's reseller. `backend_ip` can never be set by the client.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -814,7 +814,7 @@
         "tags": ["Routes"],
         "summary": "Create a route",
         "operationId": "routeCreate",
-        "description": "Maps a domain (+ optional path prefix) to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Client and scoped admin keys create pending TXT claims. Different services may claim the same domain and path until verified. A verified hostname is reserved to its tenant across paths. Caddy config is pushed asynchronously after verification.",
+        "description": "Maps a domain and optional path prefix to an upstream port on the service's backend. `upstream_port` must be within `[allowed_port_start, allowed_port_end]`. Reseller-scoped callers and their clients need package grants for enabled features, including SSL, which defaults to enabled. Client and scoped admin keys must verify ownership with a DNS TXT record. Different services can claim the same domain and path while verification is pending. A verified hostname is reserved to its tenant across all paths. Caddy configuration is pushed asynchronously after verification. Certificate provisioning may take a few minutes.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -854,7 +854,7 @@
           },
           "400": { "description": "Invalid domain, port or route settings, including a nonpositive rate limit window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "403": { "description": "Service not yours", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Service outside scope or feature missing from package", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "409": { "description": "Verified hostname conflict, duplicate claim on this service, no node available, or plan domain limit reached", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -882,7 +882,7 @@
         "tags": ["Routes"],
         "summary": "Update a route",
         "operationId": "routeUpdate",
-        "description": "Admin-only. Updates route settings. Caddy config is resynced asynchronously after the update.",
+        "description": "Admin-only. Reseller-scoped updates require package grants for added or expanded features. Existing features may be retained or removed. Caddy config is resynced asynchronously after the update.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
@@ -928,7 +928,7 @@
           },
           "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Admin role required or feature missing from package", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "409": { "description": "Verified hostname or duplicate claim on this service", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
@@ -1832,14 +1832,15 @@
         "tags": ["Provisioning"],
         "summary": "Provision a service",
         "operationId": "provisionService",
-        "description": "FOSSBilling hook. Creates a service (backend IP + allowed port range) for a client. Idempotent on `external_ref`.",
+        "description": "FOSSBilling hook. Creates a service using a global plan or a plan owned by the client's reseller. A nonempty `external_ref` reuses the first matching service for that client.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "type": "object", "required": ["client_id", "backend_ip", "plan_id", "port_start", "port_end"], "properties": { "client_id": { "type": "integer", "format": "int64" }, "name": { "type": "string" }, "backend_ip": { "type": "string", "format": "ipv4" }, "plan_id": { "type": "integer", "format": "int64" }, "port_start": { "type": "integer" }, "port_end": { "type": "integer" }, "external_ref": { "type": "string" } } } } }
         },
         "responses": {
-          "200": { "description": "Provisioned", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceObject" } } } },
+          "200": { "description": "Existing service", "content": { "application/json": { "schema": { "type": "object", "properties": { "service_id": { "type": "integer", "format": "int64" } } } } } },
+          "201": { "description": "Service created", "content": { "application/json": { "schema": { "type": "object", "properties": { "service_id": { "type": "integer", "format": "int64" } } } } } },
           "403": { "description": "Admin key required / source IP not allowed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
@@ -1849,7 +1850,7 @@
         "tags": ["Provisioning"],
         "summary": "Provision a route",
         "operationId": "provisionRoute",
-        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service. Scoped keys require DNS TXT verification.",
+        "description": "FOSSBilling hook. Maps a domain to an upstream port on an existing service. Scoped keys require DNS TXT verification. Reseller-scoped keys also require package grants for enabled features.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
