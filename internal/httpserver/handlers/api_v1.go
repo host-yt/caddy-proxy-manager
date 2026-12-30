@@ -356,6 +356,10 @@ func (h *APIHandlers) ServiceCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
+		apiErr(w, http.StatusBadRequest, "backend_ip not allowed")
+		return
+	}
 	var extRef sql.NullString
 	if in.ExternalReference != "" {
 		extRef = sql.NullString{String: in.ExternalReference, Valid: true}

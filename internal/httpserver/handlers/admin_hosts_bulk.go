@@ -11,8 +11,10 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
+	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 // HostsBulk applies one action (enable / disable / delete) to many
@@ -321,6 +323,10 @@ func ensureAdminPlan(ctx context.Context, db *sql.DB, nodeGroupID int64) (int64,
 // service (cheap, lets the admin reuse it later). A new service counts against
 // the owning reseller's service cap, checked in the transaction that inserts it.
 func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID int64) (int64, error) {
+	return ensureAdminServiceWithResolution(ctx, db, q, clientID, backendIP, port, planID, nodeGroupID, 0, false)
+}
+
+func ensureAdminServiceWithResolution(ctx context.Context, db *sql.DB, q *quota.Service, clientID int64, backendIP string, port int, planID, nodeGroupID, viaWGPeerID int64, resolveNodeSide bool) (int64, error) {
 	var id int64
 	err := db.QueryRowContext(ctx,
 		`SELECT id FROM services WHERE client_id = ? AND backend_ip = ? AND node_group_id = ?
@@ -332,6 +338,14 @@ func ensureAdminService(ctx context.Context, db *sql.DB, q *quota.Service, clien
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
+	}
+	// Check before taking a connection for quota and insertion. Redirects
+	// use port zero and their bookkeeping service is never dialed.
+	if port > 0 {
+		err := routes.CheckNewHostBackend(ctx, db, nodeGroupID, clientID, viaWGPeerID, backendIP)
+		if err != nil && (!resolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+			return 0, err
+		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -953,13 +954,13 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	var prevRateWindow string
 	var prevRateMax int
 	if err := h.DB().QueryRowContext(ctx,
-		`SELECT r.caddy_node_id, r.service_id, s.backend_ip, r.backend_ip_override,
+		`SELECT r.caddy_node_id, r.service_id, s.client_id, s.backend_ip, r.backend_ip_override,
 		        COALESCE(r.require_client_cert, 0), COALESCE(r.dns_steering_enabled, 0),
 		        COALESCE(r.sso_strict_mode, 0),
 		        COALESCE(r.rate_enabled, 0), COALESCE(r.rate_window, ''), COALESCE(r.rate_max_events, 0)
 		 FROM routes r JOIN services s ON s.id = r.service_id
 		 WHERE r.id = ?`, id,
-	).Scan(&nodeID, &serviceID, &currentBackendIP, &prevOverride, &prevRequireClientCert, &prevDNSSteeringEnabled,
+	).Scan(&nodeID, &serviceID, &ownerClientID, &currentBackendIP, &prevOverride, &prevRequireClientCert, &prevDNSSteeringEnabled,
 		&prevSSOStrict, &prevRateEnabled, &prevRateWindow, &prevRateMax); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "route not found")
 		return
@@ -1002,33 +1003,50 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	case kind == "proxy" && backendIP != "":
 		newOverride = sql.NullString{String: backendIP, Valid: true}
 	}
-	if _, err := h.DB().ExecContext(ctx,
-		"UPDATE routes SET backend_ip_override = ? WHERE id = ?", newOverride, id); err != nil {
-		h.Logger.Warn("host update: route backend_ip_override", "route_id", id, "err", err)
-		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "backend IP update failed")
-		return
-	}
-	// Audit on EFFECTIVE-backend change. Prev = prior override if set else
-	// service backend. New = new override if set else service backend.
-	// This catches override clears (override→null falls back to service)
-	// and audits stale-override drops on kind=redirect, which the simple
-	// `backendIP != currentBackendIP` gate would silently miss.
-	prevEffective := currentBackendIP
-	if prevOverride.Valid && prevOverride.String != "" {
-		prevEffective = prevOverride.String
-	}
 	newEffective := currentBackendIP
 	if newOverride.Valid && newOverride.String != "" {
 		newEffective = newOverride.String
 	}
-	if prevEffective != newEffective {
-		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
-			UserID: actorUserID(sess), Action: "admin.route.backend_ip.change", Entity: "route",
-			EntityID: itoa64(id),
-			Meta:     map[string]any{"old": prevEffective, "new": newEffective},
-		})
+	targets := routes.HostEditTargets{PeerID: viaPeerID, ResolveNodeSide: resolveNodeSide}
+	if kind == "proxy" {
+		// A cleared override falls back to the local peer before the service.
+		if newOverride.Valid || viaPeerID == 0 {
+			targets.Backend = newEffective
+		}
+		for _, u := range newUpstreams {
+			if u.Enabled && !external {
+				targets.OtherHosts = append(targets.OtherHosts, u.Host)
+			}
+		}
+		for _, lr := range newLocationRules {
+			if lr.Action == "proxy" || lr.Action == "" {
+				targets.OtherHosts = append(targets.OtherHosts, lr.UpstreamHost)
+			}
+		}
+		if resolveNodeSide || external {
+			if dnsResolverViaWGID > 0 {
+				targets.OtherPeerIDs = append(targets.OtherPeerIDs, dnsResolverViaWGID)
+			} else if dnsResolverIP != "" && targets.Backend != "" && net.ParseIP(targets.Backend) == nil {
+				targets.OtherHosts = append(targets.OtherHosts, dnsResolverIP)
+			}
+		}
 	}
-	_ = serviceID
+	// Redirects can still dial their SSO provider.
+	if ssoProviderURL != "" {
+		if ssoViaPeerID > 0 {
+			targets.OtherPeerIDs = append(targets.OtherPeerIDs, ssoViaPeerID)
+		} else if host, _, ok := caddyapi.SSODialTarget(caddyapi.Route{SSOProviderURL: ssoProviderURL}); ok {
+			targets.OtherHosts = append(targets.OtherHosts, host)
+		}
+	}
+	if err := h.Routes.CheckHostEditTargets(ctx, id, ownerClientID, targets); err != nil {
+		msg := unresolvedHint(err, "destination screening unavailable, try again")
+		if errors.Is(err, routes.ErrForeignTunnel) || errors.Is(err, routes.ErrTunnelNotOnNode) {
+			msg = err.Error()
+		}
+		redirectWithFlash(w, r, editPath, "", msg)
+		return
+	}
 
 	var tagVal sql.NullString
 	if tag != "" {
@@ -1346,11 +1364,10 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 		return
 	}
-	// One column, same transaction: cheaper than a third copy of the
-	// 60-column UPDATE above just to carry one flag.
+	// Commit the screened override together with its peer and resolution mode.
 	if _, rerr := tx.ExecContext(ctx,
-		"UPDATE routes SET backend_resolve_node_side = ? WHERE id = ?", resolveNodeSide, id); rerr != nil {
-		h.Logger.Warn("host update: backend resolution flag", "id", id, "err", rerr)
+		"UPDATE routes SET backend_resolve_node_side = ?, backend_ip_override = ? WHERE id = ?", resolveNodeSide, newOverride, id); rerr != nil {
+		h.Logger.Warn("host update: backend", "id", id, "err", rerr)
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 		return
 	}
@@ -1382,6 +1399,18 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("host update: commit", "id", id, "err", cerr)
 		redirectWithFlash(w, r, "/admin/hosts/"+strconv.FormatInt(id, 10)+"/edit", "", "update failed")
 		return
+	}
+	// Audit only committed backend changes, including override clears.
+	prevEffective := currentBackendIP
+	if prevOverride.Valid && prevOverride.String != "" {
+		prevEffective = prevOverride.String
+	}
+	if prevEffective != newEffective {
+		audit.Write(ctx, h.DB(), h.Logger, r, audit.Entry{
+			UserID: actorUserID(sess), Action: "admin.route.backend_ip.change", Entity: "route",
+			EntityID: itoa64(id),
+			Meta:     map[string]any{"old": prevEffective, "new": newEffective},
+		})
 	}
 	// Permissive SSO is a deliberate, named exception: record who chose it,
 	// because the gate then covers only document loads.

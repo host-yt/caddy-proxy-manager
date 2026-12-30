@@ -17,6 +17,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -412,6 +413,10 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/streams", "", "could not provision admin client")
+		return
+	}
+	if err := checkStreamOwners(ctx, db, nodeID, clientID, form.BackendIP, extraUpstreams); err != nil {
+		redirectWithFlash(w, r, "/admin/streams", "", err.Error())
 		return
 	}
 	planID, err := ensureAdminPlan(ctx, db, nodeGroupID)
@@ -921,7 +926,7 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 		ProxyProtoIn: ppIn, ProxyProtoOut: ppOut, ProxyProtoTrusted: joinCSV(ppTrusted),
 		CIDRAllow: joinCSV(cidrAllow), CIDRDeny: joinCSV(cidrDeny),
 		Dest: dest, ServiceBackendIP: cur.serviceBackendIP, ListenPort: listenPort, NodeID: cur.nodeID,
-		Protocol: cur.protocol,
+		Protocol: cur.protocol, ClientID: cur.clientID,
 	}
 	// Screening runs inside the save, so a quarantine can only lift together
 	// with a destination that actually passes it.
@@ -1080,6 +1085,7 @@ type streamUpdate struct {
 	Dest              streamDestination
 	ListenPort        int
 	NodeID            int64
+	ClientID          int64
 	Protocol          string // the stream's own; edits never change it
 	// ServiceBackendIP is services.backend_ip; the per-stream override is only
 	// stored when the destination differs, so shared services stay untouched.
@@ -1089,6 +1095,7 @@ type streamUpdate struct {
 // streamCurrent is the stored state the edit and re-check paths start from.
 type streamCurrent struct {
 	nodeID           int64
+	clientID         int64
 	protocol         string
 	listenPort       int
 	serviceBackendIP string
@@ -1111,9 +1118,32 @@ func loadInfraOrFail(ctx context.Context, db *sql.DB, logger *slog.Logger) (*str
 	return infra, nil
 }
 
+// A stream pool replaces the single backend. Check the same pinned addresses
+// as screenOwnedStreamSet, without resolving an upstream a second time.
+func checkStreamOwners(ctx context.Context, db *sql.DB, nodeID, clientID int64, backend string, pinned []upstreamEntry) error {
+	hosts := make([]string, 0, len(pinned))
+	if len(pinned) == 0 {
+		hosts = append(hosts, backend)
+	}
+	for _, u := range pinned {
+		host, _, err := net.SplitHostPort(u.Address)
+		if err != nil {
+			return err
+		}
+		hosts = append(hosts, host)
+	}
+	if err := routes.CheckNodeBackends(ctx, db, nodeID, clientID, hosts...); err != nil {
+		if errors.Is(err, routes.ErrForeignTunnel) {
+			return err
+		}
+		return errors.New("destination screening unavailable, try again")
+	}
+	return nil
+}
+
 // screenStreamDestination is the single write-path policy for a whole stream
 // destination. Nothing may clear a quarantine without this returning nil.
-func screenStreamDestination(ctx context.Context, infra *streamguard.InfraTargets, logger *slog.Logger, d streamDestination) ([]upstreamEntry, error) {
+func screenStreamDestination(ctx context.Context, db *sql.DB, infra *streamguard.InfraTargets, logger *slog.Logger, nodeID, clientID int64, d streamDestination) ([]upstreamEntry, error) {
 	if d.UpstreamPort <= 0 || d.UpstreamPort > 65535 {
 		return nil, fmt.Errorf("upstream port %d is out of range", d.UpstreamPort)
 	}
@@ -1127,7 +1157,14 @@ func screenStreamDestination(ctx context.Context, infra *streamguard.InfraTarget
 	if err := infra.ScreenTarget(d.UpstreamPort, d.BackendIP); err != nil {
 		return nil, fmt.Errorf("backend %v", err)
 	}
-	return screenStreamUpstreamsWith(ctx, infra, logger, d.Upstreams)
+	pinned, err := screenStreamUpstreamsWith(ctx, infra, logger, d.Upstreams)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStreamOwners(ctx, db, nodeID, clientID, d.BackendIP, pinned); err != nil {
+		return nil, err
+	}
+	return pinned, nil
 }
 
 // loadStreamDestination reads the stored destination plus quarantine state.
@@ -1136,13 +1173,13 @@ func loadStreamDestination(ctx context.Context, db *sql.DB, id int64) (streamCur
 	var override string
 	var quarantined int
 	err := db.QueryRowContext(ctx,
-		`SELECT sr.caddy_node_id, sr.protocol, sr.listen_port, sr.upstream_port, sv.backend_ip,
+		`SELECT sr.caddy_node_id, sv.client_id, sr.protocol, sr.listen_port, sr.upstream_port, sv.backend_ip,
 		        COALESCE(sr.backend_ip_override,''),
 		        CASE WHEN sr.quarantined_at IS NOT NULL THEN 1 ELSE 0 END,
 		        COALESCE(sr.quarantine_reason,'')
 		   FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
 		  WHERE sr.id = ?`, id).Scan(
-		&c.nodeID, &c.protocol, &c.listenPort, &c.dest.UpstreamPort, &c.serviceBackendIP, &override, &quarantined, &c.reason)
+		&c.nodeID, &c.clientID, &c.protocol, &c.listenPort, &c.dest.UpstreamPort, &c.serviceBackendIP, &override, &quarantined, &c.reason)
 	if err != nil {
 		return c, err
 	}
@@ -1160,9 +1197,10 @@ func loadStreamDestination(ctx context.Context, db *sql.DB, id int64) (streamCur
 	defer rows.Close()
 	for rows.Next() {
 		var u upstreamEntry
-		if err := rows.Scan(&u.Address, &u.Weight); err == nil {
-			c.dest.Upstreams = append(c.dest.Upstreams, u)
+		if err := rows.Scan(&u.Address, &u.Weight); err != nil {
+			return c, err
 		}
+		c.dest.Upstreams = append(c.dest.Upstreams, u)
 	}
 	return c, rows.Err()
 }
@@ -1175,7 +1213,7 @@ func saveStreamUpdate(ctx context.Context, db *sql.DB, logger *slog.Logger, id i
 	if err != nil {
 		return err
 	}
-	upstreams, err := screenStreamDestination(ctx, infra, logger, u.Dest)
+	upstreams, err := screenStreamDestination(ctx, db, infra, logger, u.NodeID, u.ClientID, u.Dest)
 	if err != nil {
 		return err
 	}
@@ -1232,7 +1270,7 @@ func recheckStreamQuarantine(ctx context.Context, db *sql.DB, logger *slog.Logge
 	if err != nil {
 		return false, "", err
 	}
-	if _, screenErr := screenStreamDestination(ctx, infra, logger, cur.dest); screenErr != nil {
+	if _, screenErr := screenStreamDestination(ctx, db, infra, logger, cur.nodeID, cur.clientID, cur.dest); screenErr != nil {
 		reason := screenErr.Error()
 		if len(reason) > 255 {
 			reason = reason[:255]

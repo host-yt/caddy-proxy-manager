@@ -261,7 +261,14 @@ func (h *AdminHandlers) runNpmImport(r *http.Request, backup npmBackup, dryRun b
 	// A dry run still needs the node lookup to say whether an import is
 	// possible at all, but must not create the admin client/plan/service rows
 	// a real import would.
-	if !dryRun {
+	if dryRun {
+		// A new self-client owns no peers. An existing one may own the target.
+		err = db.QueryRowContext(ctx, "SELECT id FROM clients WHERE user_id = ?", sess.UserID).Scan(&clientID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			result.Errors = append(result.Errors, "admin client lookup failed")
+			return result
+		}
+	} else {
 		clientID, err = ensureAdminClient(ctx, db, sess.UserID, sess.ResellerID)
 		if err != nil {
 			h.Logger.Warn("npm import: admin client setup failed", "err", err)
@@ -315,7 +322,12 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 			continue
 		}
 		// SSRF: refuse forward hosts that resolve to loopback/link-local/metadata.
-		if err := screenBackendHost(ctx, db, ph.ForwardHost, ph.ForwardPort); err != nil {
+		err := screenBackendHost(ctx, db, ph.ForwardHost, ph.ForwardPort)
+		if err == nil && dryRun {
+			// A real import checks this before reserving service quota.
+			err = routes.CheckServiceBackend(ctx, db, 0, nodeGroupID, clientID, ph.ForwardHost)
+		}
+		if err != nil {
 			result.add(kind, name, npmActionSkipped, fmt.Sprintf("forward host %s rejected: %s", ph.ForwardHost, err))
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", ph.ForwardHost, err))
 			continue

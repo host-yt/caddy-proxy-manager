@@ -226,21 +226,12 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 	}
 	nodeID := primaryNode
 
-	// Tunnel guard: peer must belong to the owning client and cover the
-	// placed node (directly or via its peer group), else Caddy would dial
-	// through a nonexistent wg interface. Returns peer IP for the override
-	// dedupe below.
+	// Recheck the selected peer on the actual primary and fan-out nodes.
 	var tunnelPeerIP string
 	if in.ViaWGPeerID > 0 {
-		if err := s.DB.QueryRowContext(ctx,
-			`SELECT COALESCE(p_base.assigned_ip,'') FROM customer_wg_peer p_base
-			  WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
-			    AND EXISTS (SELECT 1 FROM customer_wg_peer p_use
-			                 WHERE p_use.status <> 'revoked' AND p_use.node_id = ? AND p_use.client_id = p_base.client_id
-			                   AND (p_use.id = p_base.id OR
-			                        (p_base.peer_group_id IS NOT NULL AND p_use.peer_group_id = p_base.peer_group_id)))`,
-			in.ViaWGPeerID, ownerClient, nodeID).Scan(&tunnelPeerIP); err != nil {
-			return 0, ErrTunnelNotOnNode
+		tunnelPeerIP, err = checkTunnelPlacement(ctx, s.DB, ownerClient, in.ViaWGPeerID, allNodes)
+		if err != nil {
+			return 0, err
 		}
 	}
 
@@ -255,7 +246,7 @@ func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (i
 		}
 		if target != "" {
 			err := CheckServiceBackend(ctx, s.DB, in.ServiceID, nodeGroupID, ownerClient, target)
-			if err != nil && !(in.BackendResolveNodeSide && errors.Is(err, streamguard.ErrUnresolved)) {
+			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
 				return 0, err
 			}
 		}

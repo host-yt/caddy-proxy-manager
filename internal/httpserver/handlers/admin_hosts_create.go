@@ -330,7 +330,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		form.BackendIP = peerIP
 	}
-	serviceID, err := ensureAdminService(ctx, db, h.Quota, clientID, form.BackendIP, port, planID, nodeGroupID)
+	serviceID, err := ensureAdminServiceWithResolution(ctx, db, h.Quota, clientID, form.BackendIP, port, planID, nodeGroupID, viaWGPeerID, form.ResolveNodeSide)
 	if err != nil {
 		h.Logger.Error("admin hosts: ensure service", "err", err)
 		h.renderHostsNewErr(w, r, form, "could not provision admin service")

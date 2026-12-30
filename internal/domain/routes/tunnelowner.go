@@ -64,8 +64,13 @@ func sameTunnelAddr(host, peer string) bool {
 	return a.IsValid() && tunnelAddr(host) == a
 }
 
+// Service writes may already hold SQLite's only connection in a transaction.
+type tunnelQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 // Revoked peers count until the node drops their allocation.
-func loadTunnelOwners(ctx context.Context, db *sql.DB, query string, args ...any) (tunnelOwners, error) {
+func loadTunnelOwners(ctx context.Context, db tunnelQuerier, query string, args ...any) (tunnelOwners, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -93,27 +98,55 @@ func nodeTunnelOwners(ctx context.Context, db *sql.DB, nodeID int64) (tunnelOwne
 		`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id = ?`, nodeID)
 }
 
+// CheckNodeBackends checks a stream's pinned destinations on its serving node.
+func CheckNodeBackends(ctx context.Context, db *sql.DB, nodeID, clientID int64, hosts ...string) error {
+	owners, err := nodeTunnelOwners(ctx, db, nodeID)
+	if err != nil {
+		return err
+	}
+	for _, host := range hosts {
+		if err := owners.check(ctx, clientID, host); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var tunnelLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
+type hostLookup func(context.Context, string) ([]netip.Addr, error)
+
+func lookupTunnelHost(ctx context.Context, host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, pinLookupTimeout)
+	defer cancel()
+	return tunnelLookup(ctx, host)
+}
+
+func (owners tunnelOwners) check(ctx context.Context, clientID int64, host string) error {
+	return owners.checkHost(ctx, lookupTunnelHost, clientID, host)
+}
+
 // Check the actual pin when available. Names that stay names must pass for
 // every address the panel sees, even when a node also resolves them.
-func (owners tunnelOwners) check(ctx context.Context, clientID int64, host string) error {
+func (owners tunnelOwners) checkHost(ctx context.Context, lookup hostLookup, clientID int64, host string) error {
 	host = strings.TrimSpace(host)
 	if len(owners) == 0 || host == "" {
 		return nil
 	}
 	addrs := []netip.Addr{tunnelAddr(host)}
 	if !addrs[0].IsValid() {
-		ctx, cancel := context.WithTimeout(ctx, pinLookupTimeout)
-		defer cancel()
 		var err error
-		addrs, err = tunnelLookup(ctx, host)
+		addrs, err = lookup(ctx, host)
 		if err != nil || len(addrs) == 0 {
 			return streamguard.ErrUnresolved
 		}
 	}
+	return owners.checkAddrs(clientID, addrs)
+}
+
+func (owners tunnelOwners) checkAddrs(clientID int64, addrs []netip.Addr) error {
 	for _, a := range addrs {
 		if owner, ok := owners[a.WithZone("").Unmap()]; ok && (owner == 0 || owner != clientID) {
 			return ErrForeignTunnel
@@ -122,9 +155,145 @@ func (owners tunnelOwners) check(ctx context.Context, clientID int64, host strin
 	return nil
 }
 
+// checkTunnelPlacement returns the selected address used for override
+// deduplication. Each placement dials its own member, whose allocation can
+// conflict only with another client on that same node.
+func checkTunnelPlacement(ctx context.Context, db *sql.DB, clientID, peerID int64, nodes []int64) (string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT p_base.assigned_ip, p_use.node_id, p_use.assigned_ip, other.assigned_ip
+		  FROM customer_wg_peer p_base
+		  JOIN customer_wg_peer p_use ON p_use.client_id = p_base.client_id
+		   AND p_use.status <> 'revoked'
+		   AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
+		  LEFT JOIN customer_wg_peer other ON other.node_id = p_use.node_id
+		   AND other.client_id <> p_use.client_id
+		 WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'`, peerID, clientID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	covered := make(map[int64]bool, len(nodes))
+	for _, id := range nodes {
+		covered[id] = false
+	}
+	var base string
+	for rows.Next() {
+		var nodeID int64
+		var local string
+		var other sql.NullString
+		if err := rows.Scan(&base, &nodeID, &local, &other); err != nil {
+			return "", err
+		}
+		if _, placed := covered[nodeID]; !placed {
+			continue
+		}
+		if !tunnelAddr(local).IsValid() {
+			return "", ErrTunnelNotOnNode
+		}
+		if sameTunnelAddr(other.String, local) {
+			return "", ErrForeignTunnel
+		}
+		covered[nodeID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	for _, ok := range covered {
+		if !ok {
+			return "", ErrTunnelNotOnNode
+		}
+	}
+	return base, nil
+}
+
+// HostEditTargets separates the backend that can follow a local tunnel member
+// from independent addresses that stay the same on every copy of the route.
+type HostEditTargets struct {
+	Backend         string
+	PeerID          int64
+	ResolveNodeSide bool
+	OtherHosts      []string
+	OtherPeerIDs    []int64
+}
+
+// CheckHostEditTargets uses the existing placements, including fan-out nodes
+// outside the service's current group. A sibling route may be placed elsewhere.
+func (s *Service) CheckHostEditTargets(ctx context.Context, routeID, clientID int64, targets HostEditTargets) error {
+	if targets.PeerID > 0 || len(targets.OtherPeerIDs) > 0 {
+		nodes, err := s.routeNodes(ctx, clientID, routeID)
+		if err != nil {
+			return err
+		}
+		if targets.PeerID > 0 {
+			base, err := checkTunnelPlacement(ctx, s.DB, clientID, targets.PeerID, nodes)
+			if err != nil {
+				return err
+			}
+			if sameTunnelAddr(targets.Backend, base) || tunnelBackendDial(false, targets.ResolveNodeSide, targets.Backend, base) != targets.Backend {
+				targets.Backend = ""
+			}
+		}
+		for _, peerID := range targets.OtherPeerIDs {
+			if peerID != targets.PeerID {
+				if _, err := checkTunnelPlacement(ctx, s.DB, clientID, peerID, nodes); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if targets.Backend == "" && len(targets.OtherHosts) == 0 {
+		return nil
+	}
+	owners, err := loadTunnelOwners(ctx, s.DB,
+		`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id IN (
+		   SELECT caddy_node_id FROM routes WHERE id = ?
+		   UNION SELECT node_id FROM route_node_assignments WHERE route_id = ?
+		 )`, routeID, routeID)
+	if err != nil {
+		return err
+	}
+	lookup := newBuildLookup()
+	for _, host := range append(targets.OtherHosts, targets.Backend) {
+		err := owners.checkHost(ctx, lookup, clientID, host)
+		if err != nil && (!targets.ResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckNewHostBackend checks the bookkeeping service before insertion. Only
+// the selected peer's own address stands for a different address per node.
+// Create repeats the placement check because capacity may have changed.
+func CheckNewHostBackend(ctx context.Context, db *sql.DB, groupID, clientID, peerID int64, host string) error {
+	if peerID > 0 {
+		_, nodes, _, err := nodePlacement(ctx, db, groupID)
+		if err != nil {
+			return err
+		}
+		base, err := checkTunnelPlacement(ctx, db, clientID, peerID, nodes)
+		if err != nil {
+			return err
+		}
+		if sameTunnelAddr(host, base) {
+			return nil
+		}
+	}
+	return CheckServiceBackend(ctx, db, 0, groupID, clientID, host)
+}
+
 // CheckServiceBackend covers a prospective group as well as existing placements.
 // For a new service pass a zero serviceID. A zero groupID keeps the current group.
-func CheckServiceBackend(ctx context.Context, db *sql.DB, serviceID, groupID, clientID int64, host string) error {
+func CheckServiceBackend(ctx context.Context, db tunnelQuerier, serviceID, groupID, clientID int64, host string) error {
+	if serviceID == 0 {
+		owners, err := loadTunnelOwners(ctx, db,
+			`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id IN (
+			   SELECT id FROM caddy_nodes WHERE node_group_id = ?)`, groupID)
+		if err != nil {
+			return err
+		}
+		return owners.check(ctx, clientID, host)
+	}
 	owners, err := loadTunnelOwners(ctx, db,
 		`SELECT assigned_ip, client_id FROM customer_wg_peer WHERE node_id IN (
 		   SELECT id FROM caddy_nodes WHERE node_group_id = COALESCE(NULLIF(?, 0),

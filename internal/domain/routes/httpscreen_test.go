@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +14,18 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
-func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin pinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
-	return screenOwnedHTTPSet(context.Background(), infra, built, ids, pin, nil, nil)
+type testPinFunc func(string, int) (string, error)
+
+func screenHTTPSet(infra *streamguard.InfraTargets, built []caddyapi.Route, ids []int64, pin testPinFunc) ([]caddyapi.Route, []int64, []httpDrop) {
+	resolve := func(_ context.Context, _ *streamguard.InfraTargets, _ hostLookup, host string, port int) (pinEntry, error) {
+		addr, err := pin(host, port)
+		return pinEntry{addr: addr}, err
+	}
+	out, outIDs, drops, err := screenOwnedHTTPSet(context.Background(), infra, built, ids, resolve, nil, nil)
+	if err != nil {
+		panic(err) // These fixtures have no blocking lookups or cancellation.
+	}
+	return out, outIDs, drops
 }
 
 // noPin stands in for a resolver that is never consulted (IP-literal fixtures).
@@ -245,36 +256,35 @@ func TestScreenHTTPSetKeepsNamesTheNodeResolves(t *testing.T) {
 // the last screened address keeps being emitted.
 func TestPinHTTPTargetFreezesLastScreenedAddress(t *testing.T) {
 	infra := screenTestInfra(t)
-	pinnedAddrs.Lock()
-	pinnedAddrs.m = map[string]pinEntry{}
-	pinnedAddrs.Unlock()
+	resetPinCache()
+	t.Cleanup(resetPinCache)
 
 	calls := 0
-	orig := pinResolve
-	pinResolve = func(_ context.Context, _ *streamguard.InfraTargets, host string, _ int) (string, error) {
+	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
 		calls++
 		if calls == 1 {
-			return "198.51.100.10", nil
+			return []netip.Addr{netip.MustParseAddr("198.51.100.10")}, nil
 		}
-		return "", fmt.Errorf("%w: %s", streamguard.ErrUnresolved, host)
+		return nil, fmt.Errorf("%w: %s", streamguard.ErrUnresolved, host)
 	}
-	t.Cleanup(func() { pinResolve = orig })
 
-	got, err := pinHTTPTarget(context.Background(), infra, "app.tenant.example", 443, nil)
-	if err != nil || got != "198.51.100.10" {
-		t.Fatalf("first pin: %q %v", got, err)
+	svc := &Service{}
+	got, err := svc.pinHTTPTarget(t.Context(), infra, lookup, "app.tenant.example", 443)
+	if err != nil || got.addr != "198.51.100.10" {
+		t.Fatalf("first pin: %q %v", got.addr, err)
 	}
 	// Age the entry past the freshness window so the failing lookup is reached.
 	pinnedAddrs.Lock()
-	pinnedAddrs.m["app.tenant.example|443"] = pinEntry{addr: "198.51.100.10", at: time.Now().Add(-time.Hour)}
+	got.at = time.Now().Add(-time.Hour)
+	pinnedAddrs.m["app.tenant.example|443"] = got
 	pinnedAddrs.Unlock()
 
-	got, err = pinHTTPTarget(context.Background(), infra, "app.tenant.example", 443, nil)
-	if err != nil || got != "198.51.100.10" {
-		t.Fatalf("resolution failure must keep the screened address, got %q %v", got, err)
+	got, err = svc.pinHTTPTarget(t.Context(), infra, lookup, "app.tenant.example", 443)
+	if err != nil || got.addr != "198.51.100.10" || calls != 2 {
+		t.Fatalf("resolution failure must keep the screened address, got %q %v, calls=%d", got.addr, err, calls)
 	}
 	// A name with no screened address on record stays refused.
-	if _, err := pinHTTPTarget(context.Background(), infra, "never-seen.tenant.example", 443, nil); err == nil {
+	if _, err := svc.pinHTTPTarget(t.Context(), infra, lookup, "never-seen.tenant.example", 443); err == nil {
 		t.Error("an unknown name that does not resolve must not be authorised")
 	}
 }

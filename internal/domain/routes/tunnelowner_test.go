@@ -3,13 +3,251 @@ package routes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
+
+func TestBuildSharesDNSAnswersButChecksEachOwner(t *testing.T) {
+	resetPinCache()
+	prev := tunnelLookup
+	t.Cleanup(func() {
+		tunnelLookup = prev
+		resetPinCache()
+	})
+	peer := netip.MustParseAddr("100.96.0.7")
+	var mu sync.Mutex
+	calls := map[string]int{}
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		calls[host]++
+		mu.Unlock()
+		if host == "missing.example" {
+			return nil, context.DeadlineExceeded
+		}
+		return []netip.Addr{peer}, nil
+	}
+	built := []caddyapi.Route{
+		{UpstreamIP: "shared.example", UpstreamPort: 80, ResolveNodeSide: true},
+		{UpstreamIP: "shared.example", UpstreamPort: 443},
+		{UpstreamIP: "missing.example", UpstreamPort: 80, ResolveNodeSide: true},
+		{UpstreamIP: "missing.example", UpstreamPort: 443},
+	}
+	svc := &Service{}
+	for build := 1; build <= 2; build++ {
+		out, _, drops, err := screenOwnedHTTPSet(t.Context(), streamguard.New(), built, []int64{1, 2, 3, 4},
+			svc.pinHTTPTarget, tunnelOwners{peer: 1}, map[int64]int64{1: 1, 2: 2, 3: 1, 4: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(drops) != 2 || !errors.Is(drops[0].cause, ErrForeignTunnel) || !errors.Is(drops[1].cause, streamguard.ErrUnresolved) ||
+			out[0].TargetRejected || !out[1].TargetRejected || out[2].TargetRejected || !out[3].TargetRejected {
+			t.Fatalf("build %d: unexpected decisions: %+v", build, drops)
+		}
+		if calls["shared.example"] != build || calls["missing.example"] != build {
+			t.Fatalf("build %d: lookups = %v", build, calls)
+		}
+	}
+}
+
+func TestBuildSlowNamesDoNotStarveBackendOrSSO(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resetPinCache()
+		prev := tunnelLookup
+		t.Cleanup(func() {
+			tunnelLookup = prev
+			resetPinCache()
+		})
+		tunnelLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case "app.example":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+			case "sso.example":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.6")}, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		built := []caddyapi.Route{
+			{UpstreamIP: "slow-a.example", UpstreamPort: 80},
+			{UpstreamIP: "slow-b.example", UpstreamPort: 80},
+			{UpstreamIP: "app.example", UpstreamPort: 80, SSOProviderURL: "https://sso.example"},
+		}
+		start := time.Now()
+		svc := &Service{}
+		out, ids, drops, err := screenOwnedHTTPSet(t.Context(), streamguard.New(), built, []int64{1, 2, 3},
+			svc.pinHTTPTarget, nil, nil)
+		if err != nil || time.Since(start) != pinLookupTimeout {
+			t.Fatalf("screen took %v, err=%v", time.Since(start), err)
+		}
+		if !slices.Equal(ids, []int64{1, 2, 3}) || len(drops) != 2 || !out[0].TargetRejected || !out[1].TargetRejected ||
+			out[2].TargetRejected || out[2].UpstreamIP != "10.0.0.5" || out[2].SSOResolver != "10.0.0.6" {
+			t.Fatalf("expected only the two slow names to fail: ids=%v drops=%+v", ids, drops)
+		}
+	})
+}
+
+func TestBuildSlowPoolAndLocationsShareWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resetPinCache()
+		prev := tunnelLookup
+		t.Cleanup(func() {
+			tunnelLookup = prev
+			resetPinCache()
+		})
+		tunnelLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			if host == "good.example" {
+				return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		built := []caddyapi.Route{
+			{UpstreamIP: "10.0.0.1", UpstreamPort: 80,
+				Upstreams: []caddyapi.Upstream{
+					{Host: "slow-a.example", Port: 80}, {Host: "good.example", Port: 80},
+					{Host: "slow-b.example", Port: 80}, {Host: "10.0.0.6", Port: 80},
+				},
+				LocationRules: []caddyapi.LocationRule{
+					{Path: "/slow", UpstreamHost: "slow-c.example", UpstreamPort: 80},
+					{Path: "/fast", Action: "proxy", UpstreamHost: "good.example", UpstreamPort: 81},
+				}},
+			{UpstreamIP: "good.example", UpstreamPort: 443},
+		}
+		start := time.Now()
+		out, ids, drops, err := screenOwnedHTTPSet(t.Context(), streamguard.New(), built, []int64{1, 2},
+			(&Service{}).pinHTTPTarget, nil, nil)
+		if err != nil || time.Since(start) != pinLookupTimeout || !slices.Equal(ids, []int64{1, 2}) {
+			t.Fatalf("screen took %v, ids=%v err=%v", time.Since(start), ids, err)
+		}
+		if len(drops) != 3 || drops[0].part != "upstream" || drops[1].part != "upstream" || drops[2].part != "location rule" {
+			t.Fatalf("unexpected drops: %+v", drops)
+		}
+		r := out[0]
+		if r.TargetRejected || len(r.Upstreams) != 2 || r.Upstreams[0].Host != "10.0.0.5" || r.Upstreams[1].Host != "10.0.0.6" ||
+			len(r.LocationRules) != 2 || r.LocationRules[0].Action != "block" || r.LocationRules[1].UpstreamHost != "10.0.0.5" ||
+			out[1].TargetRejected || out[1].UpstreamIP != "10.0.0.5" {
+			t.Fatal("timeouts affected healthy targets or changed their order")
+		}
+	})
+}
+
+func TestBuildDNSBudgetOnlyStopsLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resetPinCache()
+		t.Cleanup(resetPinCache)
+		prev := tunnelLookup
+		t.Cleanup(func() { tunnelLookup = prev })
+		var mu sync.Mutex
+		active, peak := 0, 0
+		tunnelLookup = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+			mu.Lock()
+			active++
+			peak = max(peak, active)
+			mu.Unlock()
+			<-ctx.Done()
+			mu.Lock()
+			active--
+			mu.Unlock()
+			return nil, ctx.Err()
+		}
+		built := make([]caddyapi.Route, 0, 3*buildDNSWorkers+3)
+		for i := range 3 * buildDNSWorkers {
+			built = append(built, caddyapi.Route{
+				UpstreamIP: fmt.Sprintf("slow-%d.example", i), UpstreamPort: 443,
+			})
+		}
+		built = append(built, caddyapi.Route{UpstreamIP: "uncached.example", UpstreamPort: 80},
+			caddyapi.Route{UpstreamIP: "unchecked.example", UpstreamPort: 80, ResolveNodeSide: true},
+			caddyapi.Route{UpstreamIP: "10.0.0.8", UpstreamPort: 80})
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		start := time.Now()
+		svc := &Service{}
+		out, ids, drops, err := screenOwnedHTTPSet(ctx, streamguard.New(), built, nil, svc.pinHTTPTarget,
+			tunnelOwners{netip.MustParseAddr("100.96.0.7"): 2}, nil)
+		if elapsed := time.Since(start); elapsed != buildDNSBudget || ctx.Err() != nil || peak != buildDNSWorkers || active != 0 {
+			t.Fatalf("DNS spent %v, peak=%d active=%d, push context: %v", elapsed, peak, active, ctx.Err())
+		}
+		if err != nil || len(out) != len(built) || len(drops) != len(built)-1 ||
+			out[len(out)-1].TargetRejected || out[len(out)-1].UpstreamIP != "10.0.0.8" {
+			t.Fatalf("budget expired: routes=%d ids=%v drops=%v err=%v", len(out), ids, drops, err)
+		}
+		for i, drop := range drops {
+			if !out[i].TargetRejected || !errors.Is(drop.cause, streamguard.ErrUnresolved) {
+				t.Fatalf("unchecked backend %s: %v", out[i].UpstreamIP, drop.cause)
+			}
+		}
+		cancel()
+		out, ids, drops, err = screenOwnedHTTPSet(ctx, streamguard.New(), built, nil, svc.pinHTTPTarget, nil, nil)
+		if !errors.Is(err, context.Canceled) || out != nil || ids != nil || drops != nil {
+			t.Fatalf("cancelled push returned routes=%d ids=%v drops=%v err=%v", len(out), ids, drops, err)
+		}
+	})
+}
+
+func TestMixedHTTPSPoolRechecksAllCachedAnswers(t *testing.T) {
+	resetPinCache()
+	prev := tunnelLookup
+	t.Cleanup(func() {
+		tunnelLookup = prev
+		resetPinCache()
+	})
+	peer := netip.MustParseAddr("100.96.0.7")
+	var mu sync.Mutex
+	calls := 0
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls > 2 {
+			return nil, context.DeadlineExceeded
+		}
+		if host == "a.example" {
+			return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("::ffff:100.96.0.7")}, nil
+		}
+		return []netip.Addr{netip.MustParseAddr("10.0.0.6")}, nil
+	}
+	svc := &Service{}
+	infra := streamguard.New()
+	built := []caddyapi.Route{{
+		UpstreamIP: "10.0.0.9", UpstreamPort: 443, UpstreamScheme: "https",
+		Upstreams: []caddyapi.Upstream{{Host: "a.example", Port: 443}, {Host: "b.example", Port: 443}},
+	}}
+	check := func(owner int64, wantMembers, wantCalls int) {
+		t.Helper()
+		out, _, drops, err := screenOwnedHTTPSet(t.Context(), infra, built, []int64{1}, svc.pinHTTPTarget,
+			tunnelOwners{peer: owner}, map[int64]int64{1: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := out[0]
+		if calls != wantCalls || r.TargetRejected || r.PinnedSNI != "" || len(r.Upstreams) != wantMembers ||
+			r.Upstreams[wantMembers-1].Host != "b.example" || (wantMembers == 2 && r.Upstreams[0].Host != "a.example") {
+			t.Fatalf("calls=%d, members=%+v, drops=%+v", calls, r.Upstreams, drops)
+		}
+	}
+	check(1, 2, 2)
+	check(2, 1, 2) // only the non-pinned answer became foreign
+	pinnedAddrs.Lock()
+	for key, entry := range pinnedAddrs.m {
+		entry.at = time.Now().Add(-time.Hour)
+		pinnedAddrs.m[key] = entry
+	}
+	pinnedAddrs.Unlock()
+	check(1, 2, 4) // both DNS refreshes failed
+	check(2, 1, 6)
+	infra.Add(peer.String())
+	check(1, 1, 8) // a new deny-set entry also applies during an outage
+}
 
 // A cached DNS answer can outlive the peer allocation it was checked against.
 func TestBuildTunnelOwnerRechecksPinnedOverride(t *testing.T) {
@@ -19,13 +257,13 @@ func TestBuildTunnelOwnerRechecksPinnedOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	resetPinCache()
-	prev := pinResolve
+	prev := tunnelLookup
 	t.Cleanup(func() {
-		pinResolve = prev
+		tunnelLookup = prev
 		resetPinCache()
 	})
-	pinResolve = func(context.Context, *streamguard.InfraTargets, string, int) (string, error) {
-		return "100.96.0.7", nil
+	tunnelLookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("100.96.0.7")}, nil
 	}
 	svc := &Service{DB: db, Logger: slog.Default()}
 	for _, tc := range []struct {

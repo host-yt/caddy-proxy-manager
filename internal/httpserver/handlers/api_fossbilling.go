@@ -264,6 +264,10 @@ func (h *FOSSBillingHandlers) ProvisionService(w http.ResponseWriter, r *http.Re
 		fbErr(w, http.StatusBadRequest, "plan not found")
 		return
 	}
+	if err := routes.CheckServiceBackend(ctx, db, 0, nodeGroupID, in.ClientID, in.BackendIP); err != nil {
+		fbErr(w, http.StatusBadRequest, "backend_ip not allowed")
+		return
+	}
 
 	var extRef sql.NullString
 	if in.ExternalRef != "" {
