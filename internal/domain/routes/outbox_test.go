@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -160,6 +161,94 @@ func TestOutbox_NewerRequestSurvivesInflightPush(t *testing.T) {
 	}
 	if _, ok := readPending(t, db, nodeID); !ok && loadCount.Load() < 2 {
 		t.Fatal("newer request settled by the older push")
+	}
+}
+
+func TestOutbox_CancelledPushBeforeSnapshotDoesNotOpenConnection(t *testing.T) {
+	// sql.Open is lazy. A detached query here could take a SQLite read
+	// lock while the next service lifecycle transaction is committing.
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := outboxSvc(db).pushNodeConfig(cancelledCtx(), 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("push error = %v, want context.Canceled", err)
+	}
+	if got := db.Stats().OpenConnections; got != 0 {
+		t.Fatalf("cancelled push opened %d connections, want 0", got)
+	}
+}
+
+func TestOutbox_ExpiredPushBacksOffOnlyItsSnapshot(t *testing.T) {
+	db := newPushTestDB(t)
+	id := seedNodeAndRoute(t, db, "http://127.0.0.1:1", "timeout.example")
+	svc := outboxSvc(db)
+	svc.SchedulePush(id)
+	seq := svc.pendingSeq(t.Context(), id)
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	svc.settlePending(ctx, id, seq, ctx.Err())
+	r, ok := readPending(t, db, id)
+	if !ok || r.attempts != 1 || r.lastErr.String != ctx.Err().Error() || !r.next.After(time.Now()) {
+		t.Fatalf("expired push: %+v", r)
+	}
+	svc.SchedulePush(id)
+	next, _ := readPending(t, db, id)
+	svc.settlePending(t.Context(), id, seq, ctx.Err())
+	if got, _ := readPending(t, db, id); got != next {
+		t.Fatalf("late failure changed newer marker: %+v", got)
+	}
+}
+
+func TestOutbox_UnfinishedPinsAfterSuccessfulLoad(t *testing.T) {
+	db := newPushTestDB(t)
+	ctx := t.Context()
+	srv, loads := countingNode(t, http.StatusOK)
+	id := seedNodeAndRoute(t, db, srv.URL, "pins.example")
+	svc := outboxSvc(db)
+	np, err := svc.buildNodePush(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	np.unfinishedPins = true
+	// A boot push can have no marker. Another partial load must reuse
+	// that retry with backoff, even though Caddy accepted both configs.
+	for attempt := int64(1); attempt <= 2; attempt++ {
+		if err := svc.loadNodeConfig(ctx, id, np); err != nil {
+			t.Fatal(err)
+		}
+		r, pending := readPending(t, db, id)
+		if !pending || r.seq != 1 || np.pendingSeq != r.seq || r.attempts != attempt ||
+			r.lastErr.String != errPinBudget.Error() || !r.next.After(time.Now()) {
+			t.Fatalf("partial load %d: pending=%v marker=%+v", attempt, pending, r)
+		}
+	}
+	svc.DrainPendingPushes(ctx)
+	if loads.Load() != 2 {
+		t.Fatal("retry ignored backoff")
+	}
+	makeDue(t, db)
+	svc.DrainPendingPushes(ctx)
+	if r, pending := readPending(t, db, id); pending || r.attempts != 0 || loads.Load() != 3 {
+		t.Fatalf("complete load did not settle retry: %+v", r)
+	}
+
+	// A drift push can find an already-settled marker. Reopen just that
+	// generation and leave any request made during the build untouched.
+	if seq := svc.retainPinRetry(ctx, id, 1); seq != 2 {
+		t.Fatalf("retry sequence after drift = %d", seq)
+	}
+	if err := svc.markPushPending(ctx, db, id); err != nil {
+		t.Fatal(err)
+	}
+	newer, _ := readPending(t, db, id)
+	if seq := svc.retainPinRetry(ctx, id, 2); seq != 2 {
+		t.Fatalf("retry claimed newer sequence %d", seq)
+	}
+	if got, pending := readPending(t, db, id); !pending || got != newer {
+		t.Fatalf("retry changed newer marker: %+v", got)
 	}
 }
 

@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestHostsUpdate_PoolLimitPreservesStoredMembers(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	form := baseEditForm()
+	for range 50 {
+		form.Add("upstream_host[]", "10.9.9.8")
+		form.Add("upstream_port[]", "10050")
+	}
+	if out := postHostEdit(t, db, form); strings.Contains(out, "err=") {
+		t.Fatalf("pool at limit: %s", out)
+	}
+	form.Add("upstream_host[]", "10.9.9.7")
+	form.Add("upstream_port[]", "10051")
+	if out := postHostEdit(t, db, form); !strings.Contains(out, "maximum+50+additional+backends") {
+		t.Fatalf("oversized pool: %s", out)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM route_upstreams WHERE route_id = 7").Scan(&count); err != nil || count != 50 {
+		t.Fatalf("stored pool: count=%d err=%v", count, err)
+	}
+}
+
 // A scoped editor's extra pool members and proxy location rules are dial
 // targets like the primary port, so they must stay inside the service's port
 // allocation (10000-20000 in the fixture). Targets already stored on the route

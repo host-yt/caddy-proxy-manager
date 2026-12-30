@@ -66,3 +66,11 @@ func TestMigrationsNodeApprovedBackfillMySQL(t *testing.T) {
 	defer cancel()
 	checkNodeApprovedBackfill(ctx, t, db)
 }
+
+func TestLegacyDomainClaimsMySQL(t *testing.T) {
+	db := openIsolatedMySQL(t)
+	prev := store.Driver()
+	store.SetDriver("mysql")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	checkLegacyDomainClaims(t, db)
+}
