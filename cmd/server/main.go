@@ -966,6 +966,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 			AdminScope: adminscope.New(wizard.DB),
 		},
 		OAuthIdentity: &handlers.OAuthIdentityHandlers{
+			Auth:   authH,
 			DB:     wizard.DB,
 			Logger: logger,
 		},

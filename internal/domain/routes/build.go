@@ -1210,10 +1210,7 @@ func (s *Service) buildWildcardPolicies(ctx context.Context, nodeID int64) []cad
 // key decrypted. Same node-membership + status filter as buildRoutesForNode so
 // a cert is only shipped when its route is actually emitted. Unlinked certs
 // (route_id NULL) are stored-only and never pushed - the link is the binding.
-func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) []caddyapi.ManualCertPEM {
-	if s.DB == nil || s.DecryptSecret == nil {
-		return nil
-	}
+func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) ([]caddyapi.ManualCertPEM, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT mc.cert_pem, COALESCE(mc.chain_pem,''), mc.key_pem_enc
 		   FROM manual_certs mc
@@ -1225,21 +1222,26 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) []c
 		    AND r.status IN ('dns_ok','active','pending_ssl')`+serviceActiveSQL+`
 		  ORDER BY mc.id ASC`, nodeID, nodeID)
 	if err != nil {
-		s.Logger.Error("manual certs: query failed", "node_id", nodeID, "err", err)
-		return nil
+		return nil, fmt.Errorf("manual certs query: %w", err)
 	}
 	defer rows.Close()
 	var out []caddyapi.ManualCertPEM
 	for rows.Next() {
 		var certPEM, chainPEM, keyEnc string
 		if err := rows.Scan(&certPEM, &chainPEM, &keyEnc); err != nil {
-			continue
+			return nil, fmt.Errorf("manual certs scan: %w", err)
+		}
+		if s.DecryptSecret == nil {
+			return nil, fmt.Errorf("manual certs: key decryption unavailable")
 		}
 		key, derr := s.DecryptSecret(keyEnc)
-		if derr != nil || key == "" {
-			// Never emit a cert with no key: Caddy would reject the whole /load.
-			s.Logger.Error("manual certs: key decrypt failed, skipping", "node_id", nodeID)
-			continue
+		// Rows.Err can be nil if iteration reaches EOF before database/sql
+		// observes cancellation during decryption.
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("manual certs iteration: %w", err)
+		}
+		if derr != nil || strings.TrimSpace(key) == "" || strings.TrimSpace(certPEM) == "" {
+			return nil, fmt.Errorf("manual certs: certificate or key unavailable")
 		}
 		// Caddy's load_pem wants leaf + chain in one PEM blob.
 		bundle := strings.TrimRight(certPEM, "\n")
@@ -1249,24 +1251,23 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) []c
 		out = append(out, caddyapi.ManualCertPEM{CertPEM: bundle, KeyPEM: key})
 	}
 	if err := rows.Err(); err != nil {
-		s.Logger.Error("manual certs: iteration failed", "node_id", nodeID, "err", err)
+		return nil, fmt.Errorf("manual certs iteration: %w", err)
 	}
-	return out
+	return out, nil
 }
 
 // routeNeedsFullLoad reports whether routeID carries config that lives outside
-// the incremental @id surface: wildcard DNS-01, a per-SNI TLS policy (mTLS
-// client auth, PQ-only), or a protected prefix's host-level portal passthrough.
-// Best-effort: any error returns false (caller proceeds with the normal path).
+// the incremental @id surface, such as a manual certificate or TLS policy.
 func (s *Service) routeNeedsFullLoad(ctx context.Context, routeID int64) bool {
-	var wildcard, clientCert, pqOnly, portalPath bool
+	var wildcard, clientCert, pqOnly, portalPath, manualCert bool
 	if err := s.DB.QueryRowContext(ctx,
 		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0),
-		        COALESCE(portal_protect,0) AND COALESCE(path_prefix,'') NOT IN ('','/')
-		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portalPath); err != nil {
-		return false
+		        COALESCE(portal_protect,0) AND COALESCE(path_prefix,'') NOT IN ('','/'),
+		        EXISTS (SELECT 1 FROM manual_certs mc WHERE mc.route_id = routes.id)
+		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portalPath, &manualCert); err != nil {
+		return err != sql.ErrNoRows
 	}
-	return wildcard || clientCert || pqOnly || portalPath
+	return wildcard || clientCert || pqOnly || portalPath || manualCert
 }
 
 // Compile outcome recorded per route so an operator sees why a host that reads

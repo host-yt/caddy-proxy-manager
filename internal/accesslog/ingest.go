@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
-	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // maxIngestBody caps the request body. Caddy nodes batch NDJSON; 8 MiB is far
@@ -147,13 +146,10 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
 	}
-	var bindings map[int64]string
-	if store.Driver() == "sqlite3" {
-		bindings = make(map[int64]string)
-		for _, entries := range idx {
-			for _, entry := range entries {
-				bindings[entry.id] = entry.binding
-			}
+	bindings := make(map[int64]string)
+	for _, entries := range idx {
+		for _, entry := range entries {
+			bindings[entry.id] = entry.binding
 		}
 	}
 	err = h.Store.insertBatch(ctx, hex.EncodeToString(hash.Sum(nil)), batch, bindings)
@@ -167,7 +163,8 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, e := range batch {
-		if _, ok := bindings[e.RouteID]; bindings == nil || ok {
+		if e.RouteID != 0 {
+			e.Binding = bindings[e.RouteID]
 			h.Broker.Publish(e)
 		}
 	}
@@ -195,7 +192,7 @@ func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 			host = vals[0]
 		}
 	}
-	if host == "" {
+	if host == "" || line.TS <= 0 {
 		return Entry{}, false
 	}
 	// Attribute against the authenticated node's own routes, honouring path
@@ -233,6 +230,7 @@ func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 
 	return Entry{
 		RouteID:   routeID,
+		host:      NormalizeHost(host),
 		TS:        ts,
 		Method:    truncUTF8(line.Request.Method, 16),
 		URI:       truncUTF8(RedactURI(line.Request.URI), 2048),

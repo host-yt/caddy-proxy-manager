@@ -55,19 +55,11 @@ func (j *WGKeyRotationJob) Run(ctx context.Context) {
 	}
 }
 
-func (j *WGKeyRotationJob) tick(ctx context.Context) {
-	// Bound each tick so a hung DB query cannot block the job indefinitely.
-	tickCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-	db := j.DB()
-	if db == nil {
-		return
-	}
-
+func rotationCandidates(ctx context.Context, db *sql.DB) (*sql.Rows, error) {
 	// Resolve effective rotation days: peer.key_rotation_days → MAX(plan days per client)
 	// → global setting wg.key_rotation_days. The subquery for plan days prevents duplicate
 	// peer rows when a client has multiple active services/plans.
-	rows, err := db.QueryContext(tickCtx, `
+	return db.QueryContext(ctx, `
 		SELECT p.id, p.client_id, p.node_id, COALESCE(p.peer_group_id, '')
 		FROM customer_wg_peer p
 		LEFT JOIN (
@@ -88,16 +80,21 @@ func (j *WGKeyRotationJob) tick(ctx context.Context) {
 			    sp.plan_days,
 			    CAST(NULLIF(s.value,'0') AS UNSIGNED)
 		      ) > 0
-		  AND (
-			(p.last_rotated_at IS NULL AND p.last_key_rotation_at IS NULL)
-			OR `+store.TimestampDiff("DAY", "GREATEST(COALESCE(p.last_rotated_at, '2000-01-01'), COALESCE(p.last_key_rotation_at, '2000-01-01'))", "NOW()")+` >=
-			    COALESCE(
-				    p.key_rotation_days,
-				    sp.plan_days,
-				    CAST(NULLIF(s.value,'0') AS UNSIGNED)
-			    )
-		  )
+		  AND `+store.TimestampDiff("DAY", "GREATEST(COALESCE(p.last_rotated_at, p.created_at), COALESCE(p.last_key_rotation_at, p.created_at))", "NOW()")+` >=
+		      COALESCE(p.key_rotation_days, sp.plan_days, CAST(NULLIF(s.value,'0') AS UNSIGNED))
 	`)
+}
+
+func (j *WGKeyRotationJob) tick(ctx context.Context) {
+	// Bound each tick so a hung DB query cannot block the job indefinitely.
+	tickCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	db := j.DB()
+	if db == nil {
+		return
+	}
+
+	rows, err := rotationCandidates(tickCtx, db)
 	if err != nil {
 		j.Logger.Error("wg key rotation query failed", "err", err)
 		return

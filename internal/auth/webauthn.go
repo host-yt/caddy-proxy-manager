@@ -227,8 +227,7 @@ func (s *Session) SaveCredential(ctx context.Context, db *sql.DB, cred *webauthn
 	return id, tx.Commit()
 }
 
-// BumpSignCount updates the stored signature counter + last_used_at after a
-// successful assertion.
+// BumpSignCount records assertion usage for both password-assisted and passwordless login.
 func BumpSignCount(ctx context.Context, db *sql.DB, credID []byte, newCount uint32) error {
 	_, err := db.ExecContext(ctx,
 		`UPDATE webauthn_credentials
@@ -273,14 +272,22 @@ func FindUserByCredentialID(ctx context.Context, db *sql.DB, credID []byte) (*WA
 	return LoadWAUser(ctx, db, uid)
 }
 
-// DeleteCredential removes a single credential and refreshes the account flag.
-func DeleteCredential(ctx context.Context, db *sql.DB, userID, credPK int64) error {
-	if _, err := db.ExecContext(ctx,
+// DeleteCredentialTx shares the transaction that guards the last login method.
+func DeleteCredentialTx(ctx context.Context, tx *sql.Tx, userID, credPK int64) error {
+	res, err := tx.ExecContext(ctx,
 		`DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?`, credPK, userID,
-	); err != nil {
+	)
+	if err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx,
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	_, err = tx.ExecContext(ctx,
 		"UPDATE users SET has_passkey = EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?) WHERE id = ?",
 		userID, userID)
 	return err

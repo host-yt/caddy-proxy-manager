@@ -178,13 +178,17 @@ func TestRunDrillRejectsModifiedArtifact(t *testing.T) {
 	if _, err := svc.Run(ctx, backup.RunOptions{DestinationID: 1}); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
+	if _, err := db.Exec(`INSERT INTO backup_destinations (name,kind,config_enc) VALUES ('remote','s3','plain:{}');
+		INSERT INTO backup_jobs (destination_id,status,artifact_key) VALUES (2,'succeeded','remote.tgz')`); err != nil {
+		t.Fatal(err)
+	}
 	j := &BackupDrillJob{DB: func() *sql.DB { return db }, Logger: slog.Default()}
 	if _, err := j.runDrill(ctx); err != nil {
 		t.Fatalf("drill on a genuine artifact: %v", err)
 	}
 
 	var key string
-	if err := db.QueryRow(`SELECT artifact_key FROM backup_jobs WHERE status='succeeded'`).Scan(&key); err != nil {
+	if err := db.QueryRow(`SELECT artifact_key FROM backup_jobs WHERE status='succeeded' AND destination_id=1`).Scan(&key); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, key)

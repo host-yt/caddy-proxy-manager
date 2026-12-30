@@ -71,6 +71,16 @@ func dumpSQLite(ctx context.Context, conn *sql.Conn, w io.Writer) (err error) {
 		if err := dumpRowsSQLite(ctx, conn, t.name, bw); err != nil {
 			return fmt.Errorf("dump rows %s: %w", t.name, err)
 		}
+		// Deleted service IDs must stay retired across a logical restore.
+		if t.name == "services" && strings.Contains(strings.ToUpper(t.ddl), "AUTOINCREMENT") {
+			var seq int64
+			if err := conn.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='services'").Scan(&seq); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(bw, "DELETE FROM sqlite_sequence WHERE name='services';\nINSERT INTO `sqlite_sequence` (`name`, `seq`) VALUES ('services',%d);\n", seq); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Secondary indexes (auto-indexes carry sql IS NULL and are filtered out).

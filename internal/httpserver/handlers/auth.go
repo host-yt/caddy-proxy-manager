@@ -378,7 +378,8 @@ func (h *AuthHandlers) verifyLoginPassword(ctx context.Context, pool *auth.Passw
 }
 
 func passwordLoginAllowed(ctx context.Context, db rowQuerier, role string) (bool, error) {
-	if role == "admin" {
+	// Both administrator roles need emergency access during an SSO outage.
+	if role == "admin" || role == "super_admin" {
 		return true, nil
 	}
 	const policySQL = "SELECT value FROM settings WHERE `key` = 'oidc.password_login_disabled' LIMIT 1"
@@ -476,7 +477,6 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// SSO-only mode: superadmins (role="admin") bypass the block as failsafe.
 	if allowed, err := passwordLoginAllowed(ctx, db, role); err != nil {
 		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: "Service unavailable."}))
 		return
@@ -604,7 +604,8 @@ func (h *AuthHandlers) finalizeLoginAt(ctx context.Context, w http.ResponseWrite
 	if via == "password" && mfa == "none" && h.requirePasskey(ctx, w, r, c.UserID, c.Role, &c) {
 		return
 	}
-	h.finalizeLoginClaims(ctx, w, r, c, via, mfa)
+	loginID, _ := ctx.Value(oidcLoginKey{}).(string)
+	h.finalizeLoginClaims(ctx, w, r, c, via, mfa, loginID)
 }
 
 // denyStaleLogin ends a login whose user vanished, was disabled, or could not
@@ -620,13 +621,20 @@ func (h *AuthHandlers) denyStaleLogin(w http.ResponseWriter, r *http.Request, er
 }
 
 func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	c sessionClaims, via, mfa string) {
+	c sessionClaims, via, mfa, oidcLoginID string) {
 	if _, err := h.Sessions.Create(ctx, w, r, newSessionFor(c)); err != nil {
 		h.Logger.Error("session create", "err", err)
 		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: c.Email, Error: "Could not create session."}))
 		return
 	}
 	db := h.DB()
+	// Token exchange alone is insufficient. A denied or pending login must
+	// never authorize disabling password sign-in.
+	if via == "oidc" && oidcLoginID != "" {
+		if _, err := db.ExecContext(ctx, store.UpsertSettingSQL(), oidcVerifiedLogin, oidcLoginID, 0); err != nil {
+			h.Logger.Warn("record successful OIDC login", "err", err)
+		}
+	}
 	_, _ = db.ExecContext(ctx, "UPDATE users SET last_login_at = NOW() WHERE id = ?", c.UserID)
 	action := "login.success"
 	if via == "sso" {
@@ -996,7 +1004,7 @@ func (h *AuthHandlers) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if trustDev {
 		h.issueTrustCookie(w, r, pend.UserID, pend.Epoch, pend.Generation)
 	}
-	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), mfaTag)
+	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), mfaTag, pend.OIDCLoginID)
 }
 
 // TwoFASend dispatches an OTP code for the picker page. POST form field
@@ -1370,21 +1378,17 @@ func tryRecoveryCode(ctx context.Context, pool *auth.PasswordPool, ip string, db
 func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	db := h.DB()
-	var uid int64
-	if db != nil {
-		if sess, _ := h.Sessions.Load(ctx, r); sess != nil {
-			uid = sess.UserID
-			audit.Write(ctx, db, h.Logger, r, audit.Entry{
-				UserID: &uid, Action: "logout", Entity: "auth", EntityID: sess.Email,
-			})
-		}
+	sess := middleware.SessionFromContext(ctx)
+	if sess == nil {
+		sess, _ = h.Sessions.Load(ctx, r)
 	}
-	// The session key could not be deleted: bump the durable auth epoch so it
-	// stays dead once Redis returns, at the cost of the user's other sessions.
-	if err := h.Sessions.Destroy(ctx, w, r); err != nil && uid > 0 && db != nil {
-		if _, berr := h.Sessions.BumpEpoch(ctx, db, uid); berr != nil {
-			h.Logger.Error("logout: epoch bump after failed session delete", "user", uid, "err", berr)
-		}
+	if sess != nil && db != nil {
+		audit.Write(ctx, db, h.Logger, r, audit.Entry{
+			UserID: &sess.UserID, Action: "logout", Entity: "auth", EntityID: sess.Email,
+		})
+	}
+	if err := h.Sessions.Logout(ctx, w, r, sess); err != nil {
+		h.Logger.Error("logout: session revocation failed", "err", err)
 	}
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
@@ -1760,7 +1764,8 @@ type pending2FA struct {
 	// Via marks how the user reached the 2FA challenge ("password"|"oidc").
 	// Audit relies on this so login.success Meta.via reflects the real entry
 	// point even after a redirect-bounce through /auth/2fa.
-	Via string `json:"v,omitempty"`
+	Via         string `json:"v,omitempty"`
+	OIDCLoginID string `json:"oidc_login_id,omitempty"`
 }
 
 func (h *AuthHandlers) issuePending2FA(ctx context.Context, userID int64, email, role string, clientID int64, via ...string) (string, error) {
@@ -1793,6 +1798,7 @@ func (h *AuthHandlers) issuePending2FAAt(ctx context.Context, userID int64, emai
 		return "", auth.ErrUserGone
 	}
 	payload := pending2FA{UserID: userID, Email: email, Role: role, ClientID: clientID, Epoch: epoch, Generation: generation, Ver: pending2FAVer, Via: v}
+	payload.OIDCLoginID, _ = ctx.Value(oidcLoginKey{}).(string)
 	b, _ := json.Marshal(payload)
 	if err := h.RDB.Set(ctx, pending2FAKeyPrefix+ticket, b, pending2FATTL).Err(); err != nil {
 		return "", err
@@ -1910,6 +1916,11 @@ func firstNonEmpty(vals ...string) string {
 
 // ---- OIDC --------------------------------------------------------------
 
+// Only the server-side callback and pending 2FA ticket carry a login ID.
+type oidcLoginKey struct{}
+
+const oidcVerifiedLogin = "oidc.verified_login"
+
 const oidcStateTTL = 10 * time.Minute
 
 // OIDCStart redirects the browser to the IdP authorization endpoint.
@@ -1935,7 +1946,7 @@ func (h *AuthHandlers) startOIDC(w http.ResponseWriter, r *http.Request, portalP
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	authURL, state, nonce, verifier, _, err := h.OIDC.AuthURL(ctx)
+	authURL, state, nonce, verifier, cfg, err := h.OIDC.AuthURL(ctx)
 	if err != nil {
 		h.Logger.Warn("oidc start", "err", err)
 		// Redirect to login with a friendly flash instead of a blank error
@@ -1943,7 +1954,7 @@ func (h *AuthHandlers) startOIDC(w http.ResponseWriter, r *http.Request, portalP
 		http.Redirect(w, r, "/auth/login?flash=SSO+unavailable%3A+"+url.QueryEscape(sanitizeErr(err)), http.StatusSeeOther)
 		return
 	}
-	statePayload := map[string]string{"nonce": nonce, "verifier": verifier}
+	statePayload := map[string]string{"nonce": nonce, "verifier": verifier, "login_id": cfg.LoginID}
 	if portalPassword {
 		if !h.preparePortalPassword(ctx, w, r, statePayload) {
 			return
@@ -2001,6 +2012,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var s struct {
+		LoginID            string `json:"login_id,omitempty"`
 		Nonce              string `json:"nonce"`
 		Verifier           string `json:"verifier"`
 		LinkUserID         string `json:"link_user_id,omitempty"`
@@ -2012,14 +2024,13 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, err := h.OIDC.Exchange(ctx, code, s.Nonce, s.Verifier)
+	info, cfg, err := h.OIDC.Exchange(ctx, code, s.Nonce, s.Verifier, s.LoginID)
 	if err != nil {
 		h.Logger.Warn("oidc exchange", "err", err)
 		http.Redirect(w, r, "/auth/login?flash=SSO+sign-in+failed%3A+"+url.QueryEscape(sanitizeErr(err)), http.StatusSeeOther)
 		return
 	}
 
-	cfg, _ := h.OIDC.CurrentConfigForUI(ctx)
 	db := h.DB()
 	// NFKC + lowercase + strip BOM so Unicode lookalikes (Cyrillic А vs
 	// Latin A, full-width letters) don't create sibling-admin accounts.
@@ -2198,6 +2209,7 @@ func (h *AuthHandlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx = context.WithValue(ctx, oidcLoginKey{}, s.LoginID)
 	ident := providerIdentity{"oidc", info.Subject, info.Email, info.Issuer}
 	h.Sessions.ClearCookie(w, r, "hpg_oidc_state")
 	proofEpoch, ok := h.prepareProviderLogin(ctx, w, r, userID, proofEpoch, role, email, ident, linkedUID == 0)
@@ -2639,7 +2651,7 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if !ok2 {
 		return
 	}
-	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "sms")
+	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "sms", pend.OIDCLoginID)
 }
 
 func (h *AuthHandlers) renderSMSOTP(w http.ResponseWriter, status int, d smsOTPViewData) {
@@ -2792,7 +2804,7 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if !ok2 {
 		return
 	}
-	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "email")
+	h.finalizeLoginClaims(ctx, w, r, claims, pendViaOrPassword(pend), "email", pend.OIDCLoginID)
 }
 
 func (h *AuthHandlers) renderEmailOTP(w http.ResponseWriter, status int, d emailOTPViewData) {

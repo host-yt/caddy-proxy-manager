@@ -59,6 +59,7 @@ type StreamRoute struct {
 	ProxyProtoOut     string   // upstream-level proxy-protocol: "none"|"v1"|"v2"
 	CIDRAllow         []string // CIDRs that are explicitly permitted
 	CIDRDeny          []string // CIDRs that are explicitly blocked (checked first)
+	TargetRejected    bool     // close a shared RDP prefix while its target is unresolved
 }
 
 // NormalizeStreamMatchValues keeps equivalent stored hosts together. An empty
@@ -158,7 +159,13 @@ func buildSharedPortWrapper(routes []StreamRoute) map[string]any {
 			if len(r.MatchValues) > 0 {
 				rdp["cookie_hash_regexp"] = rdpLoginPattern(r.MatchValues)
 			}
-			inner := append(buildL4ACLRoutes(r), map[string]any{"handle": []any{buildProxyHandler(r)}})
+			var handler map[string]any
+			if r.TargetRejected {
+				handler = map[string]any{"handler": "close"}
+			} else {
+				inner := append(buildL4ACLRoutes(r), map[string]any{"handle": []any{buildProxyHandler(r)}})
+				handler = map[string]any{"handler": "subroute", "routes": inner}
+			}
 			out = append(out, map[string]any{
 				"match": []any{map[string]any{
 					"rdp": rdp,
@@ -166,7 +173,7 @@ func buildSharedPortWrapper(routes []StreamRoute) map[string]any {
 						"{l4.conn.local_addr}": map[string]any{"pattern": ":" + itoa(port) + "$"},
 					},
 				}},
-				"handle": []any{map[string]any{"handler": "subroute", "routes": inner}},
+				"handle": []any{handler},
 			})
 		}
 	}

@@ -49,7 +49,7 @@ func TestWGRotationMarkedOnlyAfterRecord(t *testing.T) {
 	mustExec(`INSERT INTO customer_wg_peer (id, client_id, node_id, name, assigned_ip, last_rotated_at)
 		VALUES (1, 1, 1, 'p1', '10.0.0.2', (`+store.DateSubParam("HOUR")+`))`, 100)
 	mustExec(`INSERT INTO customer_wg_bootstrap (token, peer_id, created_at, expires_at)
-		VALUES ('tok', 1, ` + store.Now() + `, ` + store.Now() + `)`)
+		SELECT 'tok', id, last_rotated_at, CURRENT_TIMESTAMP FROM customer_wg_peer WHERE id=1`)
 	marked := func() bool {
 		var sent sql.NullTime
 		if err := db.QueryRow(`SELECT rotation_alert_sent_at FROM customer_wg_peer WHERE id = 1`).Scan(&sent); err != nil {
@@ -77,6 +77,27 @@ func TestWGRotationMarkedOnlyAfterRecord(t *testing.T) {
 	}
 	if got := wgKeyNotFetched(ctx, db, e.Cfg, slog.Default()); len(got) != 0 {
 		t.Fatalf("re-fired after mark: %d alerts", len(got))
+	}
+}
+
+func TestPartialErrorRateSQLite(t *testing.T) {
+	db := openAlertDB(t)
+	for _, q := range []string{
+		`PRAGMA foreign_keys=OFF`,
+		`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,status) VALUES (1,1,1,'errors.example',80,'active')`,
+		`INSERT INTO host_access_log (route_id,status) VALUES (1,503),(1,502),(1,200)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := Config{ErrorRateWindowMinutes: 5, ErrorRateMinRequests: 3, ErrorRatePct: 0.6}
+	if got := highErrorRate(t.Context(), db, cfg); len(got) != 1 || got[0].Severity != SeverityCritical {
+		t.Fatalf("alerts=%v", got)
+	}
+	cfg.ErrorRatePct = 0.7
+	if got := highErrorRate(t.Context(), db, cfg); len(got) != 0 {
+		t.Fatalf("below threshold: %v", got)
 	}
 }
 

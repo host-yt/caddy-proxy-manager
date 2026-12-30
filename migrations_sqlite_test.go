@@ -9,6 +9,7 @@ import (
 	"time"
 
 	proxygateway "github.com/host-yt/caddy-proxy-manager"
+	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -110,6 +111,46 @@ func TestMigrationsUpgradeFromPreviousRelease(t *testing.T) {
 	}
 	if name != "edge1" {
 		t.Fatalf("node name = %q after upgrade, want edge1", name)
+	}
+}
+
+func TestMigrationPasskeyPasswordlessSQLite(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db, err := store.Open(t.Context(), "sqlite3", filepath.Join(t.TempDir(), "hpg.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	checkPasskeyPasswordlessUpgrade(t, db)
+}
+
+func checkPasskeyPasswordlessUpgrade(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 190); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, role)
+		VALUES (1, 'passkey@example.test', 'legacy', 'client')`); err != nil {
+		t.Fatal(err)
+	}
+	// Password-assisted assertions also set last_used_at before migration 191.
+	if _, err := db.ExecContext(ctx, `INSERT INTO webauthn_credentials (user_id, credential_id, public_key, last_used_at)
+		VALUES (1, 'key', 'public', '2025-01-02 03:04:05')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 191); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM webauthn_credentials
+		WHERE user_id = 1 AND last_used_at = '2025-01-02 03:04:05' AND last_passwordless_at IS NULL`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatal("expected the legacy credential to retain last_used_at with last_passwordless_at NULL")
 	}
 }
 
@@ -366,6 +407,59 @@ func checkNodeApprovedBackfill(ctx context.Context, t *testing.T, db *sql.DB) {
 	}
 }
 
+func TestSQLiteServiceIDsAfterAuditPruning(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := t.Context()
+	db, err := store.Open(ctx, "sqlite3", filepath.Join(t.TempDir(), "services.db"), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := store.MigrateUpTo(ctx, db, proxygateway.MigrationsFS, "migrations", 188); err != nil {
+		t.Fatal(err)
+	}
+	const create = `INSERT INTO services (client_id,name,backend_ip,allowed_port_start,allowed_port_end,plan_id,node_group_id)
+		VALUES (1,'billing','192.0.2.1',1,80,1,1)`
+	for _, q := range []string{
+		`INSERT INTO node_groups (id,name) VALUES (1,'default')`,
+		`INSERT INTO plans (id,name,node_group_id) VALUES (1,'basic',1)`,
+		`INSERT INTO users (id,email,password_hash,role) VALUES (1,'a@x','h','client')`,
+		`INSERT INTO clients (id,user_id,display_name) VALUES (1,1,'first')`,
+		create,
+		`INSERT INTO audit_log (actor_type,action,entity,entity_id,created_at)
+		 SELECT 'api','fossbilling.service.delete','service',id,'2000-01-01' FROM services`,
+		"DELETE FROM services",
+		"INSERT OR REPLACE INTO settings (`key`,value) VALUES ('audit.retention_days','1')",
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := audit.Prune(ctx, db); err != nil || n != 1 {
+		t.Fatalf("pruned %d records, err=%v", n, err)
+	}
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var last int64 = 1<<48 - 1
+	for range 2 {
+		res, err := db.ExecContext(ctx, create)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil || id <= last {
+			t.Fatalf("new service id=%d after %d, err=%v", id, last, err)
+		}
+		last = id
+		if _, err := db.ExecContext(ctx, "DELETE FROM services"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestLegacyDomainClaimsSQLite(t *testing.T) {
 	prev := store.Driver()
 	store.SetDriver("sqlite3")
@@ -375,7 +469,20 @@ func TestLegacyDomainClaimsSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	before := time.Now().UTC().Truncate(time.Second)
 	checkLegacyDomainClaims(t, db)
+	var cutoff time.Time
+	if err := db.QueryRow("SELECT telemetry_since FROM routes r JOIN services s ON s.id=r.service_id WHERE r.id=4").Scan(&cutoff); err != nil || cutoff.Before(before) {
+		t.Fatalf("pre-upgrade route cutoff=%v err=%v", cutoff, err)
+	}
+	res, err := db.Exec(`INSERT INTO services (client_id,name,backend_ip,allowed_port_start,allowed_port_end,plan_id,node_group_id)
+		VALUES (1,'billing','192.0.2.1',1,80,1,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := res.LastInsertId(); err != nil || id <= 9 {
+		t.Fatalf("new service id=%d err=%v", id, err)
+	}
 }
 
 func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
@@ -418,6 +525,7 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 		`UPDATE routes SET status='pending_dns', last_error='DNS mismatch', dns_checked_at=CURRENT_TIMESTAMP WHERE id IN (12,15)`,
 		`UPDATE routes SET status='disabled' WHERE id IN (13,16)`,
 		`UPDATE services SET status='suspended' WHERE id=2`,
+		`INSERT INTO audit_log (actor_type, action, entity, entity_id) VALUES ('api','fossbilling.service.delete','service','9')`,
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatalf("seed: %v", err)
@@ -464,14 +572,17 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 		    OR (r.id IN (13,16) AND r.status='disabled' AND r.disabled_reason='service_suspended'))`).Scan(&incremental); err != nil || incremental != 4 {
 		t.Fatalf("incrementally pushed HTTP routes retained for review=%d, err=%v", incremental, err)
 	}
+	if _, err := db.ExecContext(ctx, "UPDATE routes SET telemetry_since='2020-01-01' WHERE id IN (10,11,13,16)"); err != nil {
+		t.Fatal(err)
+	}
 	svc := routes.Service{DB: db, Logger: slog.Default(), PushDebounceMs: 3_600_000}
 	if err := svc.ResumeService(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
 	var resumed int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routes WHERE disabled_reason IS NULL
-		AND ((id=10 AND domain_verified=0 AND status='pending_dns' AND LENGTH(verify_token)=32)
-		  OR (id IN (11,13,16) AND domain_verified=1 AND status='active'))`).Scan(&resumed); err != nil || resumed != 4 {
+		AND ((id=10 AND domain_verified=0 AND status='pending_dns' AND LENGTH(verify_token)=32 AND telemetry_since='2020-01-01')
+		  OR (id IN (11,13,16) AND domain_verified=1 AND status='active' AND telemetry_since>'2020-01-01'))`).Scan(&resumed); err != nil || resumed != 4 {
 		t.Fatalf("resume preserved verification decisions on %d routes, err=%v", resumed, err)
 	}
 	if _, err := svc.Create(ctx, 2, routes.CreateInput{
@@ -482,5 +593,24 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 	var claims int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM routes WHERE domain='pending.example' AND domain_verified=0").Scan(&claims); err != nil || claims != 2 {
 		t.Fatalf("pending claims=%d err=%v", claims, err)
+	}
+	// Exercise both dialects with the same verified legacy route. A later
+	// deletion must preserve the prior alias release after a rename.
+	for _, q := range []string{
+		"INSERT INTO caddy_nodes (id,name,api_url,node_group_id) VALUES (2,'peer','http://127.0.0.1:2',1)",
+		"INSERT INTO route_node_assignments (route_id,node_id) VALUES (4,2)",
+		"DELETE FROM route_node_assignments WHERE route_id=4 AND node_id=2",
+		"UPDATE routes SET aliases_verified='A.example; b.example' WHERE id=1",
+		"UPDATE routes SET aliases_verified=NULL, domain='renamed.example' WHERE id=1",
+		"DELETE FROM routes WHERE id=1",
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var released int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM telemetry_host_cutoffs
+		WHERE host IN ('issued.example','live.example','a.example','b.example','renamed.example') AND released_at IS NOT NULL`).Scan(&released); err != nil || released != 5 {
+		t.Fatalf("released hostnames=%d err=%v", released, err)
 	}
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 )
 
-type nopResyncer struct{}
+type nopResyncer struct{ *routes.Service }
 
 func (nopResyncer) Resync(context.Context, int64) error { return nil }
 
@@ -55,7 +57,30 @@ func TestAutoFailoverRequiresDestinationTunnel(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	e := &Evaluator{RouteSvc: nopResyncer{}}
+	e := &Evaluator{RouteSvc: nopResyncer{&routes.Service{DB: db}}}
+	for _, q := range []string{
+		`UPDATE caddy_nodes SET current_routes=13 WHERE id=1`,
+		`UPDATE caddy_nodes SET max_routes=1 WHERE id=2`,
+		`INSERT INTO route_node_assignments (route_id,node_id) VALUES (1,1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.tryAutoFailover(t.Context(), db, 1)
+	var src, dst, moved, assigned, pending int
+	if err := db.QueryRow(`SELECT
+		(SELECT current_routes FROM caddy_nodes WHERE id=1),
+		(SELECT current_routes FROM caddy_nodes WHERE id=2),
+		(SELECT COUNT(*) FROM routes WHERE caddy_node_id=2),
+		(SELECT node_id FROM route_node_assignments WHERE route_id=1),
+		(SELECT COUNT(*) FROM node_push_pending)`).Scan(&src, &dst, &moved, &assigned, &pending); err != nil ||
+		src != 12 || dst != 1 || moved != 1 || assigned != 2 || pending != 2 {
+		t.Fatalf("src=%d dst=%d moved=%d assignment=%d markers=%d err=%v", src, dst, moved, assigned, pending, err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET max_routes=1000 WHERE id=2"); err != nil {
+		t.Fatal(err)
+	}
 	// Destination node per route: with the sibling's tunnel off, then on.
 	// Routes that need no tunnel there move either way.
 	want := map[int][2]int{

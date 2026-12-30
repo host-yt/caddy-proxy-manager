@@ -1181,21 +1181,141 @@ type peerStat struct {
 	Endpoint      string `json:"endpoint"` // "(none)" mapped to ""
 }
 
+// forwardAccessLogs uses the same rotation-aware tail as WAF, but the panel
+// deduplicates access logs by exact request body. Freeze each batch before
+// posting so appends, rotation and restarts cannot change a retry.
 func forwardAccessLogs(ctx context.Context, log *slog.Logger, c config) {
 	endpoint := strings.TrimRight(c.PanelURL, "/") + "/internal/access-log"
-	// Limit transaction size to keep ingestion within the panel's DB budget.
+	posPath := forwardPosPath(c.StateDir, c.AccessLogPath)
+	tail := logTail{path: c.AccessLogPath, posPath: posPath, log: log}
+	defer tail.close()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	// A pending batch can outlive its log file. Replay it before observe
+	// opens the current log and replaces the checkpoint.
+	saved := readAccessPosition(posPath)
+	var retryEnd int64
+	if saved.identity != "" {
+		if len(saved.batch) > 0 {
+			for !postAccessLogBatch(ctx, c, endpoint, saved.batch) {
+				log.Warn("access-log forward failed, will retry", "bytes", len(saved.batch))
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+			saved.start = saved.end
+		} else {
+			retryEnd = saved.end
+		}
+		// Also migrate committed checkpoints from the identity-first format.
+		if err := writeForwardPos(posPath, forwardPos{saved.start, saved.identity}); err != nil {
+			log.Warn("cannot persist access-log offset; replaying from start", "path", posPath, "err", err)
+			c.ForwardTailOnly = false
+		}
+	} else if pos := readForwardPos(posPath); pos.id == "" {
+		// Older agents stored the frozen end beside a decimal offset.
+		retryEnd = readForwardPos(posPath + ".end").offset
+	}
+
 	const softBatch = 1 << 20
-	forwardLog(ctx, log, c, c.AccessLogPath, func(batch []byte) int {
-		if len(batch) > softBatch {
-			if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
-				batch = batch[:i+1]
+	var pending accessPosition
+	warned := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		// Keep pinning rotations during an outage without rereading pending bytes.
+		err := tail.observe(c.ForwardTailOnly)
+		if err != nil && !warned {
+			log.Warn("cannot open current log; will retry", "path", tail.path, "err", err)
+		}
+		warned = err != nil
+		if len(pending.batch) == 0 {
+			batch, err := tail.batch()
+			if err != nil {
+				log.Warn("cannot read log; will retry", "path", tail.path, "err", err)
+				continue
+			}
+			if len(batch) == 0 {
+				continue
+			}
+			// A legacy boundary may fall inside a line after rotation.
+			if n := retryEnd - tail.offset; n > 0 && n < int64(len(batch)) && batch[n-1] == '\n' {
+				batch = batch[:n]
+			}
+			retryEnd = 0
+			// Limit transaction size to keep ingestion within the panel's DB budget.
+			if len(batch) > softBatch {
+				if i := bytes.LastIndexByte(batch[:softBatch], '\n'); i >= 0 {
+					batch = batch[:i+1]
+				}
+			}
+			pending = accessPosition{
+				identity: tail.files[0].id,
+				start:    tail.offset,
+				end:      tail.offset + int64(len(batch)),
+				batch:    batch,
+			}
+			if err := pending.write(posPath); err != nil && !tail.warnedPos {
+				log.Warn("cannot persist access-log batch; rotation during a restart may lose it", "err", err)
+				tail.warnedPos = true
 			}
 		}
-		if !postAccessLogBatch(ctx, c, endpoint, batch) {
-			return 0
+		if !postAccessLogBatch(ctx, c, endpoint, pending.batch) {
+			log.Warn("access-log forward failed, will retry", "bytes", len(pending.batch))
+			continue
 		}
-		return len(batch)
-	})
+		tail.save(pending.end)
+		pending = accessPosition{}
+	}
+}
+
+type accessPosition struct {
+	identity   string
+	start, end int64
+	batch      []byte
+}
+
+// One private atomic replacement covers both the cursor and any pending NDJSON.
+func (p accessPosition) write(path string) error {
+	// Never reuse a fixed .tmp left with looser permissions by an old agent.
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = fmt.Fprintf(tmp, "%s %d %d\n", p.identity, p.start, p.end)
+	if err == nil {
+		_, err = tmp.Write(p.batch)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func readAccessPosition(path string) accessPosition {
+	raw, err := os.ReadFile(path)
+	header, batch, _ := bytes.Cut(raw, []byte("\n"))
+	var p accessPosition
+	if err != nil || !bytes.ContainsRune(header, ':') {
+		return p
+	}
+	if _, err := fmt.Sscan(string(header), &p.identity, &p.start, &p.end); err != nil || p.start < 0 || p.end < 0 {
+		return accessPosition{}
+	}
+	if len(batch) > 0 && int64(len(batch)) == p.end-p.start {
+		p.batch = batch
+	}
+	return p
 }
 
 // forwardPosPath returns where a forwarder persists its read offset. When a
@@ -1645,11 +1765,19 @@ func geoShaPrefix(s string) string {
 	return s
 }
 
+var statsReportMu sync.Mutex
+
 // reportStats parses `wg show <iface> dump` and POSTs per-peer stats
 // (handshake epoch, rx/tx bytes, observed endpoint) plus node-level
 // forwarding diagnostics as JSON to /api/node/wg/stats so the panel can show a
 // health badge, traffic, AND "provisioned but never connected" peers.
 func reportStats(ctx context.Context, log *slog.Logger, c config) {
+	// Serialize from sampling through the last chunk. An older sample arriving
+	// after a newer one looks like a counter reset. Coalesce overlapping polls.
+	if !statsReportMu.TryLock() {
+		return
+	}
+	defer statsReportMu.Unlock()
 	out, err := run(ctx, false, "wg", "show", c.Interface, "dump")
 	if err != nil {
 		return
@@ -1699,22 +1827,61 @@ func reportStats(ctx context.Context, log *slog.Logger, c config) {
 		v := wstunnelRunning.Load() && wstunnelIngressOK.Load()
 		hh.WstunnelHealthy = &v
 	}
-	body, err := json.Marshal(map[string]any{"stats": stats, "node": hh})
-	if err != nil {
-		return
+	if err := sendStats(ctx, c, hh, stats); err != nil {
+		log.Warn("stats report", "err", err)
 	}
+}
+
+// Each chunk needs the node capabilities because the receiver refreshes
+// them on every report, including a diagnostics-only one.
+func sendStats(ctx context.Context, c config, hh forwardHealth, stats []peerStat) error {
+	if len(hh.LastSetupError) > 512 {
+		hh.LastSetupError = hh.LastSetupError[:512]
+	}
+	for {
+		n := min(256, len(stats))
+		for {
+			body, err := json.Marshal(map[string]any{"stats": stats[:n], "node": hh})
+			if err != nil {
+				return err
+			}
+			if len(body) <= 64<<10 {
+				if err := postStats(ctx, c, body); err != nil {
+					return err
+				}
+				break
+			}
+			if n <= 1 {
+				return fmt.Errorf("stats record exceeds 64 KiB")
+			}
+			n /= 2
+		}
+		stats = stats[n:]
+		if len(stats) == 0 {
+			return nil
+		}
+	}
+}
+
+func postStats(ctx context.Context, c config, body []byte) error {
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(pctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(pctx, http.MethodPost,
 		c.PanelURL+"/api/node/wg/stats", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Authorization", "Bearer "+c.NodeToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := agentHTTP.Do(req)
 	if err != nil {
-		log.Debug("stats report", "err", err)
-		return
+		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("stats report: %s", resp.Status)
+	}
+	return nil
 }
 
 // superviseWstunnel keeps wstunnel server alive; restarts on crash (5s backoff).

@@ -14,24 +14,23 @@ import (
 )
 
 type pendingRow struct {
-	seq, attempts int64
-	lastErr       sql.NullString
-	next          time.Time
+	seq, pushed, attempts int64
+	lastErr               sql.NullString
+	next                  time.Time
 }
 
 func readPending(t *testing.T, db *sql.DB, nodeID int64) (pendingRow, bool) {
 	t.Helper()
 	var r pendingRow
-	var pushed int64
 	err := db.QueryRow(`SELECT seq, pushed_seq, attempts, last_error, next_attempt_at FROM node_push_pending WHERE node_id = ?`, nodeID).
-		Scan(&r.seq, &pushed, &r.attempts, &r.lastErr, &r.next)
+		Scan(&r.seq, &r.pushed, &r.attempts, &r.lastErr, &r.next)
 	if err == sql.ErrNoRows {
 		return r, false
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, r.seq > pushed
+	return r, r.seq > r.pushed
 }
 
 // makeDue skips the grace period that keeps the drain off the fast path.
@@ -212,15 +211,15 @@ func TestOutbox_UnfinishedPinsAfterSuccessfulLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	np.unfinishedPins = true
-	// A boot push can have no marker. Another partial load must reuse
-	// that retry with backoff, even though Caddy accepted both configs.
+	np.pinRetryErr = errPinBudget
+	// A boot push can have no marker. Each partial load must acknowledge
+	// its own snapshot and keep backoff across retry generations.
 	for attempt := int64(1); attempt <= 2; attempt++ {
 		if err := svc.loadNodeConfig(ctx, id, np); err != nil {
 			t.Fatal(err)
 		}
 		r, pending := readPending(t, db, id)
-		if !pending || r.seq != 1 || np.pendingSeq != r.seq || r.attempts != attempt ||
+		if !pending || r.seq != attempt || r.pushed != attempt-1 || np.pendingSeq != r.seq || r.attempts != attempt ||
 			r.lastErr.String != errPinBudget.Error() || !r.next.After(time.Now()) {
 			t.Fatalf("partial load %d: pending=%v marker=%+v", attempt, pending, r)
 		}
@@ -237,16 +236,17 @@ func TestOutbox_UnfinishedPinsAfterSuccessfulLoad(t *testing.T) {
 
 	// A drift push can find an already-settled marker. Reopen just that
 	// generation and leave any request made during the build untouched.
-	if seq := svc.retainPinRetry(ctx, id, 1); seq != 2 {
+	if seq := svc.retainPinRetry(ctx, id, 2, errPinBudget); seq != 3 {
 		t.Fatalf("retry sequence after drift = %d", seq)
 	}
 	if err := svc.markPushPending(ctx, db, id); err != nil {
 		t.Fatal(err)
 	}
 	newer, _ := readPending(t, db, id)
-	if seq := svc.retainPinRetry(ctx, id, 2); seq != 2 {
+	if seq := svc.retainPinRetry(ctx, id, 3, errPinBudget); seq != 3 {
 		t.Fatalf("retry claimed newer sequence %d", seq)
 	}
+	newer.pushed = 3 // Only the loaded generation may be acknowledged.
 	if got, pending := readPending(t, db, id); !pending || got != newer {
 		t.Fatalf("retry changed newer marker: %+v", got)
 	}

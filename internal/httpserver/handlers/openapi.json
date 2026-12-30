@@ -1832,11 +1832,11 @@
         "tags": ["Provisioning"],
         "summary": "Provision a service",
         "operationId": "provisionService",
-        "description": "FOSSBilling hook. Creates a service using a global plan or a plan owned by the client's reseller. New services require ownership of any reserved tunnel address. A nonempty `external_ref` reuses the first matching service for that client.",
+        "description": "FOSSBilling hook. Creates a service using a global plan or a plan owned by the client's reseller. New services require ownership of any reserved tunnel address. A nonblank `external_ref` is required. Retries reuse a matching subscription for that client.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "type": "object", "required": ["client_id", "backend_ip", "plan_id", "port_start", "port_end"], "properties": { "client_id": { "type": "integer", "format": "int64" }, "name": { "type": "string" }, "backend_ip": { "type": "string", "format": "ipv4" }, "plan_id": { "type": "integer", "format": "int64" }, "port_start": { "type": "integer" }, "port_end": { "type": "integer" }, "external_ref": { "type": "string" } } } } }
+          "content": { "application/json": { "schema": { "type": "object", "required": ["client_id", "name", "backend_ip", "plan_id", "port_start", "port_end", "external_ref"], "properties": { "client_id": { "type": "integer", "format": "int64" }, "name": { "type": "string" }, "backend_ip": { "type": "string", "format": "ipv4" }, "plan_id": { "type": "integer", "format": "int64" }, "port_start": { "type": "integer" }, "port_end": { "type": "integer" }, "external_ref": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" } } } } }
         },
         "responses": {
           "200": { "description": "Existing service", "content": { "application/json": { "schema": { "type": "object", "properties": { "service_id": { "type": "integer", "format": "int64" } } } } } },
@@ -1872,7 +1872,11 @@
         "operationId": "provisionSuspendService",
         "description": "FOSSBilling hook. Suspends a service (routes stop serving) without deleting it.",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } },
+          { "in": "query", "name": "client_id", "required": true, "description": "Original provisioning client.", "schema": { "type": "integer", "format": "int64", "minimum": 1 } },
+          { "in": "query", "name": "external_ref", "required": true, "description": "Must match the stored billing reference exactly.", "schema": { "type": "string", "minLength": 1 } }
+        ],
         "responses": {
           "200": { "description": "Suspended", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer" }, "status": { "type": "string" } } } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -1886,7 +1890,11 @@
         "operationId": "provisionDeleteService",
         "description": "FOSSBilling hook. Terminates a service and its routes.",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } },
+          { "in": "query", "name": "client_id", "required": true, "description": "Original provisioning client.", "schema": { "type": "integer", "format": "int64", "minimum": 1 } },
+          { "in": "query", "name": "external_ref", "required": true, "description": "Must match the stored billing reference exactly.", "schema": { "type": "string", "minLength": 1 } }
+        ],
         "responses": {
           "200": { "description": "Deleted", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer" }, "deleted": { "type": "boolean" } } } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }

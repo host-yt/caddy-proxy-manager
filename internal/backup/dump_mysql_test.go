@@ -102,7 +102,7 @@ func TestDumpMySQLSnapshotIsolatesConcurrentWrites(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := dumpRows(ctx, conn, "t1", &buf); err != nil {
+	if err := dumpRows(ctx, conn, "t1", &buf, maxInsertBytes); err != nil {
 		t.Fatalf("dumpRows: %v", err)
 	}
 	dump := buf.String()
@@ -118,7 +118,7 @@ func TestDumpMySQLSnapshotIsolatesConcurrentWrites(t *testing.T) {
 	// concurrent write. This is what proves the isolation above comes from
 	// the snapshot, not from timing luck - and is exactly the HPG-012 bug.
 	var plain bytes.Buffer
-	if err := dumpRows(ctx, db, "t1", &plain); err != nil {
+	if err := dumpRows(ctx, db, "t1", &plain, maxInsertBytes); err != nil {
 		t.Fatalf("dumpRows via pool: %v", err)
 	}
 	if !strings.Contains(plain.String(), "after-snapshot") {
@@ -162,6 +162,26 @@ func TestDumpMySQLEndToEnd(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("post-dump query got %d rows, want 2", n)
+	}
+}
+
+func TestDumpMySQLMediumText(t *testing.T) {
+	prev := store.Driver()
+	store.SetDriver("mysql")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	db := openIsolatedMySQLTestDB(t)
+	if _, err := db.Exec("CREATE TABLE payload (body MEDIUMTEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO payload VALUES (REPEAT('x', ?))", maxInsertBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := DumpDatabase(t.Context(), db, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(buf.Bytes(), bytes.Repeat([]byte("x"), maxInsertBytes+1)) {
+		t.Fatal("large row missing from dump")
 	}
 }
 

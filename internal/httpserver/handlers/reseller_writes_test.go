@@ -593,17 +593,32 @@ func TestAdminServiceBillingReferenceRoundTrip(t *testing.T) {
 		t.Fatalf("retry after admin edit returned service %d, want %d", retry, id)
 	}
 
-	// Even an all-space reference is distinct from an empty reference.
-	form.Set("backend_ip", "192.0.2.20")
-	form.Set("external_reference", "  ")
-	rec = packagePost(h.ServicesCreate, sess, "", form)
-	var created int64
-	if err := h.DB().QueryRow("SELECT id FROM services WHERE backend_ip='192.0.2.20'").Scan(&created); err != nil {
-		t.Fatalf("admin create: %v response=%s", err, rec.Header().Get("Location"))
+	create := func(ip, reference string) int64 {
+		t.Helper()
+		form.Set("backend_ip", ip)
+		form.Set("external_reference", reference)
+		rec := packagePost(h.ServicesCreate, sess, "", form)
+		var created int64
+		var stored string
+		if err := h.DB().QueryRow("SELECT id, external_reference FROM services WHERE backend_ip=?", ip).Scan(&created, &stored); err != nil {
+			t.Fatalf("admin create: %v response=%s", err, rec.Header().Get("Location"))
+		}
+		if stored != reference {
+			t.Fatalf("admin create stored %q, want %q", stored, reference)
+		}
+		return created
 	}
-	if retry := provision(1, "  ", http.StatusOK); retry != created {
+
+	// References that differ only in surrounding whitespace identify distinct services.
+	const createdRef = " Order-42 "
+	created := create("192.0.2.20", createdRef)
+	if retry := provision(1, createdRef, http.StatusOK); retry != created {
 		t.Fatalf("retry after admin create returned service %d, want %d", retry, created)
 	}
+
+	// The admin form preserves all spaces, but FOSSBilling rejects a blank retry key.
+	create("192.0.2.21", "  ")
+	provision(1, "  ", http.StatusBadRequest)
 }
 
 func TestServiceMovePrunesPortalGroups(t *testing.T) {

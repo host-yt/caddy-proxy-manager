@@ -64,7 +64,7 @@ func TestServiceWritersReserveTunnelRange(t *testing.T) {
 	api := &APIHandlers{DB: open, Logger: slog.Default()}
 	fb := &FOSSBillingHandlers{DB: open}
 	const body = `{"client_id":1,"name":"new","plan_id":1,"backend_ip":"::ffff:100.96.0.9",
-		"allowed_port_start":10001,"allowed_port_end":10002,"port_start":10001,"port_end":10002}`
+		"allowed_port_start":10001,"allowed_port_end":10002,"port_start":10001,"port_end":10002,"external_ref":"order"}`
 	for _, create := range []http.HandlerFunc{api.ServiceCreate, fb.ProvisionService} {
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		req = req.WithContext(middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{UserID: 1, Role: "super_admin"}))

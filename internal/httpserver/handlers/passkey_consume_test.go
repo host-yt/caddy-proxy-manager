@@ -9,12 +9,186 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
+	"github.com/host-yt/caddy-proxy-manager/internal/oidc"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+func TestPasskeyDeletePreservesLoginMethod(t *testing.T) {
+	a, db := registerTestHandlers(t, "passkey-delete.db")
+	db.SetMaxOpenConns(1)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, password_set, role, has_passkey)
+		VALUES (1, 'user@example.test', 'x', 0, 'client', 1)`)
+	packageExec(t, db, `INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, user_verified, last_used_at, last_passwordless_at)
+		VALUES (10, 1, X'10', X'01', 1, CURRENT_TIMESTAMP, NULL),
+		       (11, 1, X'11', X'02', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	a.OIDC = &oidc.Service{DB: db}
+	a.OAuth2X = &oauth2x.Service{DB: a.DB}
+	h := &PasskeyHandlers{DB: a.DB, Logger: a.Logger, Auth: a}
+	router := chi.NewRouter()
+	router.Delete("/passkeys/{id}", h.Delete)
+	remove := func(id string, status, remaining int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodDelete, "/passkeys/"+id, nil)
+		r = r.WithContext(middleware.ContextWithSession(r.Context(), &auth.Session{UserID: 1, Role: "client"}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != status || countRows(t, db, "SELECT COUNT(*) FROM webauthn_credentials") != remaining ||
+			countRows(t, db, "SELECT COUNT(*) FROM users WHERE has_passkey = EXISTS (SELECT 1 FROM webauthn_credentials)") != 1 {
+			t.Fatalf("delete %s returned %d, expected %d and %d remaining with matching flag", id, w.Code, status, remaining)
+		}
+	}
+	remove("12", http.StatusNotFound, 2)
+	remove("11", http.StatusConflict, 2)  // 10 may be a non-discoverable legacy credential
+	remove("10", http.StatusNoContent, 1) // the proven credential stays
+	packageExec(t, db, `INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, user_verified, last_passwordless_at)
+		VALUES (12, 1, X'12', X'03', 1, CURRENT_TIMESTAMP)`)
+	remove("12", http.StatusNoContent, 1) // two proven credentials
+	remove("11", http.StatusConflict, 1)
+	packageExec(t, db, "UPDATE users SET password_set = 1")
+	packageExec(t, db, store.UpsertSettingSQL(), "oidc.password_login_disabled", "1", 0)
+	remove("11", http.StatusConflict, 1)
+	packageExec(t, db, `INSERT INTO oauth_identities (user_id, provider, issuer, subject)
+		VALUES (1, 'oidc', 'https://issuer.example', 'user')`)
+	remove("11", http.StatusConflict, 1)
+	set := func(key, value string) {
+		t.Helper()
+		packageExec(t, db, store.UpsertSettingSQL(), key, value, 0)
+	}
+	set("oidc.issuer", "https://issuer.example")
+	set("oidc.enabled", "1")
+	set("oidc.client_id", "panel")
+	remove("11", http.StatusConflict, 1) // no redirect setting
+	for _, redirect := range []string{
+		"", " ", "/auth/oidc/callback", "https:///callback", "ftp://panel.example/callback",
+		"https://panel.example:65536/callback", "https://panel.example/callback#fragment",
+	} {
+		set("oidc.redirect_url", redirect)
+		remove("11", http.StatusConflict, 1)
+	}
+	set("oidc.redirect_url", "https://panel.example/auth/oidc/callback")
+	set("oidc.client_id", "")
+	remove("11", http.StatusConflict, 1) // missing client ID
+	set("oidc.enabled", "0")
+	set("oidc.client_id", "panel")
+	remove("11", http.StatusConflict, 1) // disabled
+	set("oidc.enabled", "1")
+	set("oidc.issuer", "https://issuer.example/")
+	remove("11", http.StatusConflict, 1) // distinct issuer
+	set("oidc.issuer", "https://issuer.example")
+	packageExec(t, db, store.UpsertSettingSQL(), "oidc.client_secret", "invalid", 1)
+	remove("11", http.StatusConflict, 1)
+	set("oidc.client_secret", "")
+	packageExec(t, db, `CREATE TRIGGER fail_flag BEFORE UPDATE OF has_passkey ON users
+		BEGIN SELECT RAISE(ABORT, 'flag unavailable'); END`)
+	remove("11", http.StatusInternalServerError, 1)
+	packageExec(t, db, "DROP TRIGGER fail_flag")
+	set("oidc.enabled", "0")
+	packageExec(t, db, `INSERT INTO oauth_identities (user_id, provider, issuer, subject)
+		VALUES (1, 'github', 'github', '123')`)
+	packageExec(t, db, `INSERT INTO oauth_providers (provider, enabled, client_id, client_secret, is_encrypted)
+		VALUES ('github', 1, 'panel', 'bad ciphertext', 1)`)
+	remove("11", http.StatusConflict, 1) // no crypto manager
+	a.OAuth2X.State = newLoginCSRFHandlers(t, "s").State
+	remove("11", http.StatusConflict, 1) // corrupt ciphertext
+	for _, secret := range []string{" ", "valid"} {
+		ct, err := a.OAuth2X.State.Encrypt(secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		packageExec(t, db, "UPDATE oauth_providers SET client_secret = ?", ct)
+		if secret == " " {
+			remove("11", http.StatusConflict, 1)
+		}
+	}
+	remove("11", http.StatusNoContent, 0)
+}
+
+func TestOAuthUnlinkCountsOnlyConfiguredSocialLogins(t *testing.T) {
+	a, db := registerTestHandlers(t, "oauth-unlink.db")
+	db.SetMaxOpenConns(1)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, password_set, role)
+		VALUES (1, 'user@example.test', 'x', 0, 'client')`)
+	packageExec(t, db, `INSERT INTO oauth_identities (id, user_id, provider, issuer, subject)
+		VALUES (10, 1, 'github', 'github', '123'), (11, 1, 'google', 'google', '456')`)
+	packageExec(t, db, `INSERT INTO oauth_providers (provider, enabled, client_id, client_secret, is_encrypted)
+		VALUES ('google', 0, 'panel', 'test', 0)`)
+	a.OAuth2X = &oauth2x.Service{DB: a.DB, State: newLoginCSRFHandlers(t, "s").State}
+	h := &OAuthIdentityHandlers{DB: a.DB, Logger: a.Logger, Auth: a}
+	router := chi.NewRouter()
+	router.Delete("/identities/{id}", h.Unlink)
+	unlink := func(id string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodDelete, "/identities/"+id, nil)
+		r = r.WithContext(middleware.ContextWithSession(r.Context(), &auth.Session{UserID: 1, Role: "client"}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("unlink %s: got %d, want %d", id, w.Code, want)
+		}
+	}
+	unlink("10", http.StatusConflict) // disabled
+	packageExec(t, db, "UPDATE oauth_providers SET enabled = 1, client_secret = NULL")
+	unlink("10", http.StatusConflict) // missing secret
+	packageExec(t, db, "UPDATE oauth_providers SET client_secret = 'test'")
+	packageExec(t, db, "UPDATE oauth_identities SET issuer = 'Google' WHERE id = 11")
+	unlink("10", http.StatusConflict) // mismatched issuer
+	packageExec(t, db, "UPDATE oauth_identities SET issuer = 'google' WHERE id = 11")
+	packageExec(t, db, "UPDATE oauth_providers SET is_encrypted = 1")
+	unlink("10", http.StatusConflict) // invalid encrypted secret
+	packageExec(t, db, "UPDATE oauth_providers SET is_encrypted = 0")
+	unlink("11", http.StatusConflict) // unconfigured GitHub cannot replace Google
+	unlink("10", http.StatusNoContent)
+	if countRows(t, db, "SELECT COUNT(*) FROM oauth_identities WHERE id = 10") != 0 ||
+		countRows(t, db, "SELECT COUNT(*) FROM oauth_identities WHERE id = 11") != 1 {
+		t.Fatal("expected only the working Google identity to remain")
+	}
+	packageExec(t, db, `INSERT INTO webauthn_credentials (user_id, credential_id, public_key, user_verified, last_used_at)
+		VALUES (1, X'10', X'01', 1, NULL), (1, X'11', X'02', 0, CURRENT_TIMESTAMP)`)
+	unlink("11", http.StatusConflict) // neither credential proves a verified discoverable login
+	if err := auth.BumpSignCount(t.Context(), db, []byte{0x11}, 0); err != nil {
+		t.Fatal(err)
+	}
+	unlink("11", http.StatusConflict) // bumping the counter is not proof of passwordless use
+	packageExec(t, db, "UPDATE webauthn_credentials SET last_passwordless_at = NOW() WHERE credential_id = X'11'")
+	unlink("11", http.StatusNoContent)
+}
+
+func TestFinalizeLoginAtVerifiesOnlyCompletedOIDCLogin(t *testing.T) {
+	rdb := portalTestRedis(t)
+	h, db := registerTestHandlers(t, "oidc-login.db")
+	h.Sessions = auth.NewSessionManager(rdb, "hpg_session", true, "lax", time.Minute)
+	h.Sessions.SetEpochSource(db)
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, auth_epoch)
+		VALUES (7, 'owner@example.com', 'unused', 'admin', 2)`)
+	const loginID = "saved-settings"
+	ctx := context.WithValue(t.Context(), oidcLoginKey{}, loginID)
+	req := httptest.NewRequest(http.MethodGet, "https://panel.example/auth/oidc/callback", nil)
+	stale := httptest.NewRecorder()
+	h.finalizeLoginAt(ctx, stale, req, 7, 1, 0, "oidc", "sso")
+	if stale.Code != http.StatusSeeOther || cookieNamed(stale, "hpg_session") != nil ||
+		countRows(t, db, "SELECT COUNT(*) FROM settings WHERE `key` = 'oidc.verified_login'") != 0 {
+		t.Fatal("stale OIDC login must not create a session or verify settings")
+	}
+
+	rec := httptest.NewRecorder()
+	h.finalizeLoginAt(ctx, rec, req, 7, 2, 0, "oidc", "sso")
+	if rec.Code != http.StatusSeeOther || cookieNamed(rec, "hpg_session") == nil {
+		t.Fatalf("expected a session after OIDC login, status %d", rec.Code)
+	}
+	var verified string
+	if err := db.QueryRow("SELECT value FROM settings WHERE `key` = ?", oidcVerifiedLogin).Scan(&verified); err != nil || verified != loginID {
+		t.Fatalf("verified login = %q, want %q, err = %v", verified, loginID, err)
+	}
+}
 
 func passkeyLoginCookie(rec *httptest.ResponseRecorder) *http.Cookie {
 	res := rec.Result()

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,8 @@ const defaultMaxPerRoute = 500
 type Entry struct {
 	ID        int64
 	RouteID   int64
+	Binding   string `json:"-"`
+	host      string // normalized matcher input, used only during ingest
 	TS        time.Time
 	Method    string
 	URI       string
@@ -81,7 +84,119 @@ func (s *Store) InsertBatch(ctx context.Context, batchID string, es []Entry) err
 	return s.insertBatch(ctx, batchID, es, nil)
 }
 
-// Remove retired routes from the batch and the caller's live publication set.
+type routeGeneration struct {
+	binding string
+	since   time.Time
+	prefix  string
+	names   map[string]bool
+}
+
+type release struct {
+	prefix   string
+	boundary bool
+	at       time.Time
+}
+
+// RouteOwnership caches matcher cutoffs and locked routes for one transaction.
+type RouteOwnership struct {
+	hosts  map[string][]release
+	routes map[int64]routeGeneration
+}
+
+func wildcardHost(host string) string {
+	if _, parent, ok := strings.Cut(host, "."); ok {
+		return "*." + parent
+	}
+	return ""
+}
+
+// LoadRouteOwnership fetches both exact and wildcard cutoffs for the batch.
+func LoadRouteOwnership(ctx context.Context, tx *sql.Tx, n int, hostAt func(int) string) (RouteOwnership, error) {
+	m := RouteOwnership{make(map[string][]release), make(map[int64]routeGeneration)}
+	var args []any
+	add := func(host string) {
+		if _, seen := m.hosts[host]; !seen && host != "" {
+			m.hosts[host] = nil
+			args = append(args, host)
+		}
+	}
+	for i := range n {
+		host := hostAt(i)
+		add(host)
+		add(wildcardHost(host))
+	}
+	for chunk := range slices.Chunk(args, 500) {
+		if err := m.loadHosts(ctx, tx, chunk); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
+}
+
+func (m RouteOwnership) loadHosts(ctx context.Context, tx *sql.Tx, args []any) error {
+	//nolint:gosec // Only parameter placeholders are generated.
+	rows, err := tx.QueryContext(ctx, "SELECT host, path_prefix, segment_only, released_at FROM telemetry_host_cutoffs WHERE host IN (?"+strings.Repeat(",?", len(args)-1)+")", args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var host string
+		var r release
+		if err := rows.Scan(&host, &r.prefix, &r.boundary, &r.at); err != nil {
+			return err
+		}
+		m.hosts[host] = append(m.hosts[host], r)
+	}
+	return rows.Err()
+}
+
+// Accept checks the current matcher and its ownership interval. The first
+// second is ambiguous because route timestamps have whole-second precision.
+func (m RouteOwnership) Accept(ctx context.Context, tx *sql.Tx, id int64, binding, host, path string, ts time.Time) (bool, error) {
+	current, ok := m.routes[id]
+	if !ok {
+		var verified sql.NullTime
+		var domain, aliases string
+		err := tx.QueryRowContext(ctx,
+			`SELECT route_binding, created_at, telemetry_since, COALESCE(path_prefix,''), domain, COALESCE(aliases_verified,'')
+			 FROM routes WHERE id = ?`+store.ForUpdate(), id).
+			Scan(&current.binding, &current.since, &verified, &current.prefix, &domain, &aliases)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if verified.Valid && verified.Time.After(current.since) {
+			current.since = verified.Time
+		}
+		current.names = map[string]bool{NormalizeHost(domain): true}
+		for _, alias := range splitHostList(aliases) {
+			current.names[NormalizeHost(alias)] = true
+		}
+		m.routes[id] = current
+	}
+	if current.since.IsZero() || current.binding != binding || ts.Unix() <= current.since.Unix() {
+		return false, nil
+	}
+	// Within one host a longer path already outranked the changed prefix.
+	// Exact names always outrank wildcard matches, regardless of path length.
+	blocked := func(name string, sameHost bool) bool {
+		for _, r := range m.hosts[name] {
+			if sameHost && current.prefix != "/" && len(current.prefix) > len(r.prefix) {
+				continue
+			}
+			if ts.Unix() <= r.at.Unix() && MatchesPath(path, r.prefix, r.boundary) {
+				return true
+			}
+		}
+		return false
+	}
+	if current.names[host] {
+		return !blocked(host, true), nil
+	}
+	wildcard := wildcardHost(host)
+	return current.names[wildcard] && !blocked(host, false) && !blocked(wildcard, true), nil
+}
+
 func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bindings map[int64]string) error {
 	db := s.db()
 	if db == nil || len(es) == 0 {
@@ -114,19 +229,19 @@ func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bin
 	}
 	defer func() { _ = roll.Close() }()
 	routes := map[int64]bool{}
-	for _, e := range es {
-		if bindings != nil && !routes[e.RouteID] {
-			binding, ok := bindings[e.RouteID]
-			if !ok {
-				continue
-			}
-			var current string
-			err := tx.QueryRowContext(ctx, "SELECT route_binding FROM routes WHERE id = ?", e.RouteID).Scan(&current)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	ownership, err := LoadRouteOwnership(ctx, tx, len(es), func(i int) string { return es[i].host })
+	if err != nil {
+		return err
+	}
+	for i, e := range es {
+		if bindings != nil {
+			path, _, _ := strings.Cut(e.URI, "?")
+			ok, err := ownership.Accept(ctx, tx, e.RouteID, bindings[e.RouteID], e.host, path, e.TS)
+			if err != nil {
 				return err
 			}
-			if err != nil || current != binding {
-				delete(bindings, e.RouteID)
+			if !ok {
+				es[i].RouteID = 0 // Omit from the live feed too.
 				continue
 			}
 		}

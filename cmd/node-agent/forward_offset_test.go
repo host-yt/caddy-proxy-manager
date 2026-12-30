@@ -51,6 +51,60 @@ func TestForwardAccessLogsSkipsOversizedRecord(t *testing.T) {
 	}
 }
 
+// A lost acknowledgement must replay the exact body, then resume at its end
+// in the rotated file before moving on to the new log.
+func TestForwardAccessLogsRetryAcrossRotationAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "access.log")
+	const first = `{"event":1}` + "\n"
+	const second = `{"event":2}` + "\n"
+	const third = `{"event":3}` + "\n"
+	if err := os.WriteFile(path, []byte(first), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	run := func(status int, want ...string) {
+		t.Helper()
+		got := make(chan string, 4)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			got <- string(body)
+			w.WriteHeader(status)
+		}))
+		defer srv.Close()
+		runCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			forwardAccessLogs(runCtx, testLogger(), config{PanelURL: srv.URL, AccessLogPath: path, StateDir: dir})
+		}()
+		defer func() { stop(); <-done }()
+		for _, expected := range want {
+			select {
+			case body := <-got:
+				if body != expected {
+					t.Fatalf("got batch %q, want %q", body, expected)
+				}
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %q", expected)
+			}
+		}
+	}
+	run(http.StatusServiceUnavailable, first)
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".1", []byte(first+second), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(third), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(http.StatusNoContent, first, second, third)
+}
+
 // startOffset must never silently skip an existing backlog on a fresh
 // start: with no (or a corrupt) sidecar it returns 0 so the backlog is
 // forwarded once, unless tail-only is explicitly requested.

@@ -1,12 +1,24 @@
 package oidc
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+func TestConfigJSONOmitsClientSecret(t *testing.T) {
+	cfg := Config{ClientSecret: "test-client-secret"}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "ClientSecret") || strings.Contains(string(data), cfg.ClientSecret) {
+		t.Fatal("OIDC config JSON must omit the decrypted client secret")
+	}
+}
 
 func TestValidateIssuerRequiresHTTPS(t *testing.T) {
 	for _, bad := range []string{

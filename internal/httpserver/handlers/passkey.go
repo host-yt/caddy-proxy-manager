@@ -234,11 +234,38 @@ func (h *PasskeyHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if err := auth.DeleteCredential(ctx, db, sess.UserID, id); err != nil {
+	uid := sess.UserID
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		http.Error(w, "delete failed", http.StatusInternalServerError)
 		return
 	}
-	uid := sess.UserID
+	defer rollbackLoginTx(tx, h.Logger)
+	if err := lockLoginMethods(ctx, tx, uid); err != nil {
+		http.Error(w, "lookup failed", http.StatusInternalServerError)
+		return
+	}
+	methods, err := h.Auth.loginMethodCount(ctx, tx, uid, 0, id)
+	if err != nil {
+		h.Logger.Error("passkey delete count", "err", err, "user_id", uid)
+		http.Error(w, "delete failed", http.StatusInternalServerError)
+		return
+	}
+	if methods == 0 {
+		http.Error(w, "cannot remove last login method", http.StatusConflict)
+		return
+	}
+	if err := auth.DeleteCredentialTx(ctx, tx, uid, id); errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "passkey not found", http.StatusNotFound)
+		return
+	} else if err != nil {
+		http.Error(w, "delete failed", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "delete failed", http.StatusInternalServerError)
+		return
+	}
 	h.Sessions.InvalidateUserOTPs(ctx, db, uid)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "passkey.delete", Entity: "user",
@@ -478,10 +505,10 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve every session claim from the users row, mirroring password login.
 	claims, cerr := loadSessionClaims(ctx, db, resolvedUser.ID)
-	var credentialOwner int64
+	var credentialPK, credentialOwner int64
 	if cerr != nil || db.QueryRowContext(ctx,
-		"SELECT user_id FROM webauthn_credentials WHERE credential_id = ?", cred.ID,
-	).Scan(&credentialOwner) != nil || credentialOwner != resolvedUser.ID {
+		"SELECT id, user_id FROM webauthn_credentials WHERE credential_id = ?", cred.ID,
+	).Scan(&credentialPK, &credentialOwner) != nil || credentialOwner != resolvedUser.ID {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
 			UserID: &resolvedUser.ID, Action: "login.fail", Entity: "auth", EntityID: resolvedUser.Email,
 			Meta: map[string]any{"reason": "disabled", "via": "passkey"},
@@ -502,6 +529,14 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Error("session create", "err", err)
 		http.Error(w, "session create failed", http.StatusInternalServerError)
 		return
+	}
+	// Only a completed discoverable sign-in proves the credential works alone.
+	// Bind the proof to this enrollment even if the same key is registered again.
+	if login.AccountID == 0 {
+		if _, err := db.ExecContext(ctx, `UPDATE webauthn_credentials SET last_passwordless_at = NOW()
+			WHERE id = ? AND user_id = ? AND credential_id = ?`, credentialPK, resolvedUser.ID, cred.ID); err != nil {
+			h.Logger.Warn("record passwordless passkey login", "err", err)
+		}
 	}
 	_, _ = db.ExecContext(ctx, `UPDATE users SET last_login_at = NOW() WHERE id = ?`, resolvedUser.ID)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

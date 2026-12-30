@@ -15,6 +15,12 @@ func ParseAuthForm(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Form too large.", http.StatusRequestEntityTooLarge)
 		return false
 	}
+	return parseLimitedForm(w, r, limit)
+}
+
+// ParseForm can populate a partial PostForm and return nil on a later call.
+// Reject the first error before any handler can act on that partial selection.
+func parseLimitedForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -77,8 +83,9 @@ func VerifyCSRF(next http.Handler) http.Handler {
 				return
 			}
 		default:
-			r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-			_ = r.ParseForm()
+			if !parseLimitedForm(w, r, 8<<20) {
+				return
+			}
 		}
 
 		got := r.Header.Get("X-CSRF-Token")

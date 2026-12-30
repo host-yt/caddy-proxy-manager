@@ -149,6 +149,7 @@ func (s *Service) markHealth(id int64, status string) {
 // Called by a leader-only ticker on a 2-min cadence; designed to be
 // idempotent (no-op when no node is down or no peer has capacity).
 const failoverGraceMinutes = 5
+const failoverBatch = 500
 
 func (s *Service) AutoFailover(ctx context.Context) {
 	if s.DB == nil || !store.AutoFailoverEnabled(ctx, s.DB, s.AutoFailoverEnabled) {
@@ -163,7 +164,8 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		   AND n.health_status = 'down'
 		   AND n.last_seen_at < `+store.DateSubParam("MINUTE")+`
 		   AND r.status IN ('active','dns_ok','pending_ssl')
-		 ORDER BY r.id ASC LIMIT 500`, failoverGraceMinutes)
+		   AND r.id > ?
+		 ORDER BY r.id ASC LIMIT ?`, failoverGraceMinutes, s.failoverCursor.Load(), failoverBatch)
 	if err != nil {
 		s.Logger.Warn("autofailover: list candidates", "err", err)
 		return
@@ -177,14 +179,29 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		clientID   int64
 	}
 	var cands []candidate
+	var lastID int64
+	count := 0
 	for rows.Next() {
+		count++
 		var c candidate
 		if err := rows.Scan(&c.id, &c.domain, &c.fromNodeID, &c.groupID, &c.viaPeerID, &c.clientID); err == nil {
 			cands = append(cands, c)
 		}
+		if c.id > lastID {
+			lastID = c.id
+		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.Logger.Warn("autofailover: read candidates", "err", err)
+		return
+	}
+	// A skipped row still occupies a place in the page.
+	if count < failoverBatch {
+		lastID = 0
+	}
 	if len(cands) == 0 {
+		s.failoverCursor.Store(lastID)
 		return
 	}
 
@@ -202,6 +219,8 @@ func (s *Service) AutoFailover(ctx context.Context) {
 			return
 		default:
 		}
+		// Even a route that cannot move must yield to later IDs next tick.
+		s.failoverCursor.Store(c.id)
 		if c.viaPeerID.Valid {
 			// Tunneled routes can't follow - their wg-tun0 is on the
 			// dead node. Surface via webhook so the operator can act.
@@ -246,6 +265,8 @@ func (s *Service) AutoFailover(ctx context.Context) {
 		}
 	}
 
+	s.failoverCursor.Store(lastID)
+
 	// One push per destination node, not per route - saves N-1 /load calls.
 	// Only nodes with committed moves are pushed; counters were settled in
 	// each move's transaction. Bounded concurrency so a slow dest node
@@ -268,16 +289,17 @@ var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 
 // Prefer warm copies in priority order, then siblings with a free slot in
 // load order. Read the full list before checking placement on the same tx.
-func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS) (int64, bool, error) {
+func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS, alertDriven bool) (int64, bool, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT n.id, a.node_id IS NOT NULL
 		   FROM caddy_nodes n
 		   LEFT JOIN route_node_assignments a ON a.node_id = n.id AND a.route_id = ?
 		  WHERE n.id <> ? AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
+		    AND (? = 0 OR n.node_group_id = ?)
 		    AND (a.node_id IS NOT NULL OR (n.node_group_id = ? AND n.current_routes < n.max_routes))
 		  ORDER BY a.node_id IS NULL,
 		           CASE WHEN a.node_id IS NULL THEN n.current_routes / GREATEST(n.max_routes,1) ELSE 0 END,
-		           n.priority DESC, n.id ASC`, routeID, fromNode, groupID)
+		           n.priority DESC, n.id ASC`, routeID, fromNode, alertDriven, groupID, groupID)
 	if err != nil {
 		return 0, false, err
 	}
@@ -298,7 +320,7 @@ func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, gro
 		return 0, false, err
 	}
 	for _, c := range candidates {
-		err := CheckRoutePlacement(ctx, tx, routeID, c.id, false, answers)
+		err := CheckRoutePlacement(ctx, tx, routeID, c.id, alertDriven, answers)
 		if errors.Is(err, ErrForeignTunnel) || errors.Is(err, ErrTunnelNotOnNode) {
 			continue
 		}
@@ -333,6 +355,15 @@ func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, gro
 // drops once the route row actually moved, so a failed move leaves both
 // counters as they were.
 func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement) (int64, error) {
+	return s.moveFailoverRoute(ctx, routeID, fromNode, groupID, plan, false)
+}
+
+// Alert failover permits a bound route when the sibling has its HA peer.
+func (s *Service) FailoverActiveRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement) (int64, error) {
+	return s.moveFailoverRoute(ctx, routeID, fromNode, groupID, plan, true)
+}
+
+func (s *Service) moveFailoverRoute(ctx context.Context, routeID, fromNode, groupID int64, plan FailoverPlacement, alertDriven bool) (int64, error) {
 	if plan.Err != nil {
 		return 0, plan.Err
 	}
@@ -342,15 +373,15 @@ func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID 
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers)
+	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers, alertDriven)
 	if err != nil {
 		return 0, err
 	}
 	// Conditional on the old node: a concurrent edit or drain that already
 	// moved the route must not be overwritten (rollback releases the claim).
 	res, err := tx.ExecContext(ctx,
-		`UPDATE routes SET caddy_node_id = ?, updated_at = NOW() WHERE id = ? AND caddy_node_id = ?`,
-		dest, routeID, fromNode)
+		`UPDATE routes SET caddy_node_id = ?, updated_at = NOW() WHERE id = ? AND caddy_node_id = ?
+		  AND (? = 0 OR status = 'active')`, dest, routeID, fromNode, alertDriven)
 	if err != nil {
 		return 0, fmt.Errorf("route update: %w", err)
 	}
@@ -375,7 +406,7 @@ func (s *Service) failoverRoute(ctx context.Context, routeID, fromNode, groupID 
 		`UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?`, fromNode); err != nil {
 		return 0, fmt.Errorf("source counter: %w", err)
 	}
-	if err := s.markPushPending(ctx, tx, dest); err != nil {
+	if err := s.markPushPending(ctx, tx, fromNode, dest); err != nil {
 		return 0, fmt.Errorf("push marker: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

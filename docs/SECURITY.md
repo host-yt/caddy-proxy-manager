@@ -38,8 +38,14 @@ the submitted and stored addresses to match after lowercasing, including
 accents. For non-admin users, `oidc.password_login_disabled` blocks password
 sign-in on the panel. The access portal has no OIDC flow, so it blocks
 password sign-in for these users only when SSO-only mode is on and the
-portal offers GitHub or Google sign-in. The `admin` role is exempt from
-SSO-only mode. Mandatory 2FA still applies.
+portal offers GitHub or Google sign-in. The `admin` and `super_admin` roles
+are exempt from SSO-only mode. Mandatory 2FA still applies.
+
+To enable SSO-only mode, save OIDC with password sign-in enabled, then
+complete an OIDC sign-in on the panel, including any 2FA challenge. Return
+to settings and enable SSO-only mode. Leave the secret field blank to keep
+the tested secret. Changing the client, callback, secret, scopes or sign-in
+policy requires another successful OIDC login.
 
 When enabled, CAPTCHA applies to panel password sign-in, password reset
 requests and mailbox verification requests. The access portal serves tenant
@@ -112,7 +118,7 @@ intact. Client invitations use reset links, so the panel rejects invitations
 in SSO-only mode before creating the account. Use the linked provider or
 passkey, or contact an administrator if you have lost access.
 A matching provider email alone does not guarantee access to an unverified
-local account. Users with the `admin` role can
+local account. Users with the `admin` or `super_admin` role can
 expand **Admin password sign-in** on the login page in SSO-only mode.
 
 ### Adding login methods
@@ -131,6 +137,10 @@ start links. The panel emails the account when a method is added.
 - Credential stored in DB; no private key touches the server
 - New passkeys must be discoverable and verify the user with a PIN or
   biometrics. A touch alone is insufficient.
+- Before removing another passkey or unlinking a provider, use **Sign in
+  with a passkey** once after upgrading if the passkey will be your only
+  remaining login method. Using a security key after typing a password
+  does not establish that it works on its own.
 
 **Upgrade impact.** When mandatory admin 2FA is enabled, an `admin`,
 `super_admin` or `reseller` whose only factor is a passkey must use it for
