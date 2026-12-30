@@ -565,10 +565,10 @@ really being served:
 | `push failed N/M` | Compiled cleanly, but at least one node refused or could not be reached on its last `/load`; that node still serves its previous config. |
 | `unconfirmed N/M` | Compiled cleanly; at least one node has no recorded `/load` since the upgrade that added this tracking. |
 | `compiled` | Compiled cleanly, but no enabled node serves the route. |
-| `quarantined` | The stored config no longer passes validation - a custom Caddy JSON chain (see above) or a tenant string using a placeholder outside the [allow-list](#12-tenant-placeholder-allow-list). Served as a terminal `503`. |
+| `quarantined` | An invalid custom handler chain, [placeholder](#12-tenant-placeholder-allow-list), basic auth username or deny range causes a terminal `503` on this route. |
 | `rejected` | An auth gate the operator turned on cannot be emitted - most often a portal with no group granted, or an mTLS route whose CA cannot be read. Served as a terminal `503`. |
 | `target rejected` | A backend or extra upstream failed the infrastructure/SSRF screen at emission time; that target is dropped. |
-| `not emitted` | An external upstream host is not allow-listed, or its proxy secret cannot be decrypted. The route produces no Caddy route at all. |
+| `not emitted` | The primary domain fails host matcher validation, an external upstream host is not allow-listed, or the panel cannot decrypt its proxy secret. The node omits this route. |
 | `unchecked` | No compile outcome has been recorded yet - a new install, or a route not yet re-published since the upgrade that added this tracking. Not the same as "fine". |
 
 N counts the serving nodes (anchor node plus fan-out peers) whose last `/load`
@@ -578,6 +578,27 @@ marker (`node_push_pending`), so every panel replica sees it; `[retry N]` is the
 number of failed retries. Hover the other pills for the stored reason. A route reading `active` health next
 to a `quarantined` or `rejected` publish state is not a bug to chase down -
 both are accurate at once, and the publish state is the one to act on.
+
+### Editing and republishing older routes
+
+- Client and admin edits apply the same hostname checks as creation. Publishing
+  skips invalid aliases and keeps the primary domain and other verified aliases.
+  SSO host lists collapse equivalent Unicode and punycode names. An invalid
+  stored SSO list applies the gate to all hosts while preserving method and path
+  filters.
+- New basic auth usernames must be literal names without braces, colons or control
+  characters. Stored names with unmatched braces still work. The account list
+  accepts up to 128 characters. The legacy single username accepts up to 64 bytes.
+  The account list takes precedence.
+- Enter CIDR masks without leading zeros. Existing padded masks are normalized
+  during publishing. Invalid allow-list exceptions grant no access. An invalid
+  stream ACL or active stream PROXY trust list closes that stream.
+- Health probes need a valid path. Header and query balancing require a name.
+  For older rows, the panel skips an invalid active probe, falls back to
+  round robin for a missing name and uses `1m` for an invalid rate window.
+  Passive checks and plan rate caps still apply.
+
+Correct the stored settings and save to apply them on the next push.
 
 ---
 

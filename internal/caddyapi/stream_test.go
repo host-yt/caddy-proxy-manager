@@ -6,6 +6,23 @@ import (
 	"testing"
 )
 
+func TestStoredStreamRanges(t *testing.T) {
+	r := StreamRoute{ListenPort: 1234, CIDRDeny: []string{"10.0.0.0/08"},
+		ProxyProtoIn: "v2", ProxyProtoTrusted: []string{"192.0.2.0/024"}}
+	b, err := json.Marshal(buildL4Server("tcp", r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "10.0.0.0/8") || !strings.Contains(string(b), "192.0.2.0/24") {
+		t.Fatalf("stored ranges not normalized: %s", b)
+	}
+	r.CIDRDeny = []string{"bad"}
+	acl := buildL4ACLRoutes(r)
+	if len(acl) != 1 || acl[0].(map[string]any)["match"] != nil {
+		t.Fatalf("invalid deny must close all connections to this stream: %v", acl)
+	}
+}
+
 // TestBuildLayer4AppEmpty confirms nil is returned for empty input so we
 // never emit an empty servers map.
 func TestBuildLayer4AppEmpty(t *testing.T) {

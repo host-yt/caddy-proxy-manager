@@ -8,6 +8,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -15,19 +16,23 @@ import (
 // reads: admin_client_scope -> services.client_id -> routes.service_id.
 func openManualCertScopeDB(t *testing.T) *sql.DB {
 	t.Helper()
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	for _, s := range []string{
-		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin')`,
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, reseller_id INTEGER, is_restricted INTEGER DEFAULT 0, role TEXT DEFAULT 'admin',
+		   email TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, auth_epoch INTEGER NOT NULL DEFAULT 0, session_binding TEXT)`,
 		`CREATE TABLE admin_client_scope (admin_user_id INTEGER, client_id INTEGER)`,
 		`CREATE TABLE clients (id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, client_id INTEGER)`,
-		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER)`,
+		`CREATE TABLE routes (id INTEGER PRIMARY KEY, service_id INTEGER, route_binding TEXT NOT NULL DEFAULT '')`,
 		// admin 20 is restricted, scoped to client 1 only.
-		`INSERT INTO users (id, is_restricted) VALUES (20, 1)`,
+		`INSERT INTO users (id, is_restricted, email) VALUES (20, 1, 'admin@example.test')`,
 		`INSERT INTO admin_client_scope (admin_user_id, client_id) VALUES (20, 1)`,
 		`INSERT INTO clients (id) VALUES (1), (2)`,
 		// service 1 -> client 1 (in scope); service 2 -> client 2 (out of scope).

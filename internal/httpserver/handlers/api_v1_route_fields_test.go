@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -47,6 +48,7 @@ func TestAPIRouteUpdate_WAFAndRateLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, body := range []string{`{"waf_enabled":true}`, `{"rate_limit_enabled":true}`,
+		`{"rate_limit_window":"0s"}`, `{"rate_limit_window":"-1m"}`,
 		`{"rate_limit_window":"nope"}`, `{"rate_limit_max_events":2000000}`} {
 		if rec := patchRoute7(t, db, body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", body, rec.Code)
@@ -76,6 +78,18 @@ func TestAPIRouteUpdate_WAFAndRateLimit(t *testing.T) {
 	// Disabling never needs the module.
 	if rec := patchRoute7(t, db, `{"waf_enabled":false}`); rec.Code != http.StatusOK {
 		t.Errorf("disable: %d", rec.Code)
+	}
+}
+
+func TestAPIRouteCreateChecksWindowBeforeInsert(t *testing.T) {
+	h := &APIHandlers{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/routes", strings.NewReader(
+		`{"service_id":1,"domain":"test.example","upstream_port":8080,"rate_limit_window":" 0s "}`))
+	ctx := middleware.ContextWithAPICaller(req.Context(), &middleware.APICaller{Role: "super_admin"})
+	rec := httptest.NewRecorder()
+	h.RouteCreate(rec, req.WithContext(ctx))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "rate_limit_window") {
+		t.Fatalf("create returned %d %s", rec.Code, rec.Body.String())
 	}
 }
 

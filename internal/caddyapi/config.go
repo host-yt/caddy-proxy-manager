@@ -867,7 +867,7 @@ func buildProxyProtocolWrappers(s NodeSettings) []any {
 		"wrapper": "proxy_protocol",
 		"timeout": msDur(s.ProxyProtocolTimeoutMs, 5000),
 	}
-	if allow := splitCIDRList(s.ProxyProtocolAllow, false); len(allow) > 0 {
+	if allow, _ := splitCIDRList(s.ProxyProtocolAllow); len(allow) > 0 {
 		wrapper["allow"] = allow
 	}
 	return []any{wrapper, map[string]any{"wrapper": "tls"}}

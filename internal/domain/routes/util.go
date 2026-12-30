@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"net"
 	"strings"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 )
 
 // splitCSV splits a comma-separated string into trimmed non-empty tokens.
@@ -84,9 +86,8 @@ func validDomain(d string) bool {
 	return true
 }
 
-// ValidDomain exposes the internal hostname validator so handlers editing a
-// route (not via Create) enforce the same shape check.
-func ValidDomain(d string) bool { return validDomain(d) }
+// ValidDomain checks both DNS syntax and the host matcher used by Caddy.
+func ValidDomain(d string) bool { return validDomain(d) && caddyapi.ValidHostMatcher(d) }
 
 // NewVerifyToken exposes the DNS-TXT ownership nonce generator so an
 // out-of-service domain change can re-arm verification.
