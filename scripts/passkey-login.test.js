@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const {setImmediate: flush} = require('node:timers/promises');
 
 const template = fs.readFileSync(require.resolve('../internal/view/auth/login.html.tmpl'), 'utf8');
-const script = [...template.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
+const script = [...template.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
   .find(match => match[1].includes('passkey-login-btn'))[1];
 
 function login({password = true, cancel = false, offline = false, userHandle = null, respond} = {}) {
