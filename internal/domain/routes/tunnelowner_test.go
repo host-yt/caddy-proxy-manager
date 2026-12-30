@@ -800,6 +800,41 @@ func TestFailoverSkipsPoolShadowedByDynamicResolver(t *testing.T) {
 	check(ErrForeignTunnel)
 }
 
+func TestReadPlacementMixedHostCollationsMySQL(t *testing.T) {
+	db := openTestDB(t)
+	defer db.Close()
+	ctx := t.Context()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Reproduce a database default different from the pool's fixed collation.
+	for _, q := range []string{
+		`CREATE TEMPORARY TABLE routes LIKE routes`,
+		`CREATE TEMPORARY TABLE route_upstreams (route_id INT, enabled INT, host VARCHAR(255) NOT NULL)
+		 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TEMPORARY TABLE route_location_rules (route_id INT, action VARCHAR(16), upstream_host VARCHAR(255))
+		 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`,
+		`INSERT INTO routes (id,service_id,caddy_node_id,domain,upstream_port,backend_ip_override)
+		 VALUES (10,1,1,'route.example',80,'primary.example')`,
+		`INSERT INTO route_upstreams VALUES (10,1,'pool.example')`,
+		`INSERT INTO route_location_rules VALUES (10,'proxy','location.example')`,
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := readPlacement(ctx, conn, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(p.children)
+	if p.primary != "" || !slices.Equal(p.children, []string{"location.example", "pool.example"}) {
+		t.Fatalf("primary=%q children=%v", p.primary, p.children)
+	}
+}
+
 func TestPlacementChecksOnlyLiveDialsBeforeTransaction(t *testing.T) {
 	db := lifecycleDB(t)
 	db.SetMaxOpenConns(1)

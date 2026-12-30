@@ -57,26 +57,29 @@ func readPlacement(ctx context.Context, db placementQueries, id int64, clone boo
 	// empty primary on a bound route stands for the local peer's IP.
 	dynamic := p.nodeSide && p.primary != "" && net.ParseIP(p.primary) == nil &&
 		(p.resolver != "" || p.dnsPeer != 0)
-	rows, err := db.QueryContext(ctx, `SELECT host, 1 FROM route_upstreams WHERE route_id = ? AND enabled = 1
-		 UNION ALL SELECT upstream_host, 0 FROM route_location_rules WHERE route_id = ?
+	// Location rules inherit the database collation, which can differ from
+	// the pool's. Keep the two host columns separate across the UNION.
+	rows, err := db.QueryContext(ctx, `SELECT host, NULL FROM route_upstreams WHERE route_id = ? AND enabled = 1
+		 UNION ALL SELECT NULL, upstream_host FROM route_location_rules WHERE route_id = ?
 		     AND COALESCE(action,'') IN ('','proxy') AND upstream_host IS NOT NULL`, id, id)
 	if err != nil {
 		return p, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var host string
-		var pool bool
-		if err := rows.Scan(&host, &pool); err != nil {
+		var pool, location sql.NullString
+		if err := rows.Scan(&pool, &location); err != nil {
 			return p, err
 		}
-		if pool {
+		if pool.Valid {
 			if p.external || dynamic {
 				continue
 			}
 			p.primary = ""
+			p.children = append(p.children, pool.String)
+		} else {
+			p.children = append(p.children, location.String)
 		}
-		p.children = append(p.children, host)
 	}
 	return p, rows.Err()
 }
