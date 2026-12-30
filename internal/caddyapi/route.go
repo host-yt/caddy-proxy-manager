@@ -2300,15 +2300,15 @@ func portalProxy(r Route, rp map[string]any) map[string]any {
 
 // A nested passthrough inherits the application's host matcher. At server
 // level the same portal endpoints must be scoped to the protected hosts.
-func portalPassthrough(r Route, host string, redirectHosts []string) map[string]any {
+func portalPassthrough(r Route, hosts, redirectHosts []string) map[string]any {
 	match := map[string]any{"path": []string{"/hpg-portal/*"}}
 	set := map[string]any{
 		"Host":             []string{"{http.request.host}"},
 		"X-Forwarded-Host": []string{"{http.request.host}"},
 	}
 	request := map[string]any{"set": set}
-	if host != "" {
-		match["host"] = []string{host}
+	if len(hosts) > 0 {
+		match["host"] = hosts
 		// The server-level route runs before application header filters.
 		request["delete"] = []string{"True-Client-IP", "X-Mtls-Subject"}
 		set["X-Real-IP"] = []string{"{http.vars.client_ip}"}
@@ -2333,7 +2333,7 @@ func buildPortalForwardAuth(r Route) []any {
 	// reach the login page.
 	out = append(out, map[string]any{
 		"handler": "subroute",
-		"routes":  []any{portalPassthrough(r, "", nil)},
+		"routes":  []any{portalPassthrough(r, nil, nil)},
 	})
 
 	// (2) forward_auth: 2xx continues to the backend; any non-2xx (401/302)

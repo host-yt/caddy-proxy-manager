@@ -75,8 +75,7 @@ re-running the same command instead of leaving the DB and file on different keys
 CLI tool to restore a DB backup from a configured destination (S3/SFTP/FTP).
 
 ### `cmd/sso-jump-gen/`
-CLI tool for generating SSO jump tokens for testing the JWT-signed jump URL
-mechanism.
+CLI tool for generating [signed SSO jump links](SPEC.md#sso-jump-token).
 
 ### `internal/config/`
 Loads the full runtime config from environment variables into a typed

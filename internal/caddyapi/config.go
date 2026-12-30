@@ -238,51 +238,20 @@ func mtlsHTTPRedirectRoute(routes []Route) map[string]any {
 	}
 }
 
-// Limit a catch-all's passthrough to the names actually shadowed by a
-// legacy prefix. A conflict on app.example must not claim all of *.example.
-func portalConflictHosts(hosts []string, conflicts [][]string) []string {
-	var out []string
-	for _, other := range conflicts {
-		if hostSetIsCatchAll(other) {
-			return hosts
-		}
-		for _, host := range hosts {
-			for _, sibling := range other {
-				a, b := NormalizeHost(host), NormalizeHost(sibling)
-				if a == "" || !hostPatternsIntersect(a, b) {
-					continue
-				}
-				// For two wildcard patterns, keep each concrete label.
-				labels := strings.Split(a, ".")
-				for i, label := range strings.Split(b, ".") {
-					if labels[i] == "*" {
-						labels[i] = label
-					}
-				}
-				out = append(out, strings.Join(labels, "."))
-			}
-		}
-	}
-	return out
-}
-
-// A protected prefix cannot match /hpg-portal/* itself. Route login, OAuth
-// and 2FA to the panel before a public sibling can consume those requests.
-// A protected catch-all has its own passthrough unless a legacy prefix
-// takes priority and denies requests in the reserved namespace.
+// The portal's URLs live at the host root even when the guarded resource
+// lives under a prefix. Reserve them before any terminal customer route,
+// including public siblings. On shared hosts the HTTPS upgrade wins.
 func portalPathRoutes(routes []Route) []any {
-	// Preserve HTTPS upgrades even when only the catch-all or another
-	// protected prefix on the same host requests one.
+	// The portal runs before the catch-all, so it must honor that route's
+	// HTTPS policy as well as those of all protected prefixes on the host.
 	httpsHosts := make(map[string]bool)
 	hasWildcard := false
-	var conflicts [][]string
 	for _, r := range routes {
-		conflict := OverlapsPortalPath(r.PathPrefix)
-		if conflict {
-			conflicts = append(conflicts, r.Hosts)
+		if !r.ForceHTTPS || (!r.PortalProtect && pathSpecificity(r) != 0 && !OverlapsPortalPath(r.PathPrefix)) {
+			continue
 		}
-		if r.ForceHTTPS && (r.PortalProtect || pathSpecificity(r) == 0 || conflict) {
-			for _, host := range r.Hosts {
+		for _, host := range r.Hosts {
+			if ValidHostMatcher(host) {
 				httpsHosts[NormalizeHost(host)] = true
 				hasWildcard = hasWildcard || strings.Contains(host, "*")
 			}
@@ -291,37 +260,47 @@ func portalPathRoutes(routes []Route) []any {
 
 	var out []any
 	seen := make(map[string]bool)
-	for _, r := range routes {
-		if !r.PortalProtect || r.PortalDenyOnMisconfig || r.PortalDial == "" {
-			continue
-		}
-		hosts := r.Hosts
-		if pathSpecificity(r) == 0 {
-			hosts = portalConflictHosts(hosts, conflicts)
-		}
-		for _, host := range hosts {
-			key := NormalizeHost(host)
-			if key == "" || seen[key] {
+	for _, https := range []bool{true, false} {
+		for _, r := range routes {
+			if !r.PortalProtect || r.PortalDenyOnMisconfig || r.PortalDial == "" || r.ForceHTTPS != https {
 				continue
 			}
-			seen[key] = true
-			// A wildcard may cover a concrete sibling in either direction.
-			// Keep the redirect's own host matcher inside the portal matcher.
-			var redirects []string
-			if httpsHosts[key] {
-				redirects = []string{host}
-			} else if hasWildcard || strings.Contains(key, "*") {
-				for h := range httpsHosts {
-					if hostPatternsIntersect(key, h) {
-						redirects = append(redirects, h)
-					}
+			hosts := make([]string, 0, len(r.Hosts))
+			for _, host := range r.Hosts {
+				if !ValidHostMatcher(host) {
+					continue
 				}
-				slices.Sort(redirects)
+				name := NormalizeHost(host)
+				if !seen[name] {
+					hosts = append(hosts, name)
+					seen[name] = true
+				}
 			}
-			out = append(out, portalPassthrough(r, host, redirects))
+			if len(hosts) > 0 {
+				redirects := portalRedirectHosts(hosts, httpsHosts, hasWildcard)
+				out = append(out, portalPassthrough(r, hosts, redirects))
+			}
 		}
 	}
 	return out
+}
+
+// Keep the redirect matcher inside the portal matcher. A wildcard on either
+// side may cover only some of the other route's hosts.
+func portalRedirectHosts(hosts []string, httpsHosts map[string]bool, hasWildcard bool) []string {
+	redirects := make(map[string]bool)
+	for _, host := range hosts {
+		if httpsHosts[host] {
+			redirects[host] = true
+		} else if hasWildcard || strings.Contains(host, "*") {
+			for h := range httpsHosts {
+				if hostPatternsIntersect(host, h) {
+					redirects[h] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(redirects))
 }
 
 // withWildcardHosts adds "*.zone" to the host matcher of routes whose zone
