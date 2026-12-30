@@ -37,17 +37,9 @@ func LockedCAValid(ctx context.Context, tx *sql.Tx, id int64, pem string) bool {
 // route id.
 func (s *Service) Create(ctx context.Context, clientID int64, in CreateInput) (int64, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
-	pathPrefix := strings.TrimSpace(in.PathPrefix)
-	if !ValidDomain(domain) {
+	pathPrefix, validPath := NormalizePathPrefix(in.PathPrefix)
+	if !ValidDomain(domain) || !validPath {
 		return 0, ErrInvalidDomain
-	}
-	if pathPrefix != "" {
-		if !strings.HasPrefix(pathPrefix, "/") {
-			pathPrefix = "/" + pathPrefix
-		}
-		if strings.Contains(pathPrefix, "..") {
-			return 0, ErrInvalidDomain
-		}
 	}
 	// Both are emitted into the Caddy config, so an unsafe placeholder here
 	// quarantines the route at the next push. Every caller comes through

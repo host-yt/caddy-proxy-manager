@@ -671,6 +671,20 @@ func TestBuildRoutePathPrefix(t *testing.T) {
 	}
 }
 
+func TestStoredPrefixReservesOnlyPortalPaths(t *testing.T) {
+	r := Route{ID: "1", Hosts: []string{"x.example.com"}, PathPrefix: "/HPG", UpstreamIP: "10.0.0.9", UpstreamPort: 8080}
+	s := mustJSON(r)
+	for _, want := range []string{`"path":["/HPG*"]`, `"path":["/hpg-portal","/hpg-portal/*"]`, `"status_code":503`, `"10.0.0.9:8080"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s in %s", want, s)
+		}
+	}
+	r.PathPrefix, r.PortalDial = "", "panel:8080"
+	if !strings.Contains(mustJSON(r), `"path":["/hpg-portal/oauth/complete"]`) {
+		t.Fatal("public catch-all lacks handoff guard")
+	}
+}
+
 func TestBuildRouteLocationRules(t *testing.T) {
 	r := Route{
 		ID:           "21",

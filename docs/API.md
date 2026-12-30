@@ -533,7 +533,7 @@ Create a route.
 | `service_id` | integer | yes | Service to attach the route to |
 | `upstream_port` | integer | yes | Must be within the service's allowed port range |
 | `domain` | string | yes | Fully-qualified domain name |
-| `path_prefix` | string | no | Optional sub-path routing (e.g. `/api`) |
+| `path_prefix` | string | no | Optional sub-path routing (e.g. `/api`). Non-root prefixes that overlap `/hpg-portal` (case-insensitive) return `400`. |
 | `ssl` | boolean | no | Default `true` - enables automatic HTTPS |
 | `websocket` | boolean | no | Default `false` |
 | `force_https` | boolean | no | Default `true` - redirect HTTP to HTTPS |
@@ -718,7 +718,7 @@ All fields are optional; omit to leave unchanged.
 | Field | Type | Notes |
 |-------|------|-------|
 | `upstream_port` | integer | Must be within the service's allowed port range and not already used by another route on the service |
-| `path_prefix` | string | Max 100 chars; requires the plan's path-routing feature |
+| `path_prefix` | string | Max 100 chars. Requires the plan's path-routing feature. Non-root prefixes that overlap `/hpg-portal` (case-insensitive) return `400`. |
 | `ssl_enabled` | boolean | Requires the plan's SSL feature; cannot be turned off while mTLS (`require_client_cert`) is set on the route |
 | `websocket` | boolean | Requires the plan's websocket feature |
 | `force_https` | boolean | |

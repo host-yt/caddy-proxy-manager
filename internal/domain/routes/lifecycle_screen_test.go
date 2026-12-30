@@ -23,3 +23,24 @@ func TestCreateRefusesUnsafePlaceholders(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutePrefixReservesPortal(t *testing.T) {
+	svc := quietService(seedFanoutRoute(t))
+	ctx := context.Background()
+	for _, prefix := range []string{
+		"/hpg-portal/oauth/complete", " HPG-Portal ", "/hpg-portal/", "/hpg-", "/H*", "/%68pg-portal", "//hpg-portal/login",
+	} {
+		in := CreateInput{ServiceID: 1, Domain: "app.example.com", PathPrefix: prefix, UpstreamPort: 8081}
+		if _, err := svc.Create(ctx, 1, in); !errors.Is(err, ErrInvalidDomain) {
+			t.Errorf("create %q: %v", prefix, err)
+		}
+		if changed, err := svc.UpdateRoute(ctx, 1, 1, UpdateInput{PathPrefix: &prefix}); changed || !errors.Is(err, ErrInvalidDomain) {
+			t.Errorf("update %q: changed=%v err=%v", prefix, changed, err)
+		}
+	}
+	for raw, want := range map[string]string{"": "", "/": "/", " api ": "/api", "/hpg/": "/hpg/", "/hpg-tools": "/hpg-tools"} {
+		if got, valid := NormalizePathPrefix(raw); !valid || got != want {
+			t.Errorf("prefix %q: got %q valid=%v", raw, got, valid)
+		}
+	}
+}

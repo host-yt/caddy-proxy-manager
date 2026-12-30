@@ -46,7 +46,7 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		`SELECT s.client_id FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = ?`, id).Scan(&ownerClientID)
 	_ = r.ParseForm()
 	domain := strings.TrimSpace(strings.ToLower(r.FormValue("domain")))
-	pathPrefix := strings.TrimSpace(r.FormValue("path_prefix"))
+	pathPrefix, validPath := routes.NormalizePathPrefix(r.FormValue("path_prefix"))
 	backendIP := strings.TrimSpace(r.FormValue("backend_ip"))
 	port, _ := strconv.Atoi(r.FormValue("port"))
 	kind := strings.TrimSpace(r.FormValue("kind"))
@@ -658,14 +658,9 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "domain", "invalid domain")
 		return
 	}
-	if pathPrefix != "" {
-		if !strings.HasPrefix(pathPrefix, "/") {
-			pathPrefix = "/" + pathPrefix
-		}
-		if strings.Contains(pathPrefix, "..") {
-			h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "path_prefix", "invalid path prefix")
-			return
-		}
+	if !validPath {
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "path_prefix", "invalid path prefix")
+		return
 	}
 	// Matcher (domain+path+aliases) change: load the stored set so the collision
 	// checks and the ownership-proof reset below both key off a real diff.

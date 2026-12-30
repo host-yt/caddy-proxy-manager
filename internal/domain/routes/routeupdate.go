@@ -331,14 +331,9 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		next.UpstreamPort = *in.UpstreamPort
 	}
 	if in.PathPrefix != nil {
-		p := strings.TrimSpace(*in.PathPrefix)
-		if p != "" {
-			if !strings.HasPrefix(p, "/") {
-				p = "/" + p
-			}
-			if strings.Contains(p, "..") {
-				return false, ErrInvalidDomain
-			}
+		p, valid := NormalizePathPrefix(*in.PathPrefix)
+		if !valid {
+			return false, ErrInvalidDomain
 		}
 		next.PathPrefix = p
 	}
@@ -404,7 +399,10 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	if err := CheckLockedPort(ctx, tx, serviceID, next); err != nil {
 		return false, err
 	}
+	// An unrelated patch must preserve a concurrent prefix correction.
+	var newPath any
 	if next.PathPrefix != curPath {
+		newPath = next.PathPrefix
 		var domain string
 		if err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect clause.
 			"SELECT domain FROM routes WHERE id = ?"+store.ForUpdate(), routeID).Scan(&domain); err != nil {
@@ -414,12 +412,13 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 			return false, err
 		}
 	}
+	//nolint:gosec // where contains only fixed id and mTLS predicates.
 	res, err := tx.ExecContext(ctx,
-		`UPDATE routes SET upstream_port=?, path_prefix=?, ssl_enabled=?, websocket=?,
+		`UPDATE routes SET upstream_port=?, path_prefix=COALESCE(?, path_prefix), ssl_enabled=?, websocket=?,
 		        force_https=(? OR COALESCE(require_client_cert,0)), upstream_scheme=?,
 		        upstream_skip_tls_verify=?, waf_enabled=?, waf_blocking=?, rate_enabled=?, rate_window=?, rate_max_events=?, rate_key=?, updated_at=NOW()
 		  WHERE `+where,
-		next.UpstreamPort, next.PathPrefix, next.SSL, next.WebSocket, nextForce, pol.Scheme,
+		next.UpstreamPort, newPath, next.SSL, next.WebSocket, nextForce, pol.Scheme,
 		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {

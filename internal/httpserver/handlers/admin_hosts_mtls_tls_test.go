@@ -623,12 +623,38 @@ func TestAPIServicePorts_RefusesRangeExcludingRoute(t *testing.T) {
 	}
 }
 
+func TestAPIRouteUpdatePreservesPrefixCorrection(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := patchRoute7(t, db, `{"path_prefix":"HPG-Portal/oauth/complete"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("reserved prefix: status %d", rec.Code)
+	}
+	if _, err := db.Exec("UPDATE routes SET path_prefix = '/hpg' WHERE id = 7"); err != nil {
+		t.Fatal(err)
+	}
+	setMTLSSQLHook(t, func(exec func(string) error, query string) error {
+		if strings.HasPrefix(query, "UPDATE routes SET") {
+			return exec("UPDATE routes SET path_prefix = '/api' WHERE id = 7")
+		}
+		return nil
+	})
+	if rec := patchRoute7(t, db, `{"upstream_port":10002}`); rec.Code != http.StatusOK {
+		t.Fatalf("port patch: status %d", rec.Code)
+	}
+	var prefix string
+	if err := db.QueryRow("SELECT path_prefix FROM routes WHERE id = 7").Scan(&prefix); err != nil || prefix != "/api" {
+		t.Fatalf("prefix after port patch = %q, err = %v", prefix, err)
+	}
+}
+
 // A plan without path routing must not gain it through the tenant edit form.
 func TestClientRouteEditSave_PathNeedsPlan(t *testing.T) {
 	db := mtlsTLSEditDB(t)
-	post := func() string {
+	post := func(prefix string) string {
 		h := &ClientHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-		form := url.Values{"domain": {"locked.example"}, "upstream_port": {"10001"}, "path_prefix": {"api"}}
+		form := url.Values{"domain": {"locked.example"}, "upstream_port": {"10001"}, "path_prefix": {prefix}}
 		req := httptest.NewRequest(http.MethodPost, "/app/routes/7/edit", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rctx := chi.NewRouteContext()
@@ -646,13 +672,16 @@ func TestClientRouteEditSave_PathNeedsPlan(t *testing.T) {
 	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 0 WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
-	if loc := post(); !strings.Contains(loc, "err=") || pathOf() != "" {
+	if loc := post("api"); !strings.Contains(loc, "err=") || pathOf() != "" {
 		t.Fatalf("path saved without plan entitlement: %q path=%q", loc, pathOf())
 	}
 	if _, err := db.Exec("UPDATE plans SET path_routing_enabled = 1 WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
-	if loc := post(); strings.Contains(loc, "err=") || pathOf() != "/api" {
+	if loc := post("HPG-Portal/oauth/complete"); !strings.Contains(loc, "err=") || pathOf() != "" {
+		t.Fatalf("reserved path accepted: %q path=%q", loc, pathOf())
+	}
+	if loc := post("api"); strings.Contains(loc, "err=") || pathOf() != "/api" {
 		t.Fatalf("entitled path edit rejected: %q path=%q", loc, pathOf())
 	}
 }

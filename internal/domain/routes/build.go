@@ -1287,19 +1287,18 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) []c
 }
 
 // routeNeedsFullLoad reports whether routeID carries config that lives outside
-// the incremental @id surface: wildcard DNS-01 (tls.automation.policies) or a
-// per-SNI TLS connection policy (mTLS client auth, PQ-only), which also drives
-// strict_sni_host. Publishing such a route as a bare HTTP route object would
-// serve it before its TLS policy exists, so the caller forces a full /load.
+// the incremental @id surface: wildcard DNS-01, a per-SNI TLS policy (mTLS
+// client auth, PQ-only), or a protected prefix's host-level portal passthrough.
 // Best-effort: any error returns false (caller proceeds with the normal path).
 func (s *Service) routeNeedsFullLoad(ctx context.Context, routeID int64) bool {
-	var wildcard, clientCert, pqOnly bool
+	var wildcard, clientCert, pqOnly, portalPath bool
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0)
-		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly); err != nil {
+		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0),
+		        COALESCE(portal_protect,0) AND COALESCE(path_prefix,'') NOT IN ('','/')
+		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portalPath); err != nil {
 		return false
 	}
-	return wildcard || clientCert || pqOnly
+	return wildcard || clientCert || pqOnly || portalPath
 }
 
 // Compile outcome recorded per route so an operator sees why a host that reads

@@ -227,9 +227,13 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	var serviceID, nodeID int64
 	//nolint:gosec // ForUpdate adds only the driver's fixed lock clause.
 	if err := tx.QueryRowContext(ctx,
-		"SELECT service_id, caddy_node_id, COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port FROM routes WHERE id=?"+store.ForUpdate(), id,
-	).Scan(&serviceID, &nodeID, &st.Kind, &st.External, &st.UpstreamPort); err != nil {
+		"SELECT service_id, caddy_node_id, COALESCE(kind,''), COALESCE(upstream_external,0) = 1, upstream_port, path_prefix FROM routes WHERE id=?"+store.ForUpdate(), id,
+	).Scan(&serviceID, &nodeID, &st.Kind, &st.External, &st.UpstreamPort, &st.PathPrefix); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+		return
+	}
+	if _, valid := routes.NormalizePathPrefix(st.PathPrefix); !valid {
+		redirectWithFlash(w, r, "/admin/hosts", "", "invalid path prefix")
 		return
 	}
 	if err := routes.CheckLockedPort(ctx, tx, serviceID, st); err != nil {

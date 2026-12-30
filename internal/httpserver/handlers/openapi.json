@@ -827,7 +827,7 @@
                   "service_id": { "type": "integer", "format": "int64", "example": 42 },
                   "upstream_port": { "type": "integer", "example": 30005 },
                   "domain": { "type": "string", "example": "app.example.com" },
-                  "path_prefix": { "type": "string", "example": "/api", "description": "Optional — enables sub-path routing on a shared domain" },
+                  "path_prefix": { "type": "string", "example": "/api", "description": "Optional sub-path routing. Non-root prefixes must not overlap /hpg-portal (case-insensitive)." },
                   "ssl": { "type": "boolean", "default": true, "description": "Enable automatic HTTPS via Caddy On-Demand TLS" },
                   "websocket": { "type": "boolean", "default": false },
                   "force_https": { "type": "boolean", "default": true },
@@ -898,7 +898,7 @@
                   "ssl_enabled": { "type": "boolean" },
                   "websocket": { "type": "boolean" },
                   "force_https": { "type": "boolean" },
-                  "path_prefix": { "type": "string", "example": "/api" },
+                  "path_prefix": { "type": "string", "example": "/api", "description": "Non-root prefixes must not overlap /hpg-portal (case-insensitive)." },
                   "upstream_scheme": { "type": "string", "enum": ["http", "https"], "description": "Scheme used to reach the backend. Create default http; omitted on PATCH = unchanged. External routes are always https." },
                   "upstream_skip_tls_verify": { "type": "boolean", "default": false, "description": "Skip TLS certificate verification on the backend hop (only takes effect with upstream_scheme=https). Setting it to true needs a super_admin key; false is allowed for any admin key. Omitted on PATCH = unchanged." },
                   "waf_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the Coraza module." },
@@ -1853,7 +1853,7 @@
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "type": "object", "required": ["service_id", "domain", "upstream_port"], "properties": { "service_id": { "type": "integer", "format": "int64" }, "domain": { "type": "string" }, "upstream_port": { "type": "integer" }, "path_prefix": { "type": "string" }, "ssl": { "type": "boolean" }, "websocket": { "type": "boolean" }, "force_https": { "type": "boolean" } } } } }
+          "content": { "application/json": { "schema": { "type": "object", "required": ["service_id", "domain", "upstream_port"], "properties": { "service_id": { "type": "integer", "format": "int64" }, "domain": { "type": "string" }, "upstream_port": { "type": "integer" }, "path_prefix": { "type": "string", "description": "Non-root prefixes must not overlap /hpg-portal (case-insensitive)." }, "ssl": { "type": "boolean" }, "websocket": { "type": "boolean" }, "force_https": { "type": "boolean" } } } } }
         },
         "responses": {
           "200": { "description": "Provisioned", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RouteObject" } } } },
