@@ -8,7 +8,7 @@ const template = fs.readFileSync(require.resolve('../internal/view/auth/login.ht
 const script = [...template.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
   .find(match => match[1].includes('passkey-login-btn'))[1];
 
-function login({password = true, cancel = false, offline = false, respond} = {}) {
+function login({password = true, cancel = false, offline = false, userHandle = null, respond} = {}) {
   const options = {publicKey: {challenge: 'YQ'}};
   const source = script.replace(/{{if .PasskeyRequest}}([\s\S]*?){{else}}([\s\S]*?){{end}}/,
     (_, embedded, discoverable) => password
@@ -28,7 +28,7 @@ function login({password = true, cancel = false, offline = false, respond} = {})
     window: {PublicKeyCredential: {}, location},
     navigator: {credentials: {async get() {
       if (cancel) throw new Error('cancelled');
-      return {response: {}};
+      return {response: {userHandle}};
     }}},
     async fetch(url, request) {
       requests.push(url);
@@ -48,6 +48,21 @@ function forbidden(token) {
     text: async () => 'forbidden',
   };
 }
+
+test('assertions omit absent user handles and encode supplied handles as base64url', async () => {
+  for (const userHandle of [null, new Uint8Array([0xfb, 0xff]).buffer]) {
+    let response;
+    const {button} = login({userHandle, respond(url, request) {
+      if (url.endsWith('/finish')) response = JSON.parse(request.body).response;
+      return forbidden(null);
+    }});
+    button.click();
+    await flush();
+    assert.ok(response);
+    if (userHandle === null) assert.equal(Object.hasOwn(response, 'userHandle'), false);
+    else assert.equal(response.userHandle, '-_8');
+  }
+});
 
 test('a session from another tab allows one CSRF retry with the same assertion', async () => {
   for (const password of [true, false]) {

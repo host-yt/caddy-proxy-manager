@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
@@ -88,10 +89,17 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	key, cose := newLegacyKey(t)
+	id := []byte("legacy-key")
 	user := &auth.WAUser{
 		ID:    7,
 		Email: "owner@example.com",
-		Creds: []webauthn.Credential{{ID: []byte("legacy-key")}},
+		Creds: []webauthn.Credential{{
+			ID:              id,
+			PublicKey:       cose,
+			AttestationType: "none",
+			Authenticator:   webauthn.Authenticator{AAGUID: make([]byte, 16)},
+		}},
 	}
 	_, sd, err := wa.Lib().BeginLogin(user)
 	if err != nil {
@@ -114,6 +122,23 @@ func TestPasskeyLoginPreservesPasswordProof(t *testing.T) {
 	if got.SessionData.Challenge != sd.Challenge || !bytes.Equal(got.SessionData.UserID, user.WebAuthnID()) ||
 		got.AccountID != want.AccountID || got.Epoch != want.Epoch || got.Generation != want.Generation {
 		t.Fatal("login ticket lost its challenge or password proof")
+	}
+	// Verify the signed assertion directly so a fixture error is visible
+	// even without Redis and cannot be mistaken for a stale password.
+	body := legacyKeyAssertion(t, key, sd.Challenge, id, 0x01|0x04)
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Response.UserHandle) != 0 {
+		t.Fatal("non-discoverable key supplied a user handle")
+	}
+	cred, err := wa.Lib().ValidateLogin(user, got.SessionData, parsed)
+	if err != nil {
+		t.Fatalf("validate non-discoverable key after ticket round trip: %v", err)
+	}
+	if !cred.Flags.UserVerified || !bytes.Equal(cred.ID, id) {
+		t.Fatal("expected a verified assertion for the requested credential")
 	}
 }
 

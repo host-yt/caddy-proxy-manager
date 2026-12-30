@@ -193,7 +193,7 @@
         authenticatorData: bufToB64u(cred.response.authenticatorData),
         clientDataJSON:    bufToB64u(cred.response.clientDataJSON),
         signature:         bufToB64u(cred.response.signature),
-        userHandle:        cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null
+        userHandle:        cred.response.userHandle ? bufToB64u(cred.response.userHandle) : undefined
       },
       clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
     };

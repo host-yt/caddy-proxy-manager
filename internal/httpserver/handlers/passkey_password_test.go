@@ -2,7 +2,8 @@ package handlers
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -39,12 +40,7 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 	}
 	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role)
 		VALUES (7, ?, ?, 'admin'), (8, 'other@example.com', 'unused', 'admin')`, email, hash)
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// COSE OKP key with EdDSA, Ed25519 and a 32-byte public coordinate.
-	cose := append([]byte{0xa4, 1, 1, 3, 0x27, 0x20, 6, 0x21, 0x58, 32}, pub...)
+	key, cose := newLegacyKey(t)
 	id, other := []byte("legacy-key"), []byte("other-key")
 	// With no attestation, registration still supplies a 16-byte zero AAGUID.
 	packageExec(t, db, `INSERT INTO webauthn_credentials
@@ -199,8 +195,27 @@ func TestPasswordChallengeForNonDiscoverableKey(t *testing.T) {
 	}
 }
 
+// Model a non-discoverable ES256 security key.
+func newLegacyKey(t *testing.T) (*ecdsa.PrivateKey, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	point, err := key.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// COSE EC2 key (kty 2, alg -7, crv 1). The uncompressed point is
+	// 0x04 followed by fixed-width X and Y coordinates, including leading zeros.
+	cose := []byte{0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32}
+	cose = append(cose, point[1:33]...)
+	cose = append(cose, 0x22, 0x58, 32)
+	return key, append(cose, point[33:]...)
+}
+
 // Model an authenticator without a counter or a resident user handle.
-func legacyKeyAssertion(t *testing.T, key ed25519.PrivateKey, challenge string, id []byte, flags byte) []byte {
+func legacyKeyAssertion(t *testing.T, key *ecdsa.PrivateKey, challenge string, id []byte, flags byte) []byte {
 	t.Helper()
 	// Preserve the browser's clientDataJSON field order in the signed bytes.
 	client, err := json.Marshal(struct {
@@ -214,14 +229,19 @@ func legacyKeyAssertion(t *testing.T, key ed25519.PrivateKey, challenge string, 
 	}
 	rp := sha256.Sum256([]byte("panel.example"))
 	data := append(rp[:], flags, 0, 0, 0, 0)
-	digest := sha256.Sum256(client)
-	sig := ed25519.Sign(key, append(data, digest[:]...))
+	clientHash := sha256.Sum256(client)
+	digest := sha256.Sum256(append(data, clientHash[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
 	encode := base64.RawURLEncoding.EncodeToString
 	body, err := json.Marshal(map[string]any{
 		"id": encode(id), "rawId": encode(id), "type": "public-key",
 		"response": map[string]any{
-			"authenticatorData": encode(data), "clientDataJSON": encode(client),
-			"signature": encode(sig), "userHandle": nil,
+			"authenticatorData": encode(data),
+			"clientDataJSON":    encode(client),
+			"signature":         encode(sig),
 		},
 		"clientExtensionResults": map[string]any{},
 	})
