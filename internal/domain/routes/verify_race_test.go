@@ -99,8 +99,11 @@ func TestAdminVerifyDisabledDraft(t *testing.T) {
 		return name == "_hpg-verify.offbyhand.example" && value == token
 	}
 	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
-	if _, _, err := svc.VerifyDomainToken(context.Background(), 0, 11); err != nil {
-		t.Fatal(err)
+	if fresh, err := svc.VerifyDNSWithResult(t.Context(), 0, 11); err != nil || !fresh {
+		t.Fatalf("first proof: fresh=%v err=%v", fresh, err)
+	}
+	if fresh, err := svc.VerifyDNSWithResult(t.Context(), 0, 11); err != nil || fresh {
+		t.Fatalf("retry: fresh=%v err=%v", fresh, err)
 	}
 	var verified bool
 	if err := db.QueryRow("SELECT domain_verified FROM routes WHERE id=11 AND status='disabled'").Scan(&verified); err != nil || !verified {

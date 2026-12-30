@@ -228,6 +228,14 @@ func TestPortalUsesCurrentServiceOwner(t *testing.T) {
 			t.Errorf("user %d: allowed=%v err=%v", uid, got, err)
 		}
 	}
+	// Even a caller who can see all three groups cannot restore the old
+	// client's grant after the service has moved.
+	if err := svc.SetRouteGrants(t.Context(), 10, []int64{1, 2, 3}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.RouteGrants(t.Context(), 10); err != nil || len(got) != 2 || got[0] != 2 || got[1] != 3 {
+		t.Fatalf("grants after move=%v err=%v", got, err)
+	}
 }
 
 // A security write must never report success when there is no database.
