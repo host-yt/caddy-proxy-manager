@@ -88,6 +88,10 @@ func (h *AdminHandlers) AdminSMSOTPStart(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if _, err := reserveSMS(ctx, h.RDB, sess.UserID, phone.String, true); err != nil {
+		redirectWithFlash(w, r, "/admin/2fa", "", err.Error())
+		return
+	}
 	code, err := auth.GenerateSMSOTP()
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/2fa", "", "internal error")
@@ -111,7 +115,10 @@ func (h *AdminHandlers) AdminSMSOTPStart(w http.ResponseWriter, r *http.Request)
 		secrets["sms.webhook_token"])
 	if err := h.SMS.Send(ctx, phone.String,
 		fmt.Sprintf("Your Hostyt Proxy SMS 2FA setup code: %s", code)); err != nil {
-		redirectWithFlash(w, r, "/admin/2fa", "", "Failed to send SMS: "+sanitizeErr(err))
+		if h.Logger != nil {
+			h.Logger.Warn("SMS enrolment send", "err", err, "user_id", sess.UserID)
+		}
+		redirectWithFlash(w, r, "/admin/2fa", "", "Failed to send SMS. Please try again later.")
 		return
 	}
 	uid := sess.UserID

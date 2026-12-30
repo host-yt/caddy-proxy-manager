@@ -182,6 +182,11 @@ type Service struct {
 	desiredGen map[int64]uint64
 	appliedGen map[int64]uint64
 
+	// During an unfinished DNS round, remember which targets already had
+	// a turn on each node. Drift builds can overlap pushes.
+	pinMu    sync.Mutex
+	pinTried map[int64]pinRound
+
 	// debounceMu guards debouncers.
 	debounceMu sync.Mutex
 	debouncers map[int64]*time.Timer // pending debounced push timer per node

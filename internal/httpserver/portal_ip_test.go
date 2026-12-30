@@ -2,7 +2,9 @@ package httpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -52,6 +54,7 @@ func portalIPServer(t *testing.T, rdb *redis.Client) (*Server, *sql.DB) {
 	}
 	dbf := func() *sql.DB { return db }
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	authH := &handlers.AuthHandlers{DB: dbf, RDB: rdb, Logger: logger}
 	return New(Deps{
 		Config:       &config.Config{App: config.AppConfig{TrustedProxies: []string{"172.18.0.0/16"}}},
 		InstallState: state,
@@ -59,7 +62,8 @@ func portalIPServer(t *testing.T, rdb *redis.Client) (*Server, *sql.DB) {
 		Sessions:     &auth.Manager{},
 		Logger:       logger,
 		RDB:          rdb,
-		Portal:       &handlers.PortalHandlers{DB: dbf, RDB: rdb, Portal: portal.New(dbf), Logger: logger},
+		Auth:         authH,
+		Portal:       &handlers.PortalHandlers{DB: dbf, RDB: rdb, Portal: portal.New(dbf), Logger: logger, Auth: authH},
 	}), db
 }
 
@@ -135,9 +139,15 @@ func TestPortalMeshVisitorLimits(t *testing.T) {
 	const node, a, b = "10.66.0.2", "203.0.113.211", "203.0.113.212"
 	const email = "portal-ip@example.com"
 	ctx := context.Background()
-	keys := make([]string, 0, 6)
+	emailHash := fmt.Sprintf("%x", sha256.Sum256([]byte(email)))
+	emailKey := "hpg:login:fail:email:" + emailHash
+	visitorKey := func(ip string) string {
+		return "hpg:login:fail:" + security.AuthIPKey(ip) + ":" + emailHash
+	}
+	keys := make([]string, 1, 7)
+	keys[0] = emailKey
 	for _, ip := range []string{node, a, b} {
-		keys = append(keys, "hpg:rl:unauth-post:"+ip, "hpg:portal:fail:"+ip+":"+email)
+		keys = append(keys, "hpg:rl:unauth-post:"+ip, visitorKey(ip))
 	}
 	if err := rdb.Del(ctx, keys...).Err(); err != nil {
 		t.Fatal(err)
@@ -162,7 +172,14 @@ func TestPortalMeshVisitorLimits(t *testing.T) {
 	}
 	login(a, http.StatusTooManyRequests)
 	login(b, http.StatusUnauthorized)
-	if n, err := rdb.Get(ctx, "hpg:rl:unauth-post:"+b).Int(); err != nil || n != 1 {
-		t.Fatalf("visitor POST count %d, want 1: %v", n, err)
+	checkCount := func(key string, want int) {
+		t.Helper()
+		if n, err := rdb.Get(ctx, key).Int(); err != nil || n != want {
+			t.Fatalf("%s count %d, want %d: %v", key, n, want, err)
+		}
 	}
+	checkCount("hpg:rl:unauth-post:"+b, 1)
+	checkCount(visitorKey(a), 10)
+	checkCount(visitorKey(b), 1)
+	checkCount(emailKey, 11)
 }

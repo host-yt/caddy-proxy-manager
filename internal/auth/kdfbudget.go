@@ -3,8 +3,11 @@ package auth
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
 // ErrAPIKeyThrottled means the expensive verification path was refused, not
@@ -74,5 +77,49 @@ func (b *kdfBudget) acquire(ctx context.Context, key string) (func(), error) {
 		return nil, ErrAPIKeyThrottled
 	case <-t.C:
 		return nil, ErrAPIKeyThrottled
+	}
+}
+
+// Each login surface has its own Argon2 capacity. At the default 64 MiB
+// per verification the two pools together use at most 512 MiB of active work.
+const passwordWait = 2500 * time.Millisecond
+
+type PasswordPool struct {
+	slots chan struct{}
+}
+
+func newPasswordPool(procs int) *PasswordPool {
+	return &PasswordPool{slots: make(chan struct{}, min(4, max(2, procs/argonThreads)))}
+}
+
+var (
+	PanelPasswords       = newPasswordPool(runtime.GOMAXPROCS(0))
+	PortalPasswords      = newPasswordPool(runtime.GOMAXPROCS(0))
+	passwordClients      sync.Map
+	ErrPasswordThrottled = errors.New("password verification throttled")
+)
+
+// WithSlot admits one running or waiting verification per client across
+// both surfaces. A recovery code search holds its slot for the entire loop.
+func (p *PasswordPool) WithSlot(ctx context.Context, ip string, verify func() error) error {
+	key := security.AuthIPKey(ip)
+	if _, busy := passwordClients.LoadOrStore(key, struct{}{}); busy {
+		return ErrPasswordThrottled
+	}
+	defer passwordClients.Delete(key)
+
+	timer := time.NewTimer(passwordWait)
+	defer timer.Stop()
+	select {
+	case p.slots <- struct{}{}:
+		defer func() { <-p.slots }()
+		if ctx.Err() != nil {
+			return ErrPasswordThrottled
+		}
+		return verify()
+	case <-ctx.Done():
+		return ErrPasswordThrottled
+	case <-timer.C:
+		return ErrPasswordThrottled
 	}
 }

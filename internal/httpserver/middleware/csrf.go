@@ -2,9 +2,31 @@ package middleware
 
 import (
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"strings"
 )
+
+// ParseAuthForm enforces the public form limit at the first parse, even
+// when a signed-in visitor goes through VerifyCSRF before the handler.
+func ParseAuthForm(w http.ResponseWriter, r *http.Request) bool {
+	const limit = 64 << 10
+	if r.ContentLength > limit {
+		http.Error(w, "Form too large.", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := r.ParseForm(); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "Form too large.", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "Invalid form.", http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
+}
 
 // VerifyCSRF enforces a per-session CSRF token on state-changing requests.
 //
@@ -49,9 +71,15 @@ func VerifyCSRF(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// Parse form so r.FormValue works; cap body to 8 MiB.
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/auth/register", "/auth/2fa", "/auth/2fa/send", "/auth/sms-otp", "/auth/email-otp":
+			if !ParseAuthForm(w, r) {
+				return
+			}
+		default:
+			r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+			_ = r.ParseForm()
+		}
 
 		got := r.Header.Get("X-CSRF-Token")
 		if got == "" {

@@ -249,17 +249,15 @@ func doctorPorts(cfg *config.Config) []check {
 // push path refuses, or doctor reports a node "reachable" that the control
 // plane will not talk to - a diagnostic that reads as reassurance.
 func doctorNodeClient(apiURL string, keyEnc sql.NullString, allowPlain bool, rawCfg *config.Config) *caddyapi.Client {
-	blockedOrPlain := func(err error) *caddyapi.Client {
-		if security.UnauthenticatedNodeAdminURL(apiURL) && !allowPlain {
-			return caddyapi.NewBlocked(apiURL, err)
-		}
-		return caddyapi.New(apiURL)
+	raw := security.UnauthenticatedNodeAdminURL(apiURL)
+	if raw && !allowPlain {
+		return caddyapi.NewBlocked(apiURL, fmt.Errorf("repoint %s at the node-agent admin proxy (docs/MULTI_NODE.md)", apiURL))
 	}
 	if !keyEnc.Valid || keyEnc.String == "" {
-		return blockedOrPlain(fmt.Errorf("node has no admin-proxy key and %s is not an authenticated admin endpoint", apiURL))
+		return caddyapi.New(apiURL)
 	}
 	if rawCfg == nil || rawCfg.App.Secret == "" {
-		return blockedOrPlain(errors.New("node has an admin-proxy key but APP_SECRET is unavailable here"))
+		return caddyapi.NewBlocked(apiURL, errors.New("node has an admin-proxy key but APP_SECRET is unavailable here"))
 	}
 	state, err := installstate.New(stateDir, rawCfg.App.Secret)
 	if err != nil {
@@ -271,6 +269,9 @@ func doctorNodeClient(apiURL string, keyEnc sql.NullString, allowPlain bool, raw
 		// that is the degrade-to-unauthenticated shape SEC-002 names.
 		return caddyapi.NewBlocked(apiURL, fmt.Errorf(
 			"admin-proxy key could not be decrypted (wrong APP_SECRET or a corrupted row): %w", err))
+	}
+	if raw {
+		return caddyapi.New(apiURL)
 	}
 	return caddyapi.NewAuthed(apiURL, key)
 }
@@ -353,7 +354,7 @@ func doctorNodes(ctx context.Context, db *sql.DB, rawCfg *config.Config) []check
 		if n.allowPlainAdmin {
 			checks = append(checks, check{label + ": admin API auth", statusWarn,
 				"allow_unauthenticated_admin=1 - a migration-window allowance for this node. " +
-					"It clears itself on the first push where the node's key decrypts"})
+					"It clears when the panel uses the proxy URL with a decryptable key"})
 		}
 
 		if !n.modulesProbedAt.Valid {

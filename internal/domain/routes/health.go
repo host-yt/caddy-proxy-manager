@@ -53,8 +53,19 @@ func (s *Service) HealthProbe(ctx context.Context) {
 			defer recoverBg(s.Logger, "healthProbe")
 			defer wg.Done()
 			defer func() { <-sem }()
-			status := "down"
 			client := s.NodeClient(ctx, p.id, p.apiURL)
+			if err := client.BlockedReason(); err != nil {
+				// No request can leave the panel. Clear even a stale "down"
+				// so AutoFailover waits for a real failed probe.
+				if s.Logger != nil {
+					s.Logger.Warn("health: admin transport blocked", "node_id", p.id, "err", err)
+				}
+				_, _ = s.DB.ExecContext(ctx,
+					"UPDATE caddy_nodes SET health_status = 'unknown' WHERE id = ?", p.id)
+				s.markHealth(p.id, "unknown")
+				return
+			}
+			status := "down"
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			probeStart := time.Now()
 			_, probeErr := client.GetRaw(probeCtx, "/config/")
@@ -102,7 +113,7 @@ func (s *Service) HealthProbe(ctx context.Context) {
 }
 
 // markHealthAndChanged records new status and returns true iff this is a
-// recovery transition (previous status was "down" or absent and new is healthy).
+// recovery transition (previously down or blocked, now healthy).
 // First-observation healthy returns false (handled by boot-time PushAll).
 func (s *Service) markHealthAndChanged(id int64, status string) bool {
 	s.healthMu.Lock()
@@ -112,7 +123,7 @@ func (s *Service) markHealthAndChanged(id int64, status string) bool {
 	}
 	prev, seen := s.lastHealth[id]
 	s.lastHealth[id] = status
-	return seen && prev == "down" && status == "healthy"
+	return seen && (prev == "down" || prev == "unknown") && status == "healthy"
 }
 
 func (s *Service) markHealth(id int64, status string) {

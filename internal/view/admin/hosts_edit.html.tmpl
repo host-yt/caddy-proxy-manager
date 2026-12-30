@@ -749,7 +749,7 @@ X-Authentik-Meta-Version</pre>
       <p class="t-eyebrow">Load balancing</p>
       <div>
         <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Additional backends</label>
-        <p class="t-caption text-muted mb-2">The primary backend (Target tab) is always upstream #1. Add more here to load-balance across a pool. Ignored for External and WG-tunnel routes.</p>
+        <p class="t-caption text-muted mb-2">Add up to 50 backends here to load-balance across a pool. Ignored for External and WG-tunnel routes.</p>
         <div id="hpg-upstreams" class="space-y-2">
           {{range .Upstreams}}
           <div class="hpg-upstream-row r-card">
