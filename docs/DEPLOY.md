@@ -71,6 +71,18 @@ Stream settings:
   closes every connection.
 - Upstream weights other than 1 are refused (one line per backend, no weight).
 
+### Customer tunnel destinations
+
+Each node reserves its configured tunnel subnet even while the tunnel is
+disabled. HTTP routes and streams check peer ownership on the serving node.
+Only the self-client of an unrestricted `super_admin` outside reseller scope
+can use another client's peer. Bind an HA tunnel to use each node's local member.
+
+Review the [backend and tunnel rules](ROUTES.md#7-backend-address-pinning)
+and run the doctor's tunnel inventory before resyncing tunnel nodes. Check
+host status and quarantined streams before allocating new peers. Rebind
+references to peers on a departing node before deleting it.
+
 ### RDP on the HTTP ports (80/443)
 
 A stream with match mode **RDP (share HTTP port 80/443)** can use listen port
@@ -412,6 +424,9 @@ and `--format '{{json .Provenance}}'`.
 
 ## 9. Upgrading
 
+See the [production upgrade steps](#production-upgrade-steps) before stopping
+old replicas. Plan a maintenance window for migrations 00189 and 00193.
+
 If the v1.19.0 Compose file fails with a host-network `net.ipv4.ip_forward`
 error, update the Compose file as well as the images. In a copied or
 customized stack, remove the `net.ipv4.ip_forward` entry from the `wireguard`
@@ -473,26 +488,49 @@ newer-generation replica is advertising (that is the point - the older binary is
 and the refusal latches for the life of the process. To downgrade: stop *all* replicas of the newer
 generation, wait ~20s for their fleet keys to expire, then start the older ones fresh.
 
+### Production upgrade steps
+
+Before upgrading MariaDB/MySQL installations, check the [application account's `TRIGGER` grant](INSTALL.md#mariadb--mysql-default). Startup stops before migration if the account lacks this privilege. SQLite needs no grant.
+
 Always take a database backup before upgrading (see section 6). Migrations run automatically on startup via the embedded goose runner. Most are safely re-runnable if the process dies mid-migration (MariaDB/MySQL DDL implicit-commits, so this needs an explicit guard per statement - not every older migration has one yet). If a migration fails partway through on a live database, do not just restart the container in a loop: check the migration file the error names for a guard, or restore from the pre-upgrade backup before retrying.
 
-```bash
-# Pull latest images
-docker compose -f deploy/docker-compose.yml --env-file .env pull
+Select the updated Compose file and candidate image tags. Before replacing
+any containers, run the [tunnel preflight](MULTI_NODE.md#customer-tunnel-firewall)
+on every agent host with its own Compose file and environment. Stop on any
+failure. These commands assume the central host runs the `node` profile.
+On hosts without an agent, omit `--profile node` from the pull and skip the preflight.
 
-# Recreate containers with new images
+```bash
+docker compose -f deploy/docker-compose.yml --env-file .env --profile node pull
+docker compose -f deploy/docker-compose.yml --env-file .env --profile node run --rm --no-deps hpg-node-agent -tunnel-preflight
+```
+
+**When crossing 00189 or 00193**, [drain access and WAF logs](MULTI_NODE.md#drain-telemetry-before-migrations-00189-and-00193)
+even if the last route was deleted. Pause customer traffic and route edits.
+Keep the old panel and agents running until every enabled forwarder has
+finished rotated files and its committed offset matches the active file.
+Postpone the upgrade if any agent is offline or behind. Drain once for a
+combined upgrade, or again before 00193 if already on 00189–00192.
+
+After confirming the drain, stop all old app replicas and back up the database.
+Use the embedded runner for this upgrade. Standalone Goose bypasses the drain
+check. Only for these migrations, set the confirmation on the upgrading app
+as shown below and wait for migrations to finish. Keep the flag out of `.env`.
+
+```bash
+HPG_TELEMETRY_DRAINED=1 docker compose -f deploy/docker-compose.yml --env-file .env up -d app
+docker compose -f deploy/docker-compose.yml --env-file .env logs -f app --tail=50
+```
+
+For all upgrades, recreate the stack without the confirmation, adding
+`--profile node` before `up` where enabled.
+
+```bash
 docker compose -f deploy/docker-compose.yml --env-file .env up -d
+docker compose -f deploy/docker-compose.yml --env-file .env logs -f app --tail=50
 ```
 
-Watch logs during startup to confirm migrations complete:
-
-```bash
-docker compose -f deploy/docker-compose.yml logs -f app --tail=50
-```
-
-Expected output includes lines like:
-```
-goose: migrating db, current version: 44, target: 45
-goose: OK   0045_some_change.sql
-```
+Check app readiness and tunnel health on each node. Resume traffic and
+route edits once the migration cutoff second has passed.
 
 To roll back to a specific version, pin `IMAGE_APP` and `IMAGE_CADDY` in `.env` to the previous tag before running `pull` + `up -d`.

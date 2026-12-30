@@ -87,7 +87,7 @@
     </button>
     <p id="passkey-err" role="alert" class="t-caption mb-3 hidden" style="color:rgb(var(--danger))"></p>
     {{if .PasskeyRequest}}
-    <a id="passkey-restart" href="/auth/login" class="t-small underline" hidden>Restart password sign-in</a>
+    <a id="passkey-restart" href="/auth/login" class="t-small underline" hidden>Restart sign-in</a>
     {{end}}
     {{end}}
 
@@ -111,9 +111,7 @@
       Sign in with Google
     </a>
     {{end}}
-    {{if or .PasswordLoginDisabled .OIDCEnabled .GitHubEnabled .GoogleEnabled}}
-    <p class="t-small text-center mt-3"><a href="/auth/forgot?verify=1" class="hover:underline" style="color:rgb(var(--accent))">Verify your email for SSO</a></p>
-    {{end}}
+    <p class="t-small text-center mt-3"><a href="/auth/forgot?verify=1" class="hover:underline" style="color:rgb(var(--accent))">Request a new verification link</a></p>
   </div>
 
 </div>
@@ -235,7 +233,7 @@
       .then(function(j){ window.location.href = j.redirect || '/'; })
       .catch(function(e){
         showErr('Passkey login failed: ' + (e.message || e));
-        // A submitted password challenge is single-use, even if the response was lost.
+        // A submitted challenge is single-use, even if the response was lost.
         if (restart && submitted) {
           restart.hidden = false;
           restart.focus();

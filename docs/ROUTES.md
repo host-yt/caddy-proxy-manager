@@ -396,9 +396,9 @@ still verifies the certificate against the name you configured, not the
 address that was dialed.
 
 **DNS round-robin across a single backend name no longer spreads traffic.**
-When the name resolves to more than one address, the panel picks one - the
-lexically lowest - instead of handing every answer to Caddy. This also keeps
-repeated pushes byte-identical, so they don't trigger a drift resync. Add
+The panel checks every answer and picks the lexically lowest IPv4 address.
+Routes requesting IPv6 prefer IPv6. If only one family is available, the
+panel uses it. This keeps repeated pushes byte-identical. Add
 several upstreams to the route instead of relying on multiple DNS answers to
 spread load. The host editor accepts up to 50 additional backends per save.
 Existing larger pools keep all their members until edited.
@@ -409,23 +409,31 @@ DNS time across clients, with up to 16 concurrent lookups and three seconds
 per lookup. A later push or drift sweep can refresh expired entries.
 
 **Customer tunnels.** Each node reserves its configured tunnel subnet, even
-while disabled. A peer address must belong to the service client on the
-serving node. An HA binding selects that client's local member. This applies
-to administrators, imports and all plans. An address inside the subnet
-without a matching allocation is refused.
+while disabled. A service can use an address assigned to its client on a
+candidate node. Each serving node checks ownership again for overrides,
+pools, proxy locations, SSO, DNS resolvers and streams. An HA binding follows
+the local non-revoked member of the selected peer's group.
+
+Only a service owned by the self-client of an unrestricted `super_admin`
+may use another client's peer. Both the user and client must be outside
+reseller scope. The editor's role and service plan grant no exception.
+Unallocated addresses in the reserved range are refused for everyone.
 
 Run the doctor's tunnel inventory before resyncing. It checks stored
 addresses and peer bindings without resolving names. Review host status
 and stream quarantine after resync. Drain and decommission can move some
 routes and report others left on the source. Rebind those routes before
-retrying. A peer referenced by any route prevents deletion of its node.
+retrying. Removing a bound replica requires a usable member on a surviving
+copy. A peer referenced by any route prevents deletion of its node.
 
-**Pinning exceptions.** HTTPS pools with multiple names retain them for TLS.
+**Pinning exceptions.** A live pool replaces the single backend and its
+resolver. HTTPS pools with multiple names retain them for per-dial TLS SNI.
 Exact external origins and names with the node-side switch normally stay
 names. On enabled tunnel nodes with reserved addresses the panel pins
 resolvable names where possible, preferring IPv4 unless IPv6 was requested.
 It stores exact origin answers in settings and rechecks them after a restart.
 An exact origin with no known answer can still resolve on the node.
+A wildcard-only origin still requires a public address.
 
 **Ordinary pins live in panel memory.** If DNS fails or the budget runs out, the
 panel rechecks the last pinned address against the current deny list before
@@ -447,7 +455,8 @@ naming this switch in the error. Tick it for a name only the node can look
 up - a container name on the node's own network, or a tunnel peer name - and
 the save succeeds without the panel needing to resolve it.
 
-The panel checks visible answers for tunnel ownership. A node-only name
+Only a super_admin can enable the switch. A custom resolver alone does
+not waive panel screening. A node-only name
 can still use the node's DNS. With a tunnel binding the default resolver
 for a container name is the serving node's local peer. With the switch off,
 a bound backend name dials that peer directly.
@@ -563,8 +572,13 @@ that supply a prefix, and cloning reject overlapping prefixes regardless of
 case. Caddy matches prefixes with a trailing wildcard, so even `/hpg` overlaps.
 Empty prefixes and `/` remain valid host catch-alls.
 
-After the next node sync, existing public routes with conflicting prefixes
-return `503` only for matching portal paths. Public catch-alls on nodes with
+After the next node sync, Caddy sends `/hpg-portal/*` to the panel first on
+every host with a working portal, including protected roots and aliases.
+HTTPS redirects still apply. Changes to protected routes use a full node
+reload so the portal and application routes are published together.
+
+On other hosts, existing public routes with conflicting prefixes return
+`503` only for matching portal paths. Public catch-alls on nodes with
 a portal dial target also refuse `/hpg-portal/oauth/complete`. Move conflicting
 application paths outside the reserved namespace.
 

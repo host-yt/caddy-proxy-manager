@@ -116,11 +116,15 @@ func TestBuildNodeConfigPortalOAuthBeforePublicCatchAll(t *testing.T) {
 	}
 }
 
-// Before the portal namespace was reserved, a public prefix could take
-// priority over a protected root just for the second leg of an OAuth login.
+// Portal callbacks must reach the panel on every protected name.
 func TestBuildNodeConfigPortalCatchAllUpgrade(t *testing.T) {
 	root := Route{ID: "1",
-		PortalProtect: true, PortalDial: "panel:8080", UpstreamIP: "10.0.0.1", UpstreamPort: 8080}
+		PortalProtect: true, PortalDial: "panel:8080", UpstreamIP: "10.0.0.1", UpstreamPort: 8080,
+		LocationRules: []LocationRule{
+			{Path: "/hpg-portal/login", Action: "block"},
+			{Path: "/hpg-portal/oauth/*", Action: "redirect", RedirectURL: "https://other.test/"},
+		},
+	}
 	legacy := Route{ID: "2", UpstreamIP: "10.0.0.2", UpstreamPort: 8080}
 	for _, tc := range []struct {
 		root, protectedHost, publicHost, prefix string
@@ -128,6 +132,7 @@ func TestBuildNodeConfigPortalCatchAllUpgrade(t *testing.T) {
 		{"", "app.example", "app.example", "/hpg-portal/2fa"},
 		{"/", "app.example", "*.example", "/HPG"},
 		{"", "*.example", "app.example", "/hpg-portal/2fa"},
+		{"/", "app.example", "app.example", "/api"},
 	} {
 		root.Hosts, root.PathPrefix = []string{tc.protectedHost, "other.test"}, tc.root
 		legacy.Hosts, legacy.PathPrefix = []string{tc.publicHost}, tc.prefix
@@ -137,7 +142,7 @@ func TestBuildNodeConfigPortalCatchAllUpgrade(t *testing.T) {
 			t.Fatalf("prefix %q: want one portal before the unchanged sibling and root, got %v", tc.prefix, routes)
 		}
 		first := routes[0].(map[string]any)
-		wantMatch := []any{map[string]any{"host": []string{"app.example"}, "path": []string{"/hpg-portal/*"}}}
+		wantMatch := []any{map[string]any{"host": root.Hosts, "path": []string{"/hpg-portal/*"}}}
 		if first["terminal"] != true || !reflect.DeepEqual(first["match"], wantMatch) {
 			t.Fatalf("prefix %q: unexpected portal matcher %v", tc.prefix, first)
 		}
@@ -146,9 +151,26 @@ func TestBuildNodeConfigPortalCatchAllUpgrade(t *testing.T) {
 			t.Fatalf("prefix %q: 2FA must reach the panel, got %v", tc.prefix, proxy)
 		}
 	}
-	legacy.PathPrefix = "/api"
-	if got := portalPathRoutes([]Route{root, legacy}); len(got) != 0 {
-		t.Fatalf("unrelated sibling changed the catch-all passthrough: %v", got)
+}
+
+func TestPortalRootHostScope(t *testing.T) {
+	root := Route{Hosts: []string{"*.example", "Alias.test", "alias.test", "bad:443", ""},
+		PortalProtect: true, PortalDial: "panel:8080"}
+	sibling := Route{Hosts: []string{"app.example", "unrelated.test"}, ForceHTTPS: true}
+	routes := portalPathRoutes([]Route{root, sibling})
+	if len(routes) != 1 {
+		t.Fatalf("want one portal for the root and its alias, got %v", routes)
+	}
+	portal := routes[0].(map[string]any)
+	want := []any{map[string]any{"host": []string{"*.example", "alias.test"}, "path": []string{"/hpg-portal/*"}}}
+	if !reflect.DeepEqual(portal["match"], want) {
+		t.Fatalf("portal matcher = %v", portal["match"])
+	}
+	wrap := portal["handle"].([]any)[0].(map[string]any)
+	redirect := wrap["routes"].([]any)[0].(map[string]any)
+	want = []any{map[string]any{"host": []string{"app.example"}, "protocol": "http"}}
+	if !reflect.DeepEqual(redirect["match"], want) {
+		t.Fatalf("redirect matcher = %v", redirect["match"])
 	}
 }
 

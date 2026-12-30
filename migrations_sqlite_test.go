@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,6 +280,8 @@ func TestMigrationSSOStrictBackfill(t *testing.T) {
 		}
 	}
 
+	// The seeded routes have no agents with pending logs.
+	t.Setenv("HPG_TELEMETRY_DRAINED", "1")
 	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
 		t.Fatalf("upgrade failed: %v", err)
 	}
@@ -542,6 +545,13 @@ func checkLegacyDomainClaims(t *testing.T, db *sql.DB) {
 		VALUES (8, 1, 1, 'platform.example', 8008, 'pending_dns', 1, '2037-01-01 00:00:00')`); err != nil {
 		t.Fatal(err)
 	}
+	// Both dialects must stop before upgrading live routes without a drain confirmation.
+	t.Setenv("HPG_TELEMETRY_DRAINED", "")
+	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err == nil ||
+		!strings.Contains(err.Error(), "00189") || !strings.Contains(err.Error(), "HPG_TELEMETRY_DRAINED=1") {
+		t.Fatalf("expected migration 00189 to require a telemetry drain, got %v", err)
+	}
+	t.Setenv("HPG_TELEMETRY_DRAINED", "1")
 	if err := store.RunMigrations(ctx, db, proxygateway.MigrationsFS, "migrations"); err != nil {
 		t.Fatal(err)
 	}

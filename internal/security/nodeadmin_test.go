@@ -52,6 +52,14 @@ func TestRejectUnauthenticatedNodeAdminURL(t *testing.T) {
 // An operator whose admin proxy does not listen on 2021 must be able to say so
 // without turning the guard off for the whole fleet.
 func TestAdminProxyPortsEnv(t *testing.T) {
+	t.Setenv(AdminProxyPortsEnv, "443")
+	if UnauthenticatedNodeAdminURL("https://edge.example") || !UnauthenticatedNodeAdminURL("http://edge.example") {
+		t.Error("only implicit HTTPS should match port 443")
+	}
+	t.Setenv(AdminProxyPortsEnv, "80")
+	if UnauthenticatedNodeAdminURL("http://[fd00::2]") || !UnauthenticatedNodeAdminURL("https://edge.example") {
+		t.Error("only implicit HTTP should match port 80")
+	}
 	t.Setenv(AdminProxyPortsEnv, "8443, 2021")
 	if UnauthenticatedNodeAdminURL("https://node2.example.com:8443") {
 		t.Error("a declared admin-proxy port must not be flagged")

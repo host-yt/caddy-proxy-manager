@@ -91,7 +91,7 @@ func TestNodeClient_LegacyPathIsPerNode(t *testing.T) {
 }
 
 func TestNodeClient_KeyRequiresProxyEndpoint(t *testing.T) {
-	t.Setenv("HPG_ADMIN_PROXY_PORTS", "2021,8443")
+	t.Setenv("HPG_ADMIN_PROXY_PORTS", "2021,8443,443")
 	const raw = "http://10.66.0.2:2019"
 	for _, tc := range []struct {
 		url     string
@@ -101,6 +101,7 @@ func TestNodeClient_KeyRequiresProxyEndpoint(t *testing.T) {
 		{raw, false, true},
 		{raw, true, false},
 		{"https://edge.example:2020", false, true},
+		{"https://edge.example", false, false},
 		{"http://10.66.0.2:2021", false, false},
 		{"https://edge.example:8443", false, false},
 	} {

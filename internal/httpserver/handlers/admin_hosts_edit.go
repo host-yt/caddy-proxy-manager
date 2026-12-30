@@ -310,9 +310,10 @@ type dnsProviderOption struct {
 
 // tunnelOption is the dropdown entry the host-edit form renders.
 type tunnelOption struct {
-	ID         int64
-	Name       string
-	AssignedIP string
+	ID                int64
+	Name              string
+	AssignedIP        string
+	Backend, SSO, DNS bool
 }
 
 // HostsEdit renders /admin/hosts/{id}/edit (GET).
@@ -352,7 +353,9 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 	var extFlag bool
 	var extHostHeader, secretEnc sql.NullString
 	err := db.QueryRowContext(ctx,
-		`SELECT r.domain, COALESCE(r.aliases,''), r.path_prefix, COALESCE(NULLIF(r.backend_ip_override,''), s.backend_ip), r.upstream_port, r.upstream_scheme, r.upstream_skip_tls_verify, r.status,
+		`SELECT r.domain, COALESCE(r.aliases,''), r.path_prefix,
+		        COALESCE(NULLIF(r.backend_ip_override,''), CASE WHEN r.via_wg_peer_id IS NULL THEN s.backend_ip END,''),
+		        r.upstream_port, r.upstream_scheme, r.upstream_skip_tls_verify, r.status,
 		        r.kind, r.redirect_url, r.redirect_code, r.ssl_enabled,
 		        r.force_https, r.websocket, r.http2_enabled, r.http3_enabled,
 		        r.cache_enabled, r.cache_ttl_secs, COALESCE(r.cache_public,0), r.custom_headers, r.tag,
@@ -651,7 +654,11 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 	// query so the large route SELECT above stays untouched).
 	_ = db.QueryRowContext(ctx, `SELECT COALESCE(portal_protect,0), COALESCE(portal_public_paths,'') FROM routes WHERE id = ?`, id).Scan(&d.PortalProtect, &d.PortalPublicPaths)
 	d.PortalGroups = h.portalGroupsForRoute(ctx, sess, id, clientID)
-	d.ClientTunnels = loadClientTunnels(ctx, db, clientID)
+	d.ClientTunnels, err = loadTunnelOptions(ctx, db, clientID, &d)
+	if err != nil {
+		http.Error(w, "could not load tunnel options", http.StatusInternalServerError)
+		return
+	}
 	// Fetch node's outbound IP inventory and plan egress flag for the egress tab.
 	var nodeOutboundIPsJSON sql.NullString
 	var planAllowEgress bool
@@ -853,7 +860,12 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 	if db != nil {
 		d.Groups = loadHostGroups(ctx, db)
 		d.MTLSCAs = loadMTLSCAOptions(ctx, db)
-		d.ClientTunnels = loadClientTunnels(ctx, db, clientID)
+		var err error
+		d.ClientTunnels, err = loadTunnelOptions(ctx, db, clientID, &d)
+		if err != nil {
+			http.Error(w, "could not load tunnel options", http.StatusInternalServerError)
+			return
+		}
 		// Reload the header and whether signing is configured without fetching the secret.
 		_ = db.QueryRowContext(ctx,
 			`SELECT r.status, COALESCE(n.name,''), COALESCE(n.public_hostname,''), COALESCE(r.lb_cookie_secret,'') <> ''
@@ -977,29 +989,55 @@ func (d *hostEditData) loadDomainProof(ctx context.Context, db *sql.DB) {
 		 FROM routes WHERE id=?`, d.RouteID).Scan(&d.PendingDomain, &d.VerifyToken)
 }
 
-// loadClientTunnels returns the active WG peers for a single client,
-// used to populate the "Backend via" dropdown on host edit.
+// The create form starts with only the client's own peers.
 func loadClientTunnels(ctx context.Context, db *sql.DB, clientID int64) []tunnelOption {
+	options, _ := loadTunnelOptions(ctx, db, clientID, &hostEditData{})
+	return options
+}
+
+// Keep authorized selections even outside the latest 50 peers. Only the
+// selected IDs can come from another client on an operator-owned service.
+// A revoked base identifies an HA group only for its saved field. Consult
+// the route even on validation retries, where selections come from the POST.
+func loadTunnelOptions(ctx context.Context, db *sql.DB, clientID int64, d *hostEditData) ([]tunnelOption, error) {
 	if db == nil || clientID == 0 {
-		return nil
+		return nil, nil
 	}
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, name, assigned_ip
-		 FROM customer_wg_peer
-		 WHERE client_id = ? AND status <> 'revoked'
-		 ORDER BY id DESC LIMIT 50`, clientID)
+	const operatorOwner = `? IN (` + routes.OperatorClientsSQL + `)`
+	const query = `SELECT id, name, assigned_ip, 1, 1, 1 FROM (
+	     SELECT id, name, assigned_ip FROM customer_wg_peer
+	     WHERE client_id = ? AND status <> 'revoked' ORDER BY id DESC LIMIT 50
+	 ) recent
+	 UNION
+	 SELECT p.id, p.name, p.assigned_ip,
+	        p.status <> 'revoked' OR p.id = COALESCE(r.via_wg_peer_id,0),
+	        p.status <> 'revoked' OR p.id = COALESCE(r.sso_via_wg_peer_id,0),
+	        p.status <> 'revoked' OR p.id = COALESCE(r.dns_resolver_via_wg_peer_id,0)
+	 FROM customer_wg_peer p LEFT JOIN routes r ON r.id = ?
+	 WHERE p.id IN (?,?,?) AND (p.client_id = ? OR ` + operatorOwner + `)
+	   AND (p.status <> 'revoked' OR EXISTS (
+	       SELECT 1 FROM customer_wg_peer m WHERE m.node_id = r.caddy_node_id
+	         AND m.client_id = p.client_id AND m.peer_group_id = p.peer_group_id AND m.status <> 'revoked'))
+	 ORDER BY id DESC`
+	rows, err := db.QueryContext(ctx, query, clientID, d.RouteID, d.ViaWGPeerID, d.SSOViaWGPeerID, d.DNSResolverViaWGID, clientID, clientID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var out []tunnelOption
 	for rows.Next() {
 		var t tunnelOption
-		if err := rows.Scan(&t.ID, &t.Name, &t.AssignedIP); err == nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.AssignedIP, &t.Backend, &t.SSO, &t.DNS); err != nil {
+			return nil, err
+		}
+		if t.Backend || t.SSO || t.DNS {
 			out = append(out, t)
 		}
 	}
-	return out
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // wildcardIssues mirrors the emission gates (buildWildcardPolicies, probedOr,

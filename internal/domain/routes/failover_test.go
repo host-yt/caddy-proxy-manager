@@ -13,6 +13,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/streamguard"
 )
 
 // recordingNode is a fake Caddy admin API that records the hosts of every
@@ -46,6 +49,51 @@ func (n *recordingNode) lastLoad() []string {
 		return nil
 	}
 	return n.loads[len(n.loads)-1]
+}
+
+func TestHealthProbeRestoresMissingFailoverStandby(t *testing.T) {
+	db := newPushTestDB(t)
+	primary := seedCapacityFixture(t, db, 2)
+	anchor, peer := newRecordingNode(t), newRecordingNode(t)
+	if _, err := db.Exec("UPDATE node_groups SET mode='failover'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", anchor.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, is_enabled, health_status, approved_at)
+		VALUES ('standby', ?, 1, 1, 1, 'down', CURRENT_TIMESTAMP)`, peer.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary, _ := res.LastInsertId()
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	for i := range 2 {
+		if _, err := svc.Create(t.Context(), 0, CreateInput{
+			ServiceID: 1, Domain: fmt.Sprintf("app%d.example", i), UpstreamPort: 10001 + i, Disabled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("UPDATE routes SET domain_verified=1, status='active'"); err != nil {
+		t.Fatal(err)
+	}
+	svc.markHealth(secondary, "down")
+	for range 2 {
+		svc.HealthProbe(t.Context())
+		var anchored, assigned, slots int
+		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM routes WHERE caddy_node_id=?),
+			(SELECT COUNT(*) FROM route_node_assignments WHERE node_id=?), current_routes FROM caddy_nodes WHERE id=?`,
+			primary, secondary, secondary).Scan(&anchored, &assigned, &slots); err != nil || anchored != 2 || assigned != 1 || slots != 1 {
+			t.Fatalf("anchored=%d assigned=%d standby slots=%d err=%v", anchored, assigned, slots, err)
+		}
+	}
+	if marker, pending := readPending(t, db, secondary); !pending || marker.seq != 1 {
+		t.Fatalf("expected one durable standby push: %+v", marker)
+	}
+	if built, _, err := svc.buildRoutesForNode(t.Context(), secondary); err != nil || len(built) != 1 || built[0].TargetRejected {
+		t.Fatalf("standby routes=%d err=%v", len(built), err)
+	}
 }
 
 func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {
@@ -345,10 +393,91 @@ func TestFailoverSharesLookupsAcrossRoutes(t *testing.T) {
 	}
 	for id, name := range map[int64]string{10: "Shared.example", 11: "shared.example"} {
 		p := plans[id]
-		if got := p.Answers[name]; p.Err != nil || len(p.Answers) != 1 || len(got) != 2 || got[1] != peer {
+		if p.Err != nil || len(p.Answers.hosts) != 1 {
+			t.Fatalf("route %d preflight: %+v", id, p)
+		}
+		if got := p.Answers.hosts[name]; len(got) != 2 || got[1] != peer {
 			t.Fatalf("route %d lost its DNS answers: %+v", id, p)
 		}
 	}
+}
+
+func TestFailoverResolvesOnlyScreenedFallbacks(t *testing.T) {
+	db := lifecycleDB(t)
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`UPDATE routes SET backend_ip_override = CASE id WHEN 12 THEN 'fallback.example' ELSE 'unused.example' END`,
+		`INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES
+		 (10,'10.0.0.8',80,1), (11,'pool.example',80,1), (12,'POOL.example',2019,1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	var mu sync.Mutex
+	var calls []string
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, strings.ToLower(host))
+		if db.Stats().InUse != 0 {
+			t.Errorf("lookup of %q while holding a connection", host)
+		}
+		return []netip.Addr{netip.MustParseAddr("10.0.0.9")}, nil
+	}
+	plans := ResolveFailoverPlacements(t.Context(), db, []int64{10, 11, 12})
+	if got := strings.Join(calls, ","); got != "pool.example,fallback.example" {
+		t.Fatalf("unexpected DNS order: %s", got)
+	}
+	for id, plan := range plans {
+		if plan.Err != nil {
+			t.Fatalf("route %d: %v", id, plan.Err)
+		}
+		if _, ok := plan.Answers.hosts["unused.example"]; ok {
+			t.Fatalf("route %d required an unused primary", id)
+		}
+	}
+	if len(plans[12].Answers.hosts["fallback.example"]) != 1 {
+		t.Fatal("a rejected pool needs the primary answer")
+	}
+}
+
+func TestFailoverFallbackDoesNotWaitForUnrelatedDNS(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		prev := tunnelLookup
+		t.Cleanup(func() { tunnelLookup = prev })
+		tunnelLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			if host == "slow.example" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return []netip.Addr{netip.MustParseAddr("10.0.0.9")}, nil
+		}
+		plans := make(map[int64]FailoverPlacement)
+		for id, host := range []string{"pool.example", "10.0.0.8"} {
+			p := placementTargets{primary: fmt.Sprintf("fallback%d.example", id), pool: []caddyapi.Upstream{{Host: host, Port: 2019}}}
+			answers, err := p.preflight(func() (*streamguard.InfraTargets, error) { return streamguard.New(), nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			plans[int64(id)] = FailoverPlacement{Answers: answers}
+		}
+		plans[2] = FailoverPlacement{Answers: &PlacementDNS{hosts: map[string][]netip.Addr{"slow.example": nil}}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		resolveFailoverDNS(ctx, plans)
+		for id := range 2 {
+			plan := plans[int64(id)]
+			if plan.Err != nil || len(plan.Answers.hosts[fmt.Sprintf("fallback%d.example", id)]) != 1 {
+				t.Fatalf("route %d lost its fallback: %+v", id, plan)
+			}
+		}
+		if plans[2].Err != context.DeadlineExceeded {
+			t.Fatalf("slow lookup = %v", plans[2].Err)
+		}
+	})
 }
 
 func TestFailoverDNSBudget(t *testing.T) {
@@ -357,7 +486,10 @@ func TestFailoverDNSBudget(t *testing.T) {
 		t.Cleanup(func() { tunnelLookup = prev })
 		var mu sync.Mutex
 		active, peak := 0, 0
-		tunnelLookup = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+		tunnelLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			if host == "unused.example" {
+				t.Error("healthy pool spent DNS budget on the primary")
+			}
 			mu.Lock()
 			active++
 			peak = max(peak, active)
@@ -368,9 +500,15 @@ func TestFailoverDNSBudget(t *testing.T) {
 			mu.Unlock()
 			return nil, ctx.Err()
 		}
-		plans := map[int64]FailoverPlacement{0: {Answers: PlacementDNS{}}}
+		pooled := placementTargets{primary: "unused.example", pool: []caddyapi.Upstream{{Host: "10.0.0.8", Port: 80}}}
+		answers, err := pooled.preflight(func() (*streamguard.InfraTargets, error) { return streamguard.New(), nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans := map[int64]FailoverPlacement{0: {Answers: &PlacementDNS{}}, -1: {Answers: answers}}
 		for i := range 100 {
-			plans[int64(i+1)] = FailoverPlacement{Answers: PlacementDNS{fmt.Sprintf("slow-%d.example", i): nil}}
+			hosts := map[string][]netip.Addr{fmt.Sprintf("slow-%d.example", i): nil}
+			plans[int64(i+1)] = FailoverPlacement{Answers: &PlacementDNS{hosts: hosts}}
 		}
 		start := time.Now()
 		resolveFailoverDNS(t.Context(), plans)
@@ -379,6 +517,9 @@ func TestFailoverDNSBudget(t *testing.T) {
 		}
 		if t.Context().Err() != nil || plans[0].Err != nil {
 			t.Fatal("DNS exhaustion blocked an unrelated literal route")
+		}
+		if plans[-1].Err != nil || len(answers.hosts) != 0 {
+			t.Fatal("DNS exhaustion blocked a healthy pool")
 		}
 		var deferred int
 		for _, plan := range plans {

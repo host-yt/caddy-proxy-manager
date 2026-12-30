@@ -355,6 +355,9 @@ Full install wizard walkthrough: [`docs/install_video/install_wizard.webm`](docs
 
 ## Documentation
 
+Before upgrading, [drain node telemetry](docs/MULTI_NODE.md#drain-telemetry-before-migrations-00189-and-00193)
+and [check customer tunnel compatibility](docs/MULTI_NODE.md#customer-tunnel-firewall).
+
 > **Running more than one `app` replica?** The upgrade *to* v1.4.4 must be a
 > non-rolling cutover (drain old replicas → purge legacy Redis sessions → start
 > new replicas): a pre-1.4.4 binary ignores restricted-admin session

@@ -33,6 +33,8 @@ type Alert struct {
 	Title    string
 	Detail   string            // human-readable context
 	Labels   map[string]string // e.g. {"node_id":"3","node_name":"eu-1"}
+
+	routeBinding string
 }
 
 // NodeResyncer is the narrow interface the failover logic needs from routes.Service.

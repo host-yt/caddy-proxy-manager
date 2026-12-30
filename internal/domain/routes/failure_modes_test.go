@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -159,6 +161,112 @@ func TestReconcileDrift_RepushesANodeThatCameBackEmpty(t *testing.T) {
 	svc.ReconcileDrift(ctx)
 	if got := node.loadCount(); got != before {
 		t.Errorf("drift sweep re-pushed a node that already matched (%d -> %d loads)", before, got)
+	}
+}
+
+func TestOwnershipRoundSurvivesDriftAndIncrementalBuilds(t *testing.T) {
+	db := newPushTestDB(t)
+	ctx := t.Context()
+	node := newDriftNode(t)
+	id := seedNodeAndRoute(t, db, node.srv.URL, "slow-0.example")
+	const total = 3 * pinWorkers
+	for i := 1; i < total; i++ {
+		addRoute(t, db, id, fmt.Sprintf("slow-%d.example", i))
+	}
+	// A reserved subnet requires ownership checks. Enabling the tunnel
+	// would also force address pinning and replace the node-side names.
+	if _, err := db.Exec("UPDATE caddy_nodes SET tunnel_enabled=0, tunnel_subnet='100.96.0.0/16'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET backend_resolve_node_side=1, backend_ip_override=domain"); err != nil {
+		t.Fatal(err)
+	}
+	var route int64
+	if err := db.QueryRow("SELECT MIN(id) FROM routes").Scan(&route); err != nil {
+		t.Fatal(err)
+	}
+	prev := tunnelLookup
+	t.Cleanup(func() { tunnelLookup = prev })
+	var mu sync.Mutex
+	var budget int
+	refreshed := make(map[string]bool)
+	tunnelLookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if budget == 0 {
+			return nil, errPinBudget
+		}
+		budget--
+		refreshed[host] = true
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+	}
+	svc := outboxSvc(db)
+	for range 2 {
+		budget = pinWorkers
+		svc.ReconcileDrift(ctx)
+		if node.loadCount() != 0 {
+			t.Fatal("incomplete drift snapshot triggered a load")
+		}
+	}
+	budget = pinWorkers
+	if r, ok, err := svc.buildOneRoute(ctx, id, route); err != nil || !ok || r.TargetRejected || r.UpstreamIP != "slow-0.example" {
+		t.Fatalf("incremental completion: ok=%v rejected=%v upstream=%q err=%v", ok, r.TargetRejected, r.UpstreamIP, err)
+	}
+	// No more DNS budget. A failed /load must leave the answers available
+	// to the next full build, even after the drift hash was computed.
+	node.mu.Lock()
+	node.loadFail = true
+	node.mu.Unlock()
+	svc.ReconcileDrift(ctx)
+	if node.loadCount() == 0 {
+		t.Fatal("complete snapshot did not trigger drift repair")
+	}
+	node.mu.Lock()
+	node.loadFail = false
+	node.mu.Unlock()
+	pushAll := func() {
+		t.Helper()
+		if err := svc.pushNodeConfig(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		node.mu.Lock()
+		body, err := json.Marshal(node.servedCfg)
+		node.mu.Unlock()
+		if err != nil || strings.Count(string(body), ".example:8080") != total {
+			t.Fatalf("published %d of %d upstreams, err=%v", strings.Count(string(body), ".example:8080"), total, err)
+		}
+		if marker, pending := readPending(t, db, id); pending {
+			t.Fatalf("completed lookups left a retry pending: %+v", marker)
+		}
+	}
+	pushAll()
+
+	// Each subsequent full push can refresh only a third of the names.
+	// All must stay live and every name must get a turn.
+	clear(refreshed)
+	for range total / pinWorkers {
+		budget = pinWorkers
+		pushAll()
+	}
+	if len(refreshed) != total {
+		t.Fatalf("refreshed %d of %d names across full pushes", len(refreshed), total)
+	}
+	if _, err := svc.expectedNodeHash(ctx, id); err != nil {
+		t.Fatalf("drift build lost completed ownership checks: %v", err)
+	}
+
+	// Once the last route leaves, the node has no answers to reuse.
+	if _, err := db.Exec("UPDATE routes SET status='disabled'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.pushNodeConfig(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE routes SET status='active'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.expectedNodeHash(ctx, id); !errors.Is(err, errPinBudget) {
+		t.Fatalf("expected fresh ownership checks after emptying node, got %v", err)
 	}
 }
 

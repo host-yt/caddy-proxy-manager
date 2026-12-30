@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	proxygateway "github.com/host-yt/caddy-proxy-manager"
+	"github.com/pressly/goose/v3"
 )
 
-// TestMigrationsEmbedComplete fails if any migrations/*.sql file is missing
-// from the embedded FS, or if a .sql file is found in a subdirectory (goose
-// only reads the flat dir passed to UpContext).
+// TestMigrationsEmbedComplete checks that the embedded SQL migrations are
+// present in a flat directory and have unique Goose versions.
 func TestMigrationsEmbedComplete(t *testing.T) {
 	sub, err := fs.Sub(proxygateway.MigrationsFS, "migrations")
 	if err != nil {
@@ -41,6 +41,18 @@ func TestMigrationsEmbedComplete(t *testing.T) {
 
 	if len(found) == 0 {
 		t.Fatal("no .sql files found in embedded migrations FS")
+	}
+	versions := make(map[int64]string, len(found))
+	for _, name := range found {
+		version, err := goose.NumericComponent(name)
+		if err != nil {
+			t.Errorf("invalid migration filename %q: %v", name, err)
+			continue
+		}
+		if previous, ok := versions[version]; ok {
+			t.Errorf("duplicate migration version %d: %s and %s", version, previous, name)
+		}
+		versions[version] = name
 	}
 	t.Logf("embedded migrations: %d files", len(found))
 }

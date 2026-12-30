@@ -270,7 +270,7 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 		return 0, err
 	}
 
-	// A selected peer is already bound to this client. Its address can
+	// A selected peer is already authorized for this owner. Its address can
 	// differ on every HA node, so only check independently dialed targets.
 	lookup := newBuildLookup()
 	var target string
@@ -278,11 +278,14 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 		target = backendIP
 		if in.External {
 			target = externalHost
-		} else if sameTunnelAddr(backendIP, placement.tunnelPeerIP) || tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
+		} else if SamePeerAddress(backendIP, placement.tunnelPeerIP) ||
+			(in.ViaWGPeerID > 0 && in.BackendResolveNodeSide && !tunnelAddr(backendIP).IsValid()) ||
+			tunnelBackendDial(false, in.BackendResolveNodeSide, backendIP, placement.tunnelPeerIP) != backendIP {
 			target = ""
 		}
 		if target != "" {
-			err := checkServiceBackend(ctx, db, in.ServiceID, nodeGroupID, ownerClient, target, lookup)
+			// This creates a route without changing any sibling's backend.
+			err := checkServiceBackend(ctx, db, 0, nodeGroupID, ownerClient, target, lookup)
 			if err != nil && (!in.BackendResolveNodeSide || !errors.Is(err, streamguard.ErrUnresolved)) {
 				return 0, err
 			}
@@ -376,7 +379,7 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 	var viaPeer, dnsResolverPeer sql.NullInt64
 	if in.ViaWGPeerID > 0 && kind == "proxy" && !in.External {
 		viaPeer = sql.NullInt64{Int64: in.ViaWGPeerID, Valid: true}
-		if backendIP != "" && !sameTunnelAddr(backendIP, placement.tunnelPeerIP) {
+		if backendIP != "" && !SamePeerAddress(backendIP, placement.tunnelPeerIP) {
 			backendOverride = sql.NullString{String: backendIP, Valid: true}
 			if !looksLikeIP(backendIP) {
 				dnsResolverPeer = viaPeer
@@ -467,6 +470,15 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 	if err != nil {
 		return 0, err
 	}
+	if viaPeer.Valid {
+		base, err := checkTunnelPlacement(ctx, tx, ownerClient, viaPeer.Int64, assignedNodes, newBinding)
+		if err != nil {
+			return 0, err
+		}
+		if !SamePeerAddress(base, placement.tunnelPeerIP) {
+			return 0, ErrTunnelNotOnNode
+		}
+	}
 	// Capacity fallback can select a node where the same subnet has no allocation.
 	if target != "" {
 		for _, node := range assignedNodes {
@@ -505,13 +517,13 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 
 // CheckNewHostBackendTx screens a new service before it consumes quota. Only
 // the selected peer's own address can stand for a different IP on each node.
-func CheckNewHostBackendTx(ctx context.Context, tx *sql.Tx, groupID, clientID, peerID int64, host string) error {
+func CheckNewHostBackendTx(ctx context.Context, tx *sql.Tx, groupID, clientID, peerID int64, host string, nodeSide bool) error {
 	if peerID > 0 {
 		p, err := planCreatePlacement(ctx, tx, groupID, clientID, peerID)
 		if err != nil {
 			return err
 		}
-		if sameTunnelAddr(host, p.tunnelPeerIP) {
+		if SamePeerAddress(host, p.tunnelPeerIP) || (nodeSide && !tunnelAddr(host).IsValid()) {
 			return nil
 		}
 	}
@@ -539,8 +551,8 @@ func planCreatePlacement(ctx context.Context, db placementQueries, groupID, clie
 		   AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
 		  LEFT JOIN customer_wg_peer other ON other.node_id = p_use.node_id
 		   AND other.client_id <> p_use.client_id
-		 WHERE p_base.id = ? AND p_base.client_id = ? AND p_base.status <> 'revoked'
-		   AND p_base.assigned_ip = ?`, peerID, clientID, p.tunnelPeerIP)
+		 WHERE p_base.id = ? AND (p_base.client_id = ? OR ? IN (`+OperatorClientsSQL+`)) AND p_base.status <> 'revoked'
+		   AND p_base.assigned_ip = ?`, peerID, clientID, clientID, p.tunnelPeerIP)
 	if err != nil {
 		return p, err
 	}
@@ -562,7 +574,7 @@ func planCreatePlacement(ctx context.Context, db placementQueries, groupID, clie
 		if !tunnelAddr(local).IsValid() {
 			return p, ErrTunnelNotOnNode
 		}
-		if sameTunnelAddr(local, other.String) {
+		if SamePeerAddress(local, other.String) {
 			return p, ErrForeignTunnel
 		}
 		covered[nodeID] = true
@@ -1408,6 +1420,15 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// Incremental single-route push (covers Create-primary, VerifyDNS, Reconcile,
 	// which all funnel through advanceRoute); falls back to full /load on error.
 	if err := s.pushRouteIncremental(ctx, nodeID, routeID, routeUpsert); err != nil {
+		if errors.Is(err, errPublishBusy) {
+			// The other publisher may have built its snapshot before dns_ok.
+			retry, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if err := s.markPushPending(retry, s.DB, nodeID); err != nil {
+				s.Logger.Warn("publish retry marker not written", "node_id", nodeID, "err", err)
+			}
+			return
+		}
 		if err == errWAFProbePending || errors.Is(err, errSnapshotRead) {
 			// Keep dns_ok eligible for the next full push and Reconcile.
 			return

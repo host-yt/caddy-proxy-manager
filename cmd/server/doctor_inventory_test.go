@@ -137,13 +137,14 @@ func TestDoctorTunnelTargets(t *testing.T) {
 		`INSERT INTO route_upstreams (route_id,host,port,enabled) VALUES (8,'10.0.0.2',81,1)`,
 		`INSERT INTO stream_routes (id,service_id,caddy_node_id,protocol,listen_port,upstream_port)
 		 VALUES (9,1,1,'tcp',5000,80)`,
+		`INSERT INTO stream_upstreams (stream_route_id,address) VALUES (9,'10.0.0.5:80'),(9,'100.96.0.4:80')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
 	c := doctorTunnelTargets(ctx, db)
-	if c.status != statusWarn || !strings.Contains(c.detail, "route #7") || strings.Contains(c.detail, "route #8") || !strings.Contains(c.detail, "stream #9") {
+	if c.status != statusWarn || !strings.Contains(c.detail, "route #7") || strings.Contains(c.detail, "route #8") || !strings.Contains(c.detail, "stream #9") || !strings.Contains(c.detail, "stream upstream #9") {
 		t.Fatalf("inventory=%+v", c)
 	}
 	var n int

@@ -27,6 +27,7 @@ services:
       HPG_WG_LISTEN_PORT: "51821"                     # default; match panel's tunnel_listen_port
       HPG_WG_INTERFACE: "wg-tun0"                     # default
       HPG_POLL_INTERVAL: "30s"                        # default
+      HPG_REQUIRE_NFTABLES: "${HPG_REQUIRE_NFTABLES:-0}"
       # Only override when equivalent isolation is enforced outside the agent.
       HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: "udp"             # udp|wss|auto — wss/auto starts wstunnel
@@ -89,10 +90,8 @@ services:
       # Shared with caddy: Caddy's admin socket, when HPG_CADDY_ADMIN_SOCKET
       # is set above. Same path on both sides so the agent can dial it.
       # - /opt/hostyt-node/admin:/opt/hostyt-node/admin
-    # Healthcheck: agent prints reconcile JSON every poll; if no log
-    # for 90s, container is wedged. Pair with restart policy above.
     healthcheck:
-      test: ["CMD", "pgrep", "hpg-node-agent"]
+      test: ["CMD-SHELL", 'pgrep hpg-node-agent && (test "$$HPG_TUNNEL_READINESS" != 1 || test -f /run/hpg-tunnel-ready)']
       interval: 30s
       timeout: 5s
       retries: 3

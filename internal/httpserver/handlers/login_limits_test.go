@@ -108,6 +108,9 @@ func TestPasswordLoginPolicyInTransaction(t *testing.T) {
 	if allowed, err := passwordLoginAllowed(ctx, tx, "admin"); err != nil || !allowed {
 		t.Fatalf("admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
 	}
+	if allowed, err := passwordLoginAllowed(ctx, tx, "super_admin"); err != nil || !allowed {
+		t.Fatalf("super_admin with pending SSO-only policy: allowed=%v err=%v", allowed, err)
+	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +142,23 @@ func TestPortalPasswordRequiresOriginalSession(t *testing.T) {
 	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 0 AND password_hash = ''") != 1 {
 		t.Fatal("rejected session changed the password")
 	}
+	token, err := auth.CreateResetToken(t.Context(), db, 42, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageExec(t, db, "CREATE TRIGGER hold_reset BEFORE UPDATE ON password_resets BEGIN SELECT RAISE(ABORT, 'busy'); END")
+	if err := set("session-a", "session-a", "binding-a"); err == nil {
+		t.Fatal("password setup succeeded without invalidating the reset link")
+	}
+	packageExec(t, db, "DROP TRIGGER hold_reset")
 	if err := set("session-a", "session-a", "binding-a"); err != nil {
 		t.Fatalf("original session rejected: %v", err)
+	}
+	if _, err := auth.ConsumeResetToken(t.Context(), db, token); !errors.Is(err, auth.ErrResetTokenInvalid) {
+		t.Fatalf("reset link after password setup: %v", err)
+	}
+	if err := set("session-a", "session-a", "binding-a"); err == nil {
+		t.Fatal("portal setup overwrote an existing password")
 	}
 	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 42 AND password_set = 1 AND password_hash = 'fixture-hash'") != 1 {
 		t.Fatal("original session failed to set the password")
@@ -163,19 +181,31 @@ func TestPortalPasswordPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.h.OAuth2X = &oauth2x.Service{DB: f.h.DB}
-	if _, err := f.db.Exec("INSERT INTO oauth_providers (provider, enabled, client_id) VALUES ('github', 0, 'test')"); err != nil {
-		t.Fatal(err)
+	packageExec(t, f.db, "INSERT INTO oauth_providers (provider, enabled, client_id) VALUES ('github', 0, 'test')")
+	for _, enabled := range []int{0, 1} {
+		packageExec(t, f.db, "UPDATE oauth_providers SET enabled = ?", enabled)
+		login := f.login()
+		session := cookieNamed(login, portalCookie)
+		if login.Code != http.StatusSeeOther || session == nil {
+			t.Fatalf("password login without a usable portal OAuth provider: %d", login.Code)
+		}
+		defer f.rdb.Del(ctx, portalSessPrefix+session.Value)
 	}
-	login := f.login()
-	session := cookieNamed(login, portalCookie)
-	if login.Code != http.StatusSeeOther || session == nil {
-		t.Fatalf("password login without a portal OAuth provider: %d", login.Code)
-	}
-	defer f.rdb.Del(ctx, portalSessPrefix+session.Value)
 
-	if _, err := f.db.Exec("UPDATE oauth_providers SET enabled = 1 WHERE provider = 'github'"); err != nil {
-		t.Fatal(err)
+	packageExec(t, f.db, "UPDATE users SET password_set = 0 WHERE id = ?", f.uid)
+	packageExec(t, f.db, "INSERT INTO oauth_identities (user_id, provider, issuer, subject) VALUES (?, 'oidc', 'issuer', 'sub')", f.uid)
+	sess := &auth.Session{UserID: f.uid, Role: "client", CSRFToken: "session"}
+	for _, secret := range []any{nil, "invalid ciphertext"} {
+		packageExec(t, f.db, "UPDATE oauth_providers SET client_secret = ?, is_encrypted = 1", secret)
+		if !canSetPortalPassword(ctx, f.db, sess, f.h.OAuth2X) {
+			t.Fatal("unusable social login blocked password setup")
+		}
 	}
+	packageExec(t, f.db, "UPDATE oauth_providers SET client_secret = 'test', is_encrypted = 0")
+	if canSetPortalPassword(ctx, f.db, sess, f.h.OAuth2X) {
+		t.Fatal("configured social login allowed password setup")
+	}
+	packageExec(t, f.db, "UPDATE users SET password_set = 1 WHERE id = ?", f.uid)
 	rec := httptest.NewRecorder()
 	f.h.LoginSubmit(rec, portalPost(portalLoginPath, url.Values{"email": {f.email}, "password": {"wrong"}}))
 	if rec.Code != http.StatusUnauthorized || h.emailFailCount(ctx, f.email) != 1 {

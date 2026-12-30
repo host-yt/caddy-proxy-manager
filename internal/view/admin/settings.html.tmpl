@@ -701,7 +701,7 @@
           <span></span>
           Auto-create local account on first OIDC login
         </label>
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Off = admin must pre-create matching email accounts. Existing local users with the same email are linked automatically on first SSO sign-in either way.</p>
+        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Off = admin must pre-create matching email accounts. Clients with unknown SSO history must confirm the link in Account.</p>
       </div>
       <div class="sm:col-span-2" style="border-top:1px solid rgb(var(--border));padding-top:1rem">
         <label class="r-toggle">
@@ -1631,9 +1631,9 @@
         <label class="r-toggle">
           <input type="checkbox" name="sso_jump_allow_admin" value="1" {{if .SSOJump.AllowAdmin}}checked{{end}}>
           <span></span>
-          Allow admin role login via jump
+          Allow SSO jump for all roles
         </label>
-        <p class="t-caption mt-1 ml-9" style="color:rgb(var(--warning))">Disables failsafe - admin accounts will be loggable without password if their email is signed.</p>
+        <p class="t-caption mt-1 ml-9" style="color:rgb(var(--warning))">By default, only clients can use signed links. Enabling this also allows staff and API accounts to sign in without a password. Enrolled two-factor checks still apply.</p>
       </div>
       <div class="flex justify-end">
         <button class="r-btn-primary">Save settings</button>

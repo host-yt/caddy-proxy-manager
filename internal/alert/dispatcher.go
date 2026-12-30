@@ -188,7 +188,11 @@ func dedupeKey(a Alert) string {
 	// WAF webhooks include the current host, but renaming a route must
 	// not reset its cooldown.
 	if a.RuleID == "waf_attack_surge" && a.Labels["route_id"] != "" {
-		return a.RuleID + "|route_id=" + a.Labels["route_id"]
+		key := a.RuleID + "|route_id=" + a.Labels["route_id"]
+		if a.routeBinding != "" {
+			key += "|route_binding=" + a.routeBinding
+		}
+		return key
 	}
 	keys := make([]string, 0, len(a.Labels))
 	for k := range a.Labels {

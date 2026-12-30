@@ -9,7 +9,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 )
 
-// A route whose SSO or DNS tunnel peer lives on another node must not compile
+// A route whose required SSO or DNS tunnel peer lives on another node must not compile
 // here (it would reach the IdP / resolve names over public DNS); the copy on a
 // node that holds the peer, and a route with no such peer, stay.
 func TestBuildSkipsRouteWithoutLocalSSODNSPeer(t *testing.T) {
@@ -27,6 +27,8 @@ func TestBuildSkipsRouteWithoutLocalSSODNSPeer(t *testing.T) {
 		`UPDATE routes SET sso_provider_url = 'https://idp.example', sso_via_wg_peer_id = 2 WHERE id = 31`,
 		`UPDATE routes SET backend_resolve_node_side = 1, dns_resolver_via_wg_peer_id = 2 WHERE id = 32`,
 		`UPDATE routes SET dns_resolver_via_wg_peer_id = 2 WHERE id = 33`,
+		`INSERT INTO route_upstreams (route_id, host, port, enabled) VALUES
+		   (31, '10.0.0.8', 80, 1), (32, '10.0.0.8', 80, 0)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("seed %q: %v", q, err)
@@ -42,6 +44,27 @@ func TestBuildSkipsRouteWithoutLocalSSODNSPeer(t *testing.T) {
 	}
 	if !slices.Contains(ids, 30) || !slices.Contains(ids, 33) {
 		t.Errorf("route with a local peer, or one that never resolves, dropped (%v)", ids)
+	}
+	if _, err := db.Exec(`UPDATE routes SET backend_ip_override = 'app.internal' WHERE id = 32`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE route_upstreams SET enabled = 1 WHERE route_id = 32"); err != nil {
+		t.Fatal(err)
+	}
+	built, ids, err := svc.buildRoutesForNode(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := pickWP1(t, built, ids, 32)
+	if r.TargetRejected || len(r.Upstreams) != 1 || r.Upstreams[0].Host != "10.0.0.8" ||
+		r.DNSResolverViaWGPeerIP != "" || r.DNSResolverIP != "" || r.BackendResolver != "" {
+		t.Fatal("live pool lost to its unused DNS peer")
+	}
+	if _, err := db.Exec("UPDATE route_upstreams SET host = '127.0.0.1' WHERE route_id = 32"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ids, err := svc.buildRoutesForNode(t.Context(), 1); err != nil || slices.Contains(ids, 32) {
+		t.Fatalf("rejected pool allowed fallback without the DNS peer: ids=%v err=%v", ids, err)
 	}
 }
 

@@ -83,7 +83,7 @@ func deleteNode(ctx context.Context, db *sql.DB, nodeID int64) (sql.Result, erro
 type nodeMove struct {
 	route, dest int64
 	binding     string
-	answers     routes.PlacementDNS
+	answers     *routes.PlacementDNS
 	replica     bool
 	anchor      bool // source is the route's caddy_node_id
 	srcRow      bool // source has a route_node_assignments row to carry over
@@ -103,8 +103,32 @@ const (
 // spreading them by free capacity. Reservation or destination push failures
 // put everything back on the source. A drain picks only healthy peers,
 // leaves WG-tunneled routes behind and re-syncs the source.
-func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, group int64, mode nodeMigrationMode) (int, []int64, error) {
+func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, group int64, mode nodeMigrationMode) (moved int, destinations []int64, retErr error) {
 	drain := mode == drainNode
+	// Standby claims check is_enabled in their capacity UPDATE. Disable
+	// before listing memberships so any earlier claim is included too.
+	// After a successful handoff keep the source disabled through cleanup
+	// and deletion, even if the operator has to retry either step.
+	res, err := db.ExecContext(ctx, "UPDATE caddy_nodes SET is_enabled = 0 WHERE id = ? AND is_enabled = 1", src)
+	if err != nil {
+		return 0, nil, fmt.Errorf("disable node: %w", err)
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return 0, nil, err
+	}
+	if changed == 1 {
+		defer func() {
+			if retErr == nil {
+				return
+			}
+			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, restoreErr := db.ExecContext(restore, "UPDATE caddy_nodes SET is_enabled = 1 WHERE id = ?", src); restoreErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("restore node eligibility: %w", restoreErr))
+			}
+		}()
+	}
 	where := ` WHERE (r.caddy_node_id = ? OR EXISTS (SELECT 1 FROM route_node_assignments s
 		        WHERE s.route_id = r.id AND s.node_id = ?))`
 	type routeRow struct {
@@ -304,12 +328,13 @@ func (h *AdminHandlers) migrateNodeRoutes(ctx context.Context, db *sql.DB, src, 
 			if d == src && mode == forceDecommissionNode {
 				return len(moves), dests, fmt.Errorf("source node %d may still serve moved routes. %w (sync failed: %w)", src, remaining, perr)
 			}
-			if rerr := applyNodeMoves(ctx, db, src, moves, true); rerr != nil {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			if rerr := applyNodeMoves(cctx, db, src, moves, true); rerr != nil {
+				cancel()
 				return 0, nil, fmt.Errorf("push to node %d failed (%v) and rollback failed: %w", d, perr, rerr)
 			}
 			// Re-push every attempted node, d included: its /load may have
 			// applied even though the call errored (e.g. response timeout).
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 			var cerrs []error
 			for _, done := range targets[:i+1] {
 				if err := h.ResyncNode(cctx, done); err != nil {
@@ -342,7 +367,7 @@ func checkSurvivingReplica(ctx context.Context, db rowQuerier, route, src, dest 
 	    JOIN customer_wg_peer m ON m.client_id = b.client_id AND m.node_id = n.id
 	     AND m.status <> 'revoked' AND (m.id = b.id OR m.peer_group_id = b.peer_group_id)
 	   WHERE r.id = ? AND r.caddy_node_id <> ? AND b.node_id <> ?
-	     AND b.client_id = s.client_id
+	     AND (b.client_id = s.client_id OR s.client_id IN (`+routes.OperatorClientsSQL+`))
 	     AND n.tunnel_enabled = 1 AND n.is_enabled = 1 AND n.approved_at IS NOT NULL
 	     AND (r.caddy_node_id = n.id OR EXISTS (SELECT 1 FROM route_node_assignments a
 	          WHERE a.route_id = r.id AND a.node_id = n.id))`+lock, dest, route, src, src).Scan(&serving)
@@ -396,7 +421,7 @@ func applyNodeMoves(ctx context.Context, db *sql.DB, src int64, moves []nodeMove
 			}
 		}
 		if !m.shared {
-			q := "UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND current_routes + 1 <= max_routes"
+			q := "UPDATE caddy_nodes SET current_routes = current_routes + 1 WHERE id = ? AND is_enabled = 1 AND current_routes + 1 <= max_routes"
 			if revert {
 				q = "UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?"
 			}

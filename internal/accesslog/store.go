@@ -6,6 +6,7 @@ package accesslog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -81,7 +82,7 @@ func (s *Store) Insert(ctx context.Context, e Entry) error {
 // A non-empty batchID is recorded in the same tx: a resend after a lost ack
 // returns ErrDuplicateBatch instead of counting twice.
 func (s *Store) InsertBatch(ctx context.Context, batchID string, es []Entry) error {
-	return s.insertBatch(ctx, batchID, es, nil)
+	return s.insertBatch(ctx, batchID, es, nil, 0)
 }
 
 type routeGeneration struct {
@@ -112,6 +113,18 @@ func wildcardHost(host string) string {
 
 // LoadRouteOwnership fetches both exact and wildcard cutoffs for the batch.
 func LoadRouteOwnership(ctx context.Context, tx *sql.Tx, n int, hostAt func(int) string) (RouteOwnership, error) {
+	return loadCutoffs(ctx, tx, n, hostAt, 0)
+}
+
+// LoadNodeReleases fetches former matchers for one authenticated node.
+func LoadNodeReleases(ctx context.Context, tx *sql.Tx, nodeID int64, hosts []string) (RouteOwnership, error) {
+	if nodeID <= 0 {
+		return RouteOwnership{}, nil
+	}
+	return loadCutoffs(ctx, tx, len(hosts), func(i int) string { return hosts[i] }, nodeID)
+}
+
+func loadCutoffs(ctx context.Context, tx *sql.Tx, n int, hostAt func(int) string, nodeID int64) (RouteOwnership, error) {
 	m := RouteOwnership{make(map[string][]release), make(map[int64]routeGeneration)}
 	var args []any
 	add := func(host string) {
@@ -126,16 +139,22 @@ func LoadRouteOwnership(ctx context.Context, tx *sql.Tx, n int, hostAt func(int)
 		add(wildcardHost(host))
 	}
 	for chunk := range slices.Chunk(args, 500) {
-		if err := m.loadHosts(ctx, tx, chunk); err != nil {
+		if err := m.loadHosts(ctx, tx, chunk, nodeID); err != nil {
 			return m, err
 		}
 	}
 	return m, nil
 }
 
-func (m RouteOwnership) loadHosts(ctx context.Context, tx *sql.Tx, args []any) error {
-	//nolint:gosec // Only parameter placeholders are generated.
-	rows, err := tx.QueryContext(ctx, "SELECT host, path_prefix, segment_only, released_at FROM telemetry_host_cutoffs WHERE host IN (?"+strings.Repeat(",?", len(args)-1)+")", args...)
+func (m RouteOwnership) loadHosts(ctx context.Context, tx *sql.Tx, args []any, nodeID int64) error {
+	query := "SELECT host, path_prefix, segment_only, released_at FROM telemetry_host_cutoffs WHERE host IN (HOSTS)"
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	if nodeID > 0 {
+		query = "SELECT host, path_prefix, segment_only, released_at FROM telemetry_node_releases WHERE node_id = ? AND host IN (HOSTS)"
+		args = append([]any{nodeID}, args...)
+	}
+	query = strings.Replace(query, "HOSTS", placeholders, 1)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -149,6 +168,18 @@ func (m RouteOwnership) loadHosts(ctx context.Context, tx *sql.Tx, args []any) e
 		m.hosts[host] = append(m.hosts[host], r)
 	}
 	return rows.Err()
+}
+
+// Released reports whether the request matched a route at or before its release.
+func (m RouteOwnership) Released(host, path string, ts time.Time) bool {
+	for _, name := range []string{host, wildcardHost(host)} {
+		for _, r := range m.hosts[name] {
+			if ts.Unix() <= r.at.Unix() && MatchesPath(path, r.prefix, r.boundary) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Accept checks the current matcher and its ownership interval. The first
@@ -197,10 +228,24 @@ func (m RouteOwnership) Accept(ctx context.Context, tx *sql.Tx, id int64, bindin
 	return current.names[wildcard] && !blocked(host, false) && !blocked(wildcard, true), nil
 }
 
-func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bindings map[int64]string) error {
+// Quarantine must commit with the replay ledger so a failed copy can be retried.
+func Quarantine(ctx context.Context, tx *sql.Tx, kind string, nodeID int64, hash, host string, record any) error {
+	payload, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO telemetry_quarantine (kind,node_id,source_hash,host,payload)
+		VALUES (?,?,?,?,?)`, kind, nodeID, hash, host, string(payload))
+	return err
+}
+
+func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bindings map[int64]string, nodeID int64) error {
 	db := s.db()
-	if db == nil || len(es) == 0 {
+	if len(es) == 0 {
 		return nil
+	}
+	if db == nil {
+		return errors.New("accesslog: database unavailable")
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -229,18 +274,44 @@ func (s *Store) insertBatch(ctx context.Context, batchID string, es []Entry, bin
 	}
 	defer func() { _ = roll.Close() }()
 	routes := map[int64]bool{}
-	ownership, err := LoadRouteOwnership(ctx, tx, len(es), func(i int) string { return es[i].host })
+	ownership, err := LoadRouteOwnership(ctx, tx, len(es), func(i int) string {
+		if es[i].RouteID == 0 {
+			return ""
+		}
+		return es[i].host
+	})
+	if err != nil {
+		return err
+	}
+	history, err := loadCutoffs(ctx, tx, len(es), func(i int) string {
+		if es[i].RouteID != 0 {
+			return ""
+		}
+		return es[i].host
+	}, nodeID)
 	if err != nil {
 		return err
 	}
 	for i, e := range es {
 		if bindings != nil {
 			path, _, _ := strings.Cut(e.URI, "?")
-			ok, err := ownership.Accept(ctx, tx, e.RouteID, bindings[e.RouteID], e.host, path, e.TS)
-			if err != nil {
-				return err
+			ok := false
+			if e.RouteID == 0 {
+				if !history.Released(e.host, path, e.TS) {
+					continue
+				}
+			} else {
+				ok, err = ownership.Accept(ctx, tx, e.RouteID, bindings[e.RouteID], e.host, path, e.TS)
+				if err != nil {
+					return err
+				}
 			}
 			if !ok {
+				e.URI = RedactURI(e.URI)
+				e.RouteID = 0
+				if err := Quarantine(ctx, tx, "access", nodeID, batchID, e.host, e); err != nil {
+					return err
+				}
 				es[i].RouteID = 0 // Omit from the live feed too.
 				continue
 			}

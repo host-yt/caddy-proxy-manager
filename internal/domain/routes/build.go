@@ -35,15 +35,21 @@ func validTunnelHostname(h string) bool {
 }
 
 // buildOneRoute returns the built, emit-ready Route for routeID on nodeID and
-// whether it is eligible to be emitted. It reuses buildRoutesForNode (then
+// whether it is eligible to be emitted. It reuses buildRoutesWithPinStatus (then
 // filters) so the emitted object is byte-identical to a full /load element -
 // which keeps drift hashing consistent. ok=false means the route is in DB but
 // filtered out (not active, revoked tunnel, disallowed external, undecryptable
 // secret) and should therefore be absent on the node.
 func (s *Service) buildOneRoute(ctx context.Context, nodeID, routeID int64) (caddyapi.Route, bool, error) {
-	built, ids, err := s.buildRoutesForNode(ctx, nodeID)
+	built, ids, unfinished, err := s.buildRoutesWithPinStatus(ctx, nodeID)
 	if err != nil {
 		return caddyapi.Route{}, false, err
+	}
+	if unfinished {
+		// An incremental write cannot acknowledge a full snapshot or its DNS retry.
+		if err := s.markPushPending(ctx, s.DB, nodeID); err != nil {
+			return caddyapi.Route{}, false, err
+		}
 	}
 	branding := s.loadErrorBranding(ctx)
 	// Mirror the full /load module gating (probe OR env): the WAF/Geo/RateLimit
@@ -313,24 +319,24 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		 LEFT JOIN clients cl ON cl.id = sv.client_id
 		 LEFT JOIN plans pl ON pl.id = sv.plan_id
 		 LEFT JOIN mtls_cas mca ON mca.id = r.mtls_ca_id AND mca.status = 'active'
-		 -- A tunnel peer is only usable when it belongs to the service's client
-		 -- and lives on THIS node: every node allocates from the same default
+		 -- A tunnel peer must be authorized for the service owner
+		 -- and live on THIS node: every node allocates from the same default
 		 -- subnet, so another node's peer address can be a different tenant's
 		 -- peer here. HA routes use their group member on this node.
 		 LEFT JOIN customer_wg_peer p_base
-		   ON p_base.id = r.via_wg_peer_id AND p_base.client_id = sv.client_id
+		   ON p_base.id = r.via_wg_peer_id AND (p_base.client_id = sv.client_id OR sv.client_id IN (`+OperatorClientsSQL+`))
 		 LEFT JOIN customer_wg_peer p_use
 		   ON p_use.node_id = ? AND p_use.status <> 'revoked'
 		  AND p_use.client_id = p_base.client_id
 		  AND (p_use.id = p_base.id OR p_use.peer_group_id = p_base.peer_group_id)
 		 LEFT JOIN customer_wg_peer sso_base
-		   ON sso_base.id = r.sso_via_wg_peer_id AND sso_base.client_id = sv.client_id
+		   ON sso_base.id = r.sso_via_wg_peer_id AND (sso_base.client_id = sv.client_id OR sv.client_id IN (`+OperatorClientsSQL+`))
 		 LEFT JOIN customer_wg_peer sso_peer
 		   ON sso_peer.node_id = ? AND sso_peer.status <> 'revoked'
 		  AND sso_peer.client_id = sso_base.client_id
 		  AND (sso_peer.id = sso_base.id OR sso_peer.peer_group_id = sso_base.peer_group_id)
 		 LEFT JOIN customer_wg_peer dns_base
-		   ON dns_base.id = r.dns_resolver_via_wg_peer_id AND dns_base.client_id = sv.client_id
+		   ON dns_base.id = r.dns_resolver_via_wg_peer_id AND (dns_base.client_id = sv.client_id OR sv.client_id IN (`+OperatorClientsSQL+`))
 		 LEFT JOIN customer_wg_peer dns_peer
 		   ON dns_peer.node_id = ? AND dns_peer.status <> 'revoked'
 		  AND dns_peer.client_id = dns_base.client_id
@@ -360,6 +366,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	// loop waits on a connection this very loop owns (HPG-009).
 	var pendingAudit []audit.Entry
 	notes := map[int64]compileNote{}
+	missingDNSPeer := map[int64]bool{}
 	for rows.Next() {
 		var (
 			id, clientID                   int64
@@ -511,18 +518,22 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 				"route_id", id, "domain", domain, "peer_id", viaPeerID.Int64, "node_id", nodeID)
 			continue
 		}
-		// The same rule for the SSO and DNS tunnel peers: a fan-out copy on a
-		// node that holds no peer of that tunnel would resolve the IdP / backend
-		// name through public DNS. Skip the copy (as for a missing backend peer)
-		// instead; copies on nodes with the peer are unaffected. The DNS peer
-		// only matters where the node itself resolves a name (failoverRoutesSQL
-		// applies the same conditions).
+		// Each copy needs its selected SSO peer. A missing DNS peer matters
+		// only when the node resolves the primary, which a screened internal
+		// pool can replace.
+		missingResolver := dnsViaPeerID.Valid && dnsResolverIP == "" && dnsResolverPeerIP == "" && (resolveNodeSide || upstreamExternal)
 		if (ssoProviderURL != "" && ssoViaPeerID.Valid && ssoResolverIP == "") ||
-			(dnsViaPeerID.Valid && dnsResolverIP == "" && dnsResolverPeerIP == "" && (resolveNodeSide || upstreamExternal)) {
+			(missingResolver && (upstreamExternal || kind == "redirect")) {
 			s.Logger.Warn("skipping route: its SSO/DNS tunnel peer is not on this node",
 				"route_id", id, "domain", domain, "node_id", nodeID)
 			notes[id] = compileNote{compileNotEmitted, "SSO or DNS tunnel peer is not on this node"}
 			continue
+		}
+		if missingResolver {
+			// Never look up the primary through public DNS. Keep this copy
+			// only if a pool member survives target screening below.
+			missingDNSPeer[id] = true
+			ip = ""
 		}
 		// Only PROVEN aliases become host matchers: an alias whose ownership was
 		// never demonstrated would otherwise intercept the real owner's traffic.
@@ -588,7 +599,6 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			// quarantines the whole route at emission time (HPG-001), so a
 			// tenant cannot silently lose a gate and keep serving.
 		}
-		// Hostname-via-tunnel-DNS feature is disabled at build time.
 		// External route: the upstream FQDN (ip) is intentionally a hostname,
 		// re-enforce the allowlist and decrypt the inbound bearer. Skip the
 		// route entirely (never emit an ungated/disallowed external proxy)
@@ -622,7 +632,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		}
 		// Older edits stored the selected peer's address as an override.
 		// Each HA copy needs its own local member instead.
-		if !external && sameTunnelAddr(ip, basePeerIP) {
+		if !external && SamePeerAddress(ip, basePeerIP) {
 			ip = tunnelResolverIP
 		}
 		// A tunnel backend name is dialed at the peer address the panel
@@ -636,6 +646,10 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 					"route_id", id, "domain", domain, "backend", ip)
 			}
 			ip, dnsResolverIP, dnsResolverPeerIP = dialIP, "", ""
+		}
+		// Older bindings may predate the explicit resolver column.
+		if viaPeerID.Valid && resolveNodeSide && !external && !tunnelAddr(ip).IsValid() && dnsResolverIP == "" && !dnsViaPeerID.Valid {
+			dnsResolverPeerIP = tunnelResolverIP
 		}
 		backendResolver := ""
 		// lb_cookie_secret is stored encrypted at rest (SECRET-02); decrypt for
@@ -863,6 +877,19 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 		if rid, cerr := strconv.ParseInt(d.route.ID, 10, 64); cerr == nil {
 			notes[rid] = compileNote{compileTargetRejected, d.part + ": " + d.cause.Error()}
 		}
+	}
+	if len(missingDNSPeer) > 0 {
+		kept := 0
+		for i, r := range built {
+			if missingDNSPeer[ids[i]] && !activePool(r) {
+				s.Logger.Warn("skipping route: its DNS tunnel peer is not on this node", "route_id", ids[i], "node_id", nodeID)
+				notes[ids[i]] = compileNote{compileNotEmitted, "DNS tunnel peer is not on this node"}
+				continue
+			}
+			built[kept], ids[kept] = r, ids[i]
+			kept++
+		}
+		built, ids = built[:kept], ids[:kept]
 	}
 	// Record why a quarantined route serves a 503.
 	for i, r := range built {
@@ -1259,15 +1286,15 @@ func (s *Service) buildManualCertsForNode(ctx context.Context, nodeID int64) ([]
 // routeNeedsFullLoad reports whether routeID carries config that lives outside
 // the incremental @id surface, such as a manual certificate or TLS policy.
 func (s *Service) routeNeedsFullLoad(ctx context.Context, routeID int64) bool {
-	var wildcard, clientCert, pqOnly, portalPath, manualCert bool
+	var wildcard, clientCert, pqOnly, portal, manualCert bool
 	if err := s.DB.QueryRowContext(ctx,
 		`SELECT COALESCE(wildcard_enabled,0), COALESCE(require_client_cert,0), COALESCE(tls_pq_only,0),
-		        COALESCE(portal_protect,0) AND COALESCE(path_prefix,'') NOT IN ('','/'),
+		        COALESCE(portal_protect,0),
 		        EXISTS (SELECT 1 FROM manual_certs mc WHERE mc.route_id = routes.id)
-		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portalPath, &manualCert); err != nil {
+		   FROM routes WHERE id = ?`, routeID).Scan(&wildcard, &clientCert, &pqOnly, &portal, &manualCert); err != nil {
 		return err != sql.ErrNoRows
 	}
-	return wildcard || clientCert || pqOnly || portalPath || manualCert
+	return wildcard || clientCert || pqOnly || portal || manualCert
 }
 
 // Compile outcome recorded per route so an operator sees why a host that reads

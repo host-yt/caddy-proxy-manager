@@ -1212,41 +1212,40 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Step 3: fetch active routes on this node.
+	// Slot reservations must follow the same route order as tryAutoFailover.
 	rrows, err := db.QueryContext(ctx,
-		`SELECT id, domain, status FROM routes WHERE caddy_node_id = ? AND status = 'active'`, id)
-	if err == nil {
-		defer rrows.Close()
-		for rrows.Next() {
-			var route failoverPreviewRoute
-			if e := rrows.Scan(&route.RouteID, &route.Domain, &route.Status); e == nil {
-				resp.RoutesToMove = append(resp.RoutesToMove, route)
-			}
+		`SELECT id, domain, status FROM routes WHERE caddy_node_id = ? AND status = 'active' ORDER BY id`, id)
+	if err != nil {
+		apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+		return
+	}
+	defer rrows.Close()
+	var ids []int64
+	for rrows.Next() {
+		var route failoverPreviewRoute
+		if err := rrows.Scan(&route.RouteID, &route.Domain, &route.Status); err != nil {
+			apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+			return
 		}
+		resp.RoutesToMove = append(resp.RoutesToMove, route)
+		ids = append(ids, route.RouteID)
+	}
+	if err := rrows.Err(); err != nil {
+		apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
+		return
 	}
 
-	// Step 4: evaluate can_move per route, using auto-failover's own query.
-	movableOnAll := map[int64]bool{}
-	for ti, t := range resp.EligibleTargets {
-		ids, err := alert.FailoverMovableRoutes(ctx, db, id, t.ID)
+	noTargets := len(resp.EligibleTargets) == 0
+	var movable map[int64]bool
+	if resp.Mode == "failover" && !noTargets {
+		movable, err = alert.FailoverMovableRoutes(ctx, db, id, groupID, ids)
 		if err != nil {
 			apiJSON(w, http.StatusInternalServerError, map[string]any{"error": sanitizeErr(err)})
 			return
 		}
-		for rid := range ids {
-			if ti == 0 {
-				movableOnAll[rid] = true
-			}
-		}
-		for rid := range movableOnAll {
-			if !ids[rid] {
-				delete(movableOnAll, rid)
-			}
-		}
 	}
-	noTargets := len(resp.EligibleTargets) == 0
 	for i := range resp.RoutesToMove {
-		if resp.Mode == "single" || resp.Mode == "" {
+		if resp.Mode != "failover" {
 			resp.RoutesToMove[i].CanMove = false
 			resp.RoutesToMove[i].Reason = "group_mode_not_failover"
 			resp.BlockedCount++
@@ -1258,11 +1257,9 @@ func (h *AdminHandlers) FailoverPreview(w http.ResponseWriter, r *http.Request) 
 			resp.BlockedCount++
 			continue
 		}
-		// Auto-failover picks one healthy sibling without ordering, so a
-		// route is shown movable only when every eligible target can serve it.
-		if !movableOnAll[resp.RoutesToMove[i].RouteID] {
+		if !movable[resp.RoutesToMove[i].RouteID] {
 			resp.RoutesToMove[i].CanMove = false
-			resp.RoutesToMove[i].Reason = "sibling_cannot_serve_tunnels"
+			resp.RoutesToMove[i].Reason = "no_compatible_sibling_with_capacity"
 			resp.BlockedCount++
 			continue
 		}
@@ -1442,17 +1439,11 @@ func (h *AdminHandlers) NodesDrain(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/nodes", "", "node not found")
 		return
 	}
-	// Tunneled routes stay; the disabled flag keeps AutoFailover off this node.
 	moved, dests, err := h.migrateNodeRoutes(ctx, db, id, groupID, drainNode)
 	if err != nil {
 		redirectWithFlash(w, r, "/admin/nodes", "", fmt.Sprintf("drain stopped after moving %d route(s). %s", moved, sanitizeErr(err)))
 		return
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE caddy_nodes SET is_enabled = 0 WHERE id = ?`, id); err != nil {
-		redirectWithFlash(w, r, "/admin/nodes", "", "disable failed: "+sanitizeErr(err))
-		return
-	}
-
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.drain", Entity: "node", EntityID: fmt.Sprintf("%d", id),
@@ -3188,7 +3179,7 @@ func (h *AdminHandlers) ServicesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := routes.CheckServiceBackend(ctx, tx, 0, nodeGroupID, clientID, backendIP); err != nil {
-		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 
@@ -3270,12 +3261,6 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
-	// Same backend screen as the API service create.
-	if err := screenBackendHost(ctx, db, backendIP, 0); err != nil {
-		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
-		return
-	}
-
 	// IDOR guard: must own both the existing service and the target client (no
 	// moving a service into or out of another tenant's scope).
 	sess := middleware.SessionFromContext(r.Context())
@@ -3293,6 +3278,11 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 	// Reject a port range that overlaps another service on the same backend IP.
 	if overlap, err := servicePortOverlap(ctx, db, backendIP, portStart, portEnd, id); err != nil || overlap {
 		redirectWithFlash(w, r, "/admin/services", "", "port range overlaps an existing service on this backend IP")
+		return
+	}
+	answers, err := routes.PrepareServiceUpdate(ctx, db, id, clientID, backendIP)
+	if err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 	// Lock the service row so no route write can commit a port against the old
@@ -3345,8 +3335,8 @@ func (h *AdminHandlers) ServicesUpdate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/services", "", errPlacementNotGranted.Error())
 		return
 	}
-	if err := routes.CheckServiceBackend(ctx, tx, id, nodeGroupID, clientID, backendIP); err != nil {
-		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed")
+	if err := routes.CheckServiceUpdate(ctx, tx, id, nodeGroupID, clientID, backendIP, answers); err != nil {
+		redirectWithFlash(w, r, "/admin/services", "", "backend_ip not allowed: "+sanitizeErr(err))
 		return
 	}
 	var extRef sql.NullString

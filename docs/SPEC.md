@@ -148,7 +148,10 @@ Bearer token: `Authorization: Bearer hpg_live_<random>`. Key stored as Argon2id 
 
 ### SSO Jump Token
 
-JWT-signed URL (`/auth/sso-jump`) for admin-generated single-use login links. 5-minute expiry.
+External systems sign single-use links to `/auth/sso/jump` with HMAC-SHA256.
+Links expire within 600 seconds. Only the `client` role is eligible by default.
+All other roles, including `support` and `api`, require `sso_jump.allow_admin_login=1`.
+Enrolled two-factor checks still apply.
 
 ### Admin 2FA Enforcement
 

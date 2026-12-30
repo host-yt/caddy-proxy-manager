@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +48,7 @@ func (s *Service) HealthProbe(ctx context.Context) {
 
 	sem := make(chan struct{}, healthProbeWorkers)
 	var wg sync.WaitGroup
+	recovered := make(chan int64, len(probes))
 	for _, p := range probes {
 		p := p
 		sem <- struct{}{}
@@ -93,23 +97,115 @@ func (s *Service) HealthProbe(ctx context.Context) {
 			// Auto-resync: node came back online (was down/unknown, now healthy).
 			// Caddy may have lost its config on restart, so re-push from DB.
 			if status == "healthy" && s.markHealthAndChanged(p.id, status) {
-				go func(id int64) {
-					defer recoverBg(s.Logger, "autoResync")
-					pushCtx, c := context.WithTimeout(s.BackgroundCtx(), 30*time.Second)
-					defer c()
-					if err := s.pushNodeConfig(pushCtx, id); err != nil {
-						s.Logger.Warn("auto-resync on recovery failed", "node_id", id, "err", err)
-					} else {
-						s.Logger.Info("auto-resync on recovery ok", "node_id", id)
-					}
-				}(p.id)
+				recovered <- p.id
 			} else {
 				s.markHealth(p.id, status)
 			}
 		}()
 	}
 	wg.Wait()
+	close(recovered)
+	resync := make(map[int64]bool)
+	for id := range recovered {
+		resync[id] = true
+	}
+	if err := s.reconcileStandbys(ctx, resync); err != nil {
+		s.Logger.Warn("health: reconcile standbys", "err", err)
+	}
+	if len(resync) > 0 {
+		go s.pushNodesConcurrent(s.BackgroundCtx(), slices.Collect(maps.Keys(resync)), "auto-resync on recovery")
+	}
 	s.pruneRTTSamples(ctx)
+}
+
+// A recovery edge can be missed during a restart, or precede the commit
+// of a route placed while the secondary was down.
+func (s *Service) reconcileStandbys(ctx context.Context, resync map[int64]bool) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.id FROM node_groups g
+		JOIN caddy_nodes n ON n.node_group_id = g.id
+		JOIN routes r ON r.caddy_node_id = n.id
+		WHERE g.mode = 'failover' AND n.is_enabled = 1 AND r.id > ?
+		  AND NOT EXISTS (SELECT 1 FROM route_node_assignments a WHERE a.route_id = r.id AND a.node_id <> n.id)
+		  AND EXISTS (SELECT 1 FROM caddy_nodes p WHERE p.node_group_id = g.id AND p.id <> n.id
+		      AND p.health_status = 'healthy' AND p.is_enabled = 1 AND p.approved_at IS NOT NULL
+		      AND p.current_routes < p.max_routes)
+		ORDER BY r.id LIMIT ?`, s.standbyCursor.Load(), failoverBatch)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	plans := ResolveFailoverPlacements(ctx, s.DB, ids)
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.standbyCursor.Store(id)
+		plan := plans[id]
+		if plan.Err != nil {
+			continue
+		}
+		dest, err := s.addStandby(ctx, id, plan.Answers)
+		if err != nil && !errors.Is(err, errNoFailoverPeer) && !errors.Is(err, sql.ErrNoRows) {
+			s.Logger.Warn("health: add standby", "route_id", id, "err", err)
+		}
+		if dest != 0 {
+			resync[dest] = true
+		}
+	}
+	if len(ids) < failoverBatch {
+		s.standbyCursor.Store(0)
+	}
+	return nil
+}
+
+func (s *Service) addStandby(ctx context.Context, routeID int64, answers *PlacementDNS) (int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackRouteWrite(tx)
+	nodes, err := routeNodes(ctx, tx, 0, routeID)
+	if err != nil || len(nodes) != 1 {
+		return 0, err
+	}
+	// A drain can disable the anchor and snapshot its assignments during
+	// DNS preflight. Lock it before creating either assignment.
+	var groupID int64
+	if err := tx.QueryRowContext(ctx, `SELECT g.id FROM node_groups g
+		JOIN caddy_nodes n ON n.node_group_id = g.id
+		WHERE n.id = ? AND n.is_enabled = 1 AND g.mode = 'failover'`+store.ForUpdate(), nodes[0]).Scan(&groupID); err != nil {
+		return 0, err
+	}
+	dest, claimed, err := failoverDestination(ctx, tx, routeID, nodes[0], groupID, answers, true, nil)
+	if err != nil || !claimed {
+		return 0, err
+	}
+	// A route created without a standby has no assignment rows at all.
+	if _, err := tx.ExecContext(ctx, store.InsertOrIgnore()+
+		" INTO route_node_assignments (route_id, node_id) VALUES (?, ?)", routeID, nodes[0]); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, ?)", routeID, dest); err != nil {
+		return 0, err
+	}
+	if err := s.markPushPending(ctx, tx, dest); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return dest, nil
 }
 
 // markHealthAndChanged records new status and returns true iff this is a
@@ -287,19 +383,46 @@ func (s *Service) AutoFailover(ctx context.Context) {
 
 var errNoFailoverPeer = errors.New("no healthy peer with capacity in group")
 
+// A warm copy already occupies its slot.
+type FailoverReservations map[int64]int64
+
+func (reserved FailoverReservations) CanMove(ctx context.Context, db *sql.DB, routeID, fromNode, groupID int64, answers *PlacementDNS) (bool, error) {
+	dest, claimed, err := failoverDestination(ctx, db, routeID, fromNode, groupID, answers, true, reserved)
+	if errors.Is(err, errNoFailoverPeer) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if claimed {
+		reserved[dest]++
+	}
+	return true, nil
+}
+
 // Prefer warm copies in priority order, then siblings with a free slot in
-// load order. Read the full list before checking placement on the same tx.
-func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, groupID int64, answers PlacementDNS, alertDriven bool) (int64, bool, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT n.id, a.node_id IS NOT NULL
+// load order. Read all candidates before checking placement on the same connection.
+func failoverDestination(ctx context.Context, db placementQueries, routeID, fromNode, groupID int64, answers *PlacementDNS, alertDriven bool, reserved FailoverReservations) (int64, bool, error) {
+	// Keep the database's load ordering and tie breaks as simulated slots fill.
+	load := "n.current_routes"
+	args := []any{routeID, fromNode, alertDriven, groupID, groupID}
+	if len(reserved) > 0 {
+		load = "(n.current_routes + CASE n.id" + strings.Repeat(" WHEN ? THEN ?", len(reserved)) + " ELSE 0 END)"
+		for id, count := range reserved {
+			args = append(args, id, count)
+		}
+	}
+	//nolint:gosec // Only parameter placeholders are generated.
+	rows, err := db.QueryContext(ctx,
+		`SELECT n.id, a.node_id IS NOT NULL, n.max_routes - n.current_routes
 		   FROM caddy_nodes n
 		   LEFT JOIN route_node_assignments a ON a.node_id = n.id AND a.route_id = ?
 		  WHERE n.id <> ? AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status = 'healthy'
 		    AND (? = 0 OR n.node_group_id = ?)
 		    AND (a.node_id IS NOT NULL OR (n.node_group_id = ? AND n.current_routes < n.max_routes))
 		  ORDER BY a.node_id IS NULL,
-		           CASE WHEN a.node_id IS NULL THEN n.current_routes / GREATEST(n.max_routes,1) ELSE 0 END,
-		           n.priority DESC, n.id ASC`, routeID, fromNode, alertDriven, groupID, groupID)
+		           CASE WHEN a.node_id IS NULL THEN `+load+` / GREATEST(n.max_routes,1) ELSE 0 END,
+		           n.priority DESC, n.id ASC`, args...)
 	if err != nil {
 		return 0, false, err
 	}
@@ -311,16 +434,19 @@ func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, gro
 	var candidates []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.standby); err != nil {
+		var free int64
+		if err := rows.Scan(&c.id, &c.standby, &free); err != nil {
 			return 0, false, err
 		}
-		candidates = append(candidates, c)
+		if c.standby || reserved[c.id] < free {
+			candidates = append(candidates, c)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, false, err
 	}
 	for _, c := range candidates {
-		err := CheckRoutePlacement(ctx, tx, routeID, c.id, alertDriven, answers)
+		err := CheckRoutePlacement(ctx, db, routeID, c.id, alertDriven, answers)
 		if errors.Is(err, ErrForeignTunnel) || errors.Is(err, ErrTunnelNotOnNode) {
 			continue
 		}
@@ -329,6 +455,10 @@ func failoverDestination(ctx context.Context, tx *sql.Tx, routeID, fromNode, gro
 		}
 		if c.standby {
 			return c.id, false, nil
+		}
+		tx, live := db.(*sql.Tx)
+		if !live {
+			return c.id, true, nil
 		}
 		res, err := tx.ExecContext(ctx,
 			`UPDATE caddy_nodes SET current_routes = current_routes + 1
@@ -373,7 +503,7 @@ func (s *Service) moveFailoverRoute(ctx context.Context, routeID, fromNode, grou
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers, alertDriven)
+	dest, claimed, err := failoverDestination(ctx, tx, routeID, fromNode, groupID, plan.Answers, alertDriven, nil)
 	if err != nil {
 		return 0, err
 	}

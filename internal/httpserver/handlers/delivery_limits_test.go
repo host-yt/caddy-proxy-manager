@@ -225,10 +225,17 @@ func TestResetMailDetachedAndBounded(t *testing.T) {
 	}
 	otherID, otherEmail, otherCleanup := insertEpochTestUser(t, db, "client")
 	defer otherCleanup()
-	busy := httptest.NewRecorder()
-	h.ForgotSubmit(busy, portalPost("/auth/forgot", url.Values{"email": {otherEmail}}))
-	if busy.Code != http.StatusOK || busy.Body.String() != rec.Body.String() {
-		t.Fatal("reset response changed at capacity")
+	for _, path := range []string{"/auth/forgot", "/auth/forgot?verify=1"} {
+		var response string
+		for _, address := range []string{otherEmail, "unknown@example.com"} {
+			busy := httptest.NewRecorder()
+			h.ForgotSubmit(busy, portalPost(path, url.Values{"email": {address}}))
+			if busy.Code != http.StatusServiceUnavailable || busy.Header().Get("Retry-After") == "" ||
+				!strings.Contains(busy.Body.String(), "try again") || (response != "" && response != busy.Body.String()) {
+				t.Fatalf("expected generic retryable response at capacity for %s", path)
+			}
+			response = busy.Body.String()
+		}
 	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM password_resets WHERE user_id = ?", otherID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("issued a token at capacity: %d, %v", n, err)
