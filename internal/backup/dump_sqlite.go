@@ -102,12 +102,8 @@ func dumpRowsSQLite(ctx context.Context, db queryer, table string, w io.Writer) 
 	if len(cols) == 0 {
 		return nil
 	}
+	cols, _, row, ptrs := dumpBuffers(table, cols, nil)
 	colList := "`" + strings.Join(cols, "`, `") + "`"
-	row := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
-	for i := range row {
-		ptrs[i] = &row[i]
-	}
 
 	wrote := false
 	for rows.Next() {

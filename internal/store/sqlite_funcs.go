@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"database/sql/driver"
@@ -38,6 +39,15 @@ func init() {
 	sqlite3.MustRegisterScalarFunction("DATEDIFF", 2, dateDiff)
 	sqlite3.MustRegisterScalarFunction("TIMESTAMPDIFF", 3, timestampDiff)
 	sqlite3.MustRegisterScalarFunction("UNIX_TIMESTAMP", 1, unixTimestamp)
+	sqlite3.MustRegisterScalarFunction("RANDOM_BYTES", 1, func(_ *sqlite3.FunctionContext, args []driver.Value) (driver.Value, error) {
+		n, ok := toInt(args[0])
+		if !ok || n < 1 || n > 1024 {
+			return nil, fmt.Errorf("RANDOM_BYTES: invalid length")
+		}
+		buf := make([]byte, n)
+		_, err := rand.Read(buf)
+		return buf, err
+	})
 	sqlite3.MustRegisterScalarFunction("SHA2", 2, sha2Func)
 	sqlite3.MustRegisterScalarFunction("LEFT", 2, leftFunc)
 	sqlite3.MustRegisterScalarFunction("LOCATE", 2, locateFunc)

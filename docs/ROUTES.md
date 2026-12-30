@@ -33,8 +33,50 @@ Proof state lives in `routes.domain_verified`. Two rules follow from it:
   the result flash. `pending_ssl` is a serving status, so moving a route into it
   without proof would put an unowned hostname into the host matcher.
 
-Editing the domain of a route resets `domain_verified`, the token, the status
-and the issuance state in the same transaction as the edit.
+Tenant creates start with a pending TXT challenge. Each service can have one
+pending claim per domain and path. Creating another claim on a different
+service leaves the original route, settings and token intact. Pending claims
+still count toward service and node limits. A platform administrator can
+create a trusted route without removing pending claims.
+
+A verified host or proven alias reserves the hostname across paths against
+other tenants. A successful primary TXT proof removes competing pending
+routes for that exact domain and path, including their settings, in the same
+transaction. The verified owner can still use separate paths. Client portal
+edits to the domain or path and scoped admin form edits to the matchers
+issue a new token and reset the proof.
+
+### Upgrading older primary domains
+
+Migration 00182 reviews verified routes with empty tokens created by the time
+00121 ran. Only TLS-enabled routes in `pending_dns` or disabled by service
+suspension can require fresh TXT proof. The migration resets proof only when
+there is no recorded DNS check, certificate issuance or push and the last
+compile failed or has no recorded result. This can include old routes created
+by administrators.
+
+HTTP-only routes and routes with any recorded DNS check retain verification
+for manual review. A failed check can hide an earlier successful HTTP deployment,
+even if TLS is now enabled. Manually disabled routes also retain verification.
+Suspended routes stay disabled during the upgrade. On resume, verified
+routes return to `active` and unverified routes enter `pending_dns`.
+
+A super admin can review the migration decisions with this query. The list
+follows the lifetime of each route. Check ownership manually for retained
+routes, especially before enabling a disabled route.
+
+```sql
+SELECT l.route_id, r.domain, r.path_prefix, r.service_id, l.prior_status,
+       l.proof_reset, r.domain_verified
+  FROM route_domain_legacy_claims l JOIN routes r ON r.id = l.route_id
+ ORDER BY l.route_id;
+```
+
+For `proof_reset = 1`, publish the TXT value from the client routes list or
+admin host editor. Choose **Re-check** in the client portal or **Retry** on
+the admin hosts list. If an unverified route has no token, the first check
+creates one. Reload the page to see it. Resolve duplicate pending claims
+before downgrading past migration 00181.
 
 ---
 
