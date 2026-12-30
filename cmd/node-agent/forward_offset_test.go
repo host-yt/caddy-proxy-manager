@@ -119,6 +119,31 @@ func TestForwardPosRoundTrip(t *testing.T) {
 	}
 }
 
+func TestForwardPosAfterInterruptedUpgrade(t *testing.T) {
+	pos := filepath.Join(t.TempDir(), "access.log.hpgpos")
+	// The old writer used a fixed temporary file with a looser mode.
+	if err := os.WriteFile(pos+".tmp", []byte("123"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(pos+".tmp", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := forwardPos{456, "15:1234"}
+	if err := writeForwardPos(pos, want); err != nil {
+		t.Fatal(err)
+	}
+	if got := readForwardPos(pos); got != want {
+		t.Fatalf("checkpoint = %v, want %v", got, want)
+	}
+	fi, err := os.Stat(pos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := fi.Mode().Perm(); mode != 0o600 {
+		t.Errorf("offset inherited temporary file permissions %o, want 600", mode)
+	}
+}
+
 // forwardPosPath must keep the sidecar out of the (read-only) log dir when a
 // writable state dir is configured, and fall back beside the log otherwise.
 func TestForwardPosPath(t *testing.T) {

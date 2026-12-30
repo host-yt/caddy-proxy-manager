@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,7 +23,7 @@ type forwardPos struct {
 }
 
 func readForwardPos(path string) forwardPos {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(filepath.Clean(path))
 	if err == nil {
 		// Old sidecars contain just the decimal offset.
 		raw, id, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
@@ -34,11 +35,22 @@ func readForwardPos(path string) forwardPos {
 }
 
 func writeForwardPos(path string, pos forwardPos) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(fmt.Sprintf("%d %s", pos.offset, pos.id)), 0o600); err != nil {
+	// A fixed .tmp left by an older agent can still have mode 0644.
+	path = filepath.Clean(path)
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, writeErr := fmt.Fprintf(tmp, "%d %s", pos.offset, pos.id)
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 func (p forwardPos) startOffset(size int64, tailOnly bool) int64 {
@@ -73,7 +85,7 @@ type logTail struct {
 
 func (t *logTail) close() {
 	for _, f := range t.files {
-		f.Close()
+		_ = f.Close()
 	}
 }
 
@@ -157,10 +169,10 @@ func (t *logTail) legacyOffset(offset int64, active os.FileInfo) (int64, error) 
 	if err != nil || len(history) == 0 {
 		return offset, err
 	}
-	if current, err := os.Stat(t.path); err != nil || !os.SameFile(active, current) {
+	if current, err := os.Stat(filepath.Clean(t.path)); err != nil || !os.SameFile(active, current) {
 		return 0, fmt.Errorf("log changed during rotation scan")
 	}
-	checkpoint, err := os.Stat(t.posPath)
+	checkpoint, err := os.Stat(filepath.Clean(t.posPath))
 	if err != nil {
 		return 0, err
 	}
@@ -177,23 +189,22 @@ func (t *logTail) legacyOffset(offset int64, active os.FileInfo) (int64, error) 
 
 func (t *logTail) observe(tailOnly bool) error {
 	const maxFiles = 8 // Bound pinned disk space during a prolonged panel outage.
-	f, err := os.Open(t.path)
+	f, err := os.Open(filepath.Clean(t.path))
 	if err != nil {
 		return err
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	id := logFileID(fi)
 	n := len(t.files)
 	if n > 0 && t.files[n-1].id == id {
-		f.Close()
-		return nil
+		return f.Close()
 	}
 	if n >= maxFiles {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("rotation backlog full")
 	}
 	var previous string
@@ -204,7 +215,7 @@ func (t *logTail) observe(tailOnly bool) error {
 			if pos.id == "" && pos.offset >= 0 && offset > 0 {
 				offset, err = t.legacyOffset(offset, fi)
 				if err != nil {
-					f.Close()
+					_ = f.Close()
 					return err
 				}
 			}
@@ -219,12 +230,12 @@ func (t *logTail) observe(tailOnly bool) error {
 
 	rotations, err := retainedRotations(t.path, previous)
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	// A second rename during the scan would put f in the history as well.
-	if current, err := os.Stat(t.path); err != nil || !os.SameFile(fi, current) {
-		f.Close()
+	if current, err := os.Stat(f.Name()); err != nil || !os.SameFile(fi, current) {
+		_ = f.Close()
 		return fmt.Errorf("log changed during rotation scan")
 	}
 	if len(rotations) == 0 || rotations[0].id != previous {
@@ -236,21 +247,20 @@ func (t *logTail) observe(tailOnly bool) error {
 		rotations = rotations[1:] // The last observed inode is still open.
 	}
 	for _, r := range rotations {
-		old, err := os.Open(r.path)
+		old, err := os.Open(filepath.Clean(r.path))
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if info, err := old.Stat(); err != nil || logFileID(info) != r.id {
-			old.Close()
-			f.Close()
+			_ = old.Close()
+			_ = f.Close()
 			return fmt.Errorf("rotation changed while opening %s", r.path)
 		}
 		t.files = append(t.files, logFile{old, r.id})
 		if len(t.files) == maxFiles {
 			// Resume discovery from the last queued inode as space frees up.
-			f.Close()
-			return nil
+			return f.Close()
 		}
 	}
 	t.files = append(t.files, logFile{f, id})
@@ -292,7 +302,7 @@ func (t *logTail) batch() ([]byte, error) {
 		if len(t.files) == 1 {
 			break
 		}
-		f.Close()
+		_ = f.Close()
 		t.files = t.files[1:]
 		t.save(0)
 	}

@@ -104,7 +104,7 @@ func New(db *sql.DB, logger *slog.Logger) *Sender {
 	return &Sender{DB: db, Logger: logger}
 }
 
-// A pre-install lookup may have cached an empty configuration.
+// SetDB switches pools and clears any configuration cached before installation.
 func (s *Sender) SetDB(db *sql.DB) {
 	s.mu.Lock()
 	s.DB, s.cfg = db, nil
