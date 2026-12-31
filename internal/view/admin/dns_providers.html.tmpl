@@ -3,15 +3,15 @@
 
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">DNS providers (wildcard certificates)</h1>
-      <p>Per-zone credentials for ACME DNS-01 wildcard issuance (<code>*.zone</code>). Credentials are stored encrypted at rest and are never shown again. Use the most narrowly-scoped token your provider supports (e.g. for Cloudflare a <strong>zone-scoped</strong> token with <em>Zone:Read + DNS:Edit</em> on the target zone only).</p>
+      <h1 class="t-h1">{{T $.Lang "dnsprov.title"}}</h1>
+      <p>{{T $.Lang "dnsprov.intro_a"}} (<code>*.zone</code>){{T $.Lang "dnsprov.intro_b"}} <strong>{{T $.Lang "dnsprov.intro_c"}}</strong> {{T $.Lang "dnsprov.intro_d"}} <em>Zone:Read + DNS:Edit</em> {{T $.Lang "dnsprov.intro_e"}}</p>
     </div>
-    <div class="r-page-actions"><a class="r-btn-primary" href="#dns-add">{{icon "plus"}}Add / rotate provider</a></div>
+    <div class="r-page-actions"><a class="r-btn-primary" href="#dns-add">{{icon "plus"}}{{T $.Lang "dnsprov.add_rotate"}}</a></div>
   </div>
 
   {{if not .DNS01Available}}
   <div class="r-callout r-callout-warning block">
-    <strong>DNS-01 is not enabled on this build.</strong> Wildcard policies will not be emitted until every node runs the custom Caddy image (with the <code>caddy-dns/*</code> modules) and <code>DNS01_AVAILABLE=1</code> is set. Flipping it on while a node runs stock Caddy makes that node reject the whole config and drop all its routes.
+    <strong>{{T $.Lang "dnsprov.disabled_title"}}</strong> {{T $.Lang "dnsprov.disabled_a"}} <code>caddy-dns/*</code> {{T $.Lang "dnsprov.disabled_b"}} <code>DNS01_AVAILABLE=1</code> {{T $.Lang "dnsprov.disabled_c"}}
   </div>
   {{end}}
 
@@ -25,10 +25,10 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Zone</th>
-            <th>Provider</th>
-            <th>Credential</th>
-            <th>Created</th>
+            <th>{{T $.Lang "dnsprov.zone"}}</th>
+            <th>{{T $.Lang "dnsprov.provider"}}</th>
+            <th>{{T $.Lang "dnsprov.credential"}}</th>
+            <th>{{T $.Lang "dnsprov.created"}}</th>
             <th class="text-right"></th>
           </tr>
         </thead>
@@ -36,18 +36,18 @@
           {{range .Providers}}
           <tr data-filter-text="{{.Name}} {{.Provider}} {{if .HasToken}}set{{else}}not set{{end}}">
             <td class="r-cell-main font-medium"><code>{{.Name}}</code></td>
-            <td data-label="Provider">{{.Provider}}</td>
-            <td data-label="Credential">{{if .HasToken}}<span class="r-pill r-pill-success">set</span>{{else}}<span class="r-pill r-pill-neutral">not set</span>{{end}}</td>
-            <td data-label="Created" class="t-small tnum" style="color:rgb(var(--muted))">{{.Created}}</td>
+            <td data-label="{{T $.Lang "dnsprov.provider"}}">{{.Provider}}</td>
+            <td data-label="{{T $.Lang "dnsprov.credential"}}">{{if .HasToken}}<span class="r-pill r-pill-success">{{T $.Lang "dnsprov.set"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "dnsprov.not_set"}}</span>{{end}}</td>
+            <td data-label="{{T $.Lang "dnsprov.created"}}" class="t-small tnum" style="color:rgb(var(--muted))">{{.Created}}</td>
             <td class="r-cell-end text-right">
-              <form method="POST" action="/admin/settings/dns-providers/{{.ID}}/delete" class="inline" data-confirm="Delete DNS provider for {{.Name}}?">
+              <form method="POST" action="/admin/settings/dns-providers/{{.ID}}/delete" class="inline" data-confirm="{{T $.Lang "dnsprov.delete_confirm"}} {{.Name}}?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button class="r-btn-ghost r-btn-sm" style="color:rgb(var(--danger))">delete</button>
+                <button class="r-btn-ghost r-btn-sm" style="color:rgb(var(--danger))">{{T $.Lang "dnsprov.delete"}}</button>
               </form>
             </td>
           </tr>
           {{else}}
-          <tr><td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">No DNS providers configured.</td></tr>
+          <tr><td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">{{T $.Lang "dnsprov.empty"}}</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -56,19 +56,19 @@
 
   <section class="r-section" id="dns-add">
     <div class="r-section-head">
-      <h2 class="t-h3">Add / rotate provider</h2>
-      <p class="t-small">Re-saving an existing zone rotates its credentials. Credentials are never displayed after saving.</p>
+      <h2 class="t-h3">{{T $.Lang "dnsprov.add_rotate"}}</h2>
+      <p class="t-small">{{T $.Lang "dnsprov.rotate_hint"}}</p>
     </div>
     <div class="r-card">
     <form autocomplete="off" method="POST" action="/admin/settings/dns-providers" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="r-grid-2">
         <div>
-          <label class="r-label mb-1.5" for="f-name">Zone (apex)</label>
+          <label class="r-label mb-1.5" for="f-name">{{T $.Lang "dnsprov.zone_apex"}}</label>
           <input id="f-name" name="name" required placeholder="customer.com" class="r-input w-full font-mono">
         </div>
         <div>
-          <label class="r-label mb-1.5" for="dns-provider-select">Provider</label>
+          <label class="r-label mb-1.5" for="dns-provider-select">{{T $.Lang "dnsprov.provider"}}</label>
           <select id="dns-provider-select" name="provider" class="r-select w-full">
             {{range .Registry}}<option value="{{.Slug}}">{{.DisplayName}}</option>{{end}}
           </select>
@@ -76,7 +76,7 @@
       </div>
       <!-- Per-provider credential inputs injected here by the nonce'd handler below. -->
       <div id="dns-fields" class="space-y-3"></div>
-      <button class="r-btn-primary">Save provider</button>
+      <button class="r-btn-primary">{{T $.Lang "dnsprov.save"}}</button>
     </form>
     </div>
   </section>
@@ -95,7 +95,7 @@
         var wrap = document.createElement('div');
         var lab = document.createElement('label');
         lab.className = 'r-label mb-1.5';
-        lab.textContent = f.label + (f.optional ? ' (optional)' : '');
+        lab.textContent = f.label + (f.optional ? ' ({{T $.Lang "dnsprov.optional"}})' : '');
         var inp = document.createElement('input');
         inp.name = 'field_' + f.key;
         inp.type = f.secret ? 'password' : 'text';

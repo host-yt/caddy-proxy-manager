@@ -3,37 +3,37 @@
   <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.backups"}}</h1></div></div>
 
   <section class="r-card max-w-2xl">
-    <h2 class="t-h2 mb-3">Schedule</h2>
+    <h2 class="t-h2 mb-3">{{T $.Lang "bk.schedule"}}</h2>
     <form method="POST" action="/admin/backups/schedule" class="space-y-3 text-sm">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">Interval (hours, 0 = disabled)</label>
+        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "bk.interval"}}</label>
         <input type="number" min="0" name="interval_hours" value="{{.Schedule.IntervalHours}}" class="r-input w-full tabular-nums">
       </div>
       <div>
-        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">Retention (days, 0 = keep forever)</label>
+        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "bk.retention"}}</label>
         <input type="number" min="0" name="retention_days" value="{{.Schedule.RetentionDays}}" class="r-input w-full tabular-nums">
       </div>
       <label class="flex items-center gap-2 t-small cursor-pointer text-[rgb(var(--text))]">
         <input type="checkbox" name="encrypt" value="1" {{if .Schedule.EncryptByDef}}checked{{end}} class="r-toggle">
-        <span>Encrypt artifacts at rest (AES-256-GCM, key = HKDF(APP_SECRET))</span>
+        <span>{{T $.Lang "bk.encrypt"}}</span>
       </label>
-      <button class="r-btn-primary">Save schedule</button>
+      <button class="r-btn-primary">{{T $.Lang "bk.save_schedule"}}</button>
     </form>
   </section>
 
   <section class="r-card r-card-flush">
     <div class="p-5 flex items-center justify-between" style="border-bottom:1px solid rgb(var(--border))">
-      <h2 class="t-h2">Destinations</h2>
+      <h2 class="t-h2">{{T $.Lang "bk.destinations"}}</h2>
     </div>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Kind</th>
-            <th>Endpoint</th>
-            <th>Status</th>
+            <th>{{T $.Lang "bk.name"}}</th>
+            <th>{{T $.Lang "bk.kind"}}</th>
+            <th>{{T $.Lang "bk.endpoint"}}</th>
+            <th>{{T $.Lang "bk.status"}}</th>
             <th class="text-right"></th>
           </tr>
         </thead>
@@ -41,52 +41,52 @@
           {{range .Destinations}}
             <tr>
               <td class="r-cell-main font-medium">{{.Name}}</td>
-              <td data-label="Kind">{{.Kind}}</td>
-              <td data-label="Endpoint" class="t-small">{{.Summary}}</td>
-              <td data-label="Status">{{if .Enabled}}<span class="r-pill r-pill-success">enabled</span>{{else}}<span class="r-pill r-pill-neutral">disabled</span>{{end}}</td>
+              <td data-label="{{T $.Lang "bk.kind"}}">{{.Kind}}</td>
+              <td data-label="{{T $.Lang "bk.endpoint"}}" class="t-small">{{.Summary}}</td>
+              <td data-label="{{T $.Lang "bk.status"}}">{{if .Enabled}}<span class="r-pill r-pill-success">{{T $.Lang "bk.enabled"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "bk.disabled"}}</span>{{end}}</td>
               <td class="r-cell-end"><div class="flex flex-wrap justify-end gap-1">
-                <a href="/admin/backups?edit={{.ID}}" class="r-btn-ghost r-btn-sm">edit</a>
+                <a href="/admin/backups?edit={{.ID}}" class="r-btn-ghost r-btn-sm">{{T $.Lang "bk.edit"}}</a>
                 <form method="POST" action="/admin/backups/destinations/{{.ID}}/test" class="inline">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button class="r-btn-ghost r-btn-sm">test</button>
+                  <button class="r-btn-ghost r-btn-sm">{{T $.Lang "bk.test"}}</button>
                 </form>
                 <form method="POST" action="/admin/backups/destinations/{{.ID}}/verify" class="inline">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button class="r-btn-ghost r-btn-sm" title="Download most recent backup, decrypt, walk tar, assert dump.sql present.">verify</button>
+                  <button class="r-btn-ghost r-btn-sm" title="{{T $.Lang "bk.verify_title"}}">{{T $.Lang "bk.verify"}}</button>
                 </form>
                 <form method="POST" action="/admin/backups/run-now" class="inline">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <input type="hidden" name="destination_id" value="{{.ID}}">
                   <input type="hidden" name="encrypt" value="1">
-                  <button class="r-btn-ghost r-btn-sm">run now</button>
+                  <button class="r-btn-ghost r-btn-sm">{{T $.Lang "bk.run_now"}}</button>
                 </form>
                 <form method="POST" action="/admin/backups/destinations/{{.ID}}/delete" class="inline"
-                      data-confirm="Delete destination {{.Name}}?">
+                      data-confirm="{{T $.Lang "bk.delete_confirm"}} {{.Name}}?">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button class="r-btn-danger r-btn-sm">delete</button>
+                  <button class="r-btn-danger r-btn-sm">{{T $.Lang "bk.delete"}}</button>
                 </form>
               </div></td>
             </tr>
           {{else}}
-            <tr><td colspan="5" class="px-5 py-6 text-center text-[rgb(var(--muted))]">No destinations configured.</td></tr>
+            <tr><td colspan="5" class="px-5 py-6 text-center text-[rgb(var(--muted))]">{{T $.Lang "bk.no_destinations"}}</td></tr>
           {{end}}
         </tbody>
       </table>
     </div>
 
     <details class="p-5 border-t border-[rgb(var(--border))]" {{if .Edit}}open{{end}}>
-      <summary class="cursor-pointer t-small font-medium text-[rgb(var(--text))]">{{if .Edit}}Edit destination {{.Edit.Name}}{{else}}Add destination{{end}}</summary>
+      <summary class="cursor-pointer t-small font-medium text-[rgb(var(--text))]">{{if .Edit}}{{T $.Lang "bk.edit_dest"}} {{.Edit.Name}}{{else}}{{T $.Lang "bk.add_dest"}}{{end}}</summary>
       <form id="dest-form" autocomplete="off" method="POST" action="{{if .Edit}}/admin/backups/destinations/{{.Edit.ID}}{{else}}/admin/backups/destinations{{end}}" class="mt-4 space-y-3 text-sm max-w-2xl">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="r-label mb-1.5 text-[rgb(var(--muted))]">Name</label>
+            <label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "bk.name"}}</label>
             <input name="name" required class="r-input w-full" value="{{if .Edit}}{{.Edit.Name}}{{end}}">
           </div>
           <div>
-            <label class="r-label mb-1.5 text-[rgb(var(--muted))]">Kind</label>
+            <label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "bk.kind"}}</label>
             {{if .Edit}}
-            <select name="kind" class="r-select w-full" title="The kind cannot change; add a new destination instead.">
+            <select name="kind" class="r-select w-full" title="{{T $.Lang "bk.kind_locked"}}">
               <option value="{{.Edit.Kind}}">{{.Edit.Kind}}</option>
             </select>
             {{else}}
@@ -101,23 +101,23 @@
           <div data-kind="sftp ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">host</label><input name="cfg_host" value="{{index $.Form "host"}}" class="r-input w-full"></div>
           <div data-kind="sftp ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">port</label><input name="cfg_port" value="{{index $.Form "port"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="sftp ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">user</label><input name="cfg_user" value="{{index $.Form "user"}}" class="r-input w-full"></div>
-          <div data-kind="sftp ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">password</label><input name="cfg_password" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "password"}}Leave empty to keep{{end}}">
-            {{if index $.SecretSet "password"}}<p class="t-caption">Re-enter the password if you change the host, port, user, host key, connection security or private-network access.</p>{{end}}
+          <div data-kind="sftp ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">password</label><input name="cfg_password" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "password"}}{{T $.Lang "bk.leave_empty"}}{{end}}">
+            {{if index $.SecretSet "password"}}<p class="t-caption">{{T $.Lang "bk.password_hint"}}</p>{{end}}
           </div>
-          <div class="col-span-2" data-kind="sftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">private_key (SFTP, PEM)</label><textarea name="cfg_private_key" rows="3" class="r-input w-full font-mono text-xs" placeholder="{{if index $.SecretSet "private_key"}}unchanged - leave empty to keep{{end}}"></textarea></div>
-          <div data-kind="sftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">private_key_pass</label><input name="cfg_private_key_pass" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "private_key_pass"}}unchanged - leave empty to keep{{end}}"></div>
+          <div class="col-span-2" data-kind="sftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">private_key (SFTP, PEM)</label><textarea name="cfg_private_key" rows="3" class="r-input w-full font-mono text-xs" placeholder="{{if index $.SecretSet "private_key"}}{{T $.Lang "bk.unchanged_keep"}}{{end}}"></textarea></div>
+          <div data-kind="sftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">private_key_pass</label><input name="cfg_private_key_pass" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "private_key_pass"}}{{T $.Lang "bk.unchanged_keep"}}{{end}}"></div>
           <div data-kind="sftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">host_key (SFTP, "ssh-ed25519 …")</label><input name="cfg_host_key" value="{{index $.Form "host_key"}}" class="r-input w-full"></div>
           <div data-kind="sftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">insecure_host_key (0/1)</label><input name="cfg_insecure_host_key" value="{{index $.Form "insecure_host_key"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">tls (FTP) explicit|implicit</label><input name="cfg_tls" value="{{index $.Form "tls"}}" class="r-input w-full"></div>
           {{if eq (index $.Form "insecure_ftp") "1"}}
-          <label data-kind="ftp"><input type="checkbox" name="cfg_insecure_ftp" value="1" checked> Allow plaintext FTP outside production</label>
+          <label data-kind="ftp"><input type="checkbox" name="cfg_insecure_ftp" value="1" checked> {{T $.Lang "bk.allow_ftp"}}</label>
           {{end}}
           <div data-kind="ftp"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">skip_verify (0/1)</label><input name="cfg_skip_verify" value="{{index $.Form "skip_verify"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">endpoint (S3)</label><input name="cfg_endpoint" value="{{index $.Form "endpoint"}}" class="r-input w-full"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">region (S3)</label><input name="cfg_region" value="{{index $.Form "region"}}" class="r-input w-full"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">bucket (S3)</label><input name="cfg_bucket" value="{{index $.Form "bucket"}}" class="r-input w-full"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">access_key (S3)</label><input name="cfg_access_key" value="{{index $.Form "access_key"}}" class="r-input w-full"></div>
-          <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">secret_key (S3)</label><input name="cfg_secret_key" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "secret_key"}}unchanged - leave empty to keep{{end}}"></div>
+          <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">secret_key (S3)</label><input name="cfg_secret_key" type="password" autocomplete="new-password" class="r-input w-full" placeholder="{{if index $.SecretSet "secret_key"}}{{T $.Lang "bk.unchanged_keep"}}{{end}}"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">prefix (S3)</label><input name="cfg_prefix" value="{{index $.Form "prefix"}}" class="r-input w-full"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">use_ssl (S3) 0/1</label><input name="cfg_use_ssl" value="{{index $.Form "use_ssl"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">path_style (S3) 0/1</label><input name="cfg_path_style" value="{{index $.Form "path_style"}}" class="r-input w-full tabular-nums"></div>
@@ -125,22 +125,22 @@
           <div class="col-span-2" data-kind="sftp ftp s3">
             <label class="flex items-start gap-2 t-small cursor-pointer">
               <input type="checkbox" name="cfg_allow_private" value="1" class="mt-0.5" {{if eq (index $.Form "allow_private") "1"}}checked{{end}}>
-              <span><span class="font-medium text-[rgb(var(--text))]">Destination on a private network</span><br>
-              <span class="text-[rgb(var(--muted))]">Allow a LAN or VPN address (10.x, 172.16-31.x, 192.168.x, 100.64/10, fd00::/8), e.g. a NAS next to this server. Loopback, link-local and cloud metadata addresses stay blocked.</span></span>
+              <span><span class="font-medium text-[rgb(var(--text))]">{{T $.Lang "bk.allow_private"}}</span><br>
+              <span class="text-[rgb(var(--muted))]">{{T $.Lang "bk.allow_private_hint"}}</span></span>
             </label>
           </div>
         </div>
 
         {{if .Edit}}
         <label class="flex items-center gap-2 t-small cursor-pointer">
-          <input type="checkbox" name="enabled" value="1" {{if .Edit.Enabled}}checked{{end}}> Enabled (used by scheduled and manual runs)
+          <input type="checkbox" name="enabled" value="1" {{if .Edit.Enabled}}checked{{end}}> {{T $.Lang "bk.enabled_run"}}
         </label>
         <div class="flex items-center gap-3">
-          <button class="r-btn-primary">Save changes</button>
-          <a href="/admin/backups" class="t-small hover:underline">Cancel</a>
+          <button class="r-btn-primary">{{T $.Lang "bk.save_changes"}}</button>
+          <a href="/admin/backups" class="t-small hover:underline">{{T $.Lang "common.cancel"}}</a>
         </div>
         {{else}}
-        <button class="r-btn-primary">Save destination</button>
+        <button class="r-btn-primary">{{T $.Lang "bk.save_dest"}}</button>
         {{end}}
       </form>
     </details>
@@ -148,81 +148,81 @@
 
   <section class="r-card max-w-2xl {{if .Drill.Stale}}ring-2{{end}}" {{if .Drill.Stale}}style="border-color:rgb(var(--danger))"{{end}}>
     <div class="flex items-center justify-between mb-3">
-      <h2 class="t-h2">Restore drill</h2>
+      <h2 class="t-h2">{{T $.Lang "bk.drill"}}</h2>
       <form method="POST" action="/admin/backups/drill/run">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary">Run now</button>
+        <button class="r-btn-secondary">{{T $.Lang "bk.run_now"}}</button>
       </form>
     </div>
     {{if .Drill.Stale}}
       <p class="t-small font-medium mb-2 text-[rgb(var(--danger))]">
         {{icon "alert"}}
-        {{if .Drill.HasRun}}Last successful drill is older than 7 days.{{else}}Drill has never run.{{end}}
+        {{if .Drill.HasRun}}{{T $.Lang "bk.drill_stale"}}{{else}}{{T $.Lang "bk.drill_never"}}{{end}}
       </p>
     {{end}}
     <dl class="text-sm space-y-1">
       {{if .Drill.HasRun}}
         <div class="flex justify-between">
-          <dt class="text-[rgb(var(--muted))]">Status</dt>
-          <dd>{{if .Drill.Success}}<span class="r-pill r-pill-success">ok</span>{{else}}<span class="r-pill r-pill-danger">failed</span>{{end}}</dd>
+          <dt class="text-[rgb(var(--muted))]">{{T $.Lang "bk.status"}}</dt>
+          <dd>{{if .Drill.Success}}<span class="r-pill r-pill-success">{{T $.Lang "bk.ok"}}</span>{{else}}<span class="r-pill r-pill-danger">{{T $.Lang "bk.failed"}}</span>{{end}}</dd>
         </div>
         <div class="flex justify-between">
-          <dt class="text-[rgb(var(--muted))]">Started</dt>
+          <dt class="text-[rgb(var(--muted))]">{{T $.Lang "bk.started"}}</dt>
           <dd class="t-small tabular-nums text-[rgb(var(--text))]">{{.Drill.StartedAt}}</dd>
         </div>
         <div class="flex justify-between">
-          <dt class="text-[rgb(var(--muted))]">Finished</dt>
+          <dt class="text-[rgb(var(--muted))]">{{T $.Lang "bk.finished"}}</dt>
           <dd class="t-small tabular-nums text-[rgb(var(--text))]">{{.Drill.FinishedAt}}</dd>
         </div>
         {{if .Drill.ErrorMsg}}
         <div class="mt-1">
-          <dt class="t-small">Error</dt>
+          <dt class="t-small">{{T $.Lang "bk.error"}}</dt>
           <dd class="t-small break-all text-[rgb(var(--danger))]">{{.Drill.ErrorMsg}}</dd>
         </div>
         {{end}}
       {{else}}
-        <div class="t-small">No drill has run yet. Scheduled cadence: every 72 h (leader only).</div>
+        <div class="t-small">{{T $.Lang "bk.drill_none"}}</div>
       {{end}}
     </dl>
   </section>
 
   <section class="r-card max-w-2xl">
     <div class="flex items-center gap-2 mb-3">
-      <h2 class="t-h2">Manual restore</h2>
+      <h2 class="t-h2">{{T $.Lang "bk.manual_restore"}}</h2>
     </div>
     <p class="t-small mb-3">
-      Restore is an operator action - no panel button. Run a restore drill first to verify backup integrity.
+      {{T $.Lang "bk.restore_intro"}}
     </p>
     <ol class="space-y-2 t-small list-decimal list-inside text-[rgb(var(--text))]">
-      <li>Download the backup archive from your configured destination (SFTP / S3 / FTP / Local).</li>
-      <li>Decrypt + unpack with the bundled <code class="font-mono text-[11px]">hpg-restore</code> tool (artifacts use a custom HPGBK2 AES-256-GCM stream, not OpenSSL):<br>
+      <li>{{T $.Lang "bk.restore_1"}}</li>
+      <li>{{T $.Lang "bk.restore_2a"}} <code class="font-mono text-[11px]">hpg-restore</code> {{T $.Lang "bk.restore_2b"}}<br>
         <code class="font-mono text-[11px] px-1.5 py-0.5 rounded break-all" style="background:rgb(var(--surface-2))">docker compose run --rm --entrypoint /app/hpg-restore -v "$PWD:/restore" app --in /restore/backup-XXX.tgz.age --secret "$APP_SECRET" --out /restore/restored</code><br>
-        <span class="text-[rgb(var(--muted))]">Plain <code class="font-mono text-[11px]">.tgz</code> artifacts skip decryption automatically. The tool never touches the live DB or filesystem.</span>
+        <span class="text-[rgb(var(--muted))]">{{T $.Lang "bk.restore_2c"}} <code class="font-mono text-[11px]">.tgz</code> {{T $.Lang "bk.restore_2d"}}</span>
       </li>
-      <li>Stop HPG, restore the MySQL dump:<br>
+      <li>{{T $.Lang "bk.restore_3"}}<br>
         <code class="font-mono text-[11px] px-1.5 py-0.5 rounded break-all" style="background:rgb(var(--surface-2))">mysql -u root hpg &lt; restored/dump.sql</code>
       </li>
-      <li>Copy back <code class="font-mono text-[11px]">install_state.json</code> and <code class="font-mono text-[11px]">wg/</code> from the restored directory, then restart HPG.</li>
+      <li>{{T $.Lang "bk.restore_4a"}} <code class="font-mono text-[11px]">install_state.json</code> {{T $.Lang "bk.restore_4b"}} <code class="font-mono text-[11px]">wg/</code> {{T $.Lang "bk.restore_4c"}}</li>
     </ol>
   </section>
 
   <section class="r-card r-card-flush">
     <div class="p-5" style="border-bottom:1px solid rgb(var(--border))">
-      <h2 class="t-h2">Recent jobs</h2>
+      <h2 class="t-h2">{{T $.Lang "bk.recent"}}</h2>
     </div>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
             <th>ID</th>
-            <th>Destination</th>
-            <th>Kind</th>
-            <th>Status</th>
-            <th>Size (KB)</th>
-            <th>Enc</th>
-            <th>Started</th>
-            <th>Finished</th>
-            <th>Artifact</th>
+            <th>{{T $.Lang "bk.destination"}}</th>
+            <th>{{T $.Lang "bk.kind"}}</th>
+            <th>{{T $.Lang "bk.status"}}</th>
+            <th>{{T $.Lang "bk.size"}}</th>
+            <th>{{T $.Lang "bk.enc"}}</th>
+            <th>{{T $.Lang "bk.started"}}</th>
+            <th>{{T $.Lang "bk.finished"}}</th>
+            <th>{{T $.Lang "bk.artifact"}}</th>
           </tr>
         </thead>
         <tbody>
@@ -230,20 +230,20 @@
             <tr>
               <td data-label="ID" class="tabular-nums">{{.ID}}</td>
               <td class="r-cell-main">{{.DestName}}</td>
-              <td data-label="Kind">{{.Kind}}</td>
-              <td data-label="Status">
+              <td data-label="{{T $.Lang "bk.kind"}}">{{.Kind}}</td>
+              <td data-label="{{T $.Lang "bk.status"}}">
                 {{if eq .Status "succeeded"}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>
                 {{else if eq .Status "failed"}}<span class="r-pill r-pill-danger">{{state $.Lang .Status}}</span>
                 {{else}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>{{end}}
               </td>
-              <td data-label="Size (KB)" class="tabular-nums">{{.SizeKB}}</td>
-              <td data-label="Enc">{{if .Encrypted}}yes{{else}}no{{end}}</td>
-              <td data-label="Started" class="t-small tabular-nums">{{.StartedAt}}</td>
-              <td data-label="Finished" class="t-small tabular-nums">{{.FinishedAt}}</td>
-              <td data-label="Artifact" class="t-small break-all"><span>{{.ArtifactKey}}{{if .Error}}<br><span class="text-[rgb(var(--danger))]">{{.Error}}</span>{{end}}</span></td>
+              <td data-label="{{T $.Lang "bk.size"}}" class="tabular-nums">{{.SizeKB}}</td>
+              <td data-label="{{T $.Lang "bk.enc"}}">{{if .Encrypted}}{{T $.Lang "bk.yes"}}{{else}}{{T $.Lang "bk.no"}}{{end}}</td>
+              <td data-label="{{T $.Lang "bk.started"}}" class="t-small tabular-nums">{{.StartedAt}}</td>
+              <td data-label="{{T $.Lang "bk.finished"}}" class="t-small tabular-nums">{{.FinishedAt}}</td>
+              <td data-label="{{T $.Lang "bk.artifact"}}" class="t-small break-all"><span>{{.ArtifactKey}}{{if .Error}}<br><span class="text-[rgb(var(--danger))]">{{.Error}}</span>{{end}}</span></td>
             </tr>
           {{else}}
-            <tr><td colspan="9" class="px-5 py-6 text-center text-[rgb(var(--muted))]">No backups yet.</td></tr>
+            <tr><td colspan="9" class="px-5 py-6 text-center text-[rgb(var(--muted))]">{{T $.Lang "bk.no_backups"}}</td></tr>
           {{end}}
         </tbody>
       </table>
