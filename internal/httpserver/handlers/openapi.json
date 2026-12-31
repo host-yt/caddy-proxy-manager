@@ -181,6 +181,19 @@
           "rate_limit_window": { "type": "string", "example": "1m", "description": "Stored window. Invalid or nonpositive durations default to 1m at emission, subject to the plan cap." },
           "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
           "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Stored key. Capped plans use client IP for keys other than IP or global counters." },
+          "lb_policy": { "type": "string", "default": "", "description": "Selection policy. Use round_robin, least_conn, ip_hash, uri_hash, header, cookie, random, random_choose, client_ip_hash, query, first or weighted_round_robin. Empty or unknown values use the Caddy default. Weighted falls back to round_robin when unavailable." },
+          "lb_header_field": { "type": "string", "default": "", "description": "Required for header and query policies. Contains the header name or query key." },
+          "lb_cookie_name": { "type": "string", "default": "", "description": "Cookie name for the cookie policy. Empty uses the Caddy default." },
+          "lb_try_duration_ms": { "type": "integer", "default": 5000, "description": "Retry budget in milliseconds, clamped to 100–300000." },
+          "lb_try_interval_ms": { "type": "integer", "default": 250, "description": "Retry interval in milliseconds, clamped to 0–60000. Zero disables the delay." },
+          "health_uri": { "type": "string", "default": "", "description": "Active health check path. A leading slash is added if needed. Empty disables active checks. Invalid paths return 400." },
+          "health_interval": { "type": "integer", "default": 10, "description": "Active check interval in seconds, clamped to 1–300." },
+          "health_timeout": { "type": "integer", "default": 5, "description": "Active check timeout in seconds, clamped to 1–60." },
+          "health_expect_status": { "type": "integer", "default": 0, "description": "Expected HTTP status. Values outside 100–599 use the Caddy default." },
+          "health_fails": { "type": "integer", "default": 3, "description": "Consecutive active failures, clamped to 1–10." },
+          "health_passive": { "type": "boolean", "default": false, "description": "Enable passive health checks." },
+          "health_fail_dur": { "type": "integer", "default": 30, "description": "Passive failure window in seconds, clamped to 1–600." },
+          "health_max_fails": { "type": "integer", "default": 3, "description": "Passive failure threshold, clamped to 1–10." },
           "caddy_node_id": { "type": "integer", "format": "int64", "example": 1 },
           "status": {
             "type": "string",
@@ -839,6 +852,20 @@
                   "rate_limit_window": { "type": "string", "example": "1m", "description": "Positive Go duration. Defaults to 1m if empty or omitted." },
                   "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
                   "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Capped plans keep IP keys and static. Other keys use client IP at publish time." },
+                  "lb_policy": { "type": "string", "default": "", "description": "Admin keys only. Selection policy. Use round_robin, least_conn, ip_hash, uri_hash, header, cookie, random, random_choose, client_ip_hash, query, first or weighted_round_robin. Empty or unknown values use the Caddy default. Weighted falls back to round_robin when unavailable." },
+                  "lb_header_field": { "type": "string", "default": "", "description": "Admin keys only. Required for header and query policies. Contains the header name or query key." },
+                  "lb_cookie_name": { "type": "string", "default": "", "description": "Admin keys only. Cookie name for the cookie policy. Empty uses the Caddy default." },
+                  "lb_cookie_secret": { "type": "string", "writeOnly": true, "description": "Admin keys only. Cookie signing secret. An empty string clears it. Omit on PATCH to keep it." },
+                  "lb_try_duration_ms": { "type": "integer", "default": 5000, "description": "Admin keys only. Retry budget in milliseconds, clamped to 100–300000." },
+                  "lb_try_interval_ms": { "type": "integer", "default": 250, "description": "Admin keys only. Retry interval in milliseconds, clamped to 0–60000. Zero disables the delay." },
+                  "health_uri": { "type": "string", "default": "", "description": "Admin keys only. Active health check path. A leading slash is added if needed. Empty disables active checks. Invalid paths return 400." },
+                  "health_interval": { "type": "integer", "default": 10, "description": "Admin keys only. Active check interval in seconds, clamped to 1–300." },
+                  "health_timeout": { "type": "integer", "default": 5, "description": "Admin keys only. Active check timeout in seconds, clamped to 1–60." },
+                  "health_expect_status": { "type": "integer", "default": 0, "description": "Admin keys only. Expected HTTP status. Values outside 100–599 use the Caddy default." },
+                  "health_fails": { "type": "integer", "default": 3, "description": "Admin keys only. Consecutive active failures, clamped to 1–10." },
+                  "health_passive": { "type": "boolean", "default": false, "description": "Admin keys only. Enable passive health checks." },
+                  "health_fail_dur": { "type": "integer", "default": 30, "description": "Admin keys only. Passive failure window in seconds, clamped to 1–600." },
+                  "health_max_fails": { "type": "integer", "default": 3, "description": "Admin keys only. Passive failure threshold, clamped to 1–10." },
                   "upstream_url": { "type": "string", "example": "https://console.example.net/base", "description": "Admin only. External https origin (allowlisted host). Overrides upstream_port; its path is prepended upstream; Host and SNI are set to its host." },
                   "strip_path_prefix": { "type": "boolean", "default": false, "description": "Strip path_prefix before proxying. Requires path_prefix." },
                   "ttl_seconds": { "type": "integer", "minimum": 0, "maximum": 86400, "description": "0 = permanent. Otherwise the route is deleted automatically after this many seconds." }
@@ -854,7 +881,7 @@
           },
           "400": { "description": "Invalid domain or path prefix, port outside the allowed range, upstream assigned to another client's tunnel, or invalid route settings such as a malformed or nonpositive rate limit window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "403": { "description": "Service outside scope or feature missing from package", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Service outside scope, feature missing from package, or admin-only setting supplied by a client key", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "409": { "description": "Verified hostname conflict, duplicate claim on this service, no node available, plan domain limit reached, or service changed during route creation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Internal error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -906,7 +933,21 @@
                   "rate_limit_enabled": { "type": "boolean", "description": "Admin only. Refused when the node's Caddy lacks the rate-limit module." },
                   "rate_limit_window": { "type": "string", "example": "1m", "description": "Positive Go duration. Empty resets to 1m. Omit to keep the current window." },
                   "rate_limit_max_events": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Default 100." },
-                  "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Capped plans keep IP keys and static. Other keys use client IP at publish time." }
+                  "rate_limit_key": { "type": "string", "example": "{http.request.remote.host}", "description": "Capped plans keep IP keys and static. Other keys use client IP at publish time." },
+                  "lb_policy": { "type": "string", "description": "Selection policy. Use round_robin, least_conn, ip_hash, uri_hash, header, cookie, random, random_choose, client_ip_hash, query, first or weighted_round_robin. Empty or unknown values use the Caddy default. Weighted falls back to round_robin when unavailable." },
+                  "lb_header_field": { "type": "string", "description": "Required for header and query policies. Contains the header name or query key." },
+                  "lb_cookie_name": { "type": "string", "description": "Cookie name for the cookie policy. Empty uses the Caddy default." },
+                  "lb_cookie_secret": { "type": "string", "writeOnly": true, "description": "Cookie signing secret. An empty string clears it. Omit on PATCH to keep it." },
+                  "lb_try_duration_ms": { "type": "integer", "description": "Retry budget in milliseconds, clamped to 100–300000." },
+                  "lb_try_interval_ms": { "type": "integer", "description": "Retry interval in milliseconds, clamped to 0–60000. Zero disables the delay." },
+                  "health_uri": { "type": "string", "description": "Active health check path. A leading slash is added if needed. Empty disables active checks. Invalid paths return 400." },
+                  "health_interval": { "type": "integer", "description": "Active check interval in seconds, clamped to 1–300." },
+                  "health_timeout": { "type": "integer", "description": "Active check timeout in seconds, clamped to 1–60." },
+                  "health_expect_status": { "type": "integer", "description": "Expected HTTP status. Values outside 100–599 use the Caddy default." },
+                  "health_fails": { "type": "integer", "description": "Consecutive active failures, clamped to 1–10." },
+                  "health_passive": { "type": "boolean", "description": "Enable passive health checks." },
+                  "health_fail_dur": { "type": "integer", "description": "Passive failure window in seconds, clamped to 1–600." },
+                  "health_max_fails": { "type": "integer", "description": "Passive failure threshold, clamped to 1–10." }
                 }
               }
             }
@@ -914,14 +955,16 @@
         },
         "responses": {
           "200": {
-            "description": "Updated route",
+            "description": "Route update result",
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    { "$ref": "#/components/schemas/RouteObject" },
-                    { "type": "object", "properties": { "resync_required": { "type": "boolean", "example": true } } }
-                  ]
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "integer", "format": "int64" },
+                    "updated": { "type": "boolean" },
+                    "resync_required": { "type": "boolean" }
+                  }
                 }
               }
             }

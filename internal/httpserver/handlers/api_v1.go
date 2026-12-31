@@ -675,6 +675,7 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 		StripPathPrefix bool   `json:"strip_path_prefix"`
 		TTLSeconds      int    `json:"ttl_seconds"`
 		routePolicyJSON
+		routes.BalancePatch
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		apiErr(w, http.StatusBadRequest, "invalid json")
@@ -707,6 +708,10 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 	if c.Role == "client" {
 		if ext != nil {
 			apiErr(w, http.StatusForbidden, "upstream_url requires an admin key")
+			return
+		}
+		if in.BalancePatch != (routes.BalancePatch{}) {
+			apiErr(w, http.StatusForbidden, "load-balancing and health-check settings require an admin key")
 			return
 		}
 		// Same as PATCH: WAF/rate-limit policy is admin-only.
@@ -766,6 +771,7 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 		ForceHTTPS:      boolOr(in.ForceHTTPS, true),
 		StripPathPrefix: in.StripPathPrefix,
 		TTLSeconds:      in.TTLSeconds,
+		Balance:         in.BalancePatch,
 	}
 	if in.UpstreamScheme != nil {
 		ci.UpstreamScheme = *in.UpstreamScheme
@@ -791,6 +797,8 @@ func (h *APIHandlers) RouteCreate(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusBadRequest, "upstream host not in external allowlist")
 		case errors.Is(err, routes.ErrExternalHostUnsafe):
 			apiErr(w, http.StatusBadRequest, "upstream host resolves to a non-public address")
+		case errors.Is(err, routes.ErrBalanceField), errors.Is(err, routes.ErrHealthURI):
+			apiErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, routes.ErrExternalTargetDenied), errors.Is(err, routes.ErrForeignTunnel), errors.Is(err, routes.ErrInvalidRouteField):
 			apiErr(w, http.StatusBadRequest, "upstream target is not allowed")
 		case errors.Is(err, routes.ErrServiceChanged):

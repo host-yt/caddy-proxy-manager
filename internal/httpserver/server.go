@@ -197,7 +197,7 @@ func (s *Server) routes() {
 				"SELECT id FROM caddy_nodes WHERE wg_ip = ? AND approved_at IS NOT NULL AND is_enabled = 1",
 				ip.String()).Scan(&id) == nil
 		}))
-	r.Use(mw.CloudflareIP(s.deps.TrustCFIP))
+	r.Use(withoutReadiness(mw.CloudflareIP(s.deps.TrustCFIP)))
 	r.Use(chimw.Recoverer)
 	r.Use(mw.SecurityHeaders)
 	if s.deps.Metrics != nil {
@@ -205,11 +205,11 @@ func (s *Server) routes() {
 	}
 	r.Use(slogRequestLogger(s.deps.Logger))
 	r.Use(requestTimeout(30 * time.Second))
-	r.Use(installRedirectMiddleware(s.deps.InstallState))
+	r.Use(withoutReadiness(installRedirectMiddleware(s.deps.InstallState)))
 	// Enforce the session-generation fence before any session is loaded, so a
 	// pre-existing connection cannot keep authenticating against this replica.
 	r.Use(mw.GenerationFence(s.deps.Sessions.FleetFenceActive))
-	r.Use(mw.LoadSession(s.deps.Sessions))
+	r.Use(withoutReadiness(mw.LoadSession(s.deps.Sessions)))
 	if s.deps.SlaveMode {
 		r.Use(mw.SlaveReadOnly)
 	}
@@ -1069,6 +1069,20 @@ func noDirListing(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// These middleware can consult dependencies before the readiness budget starts.
+func withoutReadiness(wrap func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		wrapped := wrap(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/readyz" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			wrapped.ServeHTTP(w, r)
+		})
+	}
 }
 
 func installRedirectMiddleware(state *installstate.Manager) func(http.Handler) http.Handler {

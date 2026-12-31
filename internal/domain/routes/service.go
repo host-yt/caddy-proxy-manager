@@ -303,6 +303,8 @@ type CreateInput struct {
 	// Policy applied by the API immediately after creation.
 	EnableWAF, EnableRate bool
 
+	Balance BalancePatch
+
 	ServiceID      int64
 	UpstreamPort   int
 	UpstreamScheme string // http (default) or https
