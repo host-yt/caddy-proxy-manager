@@ -108,9 +108,9 @@ func TestAlertChannelsSaveChangeAndClear(t *testing.T) {
 	// One bad field saves nothing.
 	for field, bad := range map[string][]string{
 		"admin_email":        {"nope", "Ops <ops@example.com>", "ops@example.com\r\nBcc: x@example.com", strings.Repeat("a", 250) + "@example.com"},
-		"admin_phone":        {"555111222", "+0123", "+48 555", "+48555111222\n"},
+		"admin_phone":        {"600700800", "+0123", "+48 555", "+48555111222\n"},
 		"telegram_chat_id":   {"abc", "@ab", "12x", "-"},
-		"telegram_bot_token": {"token", "123:short", "123456:aaaaaaaaaaaa/../x", testBotToken + "\n"},
+		"telegram_bot_token": {"nocolon", "123:short", "123456:aaaaaaaaaaaa/../x", testBotToken + "\n"},
 	} {
 		for _, v := range bad {
 			form := url.Values{"admin_phone": {"+48999"}, "admin_email": {"new@example.com"}}
