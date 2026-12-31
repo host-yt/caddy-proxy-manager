@@ -611,6 +611,11 @@ func buildRoute(r Route) map[string]any {
 		// instead of pinning the proxied request. Keep-alive pooling is
 		// Caddy's default (32 idle conns/host, 2m idle) so we don't restate it.
 		dialTO := "10s"
+		// A silent dead backend must fail inside try_duration or the request
+		// is never retried on another pool member.
+		if len(r.Upstreams) > 1 {
+			dialTO = "3s"
+		}
 		if r.DialTimeoutMs > 0 {
 			dialTO = fmt.Sprintf("%dms", r.DialTimeoutMs)
 		}
@@ -2103,7 +2108,11 @@ func buildLoadBalancing(r Route) map[string]any {
 		policy = "round_robin"
 	}
 	if policy == "" {
-		return nil
+		if len(r.Upstreams) < 2 {
+			return nil
+		}
+		// Caddy's own default, named so a pool still gets try_duration.
+		policy = "random"
 	}
 	sel := map[string]any{"policy": policy}
 	switch policy {
@@ -2173,6 +2182,10 @@ func buildHealthChecks(r Route) map[string]any {
 			passive["max_fails"] = r.HealthMaxFails
 		}
 		passive["unhealthy_status"] = []any{500, 502, 503, 504}
+	} else if len(r.Upstreams) > 1 {
+		// Without this, sticky and hash policies keep picking a dead backend.
+		// Connection errors only: a 5xx from the app does not eject it.
+		passive["fail_duration"] = "10s"
 	}
 	out := map[string]any{}
 	if len(active) > 0 {

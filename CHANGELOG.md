@@ -226,6 +226,19 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 - UDP streams now reach their upstream over UDP. The generated node config
   did not name the network, so the proxy dialed the upstream over TCP.
+- Automatic failover in an `active_active` node group no longer drops the down
+  node from the route: it gets the route back as soon as it returns.
+- A backend that stops answering in a pool of two or more is now skipped and
+  the request retried, including with sticky and hash policies. Such pools use
+  a 3s dial timeout and eject a backend for 10s after a connection error,
+  unless the route sets its own values.
+- Upstream weights now work by default on the lite profile and fresh `.env`
+  files, which silently fell back to plain round robin. Set
+  `WEIGHTED_LB_AVAILABLE=0` to keep the old behaviour.
+- A node added to an `active_active` group, or a group switched to that mode,
+  now receives the group's existing routes (within its route capacity).
+- A Caddy node restarted between two health probes gets its config back within
+  about 30 seconds instead of at the next 5-minute drift check.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
