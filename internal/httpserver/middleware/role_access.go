@@ -87,6 +87,9 @@ var ConfinedAdminPaths = []string{
 	// gated by scopeCheckClient; create stamps the reseller_id and is
 	// denied for restricted admins (they own no tenant to create under).
 	"/admin/clients*",
+	// Saved filters belong to the session user; only the clients view is
+	// reachable here.
+	"/admin/saved-filters/clients*",
 	// /admin/search NOT allow-listed: AdminSearch unscoped (F3 to scope).
 }
 

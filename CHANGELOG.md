@@ -229,6 +229,11 @@ startup and check SQLite integrations for 64-bit service IDs.
   manage their own account, 2FA, passkeys and linked sign-ins.
 - Menus and pages no longer show resellers, client-scoped admins and support
   links or buttons that end in a 403.
+- **WAF events** opens from the menu for admins and support, limited to the
+  clients they may see.
+- The clients CSV export works on SQLite.
+- Resellers and client-scoped admins can save client filters.
+- Panel errors show a page with a way back instead of a line of plain text.
 - Opening the panel root of another role redirects to your own start page.
 - Result messages on **Settings** sections (instances, SSO jump, mTLS, custom
   fields) are shown again.

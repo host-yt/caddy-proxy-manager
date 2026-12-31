@@ -410,6 +410,7 @@ func (s *Server) routes() {
 	// below; admin/super_admin keep the full surface. role=reseller enters here
 	// too and is then constrained by ResellerAdminBoundary's allow-list.
 	r.Route("/admin", func(r chi.Router) {
+		r.Use(mw.ErrorPage)
 		r.Use(mw.RedirectRoleHome)
 		r.Use(mw.RequireRole("super_admin", "admin", "support", "reseller"))
 		r.Use(mw.ReadOnlyRoleAllowList("support", mw.SupportReadPaths, mw.SupportWritePaths))
@@ -773,6 +774,7 @@ func (s *Server) routes() {
 
 	// Client portal.
 	r.Route("/app", func(r chi.Router) {
+		r.Use(mw.ErrorPage)
 		r.Use(mw.RedirectRoleHome)
 		r.Use(mw.RequireRole("client"))
 		r.Get("/", s.deps.Client.Dashboard)
