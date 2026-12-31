@@ -573,3 +573,22 @@ func TestProbeCerts_RechecksDoNotStarveNewRoutes(t *testing.T) {
 		t.Fatal("new route starved behind charged rechecks")
 	}
 }
+
+func TestRenewalOverdue(t *testing.T) {
+	now := time.Now()
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		age, left time.Duration
+		want      bool
+	}{
+		{30 * day, 60 * day, false},
+		{62 * day, 28 * day, false}, // just inside Caddy's renewal window
+		{80 * day, 10 * day, true},
+		{40 * day, 5 * day, true}, // 45-day cert
+		{20 * time.Hour, 4 * time.Hour, false},
+	} {
+		if got := renewalOverdue(now.Add(-c.age), now.Add(c.left), now); got != c.want {
+			t.Errorf("age %v left %v: got %v", c.age, c.left, got)
+		}
+	}
+}

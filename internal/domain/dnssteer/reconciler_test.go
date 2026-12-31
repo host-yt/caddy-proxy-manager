@@ -604,3 +604,15 @@ func TestReconcile_NoAppendWithoutOwnershipRow(t *testing.T) {
 		t.Fatalf("append ran without an ownership row: calls=%d records=%+v", fp.appendCalls, fp.records)
 	}
 }
+
+// A node IP typed in long IPv6 form must still match the provider's short one.
+func TestDiffAndApply_MatchesIPv6BySpelling(t *testing.T) {
+	if got := canonIP("2001:0DB8:0000::0001"); got != "2001:db8::1" {
+		t.Fatalf("canonIP = %q", got)
+	}
+	existing := canonRecords([]Record{{ID: "a", Type: "AAAA", Name: "x.example", Value: "2001:0db8:0:0:0:0:0:1"}})
+	got := planActions("x.example", []nodeCandidate{{id: 1, ip: canonIP("2001:DB8::1"), enabled: true, healthy: true}}, existing)
+	if len(got) != 0 {
+		t.Fatalf("actions = %+v, want none", got)
+	}
+}

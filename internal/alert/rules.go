@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -87,12 +88,12 @@ func certFailing(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 		SELECT r.id, r.domain, COALESCE(c.status,''), COALESCE(c.last_error,'')
 		  FROM routes r
 		  LEFT JOIN route_certs c ON c.route_id = r.id AND c.domain = r.domain AND c.node_id = r.caddy_node_id
-		 WHERE (c.status = 'failed' AND r.ssl_enabled = 1 AND r.status IN ('active','pending_ssl')
+		 WHERE ((c.status = 'failed' OR (c.status = 'issued' AND c.reason = ?)) AND r.ssl_enabled = 1 AND r.status IN ('active','pending_ssl')
 		        -- the probe skips manual-cert routes, so their row is stale
 		        AND NOT EXISTS (SELECT 1 FROM manual_certs m WHERE m.route_id = r.id))
 		    OR (r.status = 'pending_ssl'
 		        AND r.updated_at < `+store.DateSubParam("MINUTE")+`)`,
-		cfg.CertStuckMinutes)
+		routes.ReasonRenewalOverdue, cfg.CertStuckMinutes)
 	if err != nil {
 		return nil
 	}
@@ -108,12 +109,19 @@ func certFailing(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 		if certStatus == "failed" {
 			detail = "node does not serve a valid certificate: " + lastErr
 		}
+		title := "Certificate stuck: " + domain
+		labels := map[string]string{"route_id": strconv.FormatInt(id, 10), "domain": domain}
+		if certStatus == "issued" {
+			title, detail = "Certificate not renewing: "+domain, lastErr
+			// Own dedupe key: a later hard failure must not sit in this cooldown.
+			labels["phase"] = "renewal_overdue"
+		}
 		out = append(out, Alert{
 			RuleID:   "cert_failing",
 			Severity: SeverityWarning,
-			Title:    "Certificate stuck: " + domain,
+			Title:    title,
 			Detail:   detail,
-			Labels:   map[string]string{"route_id": strconv.FormatInt(id, 10), "domain": domain},
+			Labels:   labels,
 		})
 	}
 	return out

@@ -153,7 +153,7 @@ func (h *AdminHandlers) ManualCertsImport(w http.ResponseWriter, r *http.Request
 	})
 	if err != nil {
 		h.Logger.Warn("manual cert import failed", "err", err)
-		redirectWithFlash(w, r, page, "", "import failed")
+		redirectWithFlash(w, r, page, "", "import failed: "+sanitizeErr(err))
 		return
 	}
 

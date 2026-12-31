@@ -27,7 +27,15 @@ is deliberately left as published.
 before replacing any containers. Run the candidate panel's doctor before
 startup and check SQLite integrations for 64-bit service IDs.
 
+### Added
+
+- The certificate alert now also fires when a served certificate is close to
+  expiry and has not been renewed.
+
 ### Security
+
+- Manual certificate import refuses expired certificates and ones that do not
+  cover the linked host, and stores certificate blocks only.
 
 - The tunnel installer is not served when `APP_URL` holds characters a shell
   would interpret.
@@ -239,6 +247,8 @@ startup and check SQLite integrations for 64-bit service IDs.
   now receives the group's existing routes (within its route capacity).
 - A Caddy node restarted between two health probes gets its config back within
   about 30 seconds instead of at the next 5-minute drift check.
+- DNS steering matches IPv6 addresses regardless of how they were typed.
+
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
