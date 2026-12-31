@@ -37,9 +37,15 @@
   </section>
 
   <!-- Groups -->
+  {{if .Groups}}
+  <div class="hpg-toolbar">
+    {{template "local_filter" (dict "Lang" $.Lang "ID" "access-groups" "Label" "locallist.access_groups")}}
+  </div>
+  {{end}}
+  <div id="access-groups-rows" class="space-y-6">
   {{range .Groups}}
   {{$gid := .ID}}
-  <section class="r-card">
+  <section class="r-card" data-filter-text="{{.Name}} {{.Description}} {{if .ClientID.Valid}}{{.ClientName}}{{else}}Global{{end}}{{range .Members}} {{.Email}} {{.Name}}{{end}}">
     <div class="flex items-start justify-between gap-3">
       <div>
         <h3 class="t-h3">{{.Name}}
@@ -96,6 +102,7 @@
     </div>
   </section>
   {{end}}
+  </div>
 
 </div>
 {{end}}
