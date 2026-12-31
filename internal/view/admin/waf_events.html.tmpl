@@ -1,59 +1,49 @@
 {{define "waf_events"}}
 {{$filtered := or .Filter.Severity .Filter.Action .Filter.Host .Filter.RemoteIP .Filter.RuleID (gt .Filter.RouteID 0) (not .Filter.From.IsZero) (not .Filter.To.IsZero)}}
-<div class="space-y-4">
-  <div class="flex items-center justify-between gap-4">
+<div class="r-stack">
+  <div class="r-page-head !mb-0">
     <div>
-      <p class="t-eyebrow">Security</p>
-      <h2 class="t-h2 flex items-center gap-2">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" style="color:rgb(var(--danger))" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-        </svg>
-        WAF events
-      </h2>
-      <p class="t-caption mt-0.5">Firewall rule matches and blocked requests across all hosts</p>
+      <h1 class="t-h1">WAF events</h1>
+      <p>Firewall rule matches and blocked requests across all hosts</p>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="r-page-actions">
       <!-- Follows the route filter: a stale copy would delete events of every route. -->
       <div id="waf-clear">
       {{if .CanClear}}
       <form method="POST" action="/admin/waf/events/clear" class="inline" data-confirm="Permanently delete {{if gt .Filter.RouteID 0}}this route's{{else}}ALL{{end}} WAF events? This cannot be undone.">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         {{if gt .Filter.RouteID 0}}<input type="hidden" name="route_id" value="{{.Filter.RouteID}}">{{end}}
-        <button type="submit" class="r-btn-danger text-xs inline-flex items-center gap-1 cursor-pointer">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-          </svg>
-          Clear events
+        <button type="submit" class="r-btn-danger cursor-pointer">
+          {{icon "trash"}}Clear events
         </button>
       </form>
       {{end}}
       </div>
-      <a href="/admin/waf.json" target="_blank" class="r-btn-secondary text-xs">JSON</a>
+      <a href="/admin/waf.json" target="_blank" class="r-btn-ghost">JSON</a>
       <div class="relative" id="waf-export-wrap">
-        <button type="button" id="waf-btn-export" class="r-btn-secondary text-xs inline-flex items-center gap-1 cursor-pointer">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-            <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd"/>
-          </svg>
-          Export
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
-            <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/>
-          </svg>
-        </button>
-        <div id="waf-export-menu" class="hidden absolute right-0 mt-1 w-36 rounded-xl shadow-lg r-card z-20 py-1 !p-1">
-          <a id="waf-export-csv" href="#" class="block px-3 py-1.5 rounded-lg text-xs t-body hover:bg-[rgb(var(--surface-2))] transition-colors">Export CSV</a>
-          <a id="waf-export-json" href="#" class="block px-3 py-1.5 rounded-lg text-xs t-body hover:bg-[rgb(var(--surface-2))] transition-colors">Export JSON</a>
+        <button type="button" id="waf-btn-export" class="r-btn-secondary cursor-pointer">
+          {{icon "download"}}Export
+          {{icon "chevron-down"}}</button>
+        <div id="waf-export-menu" class="hidden absolute right-0 mt-1 w-40 r-card z-30 !p-1">
+          <a id="waf-export-csv" href="#" class="r-menu-item">Export CSV</a>
+          <a id="waf-export-json" href="#" class="r-menu-item">Export JSON</a>
         </div>
       </div>
     </div>
   </div>
 
   {{if .Error}}
-  <div class="r-card text-sm" style="border-color:rgb(var(--danger));color:rgb(var(--danger))">{{.Error}}</div>
+  <div class="r-callout r-callout-danger">{{.Error}}</div>
   {{end}}
 
   <!-- Only the rule ID is a "contains" match; exact fields apply on change. -->
-  <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-card hpg-toolbar" role="search" data-live="#waf-clear,#waf-list">
-    <input type="search" name="rule_id" placeholder="{{T .Lang "list.rule_id_contains"}}" aria-label="{{T .Lang "list.rule_id_contains"}}" value="{{.Filter.RuleID}}" class="r-input">
+  <section class="r-table-card">
+  <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-toolbar" role="search" data-live="#waf-clear,#waf-list">
+    <label class="r-search">{{icon "search"}}<input type="search" name="rule_id" placeholder="{{T .Lang "list.rule_id_contains"}}" aria-label="{{T .Lang "list.rule_id_contains"}}" value="{{.Filter.RuleID}}" class="r-input"></label>
+    <div class="r-toolbar-end">
+      <details class="r-filters" data-menu>
+        <summary class="r-btn-ghost">{{icon "filter"}}{{T .Lang "hosts.filters"}}</summary>
+        <div class="r-filters-panel max-h-[70vh] overflow-y-auto">
     <select name="severity" aria-label="{{T .Lang "list.severity"}}" class="r-select cursor-pointer">
       <option value="">{{T .Lang "list.all_severities"}}</option>
       {{range $s := (slice "low" "medium" "high" "critical")}}
@@ -69,20 +59,24 @@
     <input type="text" name="host" placeholder="{{T .Lang "list.host_exact"}}" aria-label="{{T .Lang "list.host_exact"}}" value="{{.Filter.Host}}" class="r-input" data-live-change>
     <input type="text" name="remote_ip" placeholder="{{T .Lang "list.ip_exact"}}" aria-label="{{T .Lang "list.ip_exact"}}" value="{{.Filter.RemoteIP}}" class="r-input" data-live-change>
     <input type="number" name="route_id" placeholder="{{T .Lang "list.route_id"}}" aria-label="{{T .Lang "list.route_id"}}" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input" data-live-change>
-    <label class="t-caption flex items-center gap-2">{{T .Lang "list.from"}} <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
-    <label class="t-caption flex items-center gap-2">{{T .Lang "list.to"}} <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <label class="r-field">{{T .Lang "list.from"}} <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <label class="r-field">{{T .Lang "list.to"}} <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
     <select name="limit" aria-label="{{T .Lang "list.per_page_label"}}" class="r-select cursor-pointer">
       {{range $n := (slice 25 50 100 200 500)}}
       <option value="{{$n}}" {{if eq $.Filter.Limit $n}}selected{{end}}>{{$n}} {{T $.Lang "list.per_page"}}</option>
       {{end}}
     </select>
-    <div class="hpg-toolbar-end flex items-center gap-2">
-      <button type="submit" class="r-btn-secondary cursor-pointer">{{T .Lang "list.filter"}}</button>
-      <a href="/admin/waf" class="r-btn-ghost">{{T .Lang "list.clear"}}</a>
+          <div class="flex justify-end gap-2">
+            <a href="/admin/waf" class="r-btn-ghost r-btn-sm">{{T .Lang "list.clear"}}</a>
+            <button type="submit" class="r-btn-primary r-btn-sm">{{T .Lang "list.filter"}}</button>
+          </div>
+        </div>
+      </details>
     </div>
   </form>
+  </section>
 
-  <div id="waf-list" class="space-y-4">
+  <div id="waf-list" class="r-stack">
   {{if .Entries}}
   <div class="flex flex-wrap gap-2">
     <span id="waf-chip-total" class="r-pill r-pill-neutral">{{.Total}} total{{if gt .TotalPgs 1}} · {{len .Entries}} shown{{end}}</span>
@@ -93,12 +87,9 @@
   {{end}}
 
   {{if and .RouteDomain (gt .Filter.RouteID 0)}}
-  <div class="flex items-center gap-2 text-xs">
-    <span class="r-pill r-pill-info inline-flex items-center gap-1.5 font-mono">
-      <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
-      </svg>
-      Filtered to: {{.RouteDomain}}
+  <div class="flex items-center gap-2 t-small">
+    <span class="r-pill r-pill-info font-mono">
+      {{icon "filter"}}Filtered to: {{.RouteDomain}}
     </span>
     <a href="/admin/waf" class="t-muted hover:text-[rgb(var(--danger))] transition-colors">clear ×</a>
   </div>
@@ -107,24 +98,20 @@
   {{if not .Entries}}
   <div class="r-empty">
     <div class="r-empty-icon">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-      </svg>
-    </div>
+      {{icon "shield"}}</div>
     {{if $filtered}}
-    <h3 class="t-h3">{{T .Lang "list.no_match"}}</h3>
+    <h2 class="t-h3">{{T .Lang "list.no_match"}}</h2>
     <p class="t-small">{{T .Lang "list.no_match_hint"}}</p>
     {{else}}
-    <h3 class="t-h3">No WAF events yet</h3>
+    <h2 class="t-h3">No WAF events yet</h2>
     <p class="t-small">Events appear once the WAF module emits them.</p>
     {{end}}
   </div>
-  {{end}}
-
+  {{else}}
   <!-- Events table -->
-  <section class="r-card !p-0 overflow-hidden">
+  <section class="r-table-card">
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr>
             <th>Time</th>
@@ -136,41 +123,41 @@
             <th>URI</th>
             <th>Message</th>
             <th>Status</th>
-            <th class="text-right"></th>
+            <th class="w-px"></th>
           </tr>
         </thead>
         <tbody>
           {{range .Entries}}
           <tr class="{{if .Suppressed}}opacity-50{{end}}">
-            <td class="font-mono text-xs tabular-nums whitespace-nowrap">{{localTime .TS "2006-01-02 15:04:05"}}</td>
-            <td>
+            <td class="r-cell-main font-mono tnum whitespace-nowrap">{{localTime .TS "2006-01-02 15:04:05"}}</td>
+            <td data-label="Severity"><span>
               {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">{{.Severity}}</span>
               {{else if eq .Severity "high"}}<span class="r-pill r-pill-danger">{{.Severity}}</span>
               {{else if eq .Severity "medium"}}<span class="r-pill r-pill-warning">{{.Severity}}</span>
               {{else}}<span class="r-pill r-pill-info">{{.Severity}}</span>
               {{end}}
+            </span></td>
+            <td data-label="Action"><span>
+              {{if eq .Action "blocked"}}<span class="r-tag is-warning">{{.Action}}</span>
+              {{else}}<span class="r-tag">{{.Action}}</span>
+              {{end}}</span>
             </td>
-            <td>
-              {{if eq .Action "blocked"}}<span class="r-pill r-pill-danger">{{.Action}}</span>
-              {{else}}<span class="r-pill r-pill-info">{{.Action}}</span>
-              {{end}}
-            </td>
-            <td class="font-mono text-xs max-w-[10rem] truncate" title="{{.RuleID}}">{{.RuleID}}</td>
-            <td class="font-mono text-xs whitespace-nowrap">
+            <td class="font-mono max-w-[10rem] truncate" data-label="Rule ID" title="{{.RuleID}}">{{.RuleID}}</td>
+            <td class="font-mono whitespace-nowrap" data-label="Remote IP"><span>
               {{.RemoteIP}}
-              {{with index $.ASNS .RemoteIP}}<br><span class="t-caption">{{.}}</span>{{end}}
-            </td>
-            <td class="font-mono text-xs max-w-[10rem] truncate" title="{{.Host}}">{{.Host}}</td>
-            <td class="font-mono text-xs max-w-xs truncate" title="{{.URI}}">{{.URI}}</td>
-            <td class="text-xs max-w-xs truncate" title="{{.Message}}">{{.Message}}</td>
-            <td class="whitespace-nowrap">
+              {{with index $.ASNS .RemoteIP}}<br><span class="r-sub">{{.}}</span>{{end}}
+            </span></td>
+            <td class="font-mono max-w-[10rem] truncate" data-label="Host" title="{{.Host}}">{{.Host}}</td>
+            <td class="font-mono max-w-xs truncate" data-label="URI" title="{{.URI}}">{{.URI}}</td>
+            <td class="max-w-xs truncate" data-label="Message" title="{{.Message}}">{{.Message}}</td>
+            <td class="whitespace-nowrap" data-label="Status"><span>
               {{if .Suppressed}}<span class="r-pill r-pill-neutral">suppressed</span>
               {{else if .AcknowledgedAt.Valid}}<span class="r-pill r-pill-neutral">acked</span>
               {{end}}
-            </td>
-            <td class="text-right whitespace-nowrap">
+            </span></td>
+            <td class="r-cell-end text-right whitespace-nowrap">
               <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="waf-act-{{.ID}}">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01"/></svg>
+                {{icon "more"}}
               </button>
               <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if not .AcknowledgedAt.Valid}}
@@ -200,24 +187,16 @@
         </tbody>
       </table>
     </div>
-    {{if .Entries}}
-    <div class="px-4 py-2 border-t" style="border-color:rgb(var(--border))">
-      {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
-    </div>
-    {{end}}
+    {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
   </section>
+  {{end}}
 
   <!-- Active suppressions -->
   {{if .Suppressions}}
-  <section class="r-card space-y-3">
-    <h3 class="t-h3 flex items-center gap-2">
-      <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color:rgb(var(--warning))" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
-      </svg>
-      Active rule suppressions
-    </h3>
+  <section class="r-table-card">
+    <div class="r-toolbar"><h2 class="t-h3">Active rule suppressions</h2></div>
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr>
             <th>Rule ID</th>
@@ -231,22 +210,19 @@
         <tbody>
           {{range .Suppressions}}
           <tr>
-            <td class="font-mono text-xs max-w-[12rem] truncate" title="{{.RuleID}}">{{.RuleID}}</td>
-            <td>
+            <td class="r-cell-main font-mono max-w-[12rem] truncate" title="{{.RuleID}}">{{.RuleID}}</td>
+            <td data-label="Scope">
               {{if .RouteID.Valid}}route {{.RouteID.Int64}}{{else}}<span class="r-pill r-pill-neutral">global</span>{{end}}
             </td>
-            <td class="max-w-xs truncate" title="{{.Reason}}">{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
-            <td class="whitespace-nowrap tabular-nums">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}permanent{{end}}</td>
-            <td class="font-mono text-xs tabular-nums whitespace-nowrap">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
-            <td>
+            <td class="max-w-xs truncate" data-label="Reason" title="{{.Reason}}">{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
+            <td class="whitespace-nowrap tnum" data-label="Expires">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}permanent{{end}}</td>
+            <td class="font-mono tnum whitespace-nowrap" data-label="Created">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
+            <td class="r-cell-end">
               <form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="inline" data-confirm="Delete this suppression?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 {{if .RouteID.Valid}}<input type="hidden" name="route_id" value="{{.RouteID.Int64}}">{{end}}
-                <button type="submit" class="r-btn-danger text-xs inline-flex items-center gap-1 cursor-pointer">
-                  <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-                  </svg>
-                  Delete
+                <button type="submit" class="r-btn-danger r-btn-sm cursor-pointer">
+                  {{icon "trash"}}Delete
                 </button>
               </form>
             </td>
@@ -261,35 +237,30 @@
   </div>
 
   <!-- Suppress rule modal -->
-  <div id="waf-suppress-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center" style="background:rgba(0,0,0,0.45)">
-    <div class="r-card rounded-2xl shadow-xl w-full max-w-md space-y-4 !p-6">
-      <h3 class="t-h3 flex items-center gap-2">
-        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" style="color:rgb(var(--warning))" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
-        </svg>
-        Suppress WAF rule
-      </h3>
+  <div id="waf-suppress-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 r-scrim">
+    <div class="r-dialog space-y-4" role="dialog" aria-modal="true">
+      <h2 class="t-h2">Suppress WAF rule</h2>
       <form method="POST" action="/admin/waf/suppress" class="space-y-3">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <div class="flex flex-col gap-1">
-          <label class="t-caption">Rule ID</label>
-          <input type="text" name="rule_id" id="waf-suppress-rule-id" required class="r-input text-xs font-mono">
+        <div class="r-field">
+          <label class="r-label">Rule ID</label>
+          <input type="text" name="rule_id" id="waf-suppress-rule-id" required class="r-input font-mono">
         </div>
-        <div class="flex flex-col gap-1">
-          <label class="t-caption">Route ID (leave blank for global)</label>
-          <input type="number" name="route_id" id="waf-suppress-route-id" min="0" class="r-input text-xs font-mono">
+        <div class="r-field">
+          <label class="r-label">Route ID (leave blank for global)</label>
+          <input type="number" name="route_id" id="waf-suppress-route-id" min="0" class="r-input font-mono">
         </div>
-        <div class="flex flex-col gap-1">
-          <label class="t-caption">Reason</label>
-          <input type="text" name="reason" maxlength="255" placeholder="False positive - internal scanner" class="r-input text-xs">
+        <div class="r-field">
+          <label class="r-label">Reason</label>
+          <input type="text" name="reason" maxlength="255" placeholder="False positive - internal scanner" class="r-input">
         </div>
-        <div class="flex flex-col gap-1">
-          <label class="t-caption">Expires (blank = permanent)</label>
-          <input type="date" name="expires_at" class="r-input text-xs">
+        <div class="r-field">
+          <label class="r-label">Expires (blank = permanent)</label>
+          <input type="date" name="expires_at" class="r-input">
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" data-action="waf-hide-suppress" class="r-btn-secondary text-xs cursor-pointer">Cancel</button>
-          <button type="submit" class="r-btn-primary text-xs cursor-pointer" style="background:rgb(var(--warning))">Suppress rule</button>
+          <button type="button" data-action="waf-hide-suppress" class="r-btn-secondary cursor-pointer">Cancel</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">Suppress rule</button>
         </div>
       </form>
     </div>
