@@ -91,10 +91,10 @@
   {{if .Countries}}
   <div class="space-y-2">
     {{range .Countries}}
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-2 sm:gap-3">
       <span class="shrink-0" style="width:18px">{{flag .Code}}</span>
       <span class="shrink-0 w-9 px-1 py-0.5 rounded-md t-caption font-mono font-bold text-center tabular-nums" style="background:rgb(var(--accent)/.15);color:rgb(var(--accent))">{{.Code}}</span>
-      <span class="shrink-0 w-36 truncate t-small font-medium" style="color:rgb(var(--text))">{{.Name}}</span>
+      <span class="shrink-0 w-24 sm:w-36 truncate t-small font-medium" style="color:rgb(var(--text))">{{.Name}}</span>
       <div class="flex-1 h-2 rounded-full overflow-hidden" style="background:rgb(var(--surface-2))">
         <div class="h-full rounded-full" style="width:{{printf "%.1f" .BarPercent}}%;background:rgb(var(--accent))"></div>
       </div>
@@ -106,9 +106,9 @@
   {{end}}
 
   {{if .UnknownCount}}
-  <div class="{{if .Countries}}mt-4 pt-4{{end}} flex items-center gap-3" style="{{if .Countries}}border-top:1px solid rgb(var(--border)){{end}}">
+  <div class="{{if .Countries}}mt-4 pt-4{{end}} flex items-center gap-2 sm:gap-3" style="{{if .Countries}}border-top:1px solid rgb(var(--border)){{end}}">
     <span class="shrink-0 w-9 px-1 py-0.5 rounded-md t-caption font-mono font-bold text-center" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">?</span>
-    <span class="shrink-0 w-36 truncate t-small font-medium" style="color:rgb(var(--muted))">Unknown location</span>
+    <span class="shrink-0 w-24 sm:w-36 truncate t-small font-medium" style="color:rgb(var(--muted))">Unknown location</span>
     <div class="flex-1"></div>
     <span class="shrink-0 w-20 text-right t-small tabular-nums" style="color:rgb(var(--muted))">{{.UnknownCount}}</span>
     <span class="shrink-0 w-14 text-right t-caption tabular-nums" style="color:rgb(var(--muted))">{{printf "%.1f" .UnknownPercent}}%</span>

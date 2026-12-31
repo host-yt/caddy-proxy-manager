@@ -12,7 +12,7 @@
     {{end}}
 
     <!-- Search row -->
-    <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-[rgb(var(--border))]">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-[rgb(var(--border))]">
       <form method="GET" action="/admin/api-keys" class="hpg-toolbar flex-1" role="search" data-live="#ak-list,#ak-query">
         {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
         {{if .ViewAll}}<input type="hidden" name="all" value="1">{{end}}

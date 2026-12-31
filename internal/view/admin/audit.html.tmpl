@@ -1,6 +1,6 @@
 {{define "audit"}}
 <!-- Entity filter tab bar -->
-<nav class="r-segment mb-4" role="tablist">
+<nav class="r-segment mb-4 flex-wrap max-w-full" role="tablist">
   <a href="/admin/audit" class="r-segment-item {{if eq .Filter ""}}is-active{{end}}">All</a>
   <a href="/admin/audit?entity=auth" class="r-segment-item {{if eq .Filter "auth"}}is-active{{end}}">Auth</a>
   <a href="/admin/audit?entity=plan" class="r-segment-item {{if eq .Filter "plan"}}is-active{{end}}">Plans</a>

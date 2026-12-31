@@ -322,6 +322,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- **Redesigned lists** in the admin panel and client portal: hosts are grouped
+  by domain, lists filter while you type, dropdowns are searchable, countries
+  show flags, and the tables fit phone screens better.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is
