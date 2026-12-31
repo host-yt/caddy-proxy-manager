@@ -131,7 +131,7 @@
 
   <section class="r-card !p-0 overflow-hidden">
     <div id="hosts-bulk-bar"{{if not .Hosts}} hidden{{end}}>
-    <div class="px-5 py-3 flex flex-wrap items-center gap-2 text-xs" style="border-bottom:1px solid rgb(var(--border))">
+    <div class="px-5 py-3 hpg-toolbar text-xs" style="border-bottom:1px solid rgb(var(--border))">
       <span class="t-eyebrow">Bulk action</span>
       <select id="hosts-bulk-select" class="r-select text-xs">
         <option value="disable">Disable selected</option>
@@ -207,7 +207,7 @@
       <tbody data-zone="{{.Name}}">
         <tr>
           <td colspan="6" class="!p-0">
-            <div class="hpg-group-head" style="padding-left:1.25rem">
+            <div class="hpg-group-head" style="padding-left:.75rem">
               <input type="checkbox" data-zone-check class="rounded cursor-pointer" title="{{T $.Lang "hosts.zone_select"}}" aria-label="{{T $.Lang "hosts.zone_select"}}: {{.Name}}">
               <button type="button" class="hpg-group-toggle" data-zone-toggle aria-expanded="true">
                 <svg class="hpg-group-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
