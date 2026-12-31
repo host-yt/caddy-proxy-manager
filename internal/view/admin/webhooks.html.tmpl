@@ -12,6 +12,11 @@
       <h2 class="t-h3" style="color:rgb(var(--text))">Endpoints</h2>
       <p class="t-small mt-1" style="color:rgb(var(--muted))">Events POSTed as JSON with HMAC-SHA256 in <code>X-HPG-Signature</code>. Supported event types: <code>route.created</code>, <code>route.active</code>, <code>route.failed</code>, <code>node.joined</code>, <code>node.approved</code>, <code>node.down</code>, <code>cert.issued</code>, <code>backup.success</code>, <code>backup.failed</code>. Use <code>*</code> for all, or a pattern like <code>route.*</code>.</p>
     </div>
+    {{if .Endpoints}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "webhooks" "Label" "locallist.webhooks")}}
+    </div>
+    {{end}}
     <div class="overflow-x-auto">
       <table class="r-table w-full text-sm">
         <thead>
@@ -25,9 +30,9 @@
             <th class="text-right"></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="webhooks-rows">
           {{range .Endpoints}}
-          <tr>
+          <tr data-filter-text="{{.Name}} {{.URL}} {{.Events}} {{.LastDelivStatus}}{{if not .Enabled}} disabled{{end}}">
             <td class="font-medium">{{.Name}}</td>
             <td class="t-small"><code>{{.URL}}</code></td>
             <td class="t-small" style="color:rgb(var(--muted))">{{.Events}}</td>
@@ -95,6 +100,11 @@
     <div class="p-5" style="border-bottom:1px solid rgb(var(--border))">
       <h2 class="t-h3" style="color:rgb(var(--text))">Recent deliveries</h2>
     </div>
+    {{if .Deliveries}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "deliveries" "Label" "locallist.deliveries")}}
+    </div>
+    {{end}}
     <div class="overflow-x-auto">
       <table class="r-table w-full text-sm">
         <thead>
@@ -110,9 +120,9 @@
             <th></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="deliveries-rows">
           {{range .Deliveries}}
-          <tr>
+          <tr data-filter-text="{{.ID}} {{.EndpointID}} {{.EventType}} {{.Status}}{{if .HTTPCode}} {{.HTTPCode}}{{end}} {{.LastError}}">
             <td class="tabular-nums">{{.ID}}</td>
             <td>{{.EndpointID}}</td>
             <td class="t-small">{{.EventType}}</td>

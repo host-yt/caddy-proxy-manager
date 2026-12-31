@@ -155,9 +155,15 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
 
 <div class="space-y-6">
   <section class="r-card p-0 overflow-hidden">
+    {{if .Nodes}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "nodes" "Label" "locallist.nodes")}}
+    </div>
+    {{end}}
     <!-- Bulk toolbar: shown only when checkboxes are checked. -->
     <div id="nodes-bulk-bar" class="hidden px-5 py-3 border-b border-[rgb(var(--border))] flex items-center gap-2">
       <span class="t-eyebrow">Bulk action</span>
+      <span id="nodes-bulk-count" class="t-caption tabular-nums"></span>
       <select id="nodes-bulk-select" class="r-select text-xs">
         <option value="">- action -</option>
         <option value="approve">Approve</option>
@@ -170,7 +176,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
       <table class="r-table">
         <thead>
           <tr>
-            <th class="pl-4 pr-2 py-2 w-8"><input type="checkbox" id="nodes-check-all" class="rounded cursor-pointer"></th>
+            <th class="pl-4 pr-2 py-2 w-8"><input type="checkbox" id="nodes-check-all" data-check-all="ids" aria-label="{{T (or .Lang "en") "locallist.select_all"}}" class="rounded cursor-pointer"></th>
             <th>Name</th>
             <th>Admin URL</th>
             <th>Public</th>
@@ -184,9 +190,9 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
             <th></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="nodes-rows">
           {{range .Nodes}}
-          <tr>
+          <tr id="node-row-{{.ID}}" data-filter-text="{{.Name}} {{.APIURL}} {{.PublicHostname}} {{.PublicIP}} {{.GroupName}} {{.Health}}{{if not .Enabled}} disabled{{end}} {{.Fingerprint}}{{if .HasWAF}} WAF{{end}}{{if .HasGeoIP}} GeoIP{{end}}{{if .HasRateLimit}} RL{{end}}{{if .HasL4}} L4{{end}}{{if eq .PSKState "active"}} PSK{{else if eq .PSKState "pending"}} PSK pending{{end}}{{if .AllowUnauthAdmin}} unauthenticated admin API legacy{{end}} {{.CaddyVersion}}">
             <td class="pl-4 pr-2 py-2"><input type="checkbox" name="ids" value="{{.ID}}" class="nodes-row-check rounded cursor-pointer"></td>
             <td class="font-medium">{{.Name}}</td>
             <td><code class="text-xs">{{.APIURL}}</code></td>
@@ -277,8 +283,8 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
             </td>
           </tr>
           {{if .TunnelEnabled}}
-          <tr style="background:rgb(var(--surface-2)/0.4)">
-            <td colspan="11" class="px-4 pb-2 pt-1">
+          <tr data-filter-with="node-row-{{.ID}}" style="background:rgb(var(--surface-2)/0.4)">
+            <td colspan="12" class="px-4 pb-2 pt-1">
               <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="font-medium t-caption">WG tunnel:</span>
                 {{if .TunnelMTU.Valid}}
@@ -329,7 +335,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
           </tr>
           {{end}}
           {{else}}
-          <tr><td colspan="11" class="px-4 py-8 text-center t-caption">No nodes yet.</td></tr>
+          <tr><td colspan="12" class="px-4 py-8 text-center t-caption">No nodes yet.</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -495,13 +501,14 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
     function updateBar(){
       var n = rowChecks().filter(function(c){ return c.checked; }).length;
       if (bar) bar.classList.toggle('hidden', n === 0);
+      var count = document.getElementById('nodes-bulk-count');
+      if (count) count.textContent = (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', n);
     }
-    if (allChk) {
-      allChk.addEventListener('change', function(){
-        rowChecks().forEach(function(c){ c.checked = allChk.checked; });
-        updateBar();
-      });
-    }
+    // The shared data-check-all handler sets the rows and skips filtered ones.
+    if (allChk) allChk.addEventListener('change', updateBar);
+    // Rows that come back after filtering are unchecked, so "all" no longer holds.
+    var search = document.querySelector('[data-filter-rows="#nodes-rows"]');
+    if (search) search.addEventListener('input', function(){ if (allChk) allChk.checked = false; });
     rowChecks().forEach(function(c){
       c.addEventListener('change', function(){
         if (!c.checked && allChk) allChk.checked = false;

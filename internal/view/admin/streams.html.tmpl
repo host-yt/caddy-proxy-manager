@@ -19,6 +19,11 @@
   </div>
 
   <section class="r-card !p-0 overflow-hidden">
+    {{if .Streams}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "streams" "Label" "locallist.streams")}}
+    </div>
+    {{end}}
     <div class="overflow-x-auto">
       <table class="r-table">
         <thead>
@@ -33,9 +38,9 @@
             <th></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="streams-rows">
           {{range .Streams}}
-          <tr>
+          <tr data-filter-text="{{.Protocol}} :{{.ListenPort}} {{.BackendIP}}:{{.UpstreamPort}} {{if .MatchMode}}{{.MatchMode}}{{else}}any{{end}} {{if .LBPolicy}}{{.LBPolicy}}{{else}}round_robin{{end}} {{.NodeName}} {{.Status}}{{if .Quarantined}} {{.QuarantineReason}}{{end}}">
             <td class="font-mono uppercase font-medium">{{.Protocol}}</td>
             <td class="font-mono">:{{.ListenPort}}</td>
             <td class="font-mono text-[rgb(var(--muted))]">{{.BackendIP}}:{{.UpstreamPort}}</td>
@@ -273,3 +278,8 @@
 })();
 </script>
 {{end}}
+
+{{/* Instant filter for a list that is already on the page. The rows live in
+     #<ID>-rows; Label is an i18n key. Put it inside an hpg-toolbar. */}}
+{{define "local_filter"}}<input type="search" class="r-input" autocomplete="off" placeholder="{{T (or .Lang "en") .Label}}" aria-label="{{T (or .Lang "en") .Label}}" data-filter-rows="#{{.ID}}-rows" data-filter-count="#{{.ID}}-count">
+  <span id="{{.ID}}-count" class="t-caption tabular-nums" role="status"></span>{{end}}

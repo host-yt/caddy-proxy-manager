@@ -47,7 +47,14 @@
   {{end}}
   {{end}}
 
-  <div class="r-card !p-0 overflow-x-auto">
+  <div class="r-card !p-0 overflow-hidden">
+    {{if .Tunnels}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "tunnels" "Label" "locallist.tunnels")}}
+      {{if ge (len .Tunnels) 500}}<span class="t-caption">{{T .Lang "locallist.newest_500"}}</span>{{end}}
+    </div>
+    {{end}}
+    <div class="overflow-x-auto">
     <table class="r-table">
       <thead>
         <tr>
@@ -63,9 +70,9 @@
           <th class="text-right"></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="tunnels-rows">
       {{range .Tunnels}}
-        <tr>
+        <tr id="tunnel-row-{{.ID}}" data-filter-text="{{.Name}}{{if .PeerGroupID}} HA{{end}} {{.ClientEmail}} {{.NodeName}} {{.AssignedIP}} {{.Endpoint}} {{if eq .Status "pending"}}pending install{{else}}{{.Status}}{{end}} {{if .Healthy}}connected{{else if eq .Status "active"}}stale{{end}}">
           <td class="whitespace-nowrap">
             <span class="t-body font-medium">{{.Name}}</span>
             {{if .PeerGroupID}}<span class="r-pill r-pill-info ml-1" style="font-size:10px;padding:1px 6px">HA</span>{{end}}
@@ -125,7 +132,7 @@
           </td>
         </tr>
         <!-- Inline bandwidth panel, hidden by default, revealed by "bandwidth" button. -->
-        <tr id="hpg-bw-row-{{.ID}}" class="hidden">
+        <tr id="hpg-bw-row-{{.ID}}" class="hidden" data-filter-with="tunnel-row-{{.ID}}">
           <td colspan="10" class="px-4 py-4" style="background:rgb(var(--surface-2)/.5)">
             <div class="flex items-center justify-between mb-3 gap-3">
               <span class="t-small font-medium">Bandwidth &middot; <span class="font-mono">{{.Name}}</span></span>
@@ -163,6 +170,7 @@
       {{end}}
       </tbody>
     </table>
+    </div>
   </div>
 </div>
 

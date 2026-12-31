@@ -5,7 +5,14 @@
     <p class="t-small mt-1" style="color:rgb(var(--muted))">Per-domain certificate status. Caddy issues + renews via ACME on-demand. "Certificate" and "Expires" show what the node actually serves, checked by a TLS handshake from the panel; "renew" forces a DNS re-check + node re-push.</p>
   </div>
 
-  <div class="r-card overflow-x-auto !p-0">
+  <div class="r-card overflow-hidden !p-0">
+    {{if .Certs}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "certs" "Label" "locallist.certs")}}
+      {{if ge (len .Certs) 500}}<span class="t-caption">{{T .Lang "locallist.first_500"}}</span>{{end}}
+    </div>
+    {{end}}
+    <div class="overflow-x-auto">
     <table class="r-table">
       <thead>
         <tr>
@@ -20,9 +27,9 @@
           <th class="text-right"></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="certs-rows">
       {{range .Certs}}
-        <tr>
+        <tr data-filter-text="{{.Domain}} {{.Status}} {{.CertStatus}} {{.NodeName}} {{.NodeHost}} {{.ClientEmail}}">
           <td class="font-mono t-small">{{.Domain}}</td>
           <td>
             {{if .SSLEnabled}}<span class="r-pill r-pill-success">on</span>{{else}}<span class="r-pill r-pill-neutral">off</span>{{end}}
@@ -67,6 +74,7 @@
       {{end}}
       </tbody>
     </table>
+    </div>
   </div>
 </div>
 {{end}}

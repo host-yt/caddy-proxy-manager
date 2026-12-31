@@ -6,7 +6,7 @@
   {{end}}
 
   <!-- Imported cert list -->
-  <div class="r-card overflow-x-auto !p-0">
+  <div class="r-card overflow-hidden !p-0">
     <div class="px-5 py-4 flex items-center justify-between" style="border-bottom:1px solid rgb(var(--border))">
       <div>
         <h2 class="t-h3">Manually imported certificates <span class="t-small font-normal" style="color:rgb(var(--muted))">({{.Total}})</span></h2>
@@ -14,17 +14,20 @@
       </div>
     </div>
     <!-- Filter bar -->
-    <div class="px-5 py-3 flex flex-wrap items-center gap-2" style="border-bottom:1px solid rgb(var(--border))">
-      <input type="search" id="cert-search" placeholder="Name or common name..."
-             class="r-input" style="width:13rem">
-      <select id="cert-status" class="r-select">
+    {{if .Certs}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      <input type="search" id="cert-search" autocomplete="off" placeholder="{{T .Lang "locallist.manual_certs"}}"
+             aria-label="{{T .Lang "locallist.manual_certs"}}" class="r-input">
+      <select id="cert-status" aria-label="{{T .Lang "locallist.status"}}" class="r-select">
         <option value="">All</option>
         <option value="valid">Valid</option>
         <option value="expiring">Expiring Soon</option>
         <option value="expired">Expired</option>
       </select>
-      <span id="cert-filter-count" class="t-caption" style="color:rgb(var(--muted))"></span>
+      <span id="cert-filter-count" class="t-caption tabular-nums" role="status"></span>
     </div>
+    {{end}}
+    <div class="overflow-x-auto">
     <table class="r-table">
       <thead>
         <tr>
@@ -91,6 +94,7 @@
       {{end}}
       </tbody>
     </table>
+    </div>
   </div>
 
   <!-- Replace modal - shown only when operator clicks "replace" on an expiring/expired cert -->

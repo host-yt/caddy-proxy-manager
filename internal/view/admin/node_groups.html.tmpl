@@ -38,6 +38,11 @@
       </div>
       <span class="icon-chip text-sm font-semibold" style="min-width:2rem;height:2rem;border-radius:9999px">{{len .Groups}}</span>
     </div>
+    {{if .Groups}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "node-groups" "Label" "locallist.node_groups")}}
+    </div>
+    {{end}}
     <div class="overflow-x-auto">
       <table class="r-table">
         <thead>
@@ -49,9 +54,9 @@
             <th class="text-right">Actions</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="node-groups-rows">
           {{range .Groups}}
-          <tr>
+          <tr id="ng-row-{{.ID}}" data-filter-text="{{.Name}} {{if eq .Mode "active_active"}}active-active{{else}}{{.Mode}}{{end}}">
             <td class="font-medium">{{.Name}}</td>
             <td>
               {{if eq .Mode "failover"}}
@@ -75,7 +80,7 @@
             </td>
           </tr>
           <!-- Inline edit row, hidden by default -->
-          <tr id="ng-edit-row-{{.ID}}" class="hidden" style="background:rgb(var(--surface-2)/0.5)">
+          <tr id="ng-edit-row-{{.ID}}" data-filter-with="ng-row-{{.ID}}" class="hidden" style="background:rgb(var(--surface-2)/0.5)">
             <td colspan="5" class="px-4 py-3">
               <form method="POST" action="/admin/node-groups/{{.ID}}/update" class="flex flex-wrap gap-3 items-end">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
