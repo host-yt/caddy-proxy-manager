@@ -29,3 +29,20 @@ func TestEdgeCIDRsReturnsCopy(t *testing.T) {
 		t.Fatal("EdgeCIDRs must not expose the backing array")
 	}
 }
+
+func TestAllEdge(t *testing.T) {
+	for _, tc := range []struct {
+		addrs []string
+		want  bool
+	}{
+		{[]string{"104.16.1.1", "2606:4700::1"}, true},
+		{[]string{"104.16.1.1", "203.0.113.7"}, false},
+		{[]string{"203.0.113.7"}, false},
+		{[]string{"not-an-ip"}, false},
+		{nil, false},
+	} {
+		if got := AllEdge(tc.addrs); got != tc.want {
+			t.Errorf("AllEdge(%v) = %v", tc.addrs, got)
+		}
+	}
+}

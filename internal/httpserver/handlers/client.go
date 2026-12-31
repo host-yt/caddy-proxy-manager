@@ -550,6 +550,7 @@ type clientRouteRow struct {
 	SvcStatus       string // parent service status
 	CertDaysLeft    int    // -1 = no manual cert, 0+ = days until expiry
 	DomainVerified  bool   // false => needs the _hpg-verify TXT proof before serving/cert
+	CFProxied       bool
 	VerifyToken     string // TXT value the owner must publish at _hpg-verify.<domain>
 }
 
@@ -607,7 +608,7 @@ func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
 	// build WHERE clause dynamically to support optional search filter
 	query := `SELECT r.id, r.domain, COALESCE(r.path_prefix,''), r.upstream_port, s.name, r.status, COALESCE(r.last_error,''), COALESCE(r.maintenance_mode,0), s.status,
 		        COALESCE(DATEDIFF(mc.not_after, NOW()), -1),
-		        COALESCE(r.domain_verified,0), COALESCE(r.verify_token,'')
+		        COALESCE(r.domain_verified,0), COALESCE(r.verify_token,''), r.dns_proxied * r.domain_verified
 		 FROM routes r JOIN services s ON s.id = r.service_id
 		 LEFT JOIN manual_certs mc ON mc.route_id = r.id
 		 WHERE s.client_id = ?`
@@ -624,7 +625,7 @@ func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var rr clientRouteRow
-			if err := rows.Scan(&rr.ID, &rr.Domain, &rr.PathPrefix, &rr.UpstreamPort, &rr.ServiceName, &rr.Status, &rr.LastError, &rr.MaintenanceMode, &rr.SvcStatus, &rr.CertDaysLeft, &rr.DomainVerified, &rr.VerifyToken); err == nil {
+			if err := rows.Scan(&rr.ID, &rr.Domain, &rr.PathPrefix, &rr.UpstreamPort, &rr.ServiceName, &rr.Status, &rr.LastError, &rr.MaintenanceMode, &rr.SvcStatus, &rr.CertDaysLeft, &rr.DomainVerified, &rr.VerifyToken, &rr.CFProxied); err == nil {
 				// Older failed rows may still contain the raw node admin URL.
 				switch rr.Status {
 				case "failed":

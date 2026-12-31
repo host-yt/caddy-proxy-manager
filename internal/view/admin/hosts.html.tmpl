@@ -111,8 +111,8 @@
       </tbody>
       {{else if or .Flat .Zone}}
       <tbody>
-        {{if .Flat}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "Flat" true)}}{{end}}
-        {{else}}{{range .Zones}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "Flat" false)}}{{end}}{{end}}{{end}}
+        {{if .Flat}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" $.CFTrusted "Flat" true)}}{{end}}
+        {{else}}{{range .Zones}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" $.CFTrusted "Flat" false)}}{{end}}{{end}}{{end}}
       </tbody>
       {{else}}
       {{range .Zones}}
@@ -132,7 +132,7 @@
             </div>
           </td>
         </tr>
-        {{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "Flat" false)}}{{end}}
+        {{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" $.CFTrusted "Flat" false)}}{{end}}
         {{if gt .Hidden 0}}
         <tr data-zone-more>
           <td colspan="6" class="text-center text-[13px]">
@@ -364,6 +364,8 @@
           </td>
           <td data-label="{{T $.Lang "hosts.col_status"}}">
             <button type="button" class="r-pill r-pill-dot r-pill-{{$s.Tone}}" data-hpg-act-btn="host-info-{{.RouteID}}" aria-expanded="false" aria-haspopup="dialog" title="{{T $.Lang "hosts.show_details"}}">{{T $.Lang $s.Label}}{{if $s.Note}} {{$s.Note}}{{end}}</button>
+            {{if .CFProxied}}<span class="r-pill r-pill-info" title="{{T $.Lang "cf.ssl"}}">{{T $.Lang "cf.badge"}}</span>
+            {{if not $.CFTrusted}}<a href="/admin/settings?tab=cloudflare" class="r-pill r-pill-warning" title="{{T $.Lang "cf.trust_off"}}">{{T $.Lang "cf.trust_link"}}</a>{{end}}{{end}}
             <div id="host-info-{{.RouteID}}" class="hpg-act-menu hpg-act-info" role="dialog" aria-label="{{T $.Lang "hosts.col_status"}}: {{.Domain}}">
               <dl class="r-dl">
                 <dt>{{T $.Lang "hosts.d_health"}}</dt>

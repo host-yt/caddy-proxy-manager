@@ -70,6 +70,7 @@
                 {{if ge .CertDaysLeft 0}}{{if le .CertDaysLeft 30}}
                 <span class="r-pill {{if le .CertDaysLeft 7}}r-pill-danger{{else}}r-pill-warning{{end}}" title="Manual cert expires in {{.CertDaysLeft}} days">cert {{.CertDaysLeft}}d</span>
                 {{end}}{{end}}
+                {{if .CFProxied}}<div class="mt-1 text-xs max-w-sm"><span class="r-pill r-pill-info">{{T $.Lang "cf.badge"}}</span> {{T $.Lang "cf.ssl"}}</div>{{end}}
                 {{if not .DomainVerified}}
                 <div class="r-callout r-callout-info mt-2 block max-w-sm text-start">
                   <strong>{{T $.Lang "portal.verify.title"}}</strong>

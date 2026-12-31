@@ -39,6 +39,7 @@ type hostRow struct {
 	BackendIP    string
 	Status       string // pending_dns / dns_ok / pending_ssl / active / failed / disabled
 	LastError    string
+	CFProxied    bool // DNS answers are Cloudflare edge addresses
 	SSL          bool
 	WebSocket    bool
 	ForceHTTPS   bool
@@ -106,6 +107,7 @@ type hostRow struct {
 
 type hostsData struct {
 	baseAdminData
+	CFTrusted       bool
 	Hosts           []hostRow
 	Total           int // total rows matching filters, across all pages
 	Q               string
@@ -292,6 +294,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 		scRows.Close()
 	}
 
+	d.CFTrusted = h.cloudflareTrusted(ctx)
 	if !d.Flat {
 		if err := h.loadHostZones(ctx, db, &d, whereSQL, args, seeAll); err != nil {
 			h.Logger.Error("hosts list zones", "err", err)
@@ -324,7 +327,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 // is the WHERE condition plus an optional ORDER BY / LIMIT.
 func (h *AdminHandlers) loadHostRows(ctx context.Context, db *sql.DB, tail string, args []any, seeAll bool) ([]hostRow, error) {
 	q := `SELECT r.id, r.domain, r.path_prefix, r.upstream_port,
-	             r.status, COALESCE(r.last_error,''),
+	             r.status, COALESCE(r.last_error,''), r.dns_proxied * r.domain_verified,
 	             r.ssl_enabled, r.websocket, r.force_https,
 	             r.kind, COALESCE(r.tag,''), r.updated_at,
 	             s.id, s.name, COALESCE(NULLIF(r.backend_ip_override,''), s.backend_ip),
@@ -368,7 +371,7 @@ func (h *AdminHandlers) loadHostRows(ctx context.Context, db *sql.DB, tail strin
 		var groupIDRaw int64
 		if err := rows.Scan(
 			&hr.RouteID, &hr.Domain, &hr.PathPrefix, &hr.UpstreamPort,
-			&hr.Status, &hr.LastError,
+			&hr.Status, &hr.LastError, &hr.CFProxied,
 			&hr.SSL, &hr.WebSocket, &hr.ForceHTTPS,
 			&hr.Kind, &hr.Tag, &hr.UpdatedAt,
 			&hr.ServiceID, &hr.ServiceName, &hr.BackendIP,
@@ -675,4 +678,11 @@ func hostCertStatus(ssl bool, status string) string {
 		return "active"
 	}
 	return "pending"
+}
+
+// cloudflareTrusted reports whether nodes take the client IP from Cloudflare.
+func (h *AdminHandlers) cloudflareTrusted(ctx context.Context) bool {
+	var v string
+	_ = h.DB().QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = 'cloudflare.trust_connecting_ip'").Scan(&v)
+	return v == "1"
 }

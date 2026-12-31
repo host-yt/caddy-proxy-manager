@@ -9,10 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/cloudflare"
 	mdns "github.com/miekg/dns"
 )
 
 var ErrDNSMismatch = errors.New("dns: domain does not resolve to node")
+
+// ErrProxied: every address is a Cloudflare edge address, so DNS cannot show
+// where the traffic ends up. It proves nothing about ownership; only a caller
+// that already holds that proof may treat it as a pass.
+var ErrProxied = errors.New("dns: domain is behind the Cloudflare proxy")
 
 // Check verifies that `domain` resolves to one of the node's published
 // addresses. Either of these match:
@@ -62,6 +68,10 @@ func Check(ctx context.Context, domain, nodeHostname, nodeIP string) error {
 		if err == nil && strings.EqualFold(strings.TrimSuffix(cname, "."), strings.TrimSuffix(nodeHostname, ".")) {
 			return nil
 		}
+	}
+
+	if cloudflare.AllEdge(ips) {
+		return ErrProxied
 	}
 
 	return fmt.Errorf("%w (got %v, expected node %s / %s)", ErrDNSMismatch, ips, nodeHostname, nodeIP)
