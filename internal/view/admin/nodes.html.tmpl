@@ -192,7 +192,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
         </thead>
         <tbody id="nodes-rows">
           {{range .Nodes}}
-          <tr id="node-row-{{.ID}}" data-filter-text="{{.Name}} {{.APIURL}} {{.PublicHostname}} {{.PublicIP}} {{.GroupName}} {{.Health}}{{if not .Enabled}} disabled{{end}} {{.Fingerprint}}{{if .HasWAF}} WAF{{end}}{{if .HasGeoIP}} GeoIP{{end}}{{if .HasRateLimit}} RL{{end}}{{if .HasL4}} L4{{end}} {{.CaddyVersion}}">
+          <tr id="node-row-{{.ID}}" data-filter-text="{{.Name}} {{.APIURL}} {{.PublicHostname}} {{.PublicIP}} {{.GroupName}} {{.Health}}{{if not .Enabled}} disabled{{end}} {{.Fingerprint}}{{if .HasWAF}} WAF{{end}}{{if .HasGeoIP}} GeoIP{{end}}{{if .HasRateLimit}} RL{{end}}{{if .HasL4}} L4{{end}}{{if eq .PSKState "active"}} PSK{{else if eq .PSKState "pending"}} PSK pending{{end}}{{if .AllowUnauthAdmin}} unauthenticated admin API legacy{{end}} {{.CaddyVersion}}">
             <td class="pl-4 pr-2 py-2"><input type="checkbox" name="ids" value="{{.ID}}" class="nodes-row-check rounded cursor-pointer"></td>
             <td class="font-medium">{{.Name}}</td>
             <td><code class="text-xs">{{.APIURL}}</code></td>
