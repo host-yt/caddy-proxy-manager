@@ -1,25 +1,28 @@
 {{define "worldmap"}}
-<div class="space-y-6">
-
-<div class="flex justify-end">
-  <a href="/admin/stats" class="r-btn-secondary text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors">
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-    Statistics
-  </a>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T .Lang "nav.worldmap"}}</h1>
+    <p>Visitor requests by country.</p>
+  </div>
+  <div class="r-page-actions">
+    <a href="/admin/stats" class="r-btn-secondary">{{icon "chart"}}Statistics</a>
+  </div>
 </div>
 
+<div class="r-stack">
+
 {{if .DBUnavailable}}
-<section class="r-card t-small" style="color:rgb(var(--muted))">
+<section class="r-card t-small t-muted">
   Database is not available - traffic by country cannot be built right now.
 </section>
 {{else}}
 
 {{if not .GeoIPAvailable}}
-<div class="r-card flex items-start gap-3" style="background:rgb(var(--warning)/.10);border-color:rgb(var(--warning)/.30)">
-  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0 mt-0.5" style="color:rgb(var(--warning))" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+<div class="r-callout r-callout-warning">
+  {{icon "alert"}}
   <div>
-    <strong class="t-small font-semibold" style="color:rgb(var(--warning))">GeoIP database not configured</strong>
-    <span class="t-small" style="color:rgb(var(--warning))"> - configure MaxMind credentials in
+    <strong>GeoIP database not configured</strong>
+    <span> - configure MaxMind credentials in
     <a href="/admin/settings" class="underline hover:no-underline">Settings</a>
     to map visitor countries. Without it, all requests fall into the unknown bucket below.</span>
   </div>
@@ -29,7 +32,7 @@
 <!-- Filters: host selector + time range -->
 <div class="r-card flex flex-wrap items-end gap-4">
   <div class="min-w-[220px] flex-1">
-    <label for="wm-host" class="block t-caption font-medium mb-1">Host</label>
+    <label for="wm-host" class="r-label mb-1.5">Host</label>
     <select id="wm-host" class="r-select w-full cursor-pointer">
       <option value="0" {{if eq .SelectedRoute 0}}selected{{end}}>All hosts</option>
       {{range .Hosts}}
@@ -38,7 +41,7 @@
     </select>
   </div>
   <div>
-    <label class="block t-caption font-medium mb-1">Time range</label>
+    <label class="r-label mb-1.5">Time range</label>
     <div id="wm-range" class="r-segment" role="group">
       <button type="button" data-range="24h" class="r-segment-item cursor-pointer {{if eq .Range "24h"}}is-active{{end}}">24h</button>
       <button type="button" data-range="7d" class="r-segment-item cursor-pointer {{if eq .Range "7d"}}is-active{{end}}">7d</button>
@@ -48,11 +51,11 @@
 </div>
 
 <!-- SVG world map heatmap -->
-<div class="r-card !p-0 overflow-hidden">
-  <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3" style="border-bottom:1px solid rgb(var(--border))">
+<div class="r-card r-card-flush overflow-hidden">
+  <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
     <div>
-      <p class="t-eyebrow">Visitor traffic</p>
-      <p class="t-small" style="color:rgb(var(--muted))">
+      <h2 class="t-h3">Visitor traffic</h2>
+      <p class="t-small t-muted">
         {{if .SelectedHost}}{{.SelectedHost}}{{else}}All hosts{{end}}
         &middot; {{len .Countries}} countr{{if eq (len .Countries) 1}}y{{else}}ies{{end}}
       </p>
@@ -77,13 +80,13 @@
     <!-- Reset zoom button - shown when zoomed in -->
     <button id="wm-zoom-reset" style="display:none"
       class="absolute top-3 right-3 z-10 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 r-btn-ghost t-caption cursor-pointer">
-      <svg class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"/><path d="m15 9-6 6M9 9l6 6"/></svg>
+      {{icon "search"}}
       Reset zoom
     </button>
     <p class="absolute bottom-2 left-0 right-0 text-center t-caption pointer-events-none select-none" style="color:rgb(var(--muted)/.60)">Ctrl+scroll to zoom &middot; Drag to pan &middot; Double-click to reset</p>
     <div id="wm-tooltip"
          class="pointer-events-none absolute z-20 hidden rounded-xl px-3 py-2 t-small min-w-[140px]"
-         style="background:rgb(var(--surface));border:1px solid rgb(var(--border));box-shadow:0 4px 16px rgba(0,0,0,.12)">
+         style="background:rgb(var(--surface));border:1px solid rgb(var(--border));box-shadow:var(--shadow-overlay)">
       <p id="wm-tt-name" class="font-semibold t-body mb-0.5" style="color:rgb(var(--text))"></p>
       <p id="wm-tt-count" style="color:rgb(var(--muted))"></p>
       <p id="wm-tt-pct" class="mt-0.5 font-medium" style="color:rgb(var(--accent))"></p>
@@ -94,7 +97,7 @@
 <!-- Ranked country table -->
 <div class="r-card">
   <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-    <p class="t-eyebrow">Countries by request volume</p>
+    <h2 class="t-h3">Countries by request volume</h2>
     <p class="t-small" style="color:rgb(var(--muted))">
       <span class="font-semibold tabular-nums" style="color:rgb(var(--text))">{{.TotalRequests}}</span> total requests
     </p>
@@ -184,9 +187,11 @@
     ];
   }
 
-  function isDark() { return document.documentElement.classList.contains('dark'); }
-  function getNeutral() { return isDark() ? '#3f3f46' : '#e2e8f0'; }
-  function getStroke()  { return isDark() ? '#18181b' : '#ffffff'; }
+  function tokenColor(name) {
+    return 'rgb(' + getComputedStyle(document.documentElement).getPropertyValue(name).trim().replace(/\s+/g, ',') + ')';
+  }
+  function getNeutral() { return tokenColor('--border'); }
+  function getStroke()  { return tokenColor('--surface'); }
 
   function bucketColor(v) {
     if (!v || max <= 0) return getNeutral();
@@ -380,7 +385,7 @@
     });
   }
   if (window.MutationObserver) {
-    new MutationObserver(recolorAll).observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
+    new MutationObserver(recolorAll).observe(document.documentElement, {attributes: true, attributeFilter: ['class', 'data-theme']});
   }
 
   function onEnter(e, code, v) {
