@@ -241,6 +241,10 @@ func (c *Client) CacheAppLoaded(ctx context.Context) (bool, error) {
 // (security review P1).
 const maxAdminResponse = 32 << 20 // 32 MiB
 
+// ErrPathAbsent marks the answer Caddy gives for a config path it does not
+// have, as opposed to a node or proxy that failed to answer.
+var ErrPathAbsent = errors.New("caddy GET")
+
 // GetRaw fetches the JSON value at a config path.
 func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 	if c.blocked != nil {
@@ -256,6 +260,9 @@ func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w %s: %s", ErrPathAbsent, path, resp.Status)
+	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("caddy GET %s: %s", path, resp.Status)
 	}

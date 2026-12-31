@@ -1304,9 +1304,9 @@ func (s *Service) actualNodeManifestHash(ctx context.Context, client *caddyapi.C
 	for _, path := range managedConfigPaths {
 		raw, err := client.GetRaw(ctx, "/config/"+path)
 		if err != nil {
-			// A timeout is not an absent app: reading it as one reports false
-			// drift and reloads a healthy node.
-			if path == "apps/http/servers/srv0" || ctx.Err() != nil {
+			// A failed read is not an absent app: taking it for one reports
+			// false drift and reloads a healthy node.
+			if path == "apps/http/servers/srv0" || !errors.Is(err, caddyapi.ErrPathAbsent) {
 				return "", err
 			}
 			continue
