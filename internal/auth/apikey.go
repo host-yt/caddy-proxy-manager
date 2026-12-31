@@ -118,7 +118,8 @@ func createAPIKey(ctx context.Context, db *sql.DB, name, scopes, where string, a
 }
 
 // VerifyAPIKey parses, looks up, and verifies a bearer token.
-// clientIP is recorded in last_used_ip; pass "" to leave it unchanged.
+// clientIP is recorded in last_used_ip; pass "" to leave it unchanged. A key
+// with an address allowlist is denied (ErrAPIKeyIPDenied) unless clientIP is on it.
 // On success returns the owning user id, role, and the key's comma-separated
 // scopes. An empty string grants nothing (see middleware.APICaller.HasScope).
 func VerifyAPIKey(ctx context.Context, db *sql.DB, token, clientIP string) (userID, keyID int64, role, scopes string, err error) {
@@ -150,17 +151,18 @@ func VerifyAPIKey(ctx context.Context, db *sql.DB, token, clientIP string) (user
 		keyEpoch  int64
 		userEpoch int64
 		active    bool
+		allowed   string
 	)
 	// One joined read carries the owner's live state too: role, activation and
 	// authorization epoch, so no request pays a second round trip. The INNER
 	// JOIN also makes a deleted owner a no-rows denial.
 	err = db.QueryRowContext(ctx,
-		`SELECT k.id, k.user_id, k.key_hash, k.key_hmac, k.scopes, k.revoked_at, k.expires_at, k.auth_epoch,
+		`SELECT k.id, k.user_id, k.key_hash, k.key_hmac, k.scopes, k.revoked_at, k.expires_at, k.auth_epoch, k.allowed_cidrs,
 		        u.role, u.is_active, u.auth_epoch
 		   FROM api_keys k JOIN users u ON u.id = k.user_id
 		  WHERE k.key_prefix = ? LIMIT 1`,
 		prefix,
-	).Scan(&id, &uid, &hash, &hmacCol, &scopeCol, &revoked, &expires, &keyEpoch, &role, &active, &userEpoch)
+	).Scan(&id, &uid, &hash, &hmacCol, &scopeCol, &revoked, &expires, &keyEpoch, &allowed, &role, &active, &userEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, "", "", ErrAPIKeyInvalid
 	}
@@ -178,6 +180,11 @@ func VerifyAPIKey(ctx context.Context, db *sql.DB, token, clientIP string) (user
 	// bump (role, scope, activation, reseller, password, delete) retires it.
 	if !active || keyEpoch != userEpoch {
 		return 0, 0, "", "", ErrAPIKeyInvalid
+	}
+	// Before any secret check: a wrong address must not cost KDF work or touch
+	// the usage columns.
+	if !apiKeyIPAllowed(allowed, clientIP) {
+		return 0, 0, "", "", ErrAPIKeyIPDenied
 	}
 	scopes = scopeCol.String
 

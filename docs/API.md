@@ -37,6 +37,23 @@ Retry-After: 60
 This is not a rejection of the key - wait the given number of seconds and
 retry the same request.
 
+### IP allowlist
+
+A key can be limited to chosen addresses, when it is created or later with
+**Change** in the key list. Only the key's owner can change its list.
+
+- Enter up to 32 IPv4/IPv6 addresses or CIDR ranges, one per line or separated
+  by commas. Host bits are cleared (`203.0.113.7/24` becomes `203.0.113.0/24`).
+- An empty list allows any address. This is the default.
+- A caller with both IPv4 and IPv6 may connect over either one. List both.
+- A call from any other address gets the usual answer for a bad key,
+  `401 {"error":"invalid token"}`, and is recorded in the audit log as
+  `api_key.ip_denied`.
+
+The panel compares the address it resolves for the request. Behind a reverse
+proxy, set `APP_TRUSTED_PROXIES` correctly, or every call appears to come from
+the proxy. The key form shows the address the panel sees for your browser.
+
 ### Key scope (multi-tenant)
 
 An admin key's reach is derived from the owning user, not the token:

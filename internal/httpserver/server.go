@@ -635,6 +635,7 @@ func (s *Server) routes() {
 			r.Get("/", s.deps.Admin.APIKeysList)
 			r.Post("/", s.deps.Admin.APIKeysCreate)
 			r.Post("/{id}/revoke", s.deps.Admin.APIKeysRevoke)
+			r.Post("/{id}/allowlist", s.deps.Admin.APIKeysAllowlist)
 		})
 		r.Route("/2fa", func(r chi.Router) {
 			r.Get("/", s.deps.Admin.TwoFAPage)
@@ -823,6 +824,7 @@ func (s *Server) routes() {
 			r.Get("/", s.deps.Client.APIKeysPage)
 			r.Post("/", s.deps.Client.APIKeysCreate)
 			r.Post("/{id}/revoke", s.deps.Client.APIKeysRevoke)
+			r.Post("/{id}/allowlist", s.deps.Client.APIKeysAllowlist)
 		})
 		r.Route("/tunnels", func(r chi.Router) {
 			r.Get("/", s.deps.Client.ClientTunnelsList)

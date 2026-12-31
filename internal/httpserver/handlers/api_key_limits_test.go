@@ -32,7 +32,7 @@ func TestApplyAPIKeyLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := applyAPIKeyLimits(ctx, db, id, 30, 60); err != nil {
+	if err := applyAPIKeyLimits(ctx, db, id, 30, 60, ""); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	var rpm sql.NullInt64
@@ -55,7 +55,7 @@ func TestApplyAPIKeyLimits(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'expiry write failed'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyAPIKeyLimits(ctx, db, id, 30, 0); err == nil {
+	if err := applyAPIKeyLimits(ctx, db, id, 30, 0, ""); err == nil {
 		t.Fatal("failed expiry write reported success")
 	}
 	var n int

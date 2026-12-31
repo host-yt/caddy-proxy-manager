@@ -12,7 +12,7 @@ Primary threats considered:
 | Session hijacking | HttpOnly cookie, 24-byte random session ID, 12 h TTL, rotated on login |
 | CSRF | Synchronizer token (`crypto/subtle.ConstantTimeCompare`), checked on all non-safe non-API routes |
 | Cross-tenant data access | Privilege changes revoke live sessions immediately; client handlers filter by `client_id`; backend IPs never exposed to clients |
-| API key compromise | Argon2id hash + HMAC pre-screen; per-key RPM cap; key disable takes effect immediately |
+| API key compromise | Argon2id hash + HMAC pre-screen; per-key RPM cap; optional per-key IP allowlist; key disable takes effect immediately |
 | Config injection to Caddy | Panel is the only writer to Caddy Admin API; nodes are firewalled behind WireGuard; raw custom handler JSON is allow-listed and a failing chain is quarantined behind a 503 |
 | Reaching the node control plane through tenant config | Custom-handler allow-list (no `reverse_proxy`/`templates`, no env/file placeholders); the same allow-list applies to every other tenant-editable field Caddy expands (redirect URL, upstream host header/SNI, custom headers, location rules) - see [ROUTES.md](ROUTES.md#12-tenant-placeholder-allow-list); L4 stream destinations screened against an infrastructure deny set incl. port 2019 - see "Caddy Admin API - known limitation" |
 | Hostname takeover (claiming someone else's domain) | Per-route and **per-alias** DNS-TXT proof at `_hpg-verify.<host>`; unproven hosts are neither emitted into the host matcher nor certificate-eligible - see [ROUTES.md](ROUTES.md) |
@@ -195,6 +195,11 @@ is unavailable, contact the panel operator.
 - Format: `hpg_live_<random>`
 - Stored as Argon2id hash; HMAC pre-screen avoids full Argon2 on invalid keys
 - Per-key RPM cap in Redis; disabling a key takes effect on the next request
+- Optional [IP allowlist](API.md#ip-allowlist) per key, checked before the
+  secret. It fails closed: an unreadable client address or a damaged stored
+  list denies the request. Refusals are audited as `api_key.ip_denied`. It
+  relies on the resolved client IP, so `APP_TRUSTED_PROXIES` must list only
+  proxies you control
 
 ---
 
