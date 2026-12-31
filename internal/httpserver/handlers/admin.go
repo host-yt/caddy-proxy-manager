@@ -5672,16 +5672,18 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "api_keys", d)
 }
 
+// Qualified: the all-users view joins users, where a bare id or created_at is
+// ambiguous and the list came back empty.
 func apiKeysSortCol(s string) string {
 	switch s {
 	case "name":
-		return "name"
+		return "k.name"
 	case "created_at":
-		return "created_at"
+		return "k.created_at"
 	case "last_used_at":
-		return "last_used_at"
+		return "k.last_used_at"
 	default:
-		return "id"
+		return "k.id"
 	}
 }
 

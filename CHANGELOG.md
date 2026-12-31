@@ -239,6 +239,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- **Admin -> API keys -> View all** no longer comes back empty: on SQLite always,
+  on MySQL/MariaDB when sorted by creation date.
 - Admins who are not super admins no longer see forms and buttons the panel
   refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
   settings, global access groups, test alert, impersonate, deployment mode); they can now name
