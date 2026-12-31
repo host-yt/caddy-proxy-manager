@@ -87,7 +87,13 @@
       .then(function (html) {
         if (st.ctrl !== ctrl) return;      // a newer search took over
         var fresh = html === null ? [null] : regionsOf(form, new DOMParser().parseFromString(html, 'text/html'));
-        if (fresh.indexOf(null) >= 0) { location.assign(url.href); return; }
+        if (fresh.indexOf(null) >= 0) {
+          // The target may be a download, which leaves this page open.
+          st.ctrl = null;
+          busy(regions, false);
+          location.assign(url.href);
+          return;
+        }
         regions.forEach(function (r, i) { swap(r, fresh[i]); });
         history.replaceState(history.state, '', url.href);
         st.ctrl = null;

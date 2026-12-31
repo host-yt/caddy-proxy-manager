@@ -665,7 +665,13 @@ document.addEventListener('DOMContentLoaded', function(){
     document.body.addEventListener('htmx:confirm', function(e){
       if (!e.detail.question) return; // no hx-confirm -> proceed normally
       e.preventDefault();
-      window.hpgConfirm(e.detail.question).then(function(ok){ if (ok) e.detail.issueRequest(true); });
+      window.hpgConfirm(e.detail.question).then(function(ok){
+        if (!ok) return;
+        // htmx ignores detached elements; a live refresh may have replaced the row meanwhile.
+        var el = e.detail.elt;
+        if (!el.isConnected) { el.hidden = true; document.body.appendChild(el); }
+        e.detail.issueRequest(true);
+      });
     });
     document.body.addEventListener('htmx:responseError', function(){
       window.hpgToast('Action failed - reload and retry.', 'error');
