@@ -86,6 +86,7 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 	rows, err := db.QueryContext(ctx,
 		"SELECT id, events FROM webhook_endpoints WHERE is_enabled = 1")
 	if err != nil {
+		s.lost(eventType, err)
 		return
 	}
 	type ep struct {
@@ -95,9 +96,14 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 	var eps []ep
 	for rows.Next() {
 		var e ep
-		if err := rows.Scan(&e.id, &e.events); err == nil {
-			eps = append(eps, e)
+		if err := rows.Scan(&e.id, &e.events); err != nil {
+			s.lost(eventType, err)
+			continue
 		}
+		eps = append(eps, e)
+	}
+	if err := rows.Err(); err != nil {
+		s.lost(eventType, err)
 	}
 	rows.Close()
 	body, err := json.Marshal(map[string]any{
@@ -112,10 +118,20 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 		if !eventMatches(eventType, e.events) {
 			continue
 		}
-		_, _ = db.ExecContext(ctx,
+		if _, err := db.ExecContext(ctx,
 			`INSERT INTO webhook_deliveries (endpoint_id, event_type, payload, status, next_retry_at)
 			 VALUES (?, ?, ?, 'pending', NOW())`,
-			e.id, eventType, string(body))
+			e.id, eventType, string(body)); err != nil {
+			s.lost(eventType, err)
+		}
+	}
+}
+
+// lost logs an event that never reached the delivery queue, so it is not
+// silently missing from a billing or monitoring integration.
+func (s *Service) lost(eventType string, err error) {
+	if s.Logger != nil {
+		s.Logger.Warn("webhook event not queued", "event", eventType, "err", err)
 	}
 }
 

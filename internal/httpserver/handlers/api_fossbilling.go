@@ -170,7 +170,18 @@ func (h *FOSSBillingHandlers) ProvisionClient(w http.ResponseWriter, r *http.Req
 		"INSERT INTO users (email, password_hash, password_set, role, full_name, is_active) VALUES (?, ?, 1, 'client', ?, 1)",
 		in.Email, hash, in.Name)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint") {
+		if store.IsDuplicate(err) {
+			// SQLite has one connection: release it before the lookup.
+			_ = tx.Rollback()
+			uid, cid, lerr := fbExistingClient(ctx, db, in.Email, in.ExternalRef)
+			if lerr == nil {
+				fbJSON(w, http.StatusOK, map[string]any{"user_id": uid, "client_id": cid})
+				return
+			}
+			if !errors.Is(lerr, sql.ErrNoRows) {
+				fbErr(w, http.StatusInternalServerError, "client lookup failed")
+				return
+			}
 			fbErr(w, http.StatusConflict, "email already exists")
 			return
 		}
@@ -204,6 +215,20 @@ func (h *FOSSBillingHandlers) ProvisionClient(w http.ResponseWriter, r *http.Req
 		Meta: map[string]any{"email": in.Email, "ext": in.ExternalRef},
 	})
 	fbJSON(w, http.StatusCreated, map[string]any{"user_id": userID, "client_id": clientID})
+}
+
+// fbExistingClient finds the client an earlier attempt of the same order
+// created, so a billing retry after a lost response gets its ids back. Email
+// alone is not enough: without a matching external_ref it stays a conflict.
+func fbExistingClient(ctx context.Context, db *sql.DB, email, ref string) (userID, clientID int64, err error) {
+	if ref == "" {
+		return 0, 0, sql.ErrNoRows
+	}
+	err = db.QueryRowContext(ctx,
+		`SELECT u.id, c.id FROM clients c JOIN users u ON u.id = c.user_id
+		 WHERE u.email = ? AND u.role = 'client' AND c.reseller_id IS NULL AND HEX(c.external_ref) = HEX(?)
+		 ORDER BY c.id LIMIT 1`, email, ref).Scan(&userID, &clientID)
+	return userID, clientID, err
 }
 
 // ---- Service ---------------------------------------------------------------

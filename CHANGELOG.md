@@ -274,6 +274,13 @@ startup and check SQLite integrations for 64-bit service IDs.
   moved when the dump was replayed from a session outside UTC. Archives made
   before this fix still carry the problem: take a new backup after upgrading.
 
+- API: repeating a reseller, policy, plan or node pool update with unchanged
+  values no longer fails on MySQL (Terraform apply did this).
+- API: an unknown `reseller_plan_id` is rejected instead of leaving the
+  reseller without limits, and updating a missing reseller package returns 404.
+- API: duplicate names and in-use deletes return 409 on SQLite.
+- FOSSBilling: a retried client order with the same `external_ref` returns the
+  existing client.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
