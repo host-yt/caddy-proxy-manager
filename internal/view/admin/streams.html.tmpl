@@ -111,7 +111,8 @@
         <div>
           <label class="r-label mb-1.5">Listen port (public)</label>
           <input name="listen_port" type="number" min="1" max="65535" value="{{.Form.ListenPort}}" required class="r-input w-full">
-          <p class="t-caption mt-1 text-[rgb(var(--muted))]">80/443 only with match mode RDP.</p>
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.web_ports"}}</p>
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.wg_hint"}}</p>
         </div>
         <div>
           <label class="r-label mb-1.5">Backend IP (primary upstream)</label>
@@ -225,7 +226,7 @@
 
     <!-- Port conflict / reservation notice -->
     <div class="r-callout r-callout-info block mt-4">
-      <p class="t-caption">Ports 80 and 443 belong to HTTP/HTTPS and only the RDP match mode can share them; 2019 is reserved for admin. For any other port the Caddy container must publish the listen port on the host (edit <code>deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code>caddy-l4</code> module.</p>
+      <p class="t-caption">{{T .Lang "streams.reserved"}} For any other port the Caddy container must publish the listen port on the host (edit <code>deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code>caddy-l4</code> module.</p>
     </div>
     </div>
   </section>

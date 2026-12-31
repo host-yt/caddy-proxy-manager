@@ -342,6 +342,10 @@ func (h *AdminHandlers) StreamsCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/streams", "", msg)
 		return
 	}
+	if udpWebPort(listenPort, form.Protocol) && sess.Role != "super_admin" {
+		redirectWithFlash(w, r, "/admin/streams", "", udpWebPortDenied)
+		return
+	}
 	if nodeID == 0 || form.BackendIP == "" {
 		redirectWithFlash(w, r, "/admin/streams", "", "node and backend IP are required")
 		return
@@ -628,10 +632,18 @@ func (h *AdminHandlers) StreamsEdit(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "streams_edit", d)
 }
 
+// One UDP stream owns 80/443 for the whole node, so tenants cannot claim it.
+const udpWebPortDenied = "only a super admin can put a UDP stream on port 80 or 443"
+
+func udpWebPort(port int, protocol string) bool {
+	return protocol == "udp" && (port == 80 || port == 443)
+}
+
 // reservedListenPortMsg blocks ports that would clash with Caddy's own
-// listeners. 80/443 are open to RDP only: it rides on the HTTP server's
-// listener (caddyapi.SharesHTTPPort), which is TCP and takes PROXY headers
-// from the node-level setting, never from the stream.
+// listeners. 80/443 take two kinds of stream: RDP, which rides on the HTTP
+// server's TCP listener (caddyapi.SharesHTTPPort) and takes PROXY headers from
+// the node-level setting, and plain UDP (WireGuard), which is free to bind
+// because srv0 speaks only h1/h2, so nothing else listens on udp 80/443.
 func reservedListenPortMsg(port int, matchMode, protocol, ppIn string) string {
 	p := itoa64(int64(port))
 	switch {
@@ -639,8 +651,13 @@ func reservedListenPortMsg(port int, matchMode, protocol, ppIn string) string {
 		return "listen_port 2019 is reserved (admin)"
 	case port != 80 && port != 443:
 		return ""
+	case matchMode == "any" && protocol == "udp":
+		if ppIn != "none" && ppIn != "" {
+			return "PROXY protocol in cannot be set on port " + p + "/udp"
+		}
+		return ""
 	case matchMode != "rdp":
-		return "listen_port " + p + " is reserved for HTTP/HTTPS; only the RDP match mode can share it"
+		return "listen_port " + p + " is reserved for HTTP/HTTPS; only an RDP (tcp) or a plain UDP (match mode any) stream can use it"
 	case protocol != "tcp":
 		return "RDP on shared port " + p + " must use protocol tcp"
 	case ppIn != "none" && ppIn != "":
@@ -979,6 +996,11 @@ func (h *AdminHandlers) StreamsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		listenPort = p
+	}
+	// Only claiming the port is restricted; editing a placed stream is not.
+	if listenPort != cur.listenPort && udpWebPort(listenPort, cur.protocol) && sess.Role != "super_admin" {
+		redirectWithFlash(w, r, "/admin/streams/"+itoa64(id)+"/edit", "", udpWebPortDenied)
+		return
 	}
 	allowed, all, ok := h.adminClientScope(ctx, sess)
 	if !ok || (!all && !allowed[cur.clientID]) {

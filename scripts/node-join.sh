@@ -224,6 +224,7 @@ services:
       # legacy direct path; see the migration steps this script prints.
       - "${admin_listen}:2019"
       - "80:80"
+      - "80:80/udp"
       - "443:443"
       - "443:443/udp"
     volumes:

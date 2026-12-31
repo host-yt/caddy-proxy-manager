@@ -23,7 +23,7 @@ func TestStreamTemplatesShowQuarantineReason(t *testing.T) {
 
 	var list strings.Builder
 	if err := at.t.ExecuteTemplate(&list, "streams", map[string]any{
-		"CSRF": "x", "CSPNonce": "n", "ModuleAvailable": true,
+		"CSRF": "x", "CSPNonce": "n", "Lang": "en", "ModuleAvailable": true,
 		"Streams": []map[string]any{stream},
 		"Nodes":   []map[string]any{},
 		"Form": map[string]any{"Protocol": "tcp", "MatchMode": "any", "LBPolicy": "round_robin",
@@ -39,7 +39,7 @@ func TestStreamTemplatesShowQuarantineReason(t *testing.T) {
 
 	var edit strings.Builder
 	if err := at.t.ExecuteTemplate(&edit, "streams_edit", map[string]any{
-		"CSRF": "x", "CSPNonce": "n", "Stream": stream,
+		"CSRF": "x", "CSPNonce": "n", "Lang": "en", "Stream": stream,
 		"Upstreams": []map[string]any{}, "Nodes": []map[string]any{},
 	}); err != nil {
 		t.Fatalf("execute streams_edit: %v", err)

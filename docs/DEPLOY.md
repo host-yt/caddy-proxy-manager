@@ -51,6 +51,7 @@ services:
   caddy:
     ports:
       - "80:80"
+      - "80:80/udp"
       - "443:443"
       - "443:443/udp"
       # --- L4 streams ---

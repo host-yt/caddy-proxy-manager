@@ -224,6 +224,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- UDP streams now reach their upstream over UDP. The generated node config
+  did not name the network, so the proxy dialed the upstream over TCP.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
@@ -325,6 +327,10 @@ startup and check SQLite integrations for 64-bit service IDs.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped
   by domain, lists filter while you type, dropdowns are searchable, countries
   show flags, and the tables fit phone screens better.
+- A plain UDP stream (match mode Any) can listen on 80 or 443, for example to
+  carry WireGuard through networks that only allow web ports. Only a super
+  admin can put a stream there. Existing
+  installs must add `"80:80/udp"` to the Caddy service's `ports` to use 80/udp.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is

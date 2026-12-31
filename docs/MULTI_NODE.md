@@ -388,6 +388,7 @@ it, see Section 12):
 ```
 - "10.66.0.3:2019:2019"   # WG IP only - never public
 - "80:80"
+- "80:80/udp"
 - "443:443"
 - "443:443/udp"
 ```
@@ -484,6 +485,7 @@ and let the node-agent front it (Section 12):
 ports:
   - "127.0.0.1:2019:2019"   # node-agent proxies it, authenticated, on :2021
   - "80:80"
+  - "80:80/udp"
   - "443:443"
   - "443:443/udp"
 ```
@@ -1021,7 +1023,7 @@ traffic node" and re-deployed split.
 |------|------|---------|---------|
 | 80 | `0.0.0.0` | `caddy` | HTTP, ACME HTTP-01 challenge, customer + panel traffic |
 | 443/tcp | `0.0.0.0` | `caddy` | HTTPS, customer + panel traffic |
-| 443/udp | `0.0.0.0` | `caddy` | HTTP/3 (QUIC) |
+| 80/udp, 443/udp | `0.0.0.0` | `caddy` | Free for one UDP stream each (e.g. WireGuard); HTTP/3 is off |
 | 2019 | `internal` bridge only (never published) | `caddy` | Admin API; panel reaches it at `http://caddy:2019` |
 | 8080 | `127.0.0.1` (loopback) | `app` | Panel UI; reached only through caddy's self-bootstrap route |
 | 3306 | `internal` bridge only | `mariadb` | Database |

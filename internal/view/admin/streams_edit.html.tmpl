@@ -116,7 +116,8 @@
         <div>
           <label class="r-label mb-1.5">Listen port</label>
           <input type="number" name="listen_port" min="1" max="65535" value="{{.Stream.ListenPort}}" class="r-input w-full font-mono t-small">
-          <p class="t-caption mt-1 text-[rgb(var(--muted))]">80/443 only with match mode RDP.</p>
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.web_ports"}}</p>
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.wg_hint"}}</p>
         </div>
         <div>
           <label class="r-label mb-1.5">Backend IP</label>
