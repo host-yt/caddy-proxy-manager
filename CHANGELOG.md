@@ -224,6 +224,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- **`hpg-restore` printed MariaDB steps for SQLite backups.** It now follows the
+  dump's dialect, and `docs/DEPLOY.md` describes restoring a panel backup.
 - **Stopping the panel cut requests after 10 seconds.** The compose files now
   set `stop_grace_period: 45s`; add it to a custom stack file. Backup jobs left
   "running" by a restart are marked failed after two hours.

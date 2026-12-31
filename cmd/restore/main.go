@@ -6,11 +6,7 @@
 // It does NOT touch your live DB or filesystem. It only decrypts the file
 // (or skips decryption if --in is already a plain .tgz), expands the tar
 // into the output directory, and prints a manifest. Replay is a manual
-// step:
-//
-//	mysql -h ... -u ... -p hostyt_proxy < ./restored/dump.sql
-//	cp ./restored/install_state.json /panel/data/install_state.json
-//	cp ./restored/wg/*               /panel/wg/
+// step, see docs/DEPLOY.md "Restore a panel backup".
 //
 // The deliberate split keeps the tool harmless: nothing to undo, nothing to
 // damage. Restoring is rare and humans should eyeball the artifact first.
@@ -103,17 +99,33 @@ func run(in, secret, out string) error {
 			return err
 		}
 		n, err := io.Copy(of, tr)
-		_ = of.Close()
+		if cerr := of.Close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
 			return err
 		}
 		fmt.Printf("  %s (%d bytes)\n", clean, n)
 	}
-	fmt.Println("Done. Restore is manual:")
-	fmt.Println("  mysql ... < " + filepath.Join(out, "dump.sql"))
+	fmt.Println("Done. Restore is manual (stop the panel first, keep the same APP_SECRET):")
+	fmt.Println("  " + replayCommand(filepath.Join(out, "dump.sql")))
 	fmt.Println("  cp " + filepath.Join(out, "install_state.json") + " <panel-data>/install_state.json")
 	fmt.Println("  cp " + filepath.Join(out, "wg/*") + " <panel>/wg/")
 	return nil
+}
+
+// replayCommand matches the dump's dialect: the header names SQLite.
+func replayCommand(dump string) string {
+	head := make([]byte, 128)
+	if f, err := os.Open(dump); err == nil {
+		n, _ := io.ReadFull(f, head)
+		_ = f.Close()
+		head = head[:n]
+	}
+	if strings.Contains(string(head), "(sqlite)") {
+		return "sqlite3 <new empty database file> < " + dump
+	}
+	return "mariadb -u <user> -p <empty database> < " + dump
 }
 
 // deriveKey reproduces installstate.Manager.DeriveBackupKey exactly:
