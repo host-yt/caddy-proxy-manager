@@ -18,6 +18,11 @@
       New plan
     </button>{{end}}
   </div>
+  {{if .Plans}}
+  <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+    {{template "local_filter" (dict "Lang" $.Lang "ID" "plans" "Label" "locallist.plans")}}
+  </div>
+  {{end}}
   <div class="overflow-x-auto">
     <table class="r-table">
       <thead>
@@ -38,9 +43,9 @@
           <th class="text-right">Actions</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="plans-rows">
         {{range .Plans}}
-        <tr>
+        <tr data-filter-text="{{.Name}} {{if eq .Kind "npm"}}NPM{{else}}restricted{{end}} {{.NodeGroupName}}{{if not .Owned}} global{{end}}">
           <td class="font-medium whitespace-nowrap">{{.Name}}</td>
           <td>
             {{if eq .Kind "npm"}}<span class="r-pill r-pill-info">NPM</span>{{else}}<span class="r-pill r-pill-neutral">restricted</span>{{end}}
