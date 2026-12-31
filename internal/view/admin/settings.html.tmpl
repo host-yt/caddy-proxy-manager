@@ -4,34 +4,34 @@
   <div class="r-page-head"><div><h1 class="sr-only">{{T .Lang "nav.settings"}}</h1><p>{{T .Lang "settings.per_section"}}</p></div></div>
 
   <div class="r-with-vnav">
-  <nav class="r-vnav" aria-label="Settings">
-    <span class="r-vnav-label">Identity</span>
-    <button type="button" data-settings-tab="general" class="hpg-settings-tab hpg-settings-tab-active r-segment-item is-active">General</button>
-    <button type="button" data-settings-tab="branding" class="hpg-settings-tab r-segment-item">Branding</button>
-    <button type="button" data-settings-tab="customfields" class="hpg-settings-tab r-segment-item">Custom fields</button>
-    <span class="r-vnav-label">Auth &amp; access</span>
+  <nav class="r-vnav" aria-label="{{T .Lang "nav.settings"}}">
+    <span class="r-vnav-label">{{T $.Lang "settings.group.identity"}}</span>
+    <button type="button" data-settings-tab="general" class="hpg-settings-tab hpg-settings-tab-active r-segment-item is-active">{{T $.Lang "settings.tab.general"}}</button>
+    <button type="button" data-settings-tab="branding" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.branding"}}</button>
+    <button type="button" data-settings-tab="customfields" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.customfields"}}</button>
+    <span class="r-vnav-label">{{T $.Lang "settings.group.auth"}}</span>
     <button type="button" data-settings-tab="auth" class="hpg-settings-tab r-segment-item">SSO / OIDC</button>
-    <button type="button" data-settings-tab="security" class="hpg-settings-tab r-segment-item">Admin 2FA</button>
-    <button type="button" data-settings-tab="self-registration" class="hpg-settings-tab r-segment-item">Self-registration</button>
+    <button type="button" data-settings-tab="security" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.admin2fa"}}</button>
+    <button type="button" data-settings-tab="self-registration" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.selfreg"}}</button>
     <button type="button" data-settings-tab="captcha" class="hpg-settings-tab r-segment-item">CAPTCHA</button>
-    <span class="r-vnav-label">Delivery</span>
-    <button type="button" data-settings-tab="email" class="hpg-settings-tab r-segment-item">Email (SMTP)</button>
+    <span class="r-vnav-label">{{T $.Lang "settings.group.delivery"}}</span>
+    <button type="button" data-settings-tab="email" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.email"}}</button>
     <button type="button" data-settings-tab="sms" class="hpg-settings-tab r-segment-item">SMS</button>
     <button type="button" data-settings-tab="sso-jump" class="hpg-settings-tab r-segment-item">SSO Jump</button>
-    <span class="r-vnav-label">Infrastructure</span>
+    <span class="r-vnav-label">{{T $.Lang "settings.group.infra"}}</span>
     <button type="button" data-settings-tab="wireguard" class="hpg-settings-tab r-segment-item">WireGuard</button>
     <button type="button" data-settings-tab="cloudflare" class="hpg-settings-tab r-segment-item">Cloudflare</button>
     <button type="button" data-settings-tab="acme" class="hpg-settings-tab r-segment-item">ACME / TLS</button>
     <button type="button" data-settings-tab="mtls" class="hpg-settings-tab r-segment-item">mTLS</button>
-    <button type="button" data-settings-tab="pq" class="hpg-settings-tab r-segment-item">Post-quantum</button>
-    <button type="button" data-settings-tab="analytics" class="hpg-settings-tab r-segment-item">Analytics</button>
-    {{if eq .Role "super_admin"}}<button type="button" data-settings-tab="database" class="hpg-settings-tab r-segment-item">Database</button>{{end}}
-    <button type="button" data-settings-tab="failover" class="hpg-settings-tab r-segment-item">Failover</button>
-    <button type="button" data-settings-tab="alerts" class="hpg-settings-tab r-segment-item">Alerts</button>
-    <button type="button" data-settings-tab="geoip" class="hpg-settings-tab r-segment-item">GeoIP database</button>
-    <span class="r-vnav-label">Developer</span>
-    <button type="button" data-settings-tab="ai" class="hpg-settings-tab r-segment-item">AI assistant</button>
-    <button type="button" data-settings-tab="instances" class="hpg-settings-tab r-segment-item">Instances</button>
+    <button type="button" data-settings-tab="pq" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.pq"}}</button>
+    <button type="button" data-settings-tab="analytics" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.analytics"}}</button>
+    {{if eq .Role "super_admin"}}<button type="button" data-settings-tab="database" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.database"}}</button>{{end}}
+    <button type="button" data-settings-tab="failover" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.failover"}}</button>
+    <button type="button" data-settings-tab="alerts" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.alerts"}}</button>
+    <button type="button" data-settings-tab="geoip" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.geoip"}}</button>
+    <span class="r-vnav-label">{{T $.Lang "settings.group.developer"}}</span>
+    <button type="button" data-settings-tab="ai" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.ai"}}</button>
+    <button type="button" data-settings-tab="instances" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.instances"}}</button>
     <span class="r-vnav-label">{{T .Lang "settings.pages"}}</span>
     {{range .AreaTabs "settings"}}{{if and (ne .Key "settings") (ne .Key "branding")}}<a href="{{.URL}}" class="r-segment-item">{{T $.Lang .Label}}</a>{{end}}{{end}}
   </nav>

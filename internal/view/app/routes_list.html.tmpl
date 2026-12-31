@@ -2,11 +2,11 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{T .Lang "nav.routes"}}</h1>
-    <p>Track domain, path, service target, and DNS/SSL state in one place.</p>
+    <p>{{T $.Lang "portal.routes.sub"}}</p>
   </div>
   <div class="r-page-actions">
-    <a href="/app/routes/export.csv" class="r-btn-secondary" download>{{icon "download"}}Export CSV</a>
-    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}New route</a>
+    <a href="/app/routes/export.csv" class="r-btn-secondary" download>{{icon "download"}}{{T $.Lang "portal.routes.export"}}</a>
+    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}{{T .Lang "portal.route.new_title"}}</a>
   </div>
 </div>
 
@@ -14,7 +14,7 @@
   {{if .HasSuspendedService}}
   <div class="r-callout r-callout-warning">
     {{icon "alert"}}
-    <span>Some services are suspended - routes may be offline until the suspension is lifted.</span>
+    <span>{{T $.Lang "portal.routes.suspended"}}</span>
   </div>
   {{end}}
 
@@ -33,11 +33,11 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Route</th>
-            <th>Target</th>
-            <th>Service</th>
+            <th>{{T $.Lang "portal.col.route"}}</th>
+            <th>{{T $.Lang "portal.col.target"}}</th>
+            <th>{{T $.Lang "portal.col.service"}}</th>
             <th>DNS / SSL</th>
-            <th><span class="sr-only">Actions</span></th>
+            <th><span class="sr-only">{{T $.Lang "portal.col.actions"}}</span></th>
           </tr>
         </thead>
         {{range .Zones}}
@@ -61,8 +61,8 @@
               <a href="/app/routes/{{.ID}}/edit" class="break-all font-medium">{{.Domain}}</a>
               <span class="r-sub font-mono break-all">{{if .PathPrefix}}{{.PathPrefix}}{{else}}/{{end}}</span>
             </td>
-            <td data-label="Target"><span class="font-mono tnum">:{{.UpstreamPort}}</span></td>
-            <td data-label="Service"><span class="block max-w-[12rem] truncate" title="{{.ServiceName}}">{{.ServiceName}}</span></td>
+            <td data-label="{{T $.Lang "portal.col.target"}}"><span class="font-mono tnum">:{{.UpstreamPort}}</span></td>
+            <td data-label="{{T $.Lang "portal.col.service"}}"><span class="block max-w-[12rem] truncate" title="{{.ServiceName}}">{{.ServiceName}}</span></td>
             <td data-label="DNS / SSL">
               <div class="min-w-0">
                 <span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "dns_ok"}}r-pill-info{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span>
@@ -72,13 +72,13 @@
                 {{end}}{{end}}
                 {{if not .DomainVerified}}
                 <div class="r-callout r-callout-info mt-2 block max-w-sm text-start">
-                  <strong>Verify domain ownership</strong>
-                  <p>Add this DNS TXT record, then press Re-check. Until verified this route will not serve traffic or get a certificate.</p>
+                  <strong>{{T $.Lang "portal.verify.title"}}</strong>
+                  <p>{{T $.Lang "portal.verify.help"}}</p>
                   <p class="mt-1 font-mono break-all">_hpg-verify.{{.Domain}}</p>
                   <p class="font-mono break-all">TXT "{{.VerifyToken}}"</p>
                   <form method="POST" action="/app/routes/{{.ID}}/verify-dns" class="mt-2">
                     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                    <button class="r-btn-secondary r-btn-sm">Re-check</button>
+                    <button class="r-btn-secondary r-btn-sm">{{T $.Lang "portal.verify.recheck"}}</button>
                   </form>
                 </div>
                 {{end}}
@@ -86,23 +86,23 @@
               </div>
             </td>
             <td class="r-cell-end">
-              <button type="button" class="hpg-act-toggle" aria-label="Actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="route-act-{{.ID}}">{{icon "more"}}</button>
+              <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "portal.col.actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="route-act-{{.ID}}">{{icon "more"}}</button>
               <div id="route-act-{{.ID}}" class="hpg-act-menu" role="menu">
-                <a href="/app/routes/{{.ID}}/edit" class="hpg-act-item" role="menuitem">Edit</a>
-                <a href="/app/routes/{{.ID}}/logs" class="hpg-act-item" role="menuitem">Logs</a>
+                <a href="/app/routes/{{.ID}}/edit" class="hpg-act-item" role="menuitem">{{T $.Lang "portal.menu.edit"}}</a>
+                <a href="/app/routes/{{.ID}}/logs" class="hpg-act-item" role="menuitem">{{T $.Lang "portal.menu.logs"}}</a>
                 {{if .DomainVerified}}
                 <form method="POST" action="/app/routes/{{.ID}}/verify-dns" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">Re-check</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "portal.verify.recheck"}}</button>
                 </form>
                 {{end}}
                 <form method="POST" action="/app/routes/{{.ID}}/toggle-maintenance" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">{{if .MaintenanceMode}}Disable maintenance mode{{else}}Enable maintenance mode{{end}}</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{if .MaintenanceMode}}{{T $.Lang "portal.menu.maint_off"}}{{else}}{{T $.Lang "portal.menu.maint_on"}}{{end}}</button>
                 </form>
-                <form method="POST" action="/app/routes/{{.ID}}/delete" class="contents" data-confirm="Delete {{.Domain}}?">
+                <form method="POST" action="/app/routes/{{.ID}}/delete" class="contents" data-confirm="{{T $.Lang "portal.menu.delete"}} {{.Domain}}?">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Delete</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "portal.menu.delete"}}</button>
                 </form>
               </div>
             </td>
@@ -120,9 +120,9 @@
                 <a href="/app/routes" class="r-btn-secondary">{{T .Lang "portal.routes.show_all"}}</a>
               {{else}}
                 <span class="r-empty-icon">{{icon "globe"}}</span>
-                <h2 class="t-h3">No routes mapped</h2>
-                <p class="t-small">Create a route when you know the service and backend port. DNS can be verified from this table after the record is changed.</p>
-                <a href="/app/routes/new" class="r-btn-primary">Create route</a>
+                <h2 class="t-h3">{{T $.Lang "portal.routes.empty"}}</h2>
+                <p class="t-small">{{T $.Lang "portal.routes.empty_help"}}</p>
+                <a href="/app/routes/new" class="r-btn-primary">{{T $.Lang "portal.routes.create"}}</a>
               {{end}}
               </div>
             </td>
