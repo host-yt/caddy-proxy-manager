@@ -68,7 +68,7 @@
               &middot; {{T $.Lang "ux.status_page.never_connected"}}
             {{end}}
             {{if $.ShowTraffic}}
-              &middot; {{humanBytes .RxBytes}} {{T $.Lang "ux.status_page.in"}} / {{humanBytes .TxBytes}} out
+              &middot; {{humanBytes .RxBytes}} {{T $.Lang "ux.status_page.in"}} / {{humanBytes .TxBytes}} {{T $.Lang "ux.status_page.out"}}
             {{end}}
           </p>
         </div>

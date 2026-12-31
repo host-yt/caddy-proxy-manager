@@ -196,7 +196,7 @@
   <section class="r-card" style="border:1px solid rgb(var(--warning) / .4)">
     <div class="flex items-start gap-2 mb-3">
       <div>
-        <p class="t-h3" style="color:rgb(var(--warning))">{{T $.Lang "ux.node_detail.module_mismatch"}} - {{len .ModuleMismatches}} {{T $.Lang "ux.node_detail.route"}}{{if gt (len .ModuleMismatches) 1}}s{{end}}</p>
+        <p class="t-h3" style="color:rgb(var(--warning))">{{T $.Lang "ux.node_detail.module_mismatch"}} - {{T $.Lang "ux.stats.routes"}}: {{len .ModuleMismatches}}</p>
         <p class="t-caption mt-0.5">{{T $.Lang "nodedet.mismatch_hint"}}</p>
       </div>
     </div>

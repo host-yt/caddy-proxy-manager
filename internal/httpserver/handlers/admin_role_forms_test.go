@@ -12,6 +12,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/portal"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
+	"github.com/host-yt/caddy-proxy-manager/internal/wafevents"
 )
 
 var (
@@ -51,6 +52,7 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 	db := openLimitedAdminDB(t)
 	h := limitedAdminHandlers(db)
 	h.Portal = portal.New(func() *sql.DB { return db })
+	h.WAFEvents = wafevents.New(func() *sql.DB { return db })
 
 	handlers := map[string]http.HandlerFunc{
 		"/admin/settings/require-2fa":           h.SettingsRequire2FA,
@@ -94,6 +96,8 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 		"/admin/alerts/clear":                   h.AlertsClear,
 		"/admin/alerts/test-fire":               h.AlertsTestFire,
 		"/admin/waf/events/clear":               h.WAFClearEvents,
+		"/admin/deployment":                     h.DeploymentUpdate,
+		"/admin/waf/suppress":                   h.WAFSuppressRule,
 		"/admin/manual-certs/import":            nil, // refusal depends on the linked route
 		"/admin/manual-certs/1/delete":          nil,
 		"/admin/saved-filters/audit":            nil,
@@ -117,12 +121,30 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 					{ID: 1, Role: "super_admin", IsActive: true, TOTPEnabled: true, CanToggle: super, CanDelete: super},
 				}},
 			"audit":        auditData{baseAdminData: base},
+			"waf_events":   wafEventsData{baseAdminData: base, CanClear: super},
+			"deployment":   deploymentData{baseAdminData: base, CanSwitch: super, Options: []deploymentProfileOption{{}}},
 			"alerts":       alertsData{baseAdminData: base},
 			"manual_certs": manualCertsData{baseAdminData: base, Certs: []manualCertRow{{ID: 1, Name: "c"}}},
 		}
 	}
 
 	admin := pages("admin")
+	var superSettings bytes.Buffer
+	if err := tpls.Render(&superSettings, "settings", pages("super_admin")["settings"]); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"smtp", "oidc", "wireguard", "mtls"} {
+		if !strings.Contains(superSettings.String(), `action="/admin/settings/`+p+`"`) {
+			t.Errorf("super admin lost the %s form", p)
+		}
+	}
+	var certs bytes.Buffer
+	if err := tpls.Render(&certs, "manual_certs", admin["manual_certs"]); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`name="route_id"[^>]* required`).MatchString(certs.String()) {
+		t.Error("plain admin can submit a certificate without a route")
+	}
 	for page, data := range pages("super_admin") {
 		render := func(d any) string {
 			var buf bytes.Buffer
@@ -150,8 +172,12 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 				t.Errorf("%s: no handler listed for %s", page, a)
 				continue
 			}
-			if fn != nil && offered[a] && refused(fn) {
-				t.Errorf("%s: plain admin sees a form for %s, which the handler refuses", page, a)
+			if fn == nil {
+				continue
+			}
+			// Both directions: this also proves refused() detects the gate.
+			if no := refused(fn); no == offered[a] {
+				t.Errorf("%s %s: refused=%v but shown to plain admin=%v", page, a, no, offered[a])
 			}
 		}
 	}

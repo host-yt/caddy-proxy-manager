@@ -241,10 +241,10 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 - Admins who are not super admins no longer see forms and buttons the panel
   refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
-  settings, global access groups, test alert, impersonate); they can now name
+  settings, global access groups, test alert, impersonate, deployment mode); they can now name
   the owning client when creating an access group, and must link a manual
   certificate to a route.
-- With the panel set to Polish, the rest of the hardcoded English in the page
+- With the panel set to Polish, much more of the English left in the page
   templates and inline scripts (mTLS, access logs, manual certificates, two-factor
   setup, NPM import, confirm dialogs and more) is now translated.
 - With the panel set to Polish, page titles in the top bar, the dashboard
