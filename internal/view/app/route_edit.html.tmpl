@@ -2,23 +2,23 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{T .Lang "portal.route.edit_title"}}</h1>
-    <p>Change the public host, path prefix, or backend port. SSL and DNS state carries over.</p>
+    <p>{{T .Lang "clientui.route_edit.intro"}}</p>
   </div>
 </div>
 <form method="POST" action="/app/routes/{{.RouteID}}/edit" class="space-y-8">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   <section class="r-section">
-    <div class="r-section-head"><h2>Route target</h2><p>The backend port must stay inside your service's allowed range or the save will be rejected.</p></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.route.target"}}</h2><p>{{T .Lang "clientui.route_edit.target_help"}}</p></div>
     <div class="r-card space-y-5">
-      <dl class="r-dl"><dt>Service</dt><dd>{{.ServiceName}}</dd></dl>
+      <dl class="r-dl"><dt>{{T .Lang "clientui.route.service"}}</dt><dd>{{.ServiceName}}</dd></dl>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
         <div class="r-field">
-          <label for="route-domain">Domain</label>
+          <label for="route-domain">{{T .Lang "route.domain"}}</label>
           <input id="route-domain" name="domain" required value="{{.Domain}}" placeholder="app.your-domain.com" class="r-input">
-          <p class="r-help">If you change the domain, update your DNS record and re-check DNS from the routes table.</p>
+          <p class="r-help">{{T .Lang "clientui.route_edit.domain_help"}}</p>
         </div>
         <div class="r-field content-start">
-          <label for="route-port">Backend port</label>
+          <label for="route-port">{{T .Lang "clientui.route.backend_port"}}</label>
           <input id="route-port" name="upstream_port" type="number" min="1" max="65535" required value="{{.UpstreamPort}}" class="r-input font-mono">
         </div>
       </div>
@@ -28,22 +28,22 @@
   <section class="r-section">
     <div class="r-section-head"></div>
     <details class="r-more"{{if .PathPrefix}} open{{end}}>
-      <summary>Advanced <small>Path prefix, WebSocket, HTTPS</small></summary>
+      <summary>{{T .Lang "clientui.route.advanced"}} <small>{{T .Lang "clientui.route.advanced_edit"}}</small></summary>
       <div class="space-y-4">
         <div class="r-field">
-          <label for="route-path">Path prefix</label>
+          <label for="route-path">{{T .Lang "clientui.route.path_prefix"}}</label>
           <input id="route-path" name="path_prefix" value="{{.PathPrefix}}" placeholder="/api" class="r-input">
-          <p class="r-help">Leave empty to route from the domain root.</p>
+          <p class="r-help">{{T .Lang "clientui.route.path_help"}}</p>
         </div>
-        <label class="r-check"><input type="checkbox" name="websocket" value="1" {{if .WebSocket}}checked{{end}}> <span>Allow WebSocket upgrades</span></label>
-        <label class="r-check"><input type="checkbox" name="force_https" value="1" {{if .ForceHTTPS}}checked{{end}}> <span>Force HTTPS</span></label>
+        <label class="r-check"><input type="checkbox" name="websocket" value="1" {{if .WebSocket}}checked{{end}}> <span>{{T .Lang "clientui.route.websocket"}}</span></label>
+        <label class="r-check"><input type="checkbox" name="force_https" value="1" {{if .ForceHTTPS}}checked{{end}}> <span>{{T .Lang "clientui.route.force_https"}}</span></label>
       </div>
     </details>
   </section>
 
   <div class="r-savebar justify-end">
-    <a href="/app/routes" class="r-btn-ghost">Cancel</a>
-    <button class="r-btn-primary">Save changes</button>
+    <a href="/app/routes" class="r-btn-ghost">{{T .Lang "common.cancel"}}</a>
+    <button class="r-btn-primary">{{T .Lang "clientui.route_edit.save"}}</button>
   </div>
 </form>
 {{end}}

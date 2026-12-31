@@ -2,39 +2,39 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{T .Lang "portal.route.new_title"}}</h1>
-    <p>Choose the service boundary first, then add the public host and upstream port.</p>
+    <p>{{T .Lang "clientui.route_new.intro"}}</p>
   </div>
 </div>
 {{if not .Services}}
   <section class="r-card r-empty">
     <span class="r-empty-icon">{{icon "server"}}</span>
-    <h2 class="t-h3">No active services</h2>
-    <p class="t-small">Routes need an active service first. When a backend is assigned, return here to map a domain to one of its allowed ports.</p>
-    <a href="/app/services" class="r-btn-secondary">View services</a>
+    <h2 class="t-h3">{{T .Lang "clientui.route.no_services_title"}}</h2>
+    <p class="t-small">{{T .Lang "clientui.route.no_services_body"}}</p>
+    <a href="/app/services" class="r-btn-secondary">{{T .Lang "clientui.route.view_services"}}</a>
   </section>
 {{else}}
   <form method="POST" action="/app/routes" class="space-y-8">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <section class="r-section">
-      <div class="r-section-head"><h2>Route target</h2><p>The backend port must stay inside the selected service range or route creation will fail.</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "clientui.route.target"}}</h2><p>{{T .Lang "clientui.route.target_help_new"}}</p></div>
       <div class="r-card space-y-5">
         <div class="r-field">
-          <label for="route-service">Service</label>
+          <label for="route-service">{{T .Lang "clientui.route.service"}}</label>
           <select id="route-service" name="service_id" required class="r-select">
             {{range .Services}}
               <option value="{{.ID}}" data-port-start="{{.PortStart}}" data-port-end="{{.PortEnd}}" {{if eq .ID $.SelectedServiceID}}selected{{end}}>
-                {{.Name}} (ports {{.PortStart}}-{{.PortEnd}})
+                {{.Name}} ({{printf (T $.Lang "clientui.route.ports") .PortStart .PortEnd}})
               </option>
             {{end}}
           </select>
         </div>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
           <div class="r-field">
-            <label for="route-domain">Domain</label>
+            <label for="route-domain">{{T .Lang "route.domain"}}</label>
             <input id="route-domain" name="domain" required value="{{.Form.Domain}}" placeholder="app.your-domain.com" class="r-input">
           </div>
           <div class="r-field">
-            <label for="route-port">Backend port</label>
+            <label for="route-port">{{T .Lang "clientui.route.backend_port"}}</label>
             <input id="route-port" name="upstream_port" type="number" min="1" max="65535" required value="{{.Form.UpstreamPort}}" class="r-input font-mono">
           </div>
         </div>
@@ -42,7 +42,7 @@
     </section>
 
     <section class="r-section">
-      <div class="r-section-head"><h2>DNS target</h2><p>Point the public record to this gateway, then re-check DNS from the routes table.</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "clientui.route.dns_target"}}</h2><p>{{T .Lang "clientui.route.dns_help"}}</p></div>
       <div class="r-card">
         {{if .NodeHostname}}
         <dl class="r-dl">
@@ -50,7 +50,7 @@
           {{if .NodeIP}}<dt>A record</dt><dd class="font-mono">your-domain.com -&gt; {{.NodeIP}}</dd>{{end}}
         </dl>
         {{else}}
-        <p class="t-small">DNS target details will appear after a gateway node is assigned.</p>
+        <p class="t-small">{{T .Lang "clientui.route.dns_pending"}}</p>
         {{end}}
       </div>
     </section>
@@ -58,23 +58,23 @@
     <section class="r-section">
       <div class="r-section-head"></div>
       <details class="r-more"{{if .Form.PathPrefix}} open{{end}}>
-        <summary>Advanced <small>Path prefix, SSL, WebSocket, HTTPS</small></summary>
+        <summary>{{T .Lang "clientui.route.advanced"}} <small>{{T .Lang "clientui.route.advanced_new"}}</small></summary>
         <div class="space-y-4">
           <div class="r-field">
-            <label for="route-path">Path prefix</label>
+            <label for="route-path">{{T .Lang "clientui.route.path_prefix"}}</label>
             <input id="route-path" name="path_prefix" value="{{.Form.PathPrefix}}" placeholder="/api" class="r-input">
-            <p class="r-help">Leave empty to route from the domain root.</p>
+            <p class="r-help">{{T .Lang "clientui.route.path_help"}}</p>
           </div>
-          <label class="r-check"><input type="checkbox" name="ssl" value="1" checked> <span>Issue SSL automatically</span></label>
-          <label class="r-check"><input type="checkbox" name="websocket" value="1" checked> <span>Allow WebSocket upgrades</span></label>
-          <label class="r-check"><input type="checkbox" name="force_https" value="1" checked> <span>Force HTTPS</span></label>
+          <label class="r-check"><input type="checkbox" name="ssl" value="1" checked> <span>{{T .Lang "clientui.route.ssl"}}</span></label>
+          <label class="r-check"><input type="checkbox" name="websocket" value="1" checked> <span>{{T .Lang "clientui.route.websocket"}}</span></label>
+          <label class="r-check"><input type="checkbox" name="force_https" value="1" checked> <span>{{T .Lang "clientui.route.force_https"}}</span></label>
         </div>
       </details>
     </section>
 
     <div class="r-savebar justify-end">
-      <a href="/app/routes" class="r-btn-ghost">Cancel</a>
-      <button class="r-btn-primary">Create route</button>
+      <a href="/app/routes" class="r-btn-ghost">{{T .Lang "common.cancel"}}</a>
+      <button class="r-btn-primary">{{T .Lang "clientui.route.create_btn"}}</button>
     </div>
   </form>
 {{end}}

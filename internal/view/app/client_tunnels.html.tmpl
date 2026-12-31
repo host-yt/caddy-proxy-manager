@@ -1,12 +1,12 @@
 {{define "client_tunnels"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Private network tunnels</h1>
-    <p>Give Caddy a private path to a backend when public inbound ports are closed or the service should stay internal.</p>
+    <h1 class="t-h1">{{T .Lang "clientui.tunnels.title"}}</h1>
+    <p>{{T .Lang "clientui.tunnels.intro"}}</p>
   </div>
   {{if .Nodes}}
   <div class="r-page-actions">
-    <button type="button" data-open-client-tunnel class="r-btn-primary">{{icon "plus"}}New tunnel</button>
+    <button type="button" data-open-client-tunnel class="r-btn-primary">{{icon "plus"}}{{T .Lang "clientui.tunnels.new_btn"}}</button>
   </div>
   {{end}}
 </div>
@@ -16,20 +16,20 @@
   <section class="r-card space-y-3">
     <div class="r-callout r-callout-success">
       {{icon "check-circle"}}
-      <span><strong>Tunnel ready</strong><br>Single-use installer, expires in 24h.</span>
+      <span><strong>{{T .Lang "clientui.tunnels.ready"}}</strong><br>{{T .Lang "clientui.tunnels.ready_help"}}</span>
     </div>
     <div class="flex flex-col items-stretch gap-2 sm:flex-row">
       <code id="hpg-cln-cmd" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewTunnel.InstallCommand}}</code>
-      <button type="button" data-copy-target="hpg-cln-cmd" class="r-btn-secondary">Copy</button>
+      <button type="button" data-copy-target="hpg-cln-cmd" class="r-btn-secondary">{{T .Lang "clientui.common.copy"}}</button>
     </div>
-    <p class="t-small">Paste this bootstrap token when the installer asks for it:</p>
+    <p class="t-small">{{T .Lang "clientui.tunnels.token_help"}}</p>
     <div class="flex flex-col items-stretch gap-2 sm:flex-row">
       <code id="hpg-cln-token" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewTunnel.Token}}</code>
-      <button type="button" data-copy-target="hpg-cln-token" class="r-btn-secondary">Copy</button>
+      <button type="button" data-copy-target="hpg-cln-token" class="r-btn-secondary">{{T .Lang "clientui.common.copy"}}</button>
     </div>
     <form method="POST" action="{{.NewTunnel.ConfURL}}">
       <input type="hidden" name="token" value="{{.NewTunnel.Token}}">
-      <button type="submit" class="r-btn-ghost r-btn-sm">{{icon "download"}}Or download the WireGuard .conf (uses up the token)</button>
+      <button type="submit" class="r-btn-ghost r-btn-sm">{{icon "download"}}{{T .Lang "clientui.tunnels.download_conf"}}</button>
     </form>
   </section>
   {{end}}
@@ -51,13 +51,13 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Tunnel</th>
-            <th>Node</th>
-            <th>Private IP</th>
-            <th>State</th>
-            <th>Handshake</th>
-            <th>Traffic</th>
-            <th><span class="sr-only">Actions</span></th>
+            <th>{{T .Lang "clientui.tunnels.col_tunnel"}}</th>
+            <th>{{T .Lang "clientui.tunnels.col_node"}}</th>
+            <th>{{T .Lang "clientui.tunnels.col_ip"}}</th>
+            <th>{{T .Lang "clientui.tunnels.col_state"}}</th>
+            <th>{{T .Lang "clientui.tunnels.col_handshake"}}</th>
+            <th>{{T .Lang "clientui.tunnels.col_traffic"}}</th>
+            <th><span class="sr-only">{{T .Lang "clientui.common.actions"}}</span></th>
           </tr>
         </thead>
         <tbody id="ctun-rows">
@@ -80,17 +80,17 @@
             <td class="font-mono t-caption" data-label="Handshake">{{.LastHandshake}}</td>
             <td class="t-caption tnum" data-label="Traffic"><span>↓ {{.RxHuman}}<br>↑ {{.TxHuman}}</span></td>
             <td class="r-cell-end">
-              <button type="button" class="hpg-act-toggle" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">{{icon "more"}}</button>
+              <button type="button" class="hpg-act-toggle" aria-label="{{T .Lang "clientui.tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">{{icon "more"}}</button>
               <div id="ctun-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if ne .Status "revoked"}}
-                <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">Charts</button>
+                <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.charts"}}</button>
                 <form method="POST" action="/app/tunnels/{{.ID}}/reissue" class="contents" data-confirm="Get a new install link for {{.Name}}? Your keys stay the same.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">New install link</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.reissue"}}</button>
                 </form>
                 <form method="POST" action="/app/tunnels/{{.ID}}/revoke" class="contents" data-confirm="Revoke {{.Name}}? Your tunnel will stop within about 30 seconds.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Revoke</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "clientui.tunnels.revoke"}}</button>
                 </form>
                 {{end}}
               </div>
@@ -100,7 +100,7 @@
             <td colspan="7" class="r-cell-full" style="background:rgb(var(--surface-2))">
               <div class="p-4">
               <div class="mb-3 flex items-center justify-between gap-3">
-                <span class="text-xs font-medium">Bandwidth &middot; <span class="font-mono">{{.Name}}</span></span>
+                <span class="text-xs font-medium">{{T $.Lang "clientui.tunnels.bandwidth"}} &middot; <span class="font-mono">{{.Name}}</span></span>
                 <div class="r-segment" data-cln-bw-periods="{{.ID}}">
                   <button type="button" data-period="24h" class="hpg-cln-bw-btn r-segment-item is-active">24h</button>
                   <button type="button" data-period="7d" class="hpg-cln-bw-btn r-segment-item">7d</button>
@@ -109,11 +109,11 @@
               </div>
               <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <div class="t-caption mb-1">RX (received)</div>
+                  <div class="t-caption mb-1">{{T $.Lang "clientui.tunnels.rx"}}</div>
                   <canvas id="hpg-cln-bw-rx-{{.ID}}" height="100"></canvas>
                 </div>
                 <div>
-                  <div class="t-caption mb-1">TX (transmitted)</div>
+                  <div class="t-caption mb-1">{{T $.Lang "clientui.tunnels.tx"}}</div>
                   <canvas id="hpg-cln-bw-tx-{{.ID}}" height="100"></canvas>
                 </div>
               </div>
@@ -125,9 +125,9 @@
             <td colspan="7" class="r-cell-full">
               <div class="r-empty">
                 <span class="r-empty-icon">{{icon "shield"}}</span>
-                <h2 class="t-h3">No private tunnels</h2>
-                <p class="t-small">Create a tunnel for a backend that should stay private, then use the installer command on the server that needs to connect.</p>
-                {{if $.Nodes}}<button type="button" data-open-client-tunnel class="r-btn-primary">Create tunnel</button>{{end}}
+                <h2 class="t-h3">{{T $.Lang "clientui.tunnels.empty_title"}}</h2>
+                <p class="t-small">{{T $.Lang "clientui.tunnels.empty_text"}}</p>
+                {{if $.Nodes}}<button type="button" data-open-client-tunnel class="r-btn-primary">{{T $.Lang "clientui.tunnels.create_btn"}}</button>{{end}}
               </div>
             </td>
           </tr>
@@ -141,21 +141,21 @@
 <div id="hpg-cln-modal" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
   <form method="POST" action="/app/tunnels" class="r-dialog space-y-4" role="dialog" aria-modal="true" aria-labelledby="ctun-modal-title">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <h2 id="ctun-modal-title" class="t-h2">New private tunnel</h2>
+    <h2 id="ctun-modal-title" class="t-h2">{{T .Lang "clientui.tunnels.modal_title"}}</h2>
     <div class="r-field">
-      <label for="ctun-name">Name</label>
+      <label for="ctun-name">{{T .Lang "clientui.common.name"}}</label>
       <input id="ctun-name" name="name" placeholder="prod-backend" required class="r-input">
     </div>
     <div class="r-field">
-      <label for="ctun-node">Region / node</label>
+      <label for="ctun-node">{{T .Lang "clientui.tunnels.node_label"}}</label>
       <select id="ctun-node" name="node_id" required class="r-select">
-        <option value="">Select node</option>
+        <option value="">{{T .Lang "clientui.tunnels.select_node"}}</option>
         {{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
     </div>
     <div class="flex justify-end gap-2 pt-2">
-      <button type="button" data-close-client-tunnel class="r-btn-ghost">Cancel</button>
-      <button class="r-btn-primary">Create</button>
+      <button type="button" data-close-client-tunnel class="r-btn-ghost">{{T .Lang "common.cancel"}}</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.common.create"}}</button>
     </div>
   </form>
 </div>
@@ -247,7 +247,7 @@
     b.addEventListener('click', function(){
       var t = document.getElementById(b.dataset.copyTarget);
       navigator.clipboard.writeText(t.textContent.trim()).then(function(){
-        b.textContent = 'Copied'; setTimeout(function(){ b.textContent = 'Copy'; }, 1500);
+        b.textContent = {{T .Lang "clientui.common.copied"}}; setTimeout(function(){ b.textContent = {{T .Lang "clientui.common.copy"}}; }, 1500);
       });
     });
   });
