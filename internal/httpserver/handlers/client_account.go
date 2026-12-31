@@ -10,6 +10,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 )
 
@@ -35,7 +36,7 @@ type clientAccountData struct {
 
 // AccountPage renders /app/account - user-editable profile fields.
 func (h *ClientHandlers) AccountPage(w http.ResponseWriter, r *http.Request) {
-	d := clientAccountData{baseAppData: h.base(r, "Account")}
+	d := clientAccountData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.account"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {

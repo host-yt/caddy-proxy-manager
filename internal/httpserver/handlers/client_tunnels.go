@@ -13,6 +13,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -35,7 +36,7 @@ type clientTunnelsData struct {
 
 // ClientTunnelsList renders /app/tunnels.
 func (h *ClientHandlers) ClientTunnelsList(w http.ResponseWriter, r *http.Request) {
-	d := clientTunnelsData{baseAppData: h.base(r, "Private network")}
+	d := clientTunnelsData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.tunnels"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {

@@ -33,7 +33,7 @@
     <button type="button" data-settings-tab="ai" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.ai"}}</button>
     <button type="button" data-settings-tab="instances" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.instances"}}</button>
     <span class="r-vnav-label">{{T .Lang "settings.pages"}}</span>
-    {{if .Role}}{{range .AreaTabs "settings"}}{{if and (ne .Key "settings") (ne .Key "branding")}}<a href="{{.URL}}" class="r-segment-item">{{T $.Lang .Label}}</a>{{end}}{{end}}{{end}}
+    {{if .Role}}{{range .AreaTabs "settings"}}{{if and (ne .Key "settings") (ne .Key "branding")}}<a href="{{.URL}}" class="hpg-settings-tab r-segment-item">{{T $.Lang .Label}}</a>{{end}}{{end}}{{end}}
   </nav>
   <div class="min-w-0 flex flex-col gap-4">
 

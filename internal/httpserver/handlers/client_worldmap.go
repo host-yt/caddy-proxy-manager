@@ -8,6 +8,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 )
 
 // clientWorldmapData drives the client-facing traffic-by-country map. Scoped to
@@ -31,7 +32,7 @@ type clientWorldmapData struct {
 
 // ClientWorldMap renders visitor traffic by country for the client's own hosts.
 func (h *ClientHandlers) ClientWorldMap(w http.ResponseWriter, r *http.Request) {
-	d := clientWorldmapData{baseAppData: h.base(r, "Traffic by country")}
+	d := clientWorldmapData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.worldmap"))}
 	d.WorldSVG = loadWorldSVG()
 
 	db := h.DB()

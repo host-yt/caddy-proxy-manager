@@ -181,7 +181,7 @@ type clientDashboardData struct {
 }
 
 func (h *ClientHandlers) Dashboard(w http.ResponseWriter, r *http.Request) {
-	d := clientDashboardData{baseAppData: h.base(r, "Dashboard")}
+	d := clientDashboardData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.dashboard"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -288,7 +288,7 @@ type clientServicesData struct {
 }
 
 func (h *ClientHandlers) Services(w http.ResponseWriter, r *http.Request) {
-	d := clientServicesData{baseAppData: h.base(r, "My VPS")}
+	d := clientServicesData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.services"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -1589,7 +1589,7 @@ type clientAPIKeysData struct {
 }
 
 func (h *ClientHandlers) APIKeysPage(w http.ResponseWriter, r *http.Request) {
-	d := clientAPIKeysData{baseAppData: h.base(r, "API tokens")}
+	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys"))}
 	d.Keys = h.loadClientAPIKeys(r.Context())
 	h.render(w, "api_keys", d)
 }
@@ -1646,7 +1646,7 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		EntityID: strconv.FormatInt(id, 10),
 		Meta:     map[string]any{"name": name, "prefix": prefix},
 	})
-	d := clientAPIKeysData{baseAppData: h.base(r, "API tokens"), NewPlain: plain}
+	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys")), NewPlain: plain}
 	d.Keys = h.loadClientAPIKeys(r.Context())
 	h.render(w, "api_keys", d)
 }

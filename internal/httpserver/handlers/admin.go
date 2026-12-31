@@ -893,7 +893,7 @@ type nodesData struct {
 }
 
 func (h *AdminHandlers) Nodes(w http.ResponseWriter, r *http.Request) {
-	d := nodesData{baseAdminData: h.base(r, "Caddy nodes")}
+	d := nodesData{baseAdminData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.nodes"))}
 	if h.State != nil {
 		if st := h.State.Get(); st.App != nil {
 			d.AppURL = st.App.URL
@@ -4704,7 +4704,7 @@ type settingsData struct {
 }
 
 func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
-	d := settingsData{baseAdminData: h.base(r, "Settings")}
+	d := settingsData{baseAdminData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.settings"))}
 	if h.State != nil {
 		st := h.State.Get()
 		if st.App != nil {
@@ -6315,7 +6315,7 @@ func (h *AdminHandlers) NodesJoinToken(w http.ResponseWriter, r *http.Request) {
 	})
 	// Render the full page with the plaintext + one-liner. Never put it
 	// in the URL - would land in browser history and access logs.
-	d := nodesData{baseAdminData: h.base(r, "Caddy nodes")}
+	d := nodesData{baseAdminData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.nodes"))}
 	d.NewJoinToken = tk.Plain
 	d.NewJoinTTL = tk.ExpiresAt.Format(time.RFC3339)
 	d.AppURL = appURLFromInstallState(h.State)
