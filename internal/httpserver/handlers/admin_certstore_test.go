@@ -8,9 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
+	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
 
 func TestValidCertStore(t *testing.T) {
@@ -89,8 +92,64 @@ func TestSettingsCertStore(t *testing.T) {
 	if value("certstore.redis_password") != "" || value("certstore.encryption_key") != key {
 		t.Fatal("address change must drop the password and keep the key")
 	}
+	// A failed read must stop the save, not pass for "no key yet".
+	closed := mtlsTLSEditDB(t)
+	_ = closed.Close()
+	if _, _, err := currentCertStore(context.Background(), closed); err == nil {
+		t.Fatal("read error swallowed")
+	}
 	post("super_admin", url.Values{})
 	if value("certstore.redis_addr") != "" || value("certstore.encryption_key") != key {
 		t.Fatal("switching off must clear the address and keep the key")
+	}
+}
+
+// Both cards are super_admin only, and the node save keeps the flag for others.
+func TestCertStorePagesAndNodeOptIn(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	tpls, err := view.LoadAdminTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := pushQueueHandlers(db)
+	h.Templates = tpls
+	do := func(handler http.HandlerFunc, method, role string, form url.Values) string {
+		req := httptest.NewRequest(method, "/x", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "1")
+		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+		ctx = middleware.ContextWithSession(ctx, &auth.Session{UserID: 1, Role: role})
+		rec := httptest.NewRecorder()
+		handler(rec, req.WithContext(ctx))
+		return rec.Body.String()
+	}
+	optedIn := func() int {
+		return countRows(t, db, `SELECT COUNT(*) FROM caddy_nodes WHERE id = 1 AND shared_cert_storage = 1`)
+	}
+	on := url.Values{"cert_storage_form": {"1"}, "shared_cert_storage": {"1"}}
+	do(h.NodesUpdate, http.MethodPost, "admin", on)
+	if optedIn() != 0 {
+		t.Fatal("admin opted a node in")
+	}
+	do(h.NodesUpdate, http.MethodPost, "super_admin", on)
+	if optedIn() != 1 {
+		t.Fatal("super_admin opt-in not saved")
+	}
+	// A save without the section keeps the flag.
+	do(h.NodesUpdate, http.MethodPost, "super_admin", url.Values{})
+	if optedIn() != 1 {
+		t.Fatal("unrelated save cleared the opt-in")
+	}
+	for _, page := range []struct {
+		h      http.HandlerFunc
+		marker string
+	}{{h.SettingsPage, `name="redis_addr"`}, {h.NodesEdit, `name="shared_cert_storage"`}} {
+		if body := do(page.h, http.MethodGet, "super_admin", nil); !strings.Contains(body, page.marker) || !strings.Contains(body, "</html>") {
+			t.Errorf("super_admin page lacks %s or is truncated", page.marker)
+		}
+		if body := do(page.h, http.MethodGet, "admin", nil); strings.Contains(body, page.marker) {
+			t.Errorf("admin sees %s", page.marker)
+		}
 	}
 }

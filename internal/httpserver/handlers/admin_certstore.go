@@ -112,7 +112,14 @@ func (h *AdminHandlers) SettingsCertStore(w http.ResponseWriter, r *http.Request
 			redirectWithFlash(w, r, back, "", "shared storage: "+err.Error())
 			return
 		}
-		cur := h.loadSettingsRaw(ctx, db, []string{routes.CertStoreAddrKey, routes.CertStoreEncKey})
+		// A swallowed read error would look like a first save and replace the
+		// encryption key, so this read must not go through loadSettingsRaw.
+		curAddr, hasKey, err := currentCertStore(ctx, db)
+		if err != nil {
+			h.Logger.Error("cert store read failed, nothing saved", "err", err)
+			redirectWithFlash(w, r, back, "", "save failed")
+			return
+		}
 		plain = map[string]string{
 			routes.CertStoreAddrKey:     addr,
 			routes.CertStoreUsernameKey: username,
@@ -127,12 +134,12 @@ func (h *AdminHandlers) SettingsCertStore(w http.ResponseWriter, r *http.Request
 				return
 			}
 			secret[routes.CertStorePasswordKey] = ct
-		} else if cur[routes.CertStoreAddrKey] != addr {
+		} else if curAddr != addr {
 			// Never send a stored password to a different server.
-			secret[routes.CertStorePasswordKey] = ""
+			plain[routes.CertStorePasswordKey] = ""
 		}
 		// Generated once and kept: a new key makes every stored certificate unreadable.
-		if cur[routes.CertStoreEncKey] == "" {
+		if !hasKey {
 			raw := make([]byte, 24) // 32 base64 characters, the module's key length
 			if _, err := rand.Read(raw); err != nil {
 				redirectWithFlash(w, r, back, "", "key generation failed")
@@ -156,6 +163,28 @@ func (h *AdminHandlers) SettingsCertStore(w http.ResponseWriter, r *http.Request
 		EntityID: "certstore", Meta: map[string]any{"address": addr, "tls": tlsOn == "1"},
 	})
 	redirectWithFlash(w, r, back, "Shared certificate storage saved.", "")
+}
+
+// currentCertStore reads the stored address and whether a key already exists.
+func currentCertStore(ctx context.Context, db *sql.DB) (addr string, hasKey bool, err error) {
+	rows, err := db.QueryContext(ctx, "SELECT `key`, value FROM settings WHERE `key` IN (?, ?)",
+		routes.CertStoreAddrKey, routes.CertStoreEncKey)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return "", false, err
+		}
+		if k == routes.CertStoreAddrKey {
+			addr = v
+		} else {
+			hasKey = v != ""
+		}
+	}
+	return addr, hasKey, rows.Err()
 }
 
 // pushCertStoreNodes re-pushes opted-in nodes. Ids are drained before pushing:

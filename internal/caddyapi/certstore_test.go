@@ -1,7 +1,11 @@
 package caddyapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -31,5 +35,26 @@ func TestBuildNodeConfigCertStore(t *testing.T) {
 				t.Errorf("storage = %s\nwant      %s", b, tc.want)
 			}
 		})
+	}
+}
+
+// An unreachable certificate store must not read as a refused config: WAF
+// isolation reacts to ErrConfigRejected by probing and quarantining rules.
+func TestLoadStorageFailureIsNotConfigRejection(t *testing.T) {
+	for _, tc := range []struct {
+		body     string
+		rejected bool
+	}{
+		{`{"error":"loading config: loading new config: loading storage module: loading module 'redis': dial tcp: refused"}`, false},
+		{`{"error":"loading config: loading new config: loading http app module: unknown directive"}`, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, tc.body, http.StatusBadRequest)
+		}))
+		err := New(srv.URL).Load(context.Background(), map[string]any{})
+		srv.Close()
+		if err == nil || errors.Is(err, ErrConfigRejected) != tc.rejected {
+			t.Errorf("body %s: err = %v, want rejected=%v", tc.body, err, tc.rejected)
+		}
 	}
 }
