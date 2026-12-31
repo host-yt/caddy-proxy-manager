@@ -15,13 +15,13 @@
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T $.Lang "plans.name"}}</th>
+          <th>{{T $.Lang "clients.c_display_name"}}</th>
           <th>{{T $.Lang "plans.h_limits"}}</th>
           <th>{{T $.Lang "plans.h_features"}}</th>
-          <th>{{T $.Lang "plans.h_node_group"}}</th>
-          <th class="num">{{T $.Lang "plans.h_services"}}</th>
-          <th class="num">{{T $.Lang "plans.h_clients"}}</th>
-          <th class="num">{{T $.Lang "plans.h_routes"}}</th>
+          <th>{{T $.Lang "nodes.group"}}</th>
+          <th class="num">{{T $.Lang "home.services"}}</th>
+          <th class="num">{{T $.Lang "dash.clients"}}</th>
+          <th class="num">{{T $.Lang "nodes.col.routes"}}</th>
           <th class="w-px"><span class="sr-only">{{T $.Lang "hosts.col_actions"}}</span></th>
         </tr>
       </thead>
@@ -29,12 +29,12 @@
         {{range .Plans}}
         <tr data-filter-text="{{.Name}} {{if eq .Kind "npm"}}NPM{{else}}{{T $.Lang "plans.kind_restricted"}}{{end}} {{.NodeGroupName}}{{if not .Owned}} {{T $.Lang "plans.global"}}{{end}}">
           <td class="r-cell-main"><span class="flex flex-wrap items-center gap-2"><span class="font-medium">{{.Name}}</span>{{if eq .Kind "npm"}}<span class="r-tag">NPM</span>{{else}}<span class="r-tag">{{T $.Lang "plans.kind_restricted"}}</span>{{end}}</span></td>
-          <td class="whitespace-nowrap" data-label="{{T $.Lang "plans.h_limits"}}"><span class="tnum">{{if ge .MaxDomains 1000000}}&infin;{{else}}{{.MaxDomains}}{{end}} {{T $.Lang "plans.unit_domains"}}<span class="r-sub">{{if ge .MaxPorts 1000000}}&infin;{{else}}{{.MaxPorts}}{{end}} {{T $.Lang "plans.unit_ports"}}</span></span></td>
+          <td class="whitespace-nowrap" data-label="{{T $.Lang "plans.h_limits"}}"><span class="tnum">{{T $.Lang "hosts.domains_total"}}: {{if ge .MaxDomains 1000000}}&infin;{{else}}{{.MaxDomains}}{{end}}<span class="r-sub">{{T $.Lang "plans.unit_ports"}}: {{if ge .MaxPorts 1000000}}&infin;{{else}}{{.MaxPorts}}{{end}}</span></span></td>
           <td data-label="{{T $.Lang "plans.h_features"}}"><span class="flex flex-wrap gap-1">{{if .SSL}}<span class="r-tag">SSL</span>{{end}}{{if .PathRouting}}<span class="r-tag">{{T $.Lang "plans.f_path"}}</span>{{end}}{{if .WebSocket}}<span class="r-tag">WS</span>{{end}}{{if .ExternalProxy}}<span class="r-tag">{{T $.Lang "plans.f_ext_proxy"}}</span>{{end}}</span></td>
-          <td class="whitespace-nowrap" data-label="{{T $.Lang "plans.h_node_group"}}"><span>{{.NodeGroupName}}<span class="r-sub">{{T $.Lang "plans.wg_rotation"}}: {{if .WGKeyRotationDays}}{{.WGKeyRotationDays}}d{{else}}{{T $.Lang "plans.inherit"}}{{end}}</span></span></td>
-          <td class="num" data-label="{{T $.Lang "plans.h_services"}}">{{if .ServiceCount}}{{.ServiceCount}}{{else}}-{{end}}</td>
-          <td class="num" data-label="{{T $.Lang "plans.h_clients"}}">{{if .ClientCount}}{{.ClientCount}}{{else}}-{{end}}</td>
-          <td class="num" data-label="{{T $.Lang "plans.h_routes"}}">{{if .RouteCount}}{{.RouteCount}}{{else}}-{{end}}</td>
+          <td class="whitespace-nowrap" data-label="{{T $.Lang "nodes.group"}}"><span>{{.NodeGroupName}}<span class="r-sub">{{T $.Lang "plans.wg_rotation"}}: {{if .WGKeyRotationDays}}{{.WGKeyRotationDays}}d{{else}}{{T $.Lang "plans.inherit"}}{{end}}</span></span></td>
+          <td class="num" data-label="{{T $.Lang "home.services"}}">{{if .ServiceCount}}{{.ServiceCount}}{{else}}-{{end}}</td>
+          <td class="num" data-label="{{T $.Lang "dash.clients"}}">{{if .ClientCount}}{{.ClientCount}}{{else}}-{{end}}</td>
+          <td class="num" data-label="{{T $.Lang "nodes.col.routes"}}">{{if .RouteCount}}{{.RouteCount}}{{else}}-{{end}}</td>
           <td class="r-cell-end">
             {{if not .Owned}}<span class="r-pill r-pill-neutral">{{T $.Lang "plans.global"}}</span>{{else}}
             <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "hosts.col_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="plan-act-{{.ID}}">{{icon "more"}}</button>
@@ -55,10 +55,10 @@
                 data-allowegressip="{{if .AllowEgressIP}}1{{else}}0{{end}}"
                 data-ratelimit="{{.RateLimitRPM}}"
                 data-nodegroup="{{.NodeGroupID}}"
-                data-wgkeyrotdays="{{.WGKeyRotationDays}}">{{T $.Lang "plans.edit"}}</button>
+                data-wgkeyrotdays="{{.WGKeyRotationDays}}">{{T $.Lang "hosts.edit"}}</button>
               <form method="POST" action="/admin/plans/{{.ID}}/delete" class="contents" data-confirm="{{T $.Lang "plans.delete_confirm"}} {{.Name}}?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "plans.delete"}}</button>
+                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "hosts.b_delete"}}</button>
               </form>
             </div>
             {{end}}
@@ -80,14 +80,14 @@
       <div class="flex items-start justify-between mb-5">
         <h2 id="plan-modal-title" class="t-h2">{{T $.Lang "plans.new_title"}}</h2>
         <button type="button" id="plan-modal-close"
-          class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $.Lang "plans.close"}}">{{icon "x"}}
+          class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $.Lang "nodes.close"}}">{{icon "x"}}
         </button>
       </div>
 
       <form id="plan-form" method="POST" action="/admin/plans" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="r-label mb-1.5">{{T $.Lang "plans.name"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "clients.c_display_name"}}</label>
           <input name="name" required class="r-input w-full">
         </div>
         <div>
@@ -117,7 +117,7 @@
           <label class="r-check"><input type="checkbox" name="allow_egress_ip" value="1"><span class="t-small">{{T $.Lang "plans.egress_allow"}}</span></label>
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T $.Lang "plans.h_node_group"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "nodes.group"}}</label>
           <select name="node_group_id" required class="r-select w-full">
             {{range .Groups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>

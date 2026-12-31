@@ -19,7 +19,7 @@
     <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_services"}}" aria-label="{{T .Lang "list.search_services"}}" class="r-input"></label>
     {{if .StatusFilter}}<input type="hidden" name="status" value="{{.StatusFilter}}">{{end}}
     <div id="svc-chips" class="r-toolbar-chips r-chips" role="group" aria-label="{{T .Lang "list.status"}}">
-      <a href="/admin/services?q={{.Q}}" class="r-chip{{if eq .StatusFilter ""}} is-active{{end}}">{{T .Lang "services.all"}}</a>
+      <a href="/admin/services?q={{.Q}}" class="r-chip{{if eq .StatusFilter ""}} is-active{{end}}">{{T .Lang "hosts.s_all"}}</a>
       <a href="/admin/services?q={{.Q}}&status=active" class="r-chip{{if eq .StatusFilter "active"}} is-active{{end}}">{{T .Lang "state.active"}}</a>
       <a href="/admin/services?q={{.Q}}&status=suspended" class="r-chip{{if eq .StatusFilter "suspended"}} is-active{{end}}">{{T .Lang "state.suspended"}}</a>
       <a href="/admin/services?q={{.Q}}&status=terminated" class="r-chip{{if eq .StatusFilter "terminated"}} is-active{{end}}">{{T .Lang "services.terminated"}}</a>
@@ -34,7 +34,7 @@
       <option value="resume">{{T .Lang "services.bulk_resume"}}</option>
       <option value="delete">{{T .Lang "services.bulk_delete"}}</option>
     </select>
-    <button type="button" id="svc-bulk-apply" class="r-btn-primary r-btn-sm">{{T .Lang "services.bulk_apply"}}</button>
+    <button type="button" id="svc-bulk-apply" class="r-btn-primary r-btn-sm">{{T .Lang "hosts.apply"}}</button>
   </div>
 
   <div id="svc-list" class="overflow-x-auto">
@@ -42,11 +42,11 @@
       <thead>
         <tr>
           <th class="w-12" data-label="{{T (or .Lang "en") "locallist.select_all"}}"><input type="checkbox" data-check-all="ids[]" aria-label="{{T (or .Lang "en") "locallist.select_all"}}" class="rounded"></th>
-          <th>{{T .Lang "services.h_service"}}</th>
+          <th>{{T .Lang "portal.col.service"}}</th>
           <th>{{T .Lang "services.h_client"}}</th>
           <th>{{T .Lang "services.h_backend"}}</th>
           <th>{{T .Lang "services.h_plan"}}</th>
-          <th>{{T .Lang "services.h_status"}}</th>
+          <th>{{T .Lang "list.status"}}</th>
           <th class="w-px"><span class="sr-only">{{T .Lang "hosts.col_actions"}}</span></th>
         </tr>
       </thead>
@@ -60,7 +60,7 @@
           <td data-label="{{T $.Lang "services.h_client"}}"><span class="min-w-0 truncate">{{.ClientName}}</span></td>
           <td data-label="{{T $.Lang "services.h_backend"}}"><span><code class="text-[13px]">{{.BackendIP}}</code><span class="r-sub tnum">{{.PortStart}}-{{.PortEnd}}</span></span></td>
           <td data-label="{{T $.Lang "services.h_plan"}}">{{.PlanName}}</td>
-          <td data-label="{{T $.Lang "services.h_status"}}"><span class="r-pill r-pill-dot capitalize {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-danger{{end}}">{{state $.Lang .Status}}</span></td>
+          <td data-label="{{T $.Lang "list.status"}}"><span class="r-pill r-pill-dot capitalize {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-danger{{end}}">{{state $.Lang .Status}}</span></td>
           <td class="r-cell-end">
             <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "hosts.col_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="svc-act-{{.ID}}">{{icon "more"}}</button>
             <div id="svc-act-{{.ID}}" class="hpg-act-menu" role="menu">
@@ -74,11 +74,11 @@
                 data-pend="{{.PortEnd}}"
                 data-plan="{{.PlanID}}"
                 data-extref="{{.ExternalRef}}"
-                data-notes="{{.Notes}}">{{T $.Lang "services.edit"}}</button>
+                data-notes="{{.Notes}}">{{T $.Lang "hosts.edit"}}</button>
               {{if eq .Status "active"}}
               <form method="POST" action="/admin/services/{{.ID}}/suspend" class="contents" data-confirm="{{T $.Lang "services.suspend_confirm"}} {{.Name}}?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "services.suspend"}}</button>
+                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "clients.suspend"}}</button>
               </form>
               {{else if eq .Status "suspended"}}
               <form method="POST" action="/admin/services/{{.ID}}/resume" class="contents">
@@ -88,7 +88,7 @@
               {{end}}
               <form method="POST" action="/admin/services/{{.ID}}/delete" class="contents" data-confirm="{{T $.Lang "services.delete_confirm"}} {{.Name}}?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "services.delete"}}</button>
+                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "hosts.b_delete"}}</button>
               </form>
             </div>
           </td>
@@ -109,7 +109,7 @@
       <div class="flex items-start justify-between mb-5">
         <h2 id="svc-modal-title" class="t-h2">{{T .Lang "services.new"}}</h2>
         <button type="button" id="svc-modal-close"
-          class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "services.close"}}">{{icon "x"}}
+          class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}
         </button>
       </div>
 
@@ -140,7 +140,7 @@
           </select>
         </div>
         <div id="svc-backend-ip-wrap">
-          <label class="r-label mb-1.5">{{T .Lang "services.f_backend_ip"}}</label>
+          <label class="r-label mb-1.5">{{T .Lang "portal.svc.backend_ip"}}</label>
           <input name="backend_ip" id="svc-backend-ip" placeholder="10.0.0.5" class="r-input w-full font-mono">
         </div>
         <div class="grid grid-cols-2 gap-3">

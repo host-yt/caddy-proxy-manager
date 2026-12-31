@@ -20,7 +20,7 @@
     <form method="POST" action="/admin/access-groups" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end text-sm">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="sm:col-span-1">
-        <label class="r-label mb-1.5">{{T .Lang "access_groups.name"}}</label>
+        <label class="r-label mb-1.5">{{T .Lang "clients.c_display_name"}}</label>
         <input name="name" required maxlength="128" placeholder="{{T .Lang "access_groups.ph_name"}}" class="r-input w-full">
       </div>
       <div class="sm:col-span-2">
@@ -52,7 +52,7 @@
     <div class="r-card-head">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2"><h2>{{.Name}}</h2><span class="r-tag">#{{.ID}}</span><span class="r-tag">{{if .ClientID.Valid}}{{T $.Lang "access_groups.client"}}: {{if .ClientName}}{{.ClientName}}{{else}}#{{.ClientID.Int64}}{{end}}{{else}}{{T $.Lang "access_groups.global"}}{{end}}</span></div>
-        <p class="t-small" style="color:rgb(var(--muted))">{{if .Description}}{{.Description}} · {{end}}{{len .Members}} {{T $.Lang "access_groups.members_count"}}</p>
+        <p class="t-small" style="color:rgb(var(--muted))">{{if .Description}}{{.Description}} · {{end}}{{T $.Lang "access_groups.members"}}: {{len .Members}}</p>
       </div>
       <form method="POST" action="/admin/access-groups/{{.ID}}/delete" data-confirm="{{T $.Lang "access_groups.delete_confirm"}} {{.Name}}{{T $.Lang "access_groups.delete_confirm_tail"}}">
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

@@ -14,7 +14,7 @@
     <form method="POST" action="/admin/resellers" class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="r-label mb-1.5">{{T $.Lang "resellers.name"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "clients.c_display_name"}}</label>
         <input name="name" maxlength="64" required placeholder="Acme Hosting" class="r-input w-full">
       </div>
       <div>
@@ -56,7 +56,7 @@
     <form method="POST" action="/admin/reseller-plans" class="grid grid-cols-2 md:grid-cols-6 gap-2 items-end border-b pb-3" style="border-color:rgb(var(--border))">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <input type="hidden" name="id" value="{{.ID}}">
-      <div><label class="r-label mb-1.5">{{T $.Lang "resellers.name"}}</label>
+      <div><label class="r-label mb-1.5">{{T $.Lang "clients.c_display_name"}}</label>
         <input name="name" value="{{.Name}}" required class="r-input w-full"></div>
       <div><label class="r-label mb-1.5">{{T $.Lang "resellers.max_clients"}}</label>
         <input name="max_clients" type="number" min="0" value="{{.MaxClients}}" class="r-input w-full"></div>
@@ -85,7 +85,7 @@
     <form method="POST" action="/admin/reseller-plans" class="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <input type="hidden" name="id" value="0">
-      <div><label class="r-label mb-1.5">{{T $.Lang "resellers.name"}}</label>
+      <div><label class="r-label mb-1.5">{{T $.Lang "clients.c_display_name"}}</label>
         <input name="name" placeholder="Starter" required class="r-input w-full"></div>
       <div><label class="r-label mb-1.5">{{T $.Lang "resellers.max_clients"}}</label>
         <input name="max_clients" type="number" min="0" value="0" class="r-input w-full"></div>
@@ -120,11 +120,11 @@
           {{if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-danger">{{T $.Lang "state.suspended"}}</span>{{else}}<span class="r-pill r-pill-dot r-pill-success">{{T $.Lang "state.active"}}</span>{{end}}</span>
           <span class="r-sub tnum">
           {{if .Usage.Limited}}
-            {{T $.Lang "resellers.u_clients"}} {{.Usage.Clients}}/{{if .Usage.MaxClients}}{{.Usage.MaxClients}}{{else}}∞{{end}}
-            · {{T $.Lang "resellers.u_services"}} {{.Usage.Services}}/{{if .Usage.MaxServices}}{{.Usage.MaxServices}}{{else}}∞{{end}}
-            · {{T $.Lang "resellers.u_domains"}} {{.Usage.Domains}}/{{if .Usage.MaxDomains}}{{.Usage.MaxDomains}}{{else}}∞{{end}}
+            {{T $.Lang "dash.clients"}}: {{.Usage.Clients}}/{{if .Usage.MaxClients}}{{.Usage.MaxClients}}{{else}}∞{{end}}
+            · {{T $.Lang "home.services"}}: {{.Usage.Services}}/{{if .Usage.MaxServices}}{{.Usage.MaxServices}}{{else}}∞{{end}}
+            · {{T $.Lang "hosts.domains_total"}}: {{.Usage.Domains}}/{{if .Usage.MaxDomains}}{{.Usage.MaxDomains}}{{else}}∞{{end}}
             {{if .Usage.Overselling}}· {{T $.Lang "resellers.overselling"}}{{end}}
-          {{else}}{{.ClientCount}} {{T $.Lang "resellers.u_clients"}} / {{.AdminCount}} {{T $.Lang "resellers.u_admins"}} · {{T $.Lang "resellers.no_package"}}{{end}}
+          {{else}}{{T $.Lang "dash.clients"}}: {{.ClientCount}} / {{T $.Lang "resellers.u_admins"}}: {{.AdminCount}} · {{T $.Lang "resellers.no_package"}}{{end}}
           </span>
         </span>
       </div>
@@ -141,11 +141,11 @@
     <form method="POST" action="/admin/resellers/{{.ID}}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <div>
-        <label class="r-label mb-1.5">{{T $.Lang "resellers.name"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "clients.c_display_name"}}</label>
         <input name="name" value="{{.Name}}" maxlength="64" required class="r-input w-full">
       </div>
       <div>
-        <label class="r-label mb-1.5">{{T $.Lang "resellers.status"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "list.status"}}</label>
         <select name="status" class="r-select w-full">
           <option value="active" {{if eq .Status "active"}}selected{{end}}>{{T $.Lang "state.active"}}</option>
           <option value="suspended" {{if eq .Status "suspended"}}selected{{end}}>{{T $.Lang "state.suspended"}}</option>

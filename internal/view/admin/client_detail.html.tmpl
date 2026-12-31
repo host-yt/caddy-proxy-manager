@@ -25,7 +25,7 @@
 
   <div class="r-card r-hero">
     <div class="r-stat"><p class="r-stat-label">{{T .Lang "cd.total_routes"}}</p><p class="r-stat-value tnum">{{.TotalRoutes}}</p></div>
-    <div class="r-stat"><p class="r-stat-label">{{T .Lang "cd.active"}}</p><p class="r-stat-value tnum">{{.ActiveRoutes}}</p></div>
+    <div class="r-stat"><p class="r-stat-label">{{T .Lang "hosts.zone_active"}}</p><p class="r-stat-value tnum">{{.ActiveRoutes}}</p></div>
     <div class="r-stat"><p class="r-stat-label">{{T .Lang "cd.traffic_7d"}}</p><p class="r-stat-value tnum">{{formatBytes .BandwidthBytes7d}}</p></div>
   </div>
 
@@ -39,19 +39,19 @@
 
   <!-- Services table -->
   <section class="r-table-card" data-cd-panel="overview">
-    <div class="r-toolbar"><h2 class="t-h3">{{T .Lang "cd.services"}}</h2></div>
+    <div class="r-toolbar"><h2 class="t-h3">{{T .Lang "home.services"}}</h2></div>
     <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
-        <tr><th>{{T .Lang "cd.h_name"}}</th><th>{{T .Lang "cd.h_plan"}}</th><th>{{T .Lang "cd.h_status"}}</th><th class="num">{{T .Lang "cd.h_routes"}}</th></tr>
+        <tr><th>{{T .Lang "clients.c_display_name"}}</th><th>{{T .Lang "cd.h_plan"}}</th><th>{{T .Lang "list.status"}}</th><th class="num">{{T .Lang "nodes.col.routes"}}</th></tr>
       </thead>
       <tbody>
         {{range .Services}}
         <tr>
           <td class="r-cell-main"><span class="font-medium">{{.Name}}</span></td>
           <td data-label="{{T $.Lang "cd.h_plan"}}">{{.PlanName}}</td>
-          <td data-label="{{T $.Lang "cd.h_status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
-          <td class="num" data-label="{{T $.Lang "cd.h_routes"}}">{{.ActiveRoutes}}/{{.RouteCount}}</td>
+          <td data-label="{{T $.Lang "list.status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
+          <td class="num" data-label="{{T $.Lang "nodes.col.routes"}}">{{.ActiveRoutes}}/{{.RouteCount}}</td>
         </tr>
         {{else}}
         <tr><td colspan="4"><div class="r-empty"><span class="r-empty-icon">{{icon "layers"}}</span><div><p class="t-h3">{{T .Lang "cd.no_services"}}</p></div></div></td></tr>
@@ -64,15 +64,15 @@
   <!-- Routes table -->
   {{if .Routes}}
   <section class="r-table-card" data-cd-panel="hosts">
-    <div class="r-toolbar"><h2 class="t-h3">{{T .Lang "cd.h_routes"}} ({{len .Routes}})</h2></div>
+    <div class="r-toolbar"><h2 class="t-h3">{{T .Lang "nodes.col.routes"}} ({{len .Routes}})</h2></div>
     <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "cd.h_domain"}}</th>
-          <th>{{T .Lang "cd.h_status"}}</th>
+          <th>{{T .Lang "hosts.domain"}}</th>
+          <th>{{T .Lang "list.status"}}</th>
           <th>SSL</th>
-          <th>{{T .Lang "cd.h_node"}}</th>
+          <th>{{T .Lang "hosts.node"}}</th>
           <th>{{T .Lang "cd.h_tag"}}</th>
           <th class="w-px"></th>
         </tr>
@@ -81,9 +81,9 @@
       {{range .Routes}}
       <tr>
         <td class="r-cell-main"><code class="text-[13px] break-all">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</code></td>
-        <td data-label="{{T $.Lang "cd.h_status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
+        <td data-label="{{T $.Lang "list.status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
         <td data-label="SSL">{{if .SSL}}<span aria-label="{{T $.Lang "cd.yes"}}">{{icon "check"}}</span>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
-        <td data-label="{{T $.Lang "cd.h_node"}}">{{.NodeName}}</td>
+        <td data-label="{{T $.Lang "hosts.node"}}">{{.NodeName}}</td>
         <td data-label="{{T $.Lang "cd.h_tag"}}">{{if .Tag}}<span class="r-tag">{{.Tag}}</span>{{end}}</td>
         <td class="r-cell-end"><a href="/admin/hosts/{{.RouteID}}/edit" class="r-btn-ghost r-btn-sm">{{T $.Lang "cd.edit"}}</a></td>
       </tr>
@@ -118,7 +118,7 @@
         <option value="{{.ID}}"{{if eq .ID $.CurrentPlanID}} selected{{end}}>{{.Name}}</option>
         {{end}}
       </select>
-      <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "cd.apply"}}</button>
+      <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "hosts.apply"}}</button>
     </form>
   </section>
   {{end}}
@@ -140,7 +140,7 @@
       <form method="POST" action="/admin/clients/{{.ID}}/status-slug/revoke"
             data-confirm="{{T .Lang "cd.disable_confirm"}} {{.DisplayName}}?">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-danger cursor-pointer">{{T .Lang "cd.disable"}}</button>
+        <button class="r-btn-danger cursor-pointer">{{T .Lang "hosts.disable"}}</button>
       </form>
     </div>
     <div class="mt-3 flex items-center gap-3">
@@ -186,7 +186,7 @@
       <thead>
         <tr>
           <th>{{T .Lang "cd.h_time"}}</th>
-          <th>{{T .Lang "cd.h_action"}}</th>
+          <th>{{T .Lang "list.action"}}</th>
           <th>{{T .Lang "cd.h_entity"}}</th>
           <th>{{T .Lang "cd.h_actor"}}</th>
         </tr>
@@ -195,7 +195,7 @@
       {{range .ClientAudit}}
       <tr>
         <td class="tnum whitespace-nowrap" data-label="{{T $.Lang "cd.h_time"}}">{{.FiredAt}}</td>
-        <td data-label="{{T $.Lang "cd.h_action"}}">
+        <td data-label="{{T $.Lang "list.action"}}">
           {{$a := .Action}}
           {{if hasPrefix $a "admin.host."}}
             <span class="r-pill r-pill-warning">{{$a}}</span>

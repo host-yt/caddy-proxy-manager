@@ -2,19 +2,19 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</h1>
-    <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span><span>Node {{.NodeName}} ({{.NodeHost}})</span></p>
+    <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span><span>{{T $.Lang "hedit.node"}} {{.NodeName}} ({{.NodeHost}})</span></p>
   </div>
   <div class="r-page-actions">
-    <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary">{{icon "file"}}Access logs</a>
+    <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary">{{icon "file"}}{{T $.Lang "hedit.access_logs"}}</a>
     {{if .CacheEnabled}}
     <form method="POST" action="/admin/hosts/{{.RouteID}}/purge-cache" data-confirm="Flush cache on the node serving {{.Domain}}?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-secondary">Purge cache</button>
+      <button class="r-btn-secondary">{{T $.Lang "hedit.purge_cache"}}</button>
     </form>
     {{end}}
-    <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" title="Check domain ownership and retry DNS and certificate issuance">
+    <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" title="{{T $.Lang "hedit.check_domain_ownership_and_retry_dns"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-secondary">{{if .PendingDomain}}Verify domain{{else}}Renew certificate now{{end}}</button>
+      <button class="r-btn-secondary">{{if .PendingDomain}}{{T $.Lang "hedit.verify_domain"}}{{else}}{{T $.Lang "hedit.renew_certificate_now"}}{{end}}</button>
     </form>
   </div>
 </div>
@@ -23,39 +23,39 @@
   {{if .PendingDomain}}
   <div class="r-callout r-callout-warning break-all">{{icon "alert"}}
     {{if .VerifyToken}}
-    <p>Publish a DNS TXT record at <code>_hpg-verify.{{.PendingDomain}}</code> with the value <code>{{.VerifyToken}}</code>, then select <strong>Verify domain</strong>.</p>
+    <p>{{T $.Lang "hedit.publish_a_dns_txt_record_at"}} <code>_hpg-verify.{{.PendingDomain}}</code> {{T $.Lang "hedit.with_the_value"}} <code>{{.VerifyToken}}</code>{{T $.Lang "hedit.then_select"}} <strong>{{T $.Lang "hedit.verify_domain"}}</strong>.</p>
     {{else}}
-    <p>Save this host to generate a DNS verification token.</p>
+    <p>{{T $.Lang "hedit.save_this_host_to_generate_a_dns_ver"}}</p>
     {{end}}
   </div>
   {{end}}
 
   <!-- Two-column layout: vertical tab sidebar + content pane -->
   <div class="r-with-vnav">
-  <nav class="r-vnav" id="hpg-tabs" aria-label="Host settings">
-    <span class="r-vnav-label">General</span>
-    <button type="button" data-tab="basics" class="hpg-tab r-vnav-item is-active">Basics</button>
-    <button type="button" data-tab="target" class="hpg-tab r-vnav-item">Target</button>
-    <button type="button" data-tab="locations" class="hpg-tab r-vnav-item">Routing rules</button>
-    <button type="button" data-tab="headers" class="hpg-tab r-vnav-item">Headers</button>
-    <button type="button" data-tab="lb" class="hpg-tab r-vnav-item">Load balancing</button>
-    <button type="button" data-tab="cache" class="hpg-tab r-vnav-item">Cache</button>
-    <span class="r-vnav-label">HTTPS and DNS</span>
-    <button type="button" data-tab="ssl" class="hpg-tab r-vnav-item">SSL &amp; Protocols</button>
+  <nav class="r-vnav" id="hpg-tabs" aria-label="{{T $.Lang "hedit.host_settings"}}">
+    <span class="r-vnav-label">{{T $.Lang "hedit.general"}}</span>
+    <button type="button" data-tab="basics" class="hpg-tab r-vnav-item is-active">{{T $.Lang "hedit.basics"}}</button>
+    <button type="button" data-tab="target" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.target"}}</button>
+    <button type="button" data-tab="locations" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.routing_rules"}}</button>
+    <button type="button" data-tab="headers" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.headers"}}</button>
+    <button type="button" data-tab="lb" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.load_balancing"}}</button>
+    <button type="button" data-tab="cache" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.cache"}}</button>
+    <span class="r-vnav-label">{{T $.Lang "hedit.https_and_dns"}}</span>
+    <button type="button" data-tab="ssl" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.ssl_protocols"}}</button>
     <button type="button" data-tab="mtls" class="hpg-tab r-vnav-item">mTLS</button>
     <button type="button" data-tab="dns" class="hpg-tab r-vnav-item">DNS</button>
-    <button type="button" data-tab="egress" class="hpg-tab r-vnav-item">Egress IP</button>
-    <span class="r-vnav-label">Protection</span>
-    <button type="button" data-tab="access" class="hpg-tab r-vnav-item">Access list</button>
+    <button type="button" data-tab="egress" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.egress_ip"}}</button>
+    <span class="r-vnav-label">{{T $.Lang "hedit.protection"}}</span>
+    <button type="button" data-tab="access" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.access_list"}}</button>
     <button type="button" data-tab="sso" class="hpg-tab r-vnav-item">SSO</button>
-    <button type="button" data-tab="portal" class="hpg-tab r-vnav-item">Portal</button>
-    <button type="button" data-tab="ratelimit" class="hpg-tab r-vnav-item">Rate limit</button>
+    <button type="button" data-tab="portal" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.portal"}}</button>
+    <button type="button" data-tab="ratelimit" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.rate_limit"}}</button>
     <button type="button" data-tab="waf" class="hpg-tab r-vnav-item">WAF</button>
-    <button type="button" data-tab="geo" class="hpg-tab r-vnav-item">Geo</button>
-    <span class="r-vnav-label">Other</span>
-    <button type="button" data-tab="maint" class="hpg-tab r-vnav-item">Maintenance</button>
-    {{if .CustomConfigEditable}}<button type="button" data-tab="custom" class="hpg-tab r-vnav-item">Custom JSON</button>{{end}}
-    {{if .CFViews}}<button type="button" data-tab="customfields" class="hpg-tab r-vnav-item">Custom fields</button>{{end}}
+    <button type="button" data-tab="geo" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.geo"}}</button>
+    <span class="r-vnav-label">{{T $.Lang "hedit.other"}}</span>
+    <button type="button" data-tab="maint" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.maintenance"}}</button>
+    {{if .CustomConfigEditable}}<button type="button" data-tab="custom" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.custom_json"}}</button>{{end}}
+    {{if .CFViews}}<button type="button" data-tab="customfields" class="hpg-tab r-vnav-item">{{T $.Lang "hedit.custom_fields"}}</button>{{end}}
   </nav>
 
   <form method="POST" action="/admin/hosts/{{.RouteID}}/edit" class="space-y-4 min-w-0" id="hpg-edit-form">
@@ -64,45 +64,45 @@
 
     <!-- Basics -->
     <section data-pane="basics" class="hpg-pane r-card space-y-5">
-      <h2 class="t-h2">Domain &amp; identity</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.domain_identity"}}</h2>
       <div>
-        <label class="r-label mb-1.5" for="f-domain">Domain (primary)</label>
+        <label class="r-label mb-1.5" for="f-domain">{{T $.Lang "hedit.domain_primary"}}</label>
         <input id="f-domain" name="domain" value="{{.Domain}}" required class="r-input w-full font-mono">
         {{with index .FieldErrors "domain"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-aliases">Additional domains (aliases, comma-separated)</label>
+        <label class="r-label mb-1.5" for="f-aliases">{{T $.Lang "hedit.additional_domains_aliases_comma_sep"}}</label>
         <textarea id="f-aliases" aria-describedby="f-aliases-help" name="aliases" rows="2" placeholder="alias1.example.com, alias2.example.com" class="r-input w-full font-mono text-sm">{{.Aliases}}</textarea>
         {{with index .FieldErrors "aliases"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-        <p id="f-aliases-help" class="r-help mt-1">Each alias gets its own Let's Encrypt cert on first hit (on-demand). Point DNS for each at this node before adding. Unless you are a platform admin, a newly added alias stays inactive until you publish the route's verification TXT record at <code>_hpg-verify.&lt;alias&gt;</code> and re-run Verify. A wildcard alias <code>*.&lt;zone&gt;</code> is allowed when wildcard DNS-01 is enabled for that zone (SSL tab); it needs no TXT record, can only be added by a platform admin, and is served by the single wildcard cert.</p>
+        <p id="f-aliases-help" class="r-help mt-1">{{T $.Lang "hedit.each_alias_gets_its_own_let_s_encryp"}} <code>_hpg-verify.&lt;alias&gt;</code> {{T $.Lang "hedit.and_re_run_verify_a_wildcard_alias"}} <code>*.&lt;zone&gt;</code> {{T $.Lang "hedit.is_allowed_when_wildcard_dns_01_is_e"}}</p>
         {{if .AliasStates}}
         <div class="mt-2 flex flex-wrap gap-1.5">
           {{range .AliasStates}}
           <span class="px-2 py-0.5 rounded-lg font-mono text-xs" style="background:rgb(var(--surface-2))">
             {{.Host}}
-            {{if and .Wildcard .Proven}}<span class="ml-1 text-sky-500">DNS-01</span>{{else if .Proven}}<span class="ml-1 text-emerald-500">proven</span>{{else}}<span class="ml-1 text-amber-500">pending</span>{{end}}
+            {{if and .Wildcard .Proven}}<span class="ml-1 text-sky-500">DNS-01</span>{{else if .Proven}}<span class="ml-1 text-emerald-500">{{T $.Lang "hedit.proven"}}</span>{{else}}<span class="ml-1 text-amber-500">{{T $.Lang "hedit.pending"}}</span>{{end}}
           </span>
           {{end}}
         </div>
         {{if .PendingAliases}}
-        <p class="t-caption text-muted mt-2"><strong>{{.PendingAliases}} alias(es) are not being served.</strong> Publish a TXT record at <code>_hpg-verify.&lt;alias&gt;</code> containing <code>{{.VerifyToken}}</code> for each. The panel re-checks pending aliases automatically every ~10 minutes; a platform admin can also approve pre-existing claims under Security &rarr; Legacy aliases.</p>
+        <p class="t-caption text-muted mt-2"><strong>{{T $.Lang "hedit.aliases_not_being_served"}} {{.PendingAliases}}</strong> {{T $.Lang "hedit.publish_a_txt_record_at"}} <code>_hpg-verify.&lt;alias&gt;</code> {{T $.Lang "hedit.containing"}} <code>{{.VerifyToken}}</code> {{T $.Lang "hedit.for_each_the_panel_re_checks_pending"}}</p>
         {{end}}
         {{end}}
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="r-label mb-1.5" for="f-path_prefix">Path prefix (optional)</label>
+          <label class="r-label mb-1.5" for="f-path_prefix">{{T $.Lang "hedit.path_prefix_optional"}}</label>
           <input id="f-path_prefix" name="path_prefix" value="{{.PathPrefix}}" placeholder="/api" class="r-input w-full font-mono">
           {{with index .FieldErrors "path_prefix"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
         <div>
-          <label class="r-label mb-1.5" for="f-tag">Tag / group (optional)</label>
+          <label class="r-label mb-1.5" for="f-tag">{{T $.Lang "hedit.tag_group_optional"}}</label>
           <input id="f-tag" name="tag" value="{{.Tag}}" placeholder="saas-customer-1" maxlength="64" class="r-input w-full">
         </div>
         <div class="col-span-full sm:col-span-1">
-          <label class="r-label mb-1.5" for="f-group_id">Host group</label>
+          <label class="r-label mb-1.5" for="f-group_id">{{T $.Lang "hedit.host_group"}}</label>
           <select id="f-group_id" name="group_id" class="r-select w-full cursor-pointer">
-            <option value="0">- none -</option>
+            <option value="0">{{T $.Lang "hedit.none"}}</option>
             {{range .Groups}}
             <option value="{{.ID}}" {{if and $.GroupID.Valid (eq $.GroupID.Int64 .ID)}}selected{{end}}>{{.Name}}</option>
             {{end}}
@@ -110,10 +110,10 @@
         </div>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="hpg-kind">Route kind</label>
+        <label class="r-label mb-1.5" for="hpg-kind">{{T $.Lang "hedit.route_kind"}}</label>
         <select name="kind" id="hpg-kind" class="r-select w-full cursor-pointer">
-          <option value="proxy"    {{if eq .Kind "proxy"}}selected{{end}}>Reverse proxy - backend</option>
-          <option value="redirect" {{if eq .Kind "redirect"}}selected{{end}}>Redirect to URL</option>
+          <option value="proxy"    {{if eq .Kind "proxy"}}selected{{end}}>{{T $.Lang "hedit.reverse_proxy_backend"}}</option>
+          <option value="redirect" {{if eq .Kind "redirect"}}selected{{end}}>{{T $.Lang "hedit.redirect_to_url"}}</option>
         </select>
       </div>
     </section>
@@ -122,12 +122,12 @@
     <section data-pane="locations" class="hpg-pane hidden r-card space-y-5">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 class="t-h2">Path-specific routing</h2>
-          <p class="r-help mt-1">Rules run top to bottom before the default target. Use them for /api, /assets, rewrites, legacy redirects, or emergency blocks.</p>
+          <h2 class="t-h2">{{T $.Lang "hedit.path_specific_routing"}}</h2>
+          <p class="r-help mt-1">{{T $.Lang "hedit.rules_run_top_to_bottom_before_the_d"}}</p>
         </div>
         <button type="button" id="hpg-location-add" class="r-btn-secondary t-small shrink-0 cursor-pointer">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-          Add rule
+          {{T $.Lang "hedit.add_rule"}}
         </button>
       </div>
       <div id="hpg-locations" class="space-y-2">
@@ -135,44 +135,44 @@
         <div class="hpg-location-row r-card space-y-3">
           <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
             <label class="md:col-span-3 block">
-              <span class="r-label mb-1.5">Path</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.path"}}</span>
               <input name="loc_path[]" value="{{.Path}}" placeholder="/api/*" class="r-input w-full font-mono text-xs">
             </label>
             <label class="md:col-span-2 block">
-              <span class="r-label mb-1.5">Action</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.action"}}</span>
               <select name="loc_action[]" class="r-select w-full text-xs cursor-pointer">
-                <option value="proxy"    {{if eq .Action "proxy"}}selected{{end}}>Proxy</option>
-                <option value="rewrite"  {{if eq .Action "rewrite"}}selected{{end}}>Rewrite</option>
-                <option value="redirect" {{if eq .Action "redirect"}}selected{{end}}>Redirect</option>
-                <option value="block"    {{if eq .Action "block"}}selected{{end}}>Block</option>
+                <option value="proxy"    {{if eq .Action "proxy"}}selected{{end}}>{{T $.Lang "hedit.proxy"}}</option>
+                <option value="rewrite"  {{if eq .Action "rewrite"}}selected{{end}}>{{T $.Lang "hedit.rewrite"}}</option>
+                <option value="redirect" {{if eq .Action "redirect"}}selected{{end}}>{{T $.Lang "hedit.redirect"}}</option>
+                <option value="block"    {{if eq .Action "block"}}selected{{end}}>{{T $.Lang "hedit.block"}}</option>
               </select>
             </label>
             <label class="md:col-span-2 block">
-              <span class="r-label mb-1.5">Scheme</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.scheme"}}</span>
               <select name="loc_upstream_scheme[]" class="r-select w-full text-xs cursor-pointer">
                 <option value="http"  {{if ne .UpstreamScheme "https"}}selected{{end}}>http</option>
                 <option value="https" {{if eq .UpstreamScheme "https"}}selected{{end}}>https</option>
               </select>
             </label>
             <label class="md:col-span-3 block">
-              <span class="r-label mb-1.5">Upstream host</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.upstream_host"}}</span>
               <input name="loc_upstream_host[]" value="{{.UpstreamHost}}" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs">
             </label>
             <label class="md:col-span-1 block">
-              <span class="r-label mb-1.5">Port</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.port"}}</span>
               <input type="number" name="loc_upstream_port[]" value="{{if .UpstreamPort}}{{.UpstreamPort}}{{end}}" min="1" max="65535" class="r-input w-full text-xs">
             </label>
             <div class="md:col-span-1 flex items-end">
-              <button type="button" class="hpg-location-del r-btn-ghost text-danger t-small cursor-pointer">remove</button>
+              <button type="button" class="hpg-location-del r-btn-ghost text-danger t-small cursor-pointer">{{T $.Lang "hedit.remove"}}</button>
             </div>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
             <label class="md:col-span-7 block">
-              <span class="r-label mb-1.5">Redirect URL</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.redirect_url"}}</span>
               <input name="loc_redirect_url[]" value="{{.RedirectURL}}" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs">
             </label>
             <label class="md:col-span-2 block">
-              <span class="r-label mb-1.5">Code</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.code"}}</span>
               <select name="loc_redirect_code[]" class="r-select w-full text-xs cursor-pointer">
                 <option value="308" {{if eq .RedirectCode 308}}selected{{end}}>308</option>
                 <option value="301" {{if eq .RedirectCode 301}}selected{{end}}>301</option>
@@ -181,86 +181,86 @@
               </select>
             </label>
             <label class="md:col-span-3 block">
-              <span class="r-label mb-1.5">Rewrite URI</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.rewrite_uri"}}</span>
               <input name="loc_rewrite_uri[]" value="{{.RewriteURI}}" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs">
             </label>
           </div>
         </div>
         {{end}}
       </div>
-      <p class="t-caption text-muted">Entering <code>/api</code> saves as <code>/api/*</code> and matches both <code>/api</code> and nested paths. Leave Path empty to ignore a row.</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.entering"}} <code>/api</code> {{T $.Lang "hedit.saves_as"}} <code>/api/*</code> {{T $.Lang "hedit.and_matches_both"}} <code>/api</code> {{T $.Lang "hedit.and_nested_paths_leave_path_empty_to"}}</p>
     </section>
 
     <!-- Target -->
     <section data-pane="target" class="hpg-pane hidden r-card space-y-5">
       <div id="hpg-target-proxy" class="space-y-4">
-        <h2 class="t-h2">Backend (proxy mode)</h2>
+        <h2 class="t-h2">{{T $.Lang "hedit.backend_proxy_mode"}}</h2>
         {{if .ClientTunnels}}
         <div>
-          <label class="r-label mb-1.5" for="hpg-via-peer">Backend via</label>
+          <label class="r-label mb-1.5" for="hpg-via-peer">{{T $.Lang "hedit.backend_via"}}</label>
           <select id="hpg-via-peer" name="via_wg_peer_id" class="r-select w-full cursor-pointer">
-            <option value="">Direct IP / hostname (default)</option>
-            {{range .ClientTunnels}}{{if .Backend}}<option value="{{.ID}}" data-ip="{{.AssignedIP}}" {{if eq .ID $.ViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} &middot; {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
+            <option value="">{{T $.Lang "hedit.direct_ip_hostname_default"}}</option>
+            {{range .ClientTunnels}}{{if .Backend}}<option value="{{.ID}}" data-ip="{{.AssignedIP}}" {{if eq .ID $.ViaWGPeerID}}selected{{end}}>{{T $.Lang "hnew.via_tunnel"}} #{{.ID}} &middot; {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
           </select>
-          <p class="r-help mt-1">With tunnel: leave empty - dial peer IP, OR type an <strong>IP</strong> reachable through the tunnel, OR a <strong>container/host name</strong>. Names resolve via peer-side DNS to the peer itself, so the port must be <strong>published on the peer host</strong> (compose <code class="text-xs">ports:</code>; for <code class="text-xs">8080:80</code> use 8080). Re-run the tunnel install script to get the DNS helper.</p>
+          <p class="r-help mt-1">{{T $.Lang "hedit.with_tunnel_leave_empty_dial_peer_ip"}} <strong>IP</strong> {{T $.Lang "hedit.reachable_through_the_tunnel_or_a"}} <strong>{{T $.Lang "hedit.container_host_name"}}</strong>{{T $.Lang "hedit.names_resolve_via_peer_side_dns_to_t"}} <strong>{{T $.Lang "hedit.published_on_the_peer_host"}}</strong> (compose <code class="text-xs">ports:</code>{{T $.Lang "hedit.for"}} <code class="text-xs">8080:80</code> {{T $.Lang "hedit.use_8080_re_run_the_tunnel_install_s"}}</p>
         </div>
         {{end}}
         <div class="grid grid-cols-6 gap-3">
           <div>
-            <label class="r-label mb-1.5" for="f-upstream_scheme">Scheme</label>
+            <label class="r-label mb-1.5" for="f-upstream_scheme">{{T $.Lang "hedit.scheme"}}</label>
             <select id="f-upstream_scheme" name="upstream_scheme" class="r-select w-full cursor-pointer">
               <option value="http"  {{if ne .UpstreamScheme "https"}}selected{{end}}>http</option>
               <option value="https" {{if eq .UpstreamScheme "https"}}selected{{end}}>https</option>
             </select>
           </div>
           <div class="col-span-3">
-            <label class="r-label mb-1.5" for="hpg-backend-ip">Backend host (IP or hostname)</label>
-            <input id="hpg-backend-ip" name="backend_ip" value="{{.BackendIP}}" placeholder="10.0.0.5 or backend.example.com" class="r-input w-full">
-            <p id="hpg-backend-ip-note" class="t-caption text-warning mt-1 hidden">Tunnel selected: leave empty to dial peer IP, or type an IP or container name. Names resolve via peer DNS to the peer - use the HOST-published port.</p>
+            <label class="r-label mb-1.5" for="hpg-backend-ip">{{T $.Lang "hedit.backend_host_ip_or_hostname"}}</label>
+            <input id="hpg-backend-ip" name="backend_ip" value="{{.BackendIP}}" placeholder="{{T $.Lang "hedit.10_0_0_5_or_backend_example_com"}}" class="r-input w-full">
+            <p id="hpg-backend-ip-note" class="t-caption text-warning mt-1 hidden">{{T $.Lang "hedit.tunnel_selected_leave_empty_to_dial_"}}</p>
             {{with index .FieldErrors "backend_ip"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
           </div>
           <div class="col-span-2">
-            <label class="r-label mb-1.5" for="f-port">Port</label>
+            <label class="r-label mb-1.5" for="f-port">{{T $.Lang "hedit.port"}}</label>
             <input id="f-port" name="port" type="number" min="1" max="65535" value="{{.Port}}" class="r-input w-full">
             {{with index .FieldErrors "port"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
           </div>
         </div>
-        <p class="t-caption text-muted">Whitespace trimmed. Changing host updates owning service - every route on this service swaps backend on next push.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.whitespace_trimmed_changing_host_upd"}}</p>
         <label class="r-toggle">
           <input type="checkbox" name="backend_resolve_node_side" value="1" {{if .ResolveNodeSide}}checked{{end}}>
           <span></span>
           <div class="ml-2">
-            <span class="t-caption font-medium cursor-pointer">Backend is resolved on the node</span>
-            <p class="t-caption text-muted mt-0.5">Tick only for names nothing but the node can look up (container names, tunnel peers). The panel then cannot verify where this backend points, so the node dials whatever the name gives it. A name the panel cannot resolve is refused unless this is ticked. The panel otherwise resolves the name itself and the node dials the address the panel screened. Requires super_admin.</p>
+            <span class="t-caption font-medium cursor-pointer">{{T $.Lang "hedit.backend_is_resolved_on_the_node"}}</span>
+            <p class="t-caption text-muted mt-0.5">{{T $.Lang "hedit.tick_only_for_names_nothing_but_the_"}}</p>
           </div>
         </label>
         <label class="r-toggle">
           <input type="checkbox" name="upstream_skip_tls_verify" value="1" {{if .UpstreamSkipTLSVerify}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Ignore invalid SSL on backend</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.ignore_invalid_ssl_on_backend"}}</span>
         </label>
-        <p class="t-caption text-muted">Only applies when scheme = https. Enable for self-signed backends (Portainer, internal services).</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.only_applies_when_scheme_https_enabl"}}</p>
       </div>
 
       <!-- External upstream -->
       <div id="hpg-target-external" class="r-card space-y-3 {{if not .External}}hidden{{end}}">
         <label class="flex items-center gap-2 font-medium t-body cursor-pointer">
           <input type="checkbox" id="hpg-ext-toggle" name="upstream_external" value="1" {{if .External}}checked{{end}} class="cursor-pointer">
-          External HTTPS upstream (proxy to an allowlisted public API)
+          {{T $.Lang "hedit.external_https_upstream_proxy_to_an_"}}
         </label>
         <p class="t-caption text-muted">
-          Forwards to the external origin over TLS (correct SNI + Host) from this node's egress IP. Host must be in
-          <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>. Cannot be combined with a WG tunnel. When ticked, the Backend host/port + tunnel above are ignored.
+          {{T $.Lang "hedit.forwards_to_the_external_origin_over"}}
+          <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>{{T $.Lang "hedit.cannot_be_combined_with_a_wg_tunnel_"}}
         </p>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block t-caption font-medium mb-1" for="f-external_host">External host (FQDN)</label>
+            <label class="block t-caption font-medium mb-1" for="f-external_host">{{T $.Lang "hedit.external_host_fqdn"}}</label>
             <input id="f-external_host" name="external_host" list="hpg-ext-allow" value="{{.ExternalHost}}" placeholder="adm.tools" class="r-input w-full">
             <datalist id="hpg-ext-allow">{{range .ExternalAllowlist}}<option value="{{.}}">{{end}}</datalist>
           </div>
           <div>
-            <label class="block t-caption font-medium mb-1" for="f-upstream_host_header">Host / SNI override (optional)</label>
-            <input id="f-upstream_host_header" name="upstream_host_header" value="{{.UpstreamHostHeader}}" placeholder="defaults to external host" class="r-input w-full">
+            <label class="block t-caption font-medium mb-1" for="f-upstream_host_header">{{T $.Lang "hedit.host_sni_override_optional"}}</label>
+            <input id="f-upstream_host_header" name="upstream_host_header" value="{{.UpstreamHostHeader}}" placeholder="{{T $.Lang "hedit.defaults_to_external_host"}}" class="r-input w-full">
           </div>
         </div>
         <div class="pt-1 space-y-2">
@@ -272,37 +272,37 @@
               {{if .HasProxySecret}}
               <button type="button" id="hpg-reveal-secret" data-id="{{.RouteID}}" class="r-btn-secondary t-small cursor-pointer">
                 <svg id="hpg-reveal-icon" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                Reveal
+                {{T $.Lang "hedit.reveal"}}
               </button>
               {{end}}
-              <button type="submit" form="hpg-regen-secret" class="r-btn-secondary t-small text-warning cursor-pointer">Regenerate</button>
+              <button type="submit" form="hpg-regen-secret" class="r-btn-secondary t-small text-warning cursor-pointer">{{T $.Lang "hedit.regenerate"}}</button>
             </div>
           </div>
           {{if .HasProxySecret}}
           <div id="hpg-secret-box" class="hidden items-center gap-2">
-            <input id="hpg-secret-field" type="text" readonly value="" placeholder="hidden" class="r-input w-full font-mono text-xs">
-            <button type="button" id="hpg-secret-copy" class="r-btn-secondary t-small shrink-0 cursor-pointer">Copy</button>
+            <input id="hpg-secret-field" type="text" readonly value="" placeholder="{{T $.Lang "hedit.hidden"}}" class="r-input w-full font-mono text-xs">
+            <button type="button" id="hpg-secret-copy" class="r-btn-secondary t-small shrink-0 cursor-pointer">{{T $.Lang "hedit.copy"}}</button>
           </div>
-          <p class="t-caption text-muted">Caller sends it as <code>Authorization: Bearer &lt;token&gt;</code>. The node strips this header before forwarding upstream. Revealed on demand only; never written to logs.</p>
+          <p class="t-caption text-muted">{{T $.Lang "hedit.caller_sends_it_as"}} <code>Authorization: Bearer &lt;token&gt;</code>{{T $.Lang "hedit.the_node_strips_this_header_before_f"}}</p>
           {{end}}
         </div>
       </div>
 
       <!-- Redirect target -->
       <div id="hpg-target-redirect" class="space-y-4">
-        <h2 class="t-h2">Redirect (redirect mode)</h2>
+        <h2 class="t-h2">{{T $.Lang "hedit.redirect_redirect_mode"}}</h2>
         <div class="grid grid-cols-4 gap-3">
           <div class="col-span-3">
-            <label class="r-label mb-1.5" for="f-redirect_url">Destination URL</label>
+            <label class="r-label mb-1.5" for="f-redirect_url">{{T $.Lang "hedit.destination_url"}}</label>
             <input id="f-redirect_url" name="redirect_url" value="{{.RedirectURL}}" placeholder="https://target.example.com" class="r-input w-full">
           </div>
           <div>
-            <label class="r-label mb-1.5" for="f-redirect_code">Status code</label>
+            <label class="r-label mb-1.5" for="f-redirect_code">{{T $.Lang "hedit.status_code"}}</label>
             <select id="f-redirect_code" name="redirect_code" class="r-select w-full cursor-pointer">
-              <option value="308" {{if eq .RedirectCode 308}}selected{{end}}>308 Permanent</option>
-              <option value="301" {{if eq .RedirectCode 301}}selected{{end}}>301 Permanent (legacy)</option>
-              <option value="307" {{if eq .RedirectCode 307}}selected{{end}}>307 Temporary</option>
-              <option value="302" {{if eq .RedirectCode 302}}selected{{end}}>302 Found</option>
+              <option value="308" {{if eq .RedirectCode 308}}selected{{end}}>{{T $.Lang "hedit.308_permanent"}}</option>
+              <option value="301" {{if eq .RedirectCode 301}}selected{{end}}>{{T $.Lang "hedit.301_permanent_legacy"}}</option>
+              <option value="307" {{if eq .RedirectCode 307}}selected{{end}}>{{T $.Lang "hedit.307_temporary"}}</option>
+              <option value="302" {{if eq .RedirectCode 302}}selected{{end}}>{{T $.Lang "hedit.302_found"}}</option>
             </select>
           </div>
         </div>
@@ -311,27 +311,27 @@
 
     <!-- SSL & Protocols -->
     <section data-pane="ssl" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">SSL &amp; Protocols</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.ssl_protocols"}}</h2>
       <div class="grid grid-cols-2 gap-3">
         <label class="r-toggle">
           <input type="checkbox" name="ssl" value="1" {{if .SSL}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">SSL (Let's Encrypt on-demand)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.ssl_let_s_encrypt_on_demand"}}</span>
         </label>
         <label class="r-toggle">
           <input type="checkbox" name="force_https" value="1" {{if .ForceHTTPS}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Force HTTPS (308 redirect on :80)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.force_https_308_redirect_on_80"}}</span>
         </label>
         <label class="r-toggle">
           <input type="checkbox" name="websocket" value="1" {{if .WebSocket}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Allow WebSocket upgrades</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.allow_websocket_upgrades"}}</span>
         </label>
         <label class="r-toggle">
           <input type="checkbox" name="compress_disabled" value="1" {{if .CompressDisabled}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Disable response compression (gzip/zstd)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.disable_response_compression_gzip_zs"}}</span>
         </label>
       </div>
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
@@ -339,7 +339,7 @@
           {{if and .TLSPQOnly .SSL .NodePQCapable}}
           <span class="r-pill r-pill-success inline-flex items-center gap-1">
             <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/></svg>
-            Post-quantum only - enforced
+            {{T $.Lang "hedit.post_quantum_only_enforced"}}
           </span>
           {{else if .TLSPQOnly}}
           {{/* Saved but inert: the policy is only emitted over TLS and only to
@@ -347,7 +347,7 @@
                config on the unknown curve). Never show it as enforced. */}}
           <span class="r-pill r-pill-warning inline-flex items-center gap-1">
             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-            Post-quantum only - saved, not active
+            {{T $.Lang "hedit.post_quantum_only_saved_not_active"}}
           </span>
           <span class="t-caption text-muted">
             {{if not .SSL}}SSL is off for this host, so no TLS connection policy is emitted.
@@ -356,60 +356,60 @@
           {{else}}
           <span class="r-pill r-pill-neutral inline-flex items-center gap-1">
             <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2a5 5 0 00-5 5v2a2 2 0 00-2 2v5a2 2 0 002 2h10a2 2 0 002-2v-5a2 2 0 00-2-2H7V7a3 3 0 016 0v2h2V7a5 5 0 00-5-5z"/></svg>
-            Hybrid PQ offered, classical accepted
+            {{T $.Lang "hedit.hybrid_pq_offered_classical_accepted"}}
           </span>
           {{end}}
         </div>
         <label class="r-toggle">
           <input type="checkbox" name="tls_pq_only" value="1" {{if .TLSPQOnly}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Post-quantum only (reject clients without ML-KEM)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.post_quantum_only_reject_clients_wit"}}</span>
         </label>
         <div class="r-callout r-callout-warning">{{icon "alert"}}
             <span>
-              <strong>Breaks old clients on purpose.</strong> Pins this host to
+              <strong>{{T $.Lang "hedit.breaks_old_clients_on_purpose"}}</strong> Pins this host to
               <code>curves=x25519mlkem768</code> and TLS 1.3, so anything without hybrid ML-KEM
-              fails the handshake: Chrome &lt; 131, Firefox &lt; 132, Safari/iOS &lt; 26,
-              curl without OpenSSL 3.5+, and most monitoring bots.
+              {{T $.Lang "hedit.fails_the_handshake_chrome_131_firef"}}
+              {{T $.Lang "hedit.curl_without_openssl_3_5_and_most_mo"}}
               <br>
-              <strong>Certificate renewals:</strong> TLS-ALPN-01 is disabled for this host - the CA
-              validator would have to speak ML-KEM to complete that handshake, and the cert would
-              quietly stop renewing. Issuance must go through HTTP-01 (port 80 reachable from the
-              internet) or DNS-01; if neither works, the certificate is never issued.
+              <strong>{{T $.Lang "hedit.certificate_renewals"}}</strong> TLS-ALPN-01 is disabled for this host - the CA
+              {{T $.Lang "hedit.validator_would_have_to_speak_ml_kem"}}
+              {{T $.Lang "hedit.quietly_stop_renewing_issuance_must_"}}
+              {{T $.Lang "hedit.internet_or_dns_01_if_neither_works_"}}
               <br>
-              <strong>Behind Cloudflare:</strong> the CF edge does offer post-quantum key exchange to the
-              origin, but verify it on this exact host before enabling - a proxied host that cannot
-              negotiate goes fully dark.
+              <strong>{{T $.Lang "hedit.behind_cloudflare"}}</strong> the CF edge does offer post-quantum key exchange to the
+              {{T $.Lang "hedit.origin_but_verify_it_on_this_exact_h"}}
+              {{T $.Lang "hedit.negotiate_goes_fully_dark"}}
               <br>
-              <strong>Requires SSL and Caddy 2.10+ on every node serving this host.</strong> Declare the
-              version on the node page - an undeclared or older node silently keeps classical key
-              exchange, because an unknown curve would make it reject its whole config.
+              <strong>{{T $.Lang "hedit.requires_ssl_and_caddy_2_10_on_every"}}</strong> Declare the
+              {{T $.Lang "hedit.version_on_the_node_page_an_undeclar"}}
+              {{T $.Lang "hedit.exchange_because_an_unknown_curve_wo"}}
               <br>
-              <strong>Shared hostname:</strong> a connection policy is matched by SNI before the path is
-              known, so enabling this on one path enforces it for every route on the same hostname.
+              <strong>{{T $.Lang "hedit.shared_hostname"}}</strong> a connection policy is matched by SNI before the path is
+              {{T $.Lang "hedit.known_so_enabling_this_on_one_path_e"}}
             </span></div>
       </div>
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
         <label class="r-toggle">
           <input type="checkbox" name="wildcard_enabled" value="1" {{if .WildcardEnabled}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Wildcard cert via DNS-01 (needs a DNS provider + DNS01_AVAILABLE)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.wildcard_cert_via_dns_01_needs_a_dns"}}</span>
         </label>
         <div>
-          <label class="r-label mb-1.5" for="f-wildcard_zone">Wildcard zone (apex, e.g. customer.com)</label>
+          <label class="r-label mb-1.5" for="f-wildcard_zone">{{T $.Lang "hedit.wildcard_zone_apex_e_g_customer_com"}}</label>
           <input id="f-wildcard_zone" type="text" name="wildcard_zone" value="{{.WildcardZone}}" list="hpg-wild-zones" placeholder="customer.com" class="r-input w-full">
           <datalist id="hpg-wild-zones">{{range .WildcardZones}}<option value="{{.}}">{{end}}</datalist>
           {{with index .FieldErrors "wildcard_zone"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-          <p class="r-help mt-1">Zone must cover this domain. Add the provider credential under <a href="/admin/settings/dns-providers" class="text-[rgb(var(--accent))] hover:underline">DNS providers</a>, named exactly as the zone. Add alias <code>*.&lt;zone&gt;</code> on the Basics tab to route every subdomain here on one wildcard cert.</p>
+          <p class="r-help mt-1">{{T $.Lang "hedit.zone_must_cover_this_domain_add_the_"}} <a href="/admin/settings/dns-providers" class="text-[rgb(var(--accent))] hover:underline">{{T $.Lang "hedit.dns_providers"}}</a>{{T $.Lang "hedit.named_exactly_as_the_zone_add_alias"}} <code>*.&lt;zone&gt;</code> {{T $.Lang "hedit.on_the_basics_tab_to_route_every_sub"}}</p>
         </div>
         {{if .WildcardIssues}}
         <div role="status" class="rounded-lg p-3 t-caption" style="background:rgb(var(--surface-2))">
-          <p class="font-medium text-amber-500">Wildcard cert is not being ordered:</p>
+          <p class="font-medium text-amber-500">{{T $.Lang "hedit.wildcard_cert_is_not_being_ordered"}}</p>
           <ul class="list-disc ml-5 mt-1 space-y-0.5">{{range .WildcardIssues}}<li>{{.}}</li>{{end}}</ul>
         </div>
         {{end}}
         {{if and .WildcardEnabled .WildcardAliasMissing}}
-        <p class="t-caption text-muted">No approved alias <code>*.{{.WildcardZone}}</code> yet, so subdomains are not routed here (Basics tab, platform admin).</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.no_approved_alias"}} <code>*.{{.WildcardZone}}</code> {{T $.Lang "hedit.yet_so_subdomains_are_not_routed_her"}}</p>
         {{end}}
       </div>
       {{if .DNSSteeringEditable}}
@@ -417,112 +417,112 @@
         <label class="r-toggle">
           <input type="checkbox" name="dns_steering_enabled" value="1" {{if .DNSSteeringEnabled}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">DNS steering (health-driven A/AAAA sync for active_active groups)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.dns_steering_health_driven_a_aaaa_sy"}}</span>
         </label>
         <div class="grid grid-cols-3 gap-3">
           <div class="col-span-2">
-            <label class="r-label mb-1.5" for="f-dns_provider_id">DNS provider</label>
+            <label class="r-label mb-1.5" for="f-dns_provider_id">{{T $.Lang "hedit.dns_provider"}}</label>
             <select id="f-dns_provider_id" name="dns_provider_id" class="r-select w-full cursor-pointer">
-              <option value="">- select -</option>
+              <option value="">{{T $.Lang "hedit.select"}}</option>
               {{range .DNSProviders}}<option value="{{.ID}}" {{if eq .ID $.DNSSteeringProvider}}selected{{end}}>{{.Label}}</option>{{end}}
             </select>
           </div>
           <div>
-            <label class="r-label mb-1.5" for="f-dns_steering_ttl">TTL (seconds)</label>
+            <label class="r-label mb-1.5" for="f-dns_steering_ttl">{{T $.Lang "hedit.ttl_seconds"}}</label>
             <input id="f-dns_steering_ttl" type="number" name="dns_steering_ttl" min="30" max="86400" value="{{.DNSSteeringTTL}}" class="r-input w-full">
           </div>
         </div>
-        <p class="t-caption text-muted">Publishes an A/AAAA record per healthy, enabled node hosting this route and removes it when a node goes unhealthy - never the last remaining record (fail-static beats NXDOMAIN). Only this route's anchor node + its fan-out peers are managed. It manages only the A/AAAA record of this route's main domain (not aliases or <code>*.zone</code>), adding node IPs next to records that already exist.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.publishes_an_a_aaaa_record_per_healt"}} <code>*.zone</code>{{T $.Lang "hedit.adding_node_ips_next_to_records_that"}}</p>
       </div>
       {{end}}
-      <p class="t-caption text-muted">WebSocket OFF = Caddy answers 426 Upgrade Required, request never hits upstream. HTTP/2 is always on; HTTP/3 was removed (Caddy v2 protocols are server-wide so a per-route toggle was misleading, and QUIC fragments badly over WG).</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.websocket_off_caddy_answers_426_upgr"}}</p>
       <input type="hidden" name="http2" value="1">
       <input type="hidden" name="http3" value="0">
       <div class="border-t border-[rgb(var(--border))] pt-3 t-caption text-muted">
-        Use "Renew certificate now" at the top of the page to force a
-        DNS re-check + Caddy re-push (re-triggers Let's Encrypt on-demand
-        issuance for this domain).
+        {{T $.Lang "hedit.use_renew_certificate_now_at_the_top"}}
+        {{T $.Lang "hedit.dns_re_check_caddy_re_push_re_trigge"}}
+        {{T $.Lang "hedit.issuance_for_this_domain"}}
       </div>
     </section>
 
     <!-- Cache -->
     <section data-pane="cache" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Cache</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.cache"}}</h2>
       <label class="r-toggle">
         <input type="checkbox" name="cache_enabled" value="1" {{if .CacheEnabled}}checked{{end}}>
         <span></span>
-        <span class="t-body ml-2 font-medium">Enable origin cache for this host</span>
+        <span class="t-body ml-2 font-medium">{{T $.Lang "hedit.enable_origin_cache_for_this_host"}}</span>
       </label>
-      <p class="t-caption text-muted">Souin module caches GET/HEAD at the edge. Browsers + CDNs also get a matching <code class="text-xs">Cache-Control</code> header.</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.souin_module_caches_get_head_at_the_"}} <code class="text-xs">Cache-Control</code> {{T $.Lang "hedit.header"}}</p>
       <label class="r-toggle">
         <input type="checkbox" name="cache_public" value="1" {{if .CachePublic}}checked{{end}}>
         <span></span>
-        <span class="t-body ml-2 font-medium">Content is public (share across all visitors)</span>
+        <span class="t-body ml-2 font-medium">{{T $.Lang "hedit.content_is_public_share_across_all_v"}}</span>
       </label>
-      <p class="t-caption text-muted">Leave off unless every visitor may see the identical response. Off keeps the cache <code class="text-xs">private</code>: requests carrying a <code class="text-xs">Cookie</code> or <code class="text-xs">Authorization</code> header always bypass the shared cache.</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.leave_off_unless_every_visitor_may_s"}} <code class="text-xs">{{T $.Lang "hedit.private"}}</code>{{T $.Lang "hedit.requests_carrying_a"}} <code class="text-xs">{{T $.Lang "hedit.cookie"}}</code> {{T $.Lang "hedit.or"}} <code class="text-xs">Authorization</code> {{T $.Lang "hedit.header_always_bypass_the_shared_cach"}}</p>
       <div class="grid grid-cols-3 gap-3">
         <div>
-          <label class="r-label mb-1.5" for="f-cache_ttl_secs">TTL (seconds)</label>
+          <label class="r-label mb-1.5" for="f-cache_ttl_secs">{{T $.Lang "hedit.ttl_seconds"}}</label>
           <input id="f-cache_ttl_secs" name="cache_ttl_secs" type="number" min="0" max="31536000" value="{{.CacheTTLSecs}}" class="r-input w-full">
         </div>
         <div class="col-span-2">
-          <label class="r-label mb-1.5" for="f-cache_vary">Vary headers (cache key)</label>
+          <label class="r-label mb-1.5" for="f-cache_vary">{{T $.Lang "hedit.vary_headers_cache_key"}}</label>
           <input id="f-cache_vary" name="cache_vary" value="{{.CacheVary}}" placeholder="Accept-Encoding,Accept-Language" class="r-input w-full font-mono text-xs">
         </div>
       </div>
-      <p class="t-caption text-muted">Avoid <code class="text-xs">Cookie</code>/<code class="text-xs">Authorization</code> in Vary - cardinality blows up and you cache per-user.</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.avoid"}} <code class="text-xs">{{T $.Lang "hedit.cookie"}}</code>/<code class="text-xs">Authorization</code> {{T $.Lang "hedit.in_vary_cardinality_blows_up_and_you"}}</p>
       <div id="cache-auth-warn" class="hidden r-callout r-callout-warning">
         <div class="flex items-center gap-2">
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          Detected <code class="text-xs">Authorization</code> / <code class="text-xs">Cookie</code> in custom headers. Caching auth-aware responses risks serving one user's data to another.
+          Detected <code class="text-xs">Authorization</code> / <code class="text-xs">{{T $.Lang "hedit.cookie"}}</code> in custom headers. Caching auth-aware responses risks serving one user's data to another.
         </div>
       </div>
       {{if .CacheEnabled}}
       <div class="pt-2 border-t border-[rgb(var(--border))]">
-        <p class="t-caption text-muted">Flush the cache for this node now (top-right <em>Purge cache</em> button).</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.flush_the_cache_for_this_node_now_to"}} <em>{{T $.Lang "hedit.purge_cache"}}</em> {{T $.Lang "hedit.button"}}</p>
       </div>
       {{end}}
     </section>
 
     <!-- Access list -->
     <section data-pane="access" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">IP access control</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.ip_access_control"}}</h2>
       <label class="r-toggle">
         <input type="checkbox" name="access_block_all" value="1" {{if .AccessBlockAll}}checked{{end}}>
         <span></span>
         <div class="ml-2">
-          <span class="t-body font-medium">Block everyone by default</span>
-          <span class="block t-caption text-muted">Only IPs in the Allow list below pass through (whitelist mode). Leave unchecked for the default open mode.</span>
+          <span class="t-body font-medium">{{T $.Lang "hedit.block_everyone_by_default"}}</span>
+          <span class="block t-caption text-muted">{{T $.Lang "hedit.only_ips_in_the_allow_list_below_pas"}}</span>
         </div>
       </label>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="r-label mb-1.5" for="f-access_allow">Allow these IPs / CIDRs</label>
+          <label class="r-label mb-1.5" for="f-access_allow">{{T $.Lang "hedit.allow_these_ips_cidrs"}}</label>
           <textarea id="f-access_allow" aria-describedby="f-access_allow-help" name="access_allow" rows="4" placeholder="10.0.0.0/8&#10;1.2.3.4&#10;2001:db8::/32" class="r-input w-full font-mono text-xs">{{.AccessAllow}}</textarea>
-          <p id="f-access_allow-help" class="r-help mt-1">Only meaningful when "Block all" is on. Whitelist of allowed sources.</p>
+          <p id="f-access_allow-help" class="r-help mt-1">{{T $.Lang "hedit.only_meaningful_when_block_all_is_on"}}</p>
           {{with index .FieldErrors "access_allow"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
         <div>
-          <label class="r-label mb-1.5" for="f-access_deny">Deny these IPs / CIDRs (403)</label>
+          <label class="r-label mb-1.5" for="f-access_deny">{{T $.Lang "hedit.deny_these_ips_cidrs_403"}}</label>
           <textarea id="f-access_deny" aria-describedby="f-access_deny-help" name="access_deny" rows="4" placeholder="5.6.7.0/24&#10;2001:db8:bad::/48" class="r-input w-full font-mono text-xs">{{.AccessDeny}}</textarea>
-          <p id="f-access_deny-help" class="r-help mt-1">Always wins. Use to block specific bad actors even when "Block all" is off, or to carve exceptions from the Allow list.</p>
+          <p id="f-access_deny-help" class="r-help mt-1">{{T $.Lang "hedit.always_wins_use_to_block_specific_ba"}}</p>
           {{with index .FieldErrors "access_deny"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
       </div>
       <p class="t-caption text-muted">One IP/CIDR per line, IPv4 + IPv6 supported. Bare IPs auto-expand to /32 or /128. Three common setups:
-        <br>- <em>Open</em>: leave everything empty.
-        <br>- <em>Blacklist</em>: list bad IPs in Deny, leave the rest as-is.
-        <br>- <em>Whitelist</em>: tick "Block all" + list good IPs in Allow.
+        <br>- <em>{{T $.Lang "hedit.open"}}</em>: leave everything empty.
+        <br>- <em>{{T $.Lang "hedit.blacklist"}}</em>: list bad IPs in Deny, leave the rest as-is.
+        <br>- <em>{{T $.Lang "hedit.whitelist"}}</em>: tick "Block all" + list good IPs in Allow.
       </p>
 
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
-        <h2 class="t-h2">HTTP Basic Auth</h2>
-        <p class="t-caption text-muted">Browser popup login (NPM-style). Add one or more accounts; remove all to disable the gate.</p>
+        <h2 class="t-h2">{{T $.Lang "hedit.http_basic_auth"}}</h2>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.browser_popup_login_npm_style_add_on"}}</p>
         {{if .BasicAuthUsers}}
         <table class="w-full text-sm border border-[rgb(var(--border))] rounded-lg overflow-hidden">
           <thead class="bg-[rgb(var(--surface-2))]">
             <tr>
-              <th class="text-left px-3 py-2 t-caption font-medium">Username</th>
+              <th class="text-left px-3 py-2 t-caption font-medium">{{T $.Lang "hedit.username"}}</th>
               <th class="px-3 py-2"></th>
             </tr>
           </thead>
@@ -531,28 +531,28 @@
             <tr class="border-t border-[rgb(var(--border))]">
               <td class="px-3 py-2 font-mono">{{.Username}}</td>
               <td class="px-3 py-2 text-right">
-                <button type="submit" form="del-ba-{{.ID}}" class="r-btn-danger r-btn-sm cursor-pointer">Remove</button>
+                <button type="submit" form="del-ba-{{.ID}}" class="r-btn-danger r-btn-sm cursor-pointer">{{T $.Lang "hedit.remove2"}}</button>
               </td>
             </tr>
             {{end}}
           </tbody>
         </table>
         {{else}}
-        <p class="t-caption text-muted italic">No accounts yet - gate is disabled.</p>
+        <p class="t-caption text-muted italic">{{T $.Lang "hedit.no_accounts_yet_gate_is_disabled"}}</p>
         {{end}}
         <details class="group">
-          <summary class="cursor-pointer t-caption font-medium text-[rgb(var(--accent))] select-none">+ Add account</summary>
+          <summary class="cursor-pointer t-caption font-medium text-[rgb(var(--accent))] select-none">{{T $.Lang "hedit.add_account"}}</summary>
           <div class="mt-3 grid grid-cols-2 gap-3">
             <div>
-              <label class="r-label mb-1.5" for="f-username">Username</label>
+              <label class="r-label mb-1.5" for="f-username">{{T $.Lang "hedit.username"}}</label>
               <input id="f-username" name="username" form="add-ba-user" maxlength="128" placeholder="admin" autocomplete="off" class="r-input w-full font-mono">
             </div>
             <div>
-              <label class="r-label mb-1.5" for="f-password">Password</label>
-              <input id="f-password" type="password" name="password" form="add-ba-user" autocomplete="new-password" placeholder="min 8 chars" class="r-input w-full font-mono">
+              <label class="r-label mb-1.5" for="f-password">{{T $.Lang "hedit.password"}}</label>
+              <input id="f-password" type="password" name="password" form="add-ba-user" autocomplete="new-password" placeholder="{{T $.Lang "hedit.min_8_chars"}}" class="r-input w-full font-mono">
             </div>
             <div class="col-span-2 flex justify-end">
-              <button type="submit" form="add-ba-user" class="r-btn-primary cursor-pointer">Add user</button>
+              <button type="submit" form="add-ba-user" class="r-btn-primary cursor-pointer">{{T $.Lang "hedit.add_user"}}</button>
             </div>
           </div>
         </details>
@@ -562,23 +562,23 @@
     <!-- SSO -->
     <section data-pane="sso" class="hpg-pane hidden r-card space-y-5">
       <div>
-        <h2 class="t-h2">Single sign-on (forward-auth)</h2>
-        <p class="r-help mt-1">Strict mode is the default and every SSO route was moved to it on upgrade. It gates every HTTP method and returns 401 instead of a login redirect. Turning it off switches to permissive/document-only mode: only GET/HEAD page loads are gated - POST/PUT/PATCH/DELETE and XHR/fetch reach the backend with no auth check at all, so only use it when the backend enforces its own API auth. Turning it off is recorded in the audit log. Empty Provider URL = SSO off.</p>
+        <h2 class="t-h2">{{T $.Lang "hedit.single_sign_on_forward_auth"}}</h2>
+        <p class="r-help mt-1">{{T $.Lang "hedit.strict_mode_is_the_default_and_every"}}</p>
       </div>
       {{if .ClientTunnels}}
       <div>
-        <label class="r-label mb-1.5" for="f-sso_via_wg_peer_id">SSO via</label>
+        <label class="r-label mb-1.5" for="f-sso_via_wg_peer_id">{{T $.Lang "hedit.sso_via"}}</label>
         <select id="f-sso_via_wg_peer_id" name="sso_via_wg_peer_id" class="r-select w-full cursor-pointer">
-          <option value="">Direct (public URL or local container)</option>
-          {{range .ClientTunnels}}{{if .SSO}}<option value="{{.ID}}" {{if eq .ID $.SSOViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
+          <option value="">{{T $.Lang "hedit.direct_public_url_or_local_container"}}</option>
+          {{range .ClientTunnels}}{{if .SSO}}<option value="{{.ID}}" {{if eq .ID $.SSOViaWGPeerID}}selected{{end}}>{{T $.Lang "hnew.via_tunnel"}} #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
         </select>
-        <p class="r-help mt-1">Pick a tunnel to route the forward-auth subrequest through it. The SSO Provider URL hostname is resolved via that peer's DNS (peer IP:53). Useful when Authentik lives on another node behind WG.</p>
+        <p class="r-help mt-1">{{T $.Lang "hedit.pick_a_tunnel_to_route_the_forward_a"}}</p>
       </div>
       {{end}}
       <div>
-        <label class="r-label mb-1.5" for="f-sso_provider_url">SSO provider URL</label>
+        <label class="r-label mb-1.5" for="f-sso_provider_url">{{T $.Lang "hedit.sso_provider_url"}}</label>
         <input id="f-sso_provider_url" aria-describedby="f-sso_provider_url-help" name="sso_provider_url" value="{{.SSOProviderURL}}" placeholder="https://sso.example.com or authentik-server:9000" class="r-input w-full font-mono text-sm">
-        <p id="f-sso_provider_url-help" class="r-help mt-1">Three modes: (1) <strong>Local container</strong> e.g. <code>authentik-server:9000</code> when Authentik runs in the same docker network as Caddy. (2) <strong>Through tunnel</strong> e.g. <code>http://authentik-server:9000</code> with "SSO via" set - Caddy resolves the hostname via the peer's DNS. (3) <strong>Public URL</strong> e.g. <code>https://sso.example.com</code> only when the IdP is on a separate node (otherwise causes a loop).</p>
+        <p id="f-sso_provider_url-help" class="r-help mt-1">{{T $.Lang "hedit.three_modes_1"}} <strong>{{T $.Lang "hedit.local_container"}}</strong> e.g. <code>authentik-server:9000</code> {{T $.Lang "hedit.when_authentik_runs_in_the_same_dock"}} <strong>{{T $.Lang "hedit.through_tunnel"}}</strong> e.g. <code>http://authentik-server:9000</code> {{T $.Lang "hedit.with_sso_via_set_caddy_resolves_the_"}} <strong>{{T $.Lang "hedit.public_url"}}</strong> e.g. <code>https://sso.example.com</code> {{T $.Lang "hedit.only_when_the_idp_is_on_a_separate_n"}}</p>
       </div>
       <label class="r-toggle">
         <!-- Always post the field: a save that omits it leaves the stored gate alone, so this is what makes turning strict off an explicit act. -->
@@ -586,12 +586,12 @@
         <input type="checkbox" name="sso_strict_mode" value="1" id="sso_strict_mode" {{if .SSOStrictMode}}checked{{end}}>
         <span></span>
         <div class="ml-2">
-          <span class="t-caption font-medium cursor-pointer">Strict mode - authenticate every request (default)</span>
-          <p class="t-caption text-muted mt-0.5">Gates ALL HTTP methods (not just GET/HEAD page loads). Returns 401 JSON instead of redirect for unauthenticated requests. Unticking it is a deliberate opt-out: the gate then covers page loads only.</p>
+          <span class="t-caption font-medium cursor-pointer">{{T $.Lang "hedit.strict_mode_authenticate_every_reque"}}</span>
+          <p class="t-caption text-muted mt-0.5">{{T $.Lang "hedit.gates_all_http_methods_not_just_get_"}}</p>
         </div>
       </label>
       <p id="sso-permissive-warn" class="t-caption rounded-lg border border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200 px-3 py-2" {{if .SSOStrictMode}}hidden{{end}}>
-        <strong>Permissive mode does not authenticate this route.</strong> Covered: GET and HEAD requests outside the static asset paths. <strong>Not covered:</strong> POST, PUT, PATCH and DELETE, and static assets - those reach the backend with no auth check at all. Choose it only when the backend authenticates everything except the initial page load. The choice is written to the audit log.
+        <strong>{{T $.Lang "hedit.permissive_mode_does_not_authenticat"}}</strong> {{T $.Lang "hedit.covered_get_and_head_requests_outsid"}} <strong>{{T $.Lang "hedit.not_covered"}}</strong> POST, PUT, PATCH and DELETE, and static assets - those reach the backend with no auth check at all. Choose it only when the backend authenticates everything except the initial page load. The choice is written to the audit log.
       </p>
       <script nonce="{{.CSPNonce}}">
       // CSP forbids inline onchange; wire the strict-mode toggle here instead.
@@ -602,35 +602,35 @@
       })();
       </script>
       <div>
-        <label class="r-label mb-1.5" for="f-sso_copy_headers">Copy headers (one per line)</label>
+        <label class="r-label mb-1.5" for="f-sso_copy_headers">{{T $.Lang "hedit.copy_headers_one_per_line"}}</label>
         <textarea id="f-sso_copy_headers" aria-describedby="f-sso_copy_headers-help" name="sso_copy_headers" rows="6" placeholder="X-Authentik-Username&#10;X-Authentik-Email&#10;X-Authentik-Groups" class="r-input w-full font-mono text-xs">{{.SSOCopyHeaders}}</textarea>
         <p id="f-sso_copy_headers-help" class="r-help mt-1">The proxy removes incoming copies even on ungated requests, except for Cookie and Authorization. A successful auth response supplies the configured headers. Authentik examples include
           <code>X-Authentik-Username</code>, <code>X-Authentik-Groups</code>, <code>X-Authentik-Email</code>, <code>X-Authentik-Name</code>, <code>X-Authentik-Uid</code>, <code>X-Authentik-Jwt</code>.
         </p>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-sso_trusted_proxies">Trusted proxies (optional, comma/space-separated)</label>
+        <label class="r-label mb-1.5" for="f-sso_trusted_proxies">{{T $.Lang "hedit.trusted_proxies_optional_comma_space"}}</label>
         <input id="f-sso_trusted_proxies" aria-describedby="f-sso_trusted_proxies-help" name="sso_trusted_proxies" value="{{.SSOTrustedProxies}}" placeholder="10.0.0.0/8 172.16.0.0/12" class="r-input w-full font-mono text-sm">
-        <p id="f-sso_trusted_proxies-help" class="r-help mt-1">Networks the outpost is allowed to set <code>X-Forwarded-*</code> from. Empty = Caddy's <code>private_ranges</code> default.</p>
+        <p id="f-sso_trusted_proxies-help" class="r-help mt-1">{{T $.Lang "hedit.networks_the_outpost_is_allowed_to_s"}} <code>X-Forwarded-*</code> {{T $.Lang "hedit.from_empty_caddy_s"}} <code>private_ranges</code> {{T $.Lang "hedit.default"}}</p>
       </div>
       <fieldset class="ring-1 ring-[rgb(var(--border))] rounded-xl p-4 space-y-3">
-        <legend class="px-2 t-caption font-semibold text-[rgb(var(--text))]">SSO scope (optional)</legend>
-        <p class="t-caption text-muted">By default the SSO gate covers the whole route on every host. Narrow it here when you only want SSO on specific URLs (e.g. <code>/admin/*</code>) or on a subset of the hosts/aliases this route serves.</p>
+        <legend class="px-2 t-caption font-semibold text-[rgb(var(--text))]">{{T $.Lang "hedit.sso_scope_optional"}}</legend>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.by_default_the_sso_gate_covers_the_w"}} <code>/admin/*</code>{{T $.Lang "hedit.or_on_a_subset_of_the_hosts_aliases_"}}</p>
         <div>
-          <label class="r-label mb-1.5" for="f-sso_paths">Gate only these paths</label>
+          <label class="r-label mb-1.5" for="f-sso_paths">{{T $.Lang "hedit.gate_only_these_paths"}}</label>
           <textarea id="f-sso_paths" aria-describedby="f-sso_paths-help" name="sso_paths" rows="3" placeholder="/admin/*&#10;/dashboard/*" class="r-input w-full font-mono text-xs">{{.SSOPaths}}</textarea>
           {{with index .FieldErrors "sso_paths"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-          <p id="f-sso_paths-help" class="r-help mt-1">One glob per line. Empty = gate every path on the matched hosts.</p>
+          <p id="f-sso_paths-help" class="r-help mt-1">{{T $.Lang "hedit.one_glob_per_line_empty_gate_every_p"}}</p>
         </div>
         <div>
-          <label class="r-label mb-1.5" for="f-sso_hosts">Gate only these hosts</label>
+          <label class="r-label mb-1.5" for="f-sso_hosts">{{T $.Lang "hedit.gate_only_these_hosts"}}</label>
           <input id="f-sso_hosts" aria-describedby="f-sso_hosts-help" name="sso_hosts" value="{{.SSOHosts}}" placeholder="s1.example.com, s2.example.com" class="r-input w-full font-mono text-xs">
           {{with index .FieldErrors "sso_hosts"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-          <p id="f-sso_hosts-help" class="r-help mt-1">Comma/space-separated subset of the route's hosts + aliases. Empty = gate every host this route serves.</p>
+          <p id="f-sso_hosts-help" class="r-help mt-1">{{T $.Lang "hedit.comma_space_separated_subset_of_the_"}}</p>
         </div>
       </fieldset>
       <details class="t-caption text-muted">
-        <summary class="cursor-pointer hover:text-[rgb(var(--text))] transition-colors">Authentik full header list</summary>
+        <summary class="cursor-pointer hover:text-[rgb(var(--text))] transition-colors">{{T $.Lang "hedit.authentik_full_header_list"}}</summary>
         <pre class="mt-2 p-3 bg-[rgb(var(--surface-2))] rounded-lg text-xs">X-Authentik-Username
 X-Authentik-Groups
 X-Authentik-Entitlements
@@ -649,225 +649,225 @@ X-Authentik-Meta-Version</pre>
     <!-- Portal -->
     <section data-pane="portal" class="hpg-pane hidden r-card space-y-5">
       <div>
-        <h2 class="t-h2">Built-in access portal</h2>
-        <p class="r-help mt-1">Self-hosted login gate, an alternative to external SSO. Protected GET/HEAD page loads are gated by the panel's own verifier; unauthenticated users are redirected to a login form on this host. Members sign in with their normal email + password. Manage groups + members under <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Security &rarr; Access groups</a>.</p>
+        <h2 class="t-h2">{{T $.Lang "hedit.built_in_access_portal"}}</h2>
+        <p class="r-help mt-1">{{T $.Lang "hedit.self_hosted_login_gate_an_alternativ"}} <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">{{T $.Lang "hedit.security_access_groups"}}</a>.</p>
       </div>
       <label class="r-toggle">
         <input type="checkbox" name="portal_protect" value="1" id="portal_protect" {{if .PortalProtect}}checked{{end}}>
         <span></span>
         <div class="ml-2">
-          <span class="t-caption font-medium">Protect with built-in portal</span>
-          <p class="t-caption text-muted mt-0.5">With no group granted access below, the route denies everyone rather than serving publicly. Disabling this leaves existing grants in place.</p>
+          <span class="t-caption font-medium">{{T $.Lang "hedit.protect_with_built_in_portal"}}</span>
+          <p class="t-caption text-muted mt-0.5">{{T $.Lang "hedit.with_no_group_granted_access_below_t"}}</p>
         </div>
       </label>
       <fieldset class="ring-1 ring-[rgb(var(--border))] rounded-xl p-4 space-y-2">
-        <legend class="px-2 t-caption font-semibold text-[rgb(var(--text))]">Groups allowed to access this host</legend>
+        <legend class="px-2 t-caption font-semibold text-[rgb(var(--text))]">{{T $.Lang "hedit.groups_allowed_to_access_this_host"}}</legend>
         {{if .PortalGroups}}
         {{range .PortalGroups}}
         <label class="flex items-center gap-2 t-caption cursor-pointer">
           <input type="checkbox" name="portal_group_ids" value="{{.ID}}" {{if .Granted}}checked{{end}} class="rounded cursor-pointer">
-          <span>{{.Name}} <span class="text-muted">({{.MemberCount}} member(s))</span></span>
+          <span>{{.Name}} <span class="text-muted">({{.MemberCount}} {{T $.Lang "access_groups.members_count_word"}})</span></span>
         </label>
         {{end}}
         {{else}}
-        <p class="t-caption text-muted">No access groups exist for this host's client yet. Create one under <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Access groups</a>.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.no_access_groups_exist_for_this_host"}} <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">{{T $.Lang "hedit.access_groups"}}</a>.</p>
         {{end}}
       </fieldset>
       <div>
-        <label class="r-label mb-1.5" for="f-portal_public_paths">Public paths (bypass the portal)</label>
+        <label class="r-label mb-1.5" for="f-portal_public_paths">{{T $.Lang "hedit.public_paths_bypass_the_portal"}}</label>
         <textarea id="f-portal_public_paths" aria-describedby="f-portal_public_paths-help" name="portal_public_paths" rows="3" placeholder="/assets/*&#10;*.js&#10;*.css" class="r-input w-full font-mono text-xs">{{.PortalPublicPaths}}</textarea>
         {{with index .FieldErrors "portal_public_paths"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-        <p id="f-portal_public_paths-help" class="r-help mt-1">One glob per line. Empty means NO exceptions - every request to a protected route hits the verifier. If you're upgrading from the old implicit .js/.css/assets bypass, fill this in first, or SPA hard-refreshes will stampede the verifier.</p>
+        <p id="f-portal_public_paths-help" class="r-help mt-1">{{T $.Lang "hedit.one_glob_per_line_empty_means_no_exc"}}</p>
       </div>
     </section>
 
     <!-- Maintenance -->
     <section data-pane="maint" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Maintenance mode</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.maintenance_mode"}}</h2>
       <label class="r-toggle">
         <input type="checkbox" name="maintenance_mode" value="1" {{if .MaintenanceMode}}checked{{end}}>
         <span></span>
-        <span class="t-body ml-2">Serve a 503 maintenance page instead of forwarding</span>
+        <span class="t-body ml-2">{{T $.Lang "hedit.serve_a_503_maintenance_page_instead"}}</span>
       </label>
       <div>
-        <label class="r-label mb-1.5" for="f-maintenance_message">Message (optional, max 500)</label>
-        <textarea id="f-maintenance_message" name="maintenance_message" rows="3" maxlength="500" placeholder="We are performing scheduled maintenance. Please check back shortly." class="r-input w-full text-sm">{{.MaintenanceMessage}}</textarea>
+        <label class="r-label mb-1.5" for="f-maintenance_message">{{T $.Lang "hedit.message_optional_max_500"}}</label>
+        <textarea id="f-maintenance_message" name="maintenance_message" rows="3" maxlength="500" placeholder="{{T $.Lang "hedit.we_are_performing_scheduled_maintena"}}" class="r-input w-full text-sm">{{.MaintenanceMessage}}</textarea>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-maintenance_allow">Allow IPs during maintenance (optional)</label>
+        <label class="r-label mb-1.5" for="f-maintenance_allow">{{T $.Lang "hedit.allow_ips_during_maintenance_optiona"}}</label>
         <textarea id="f-maintenance_allow" aria-describedby="f-maintenance_allow-help" name="maintenance_allow" rows="3" placeholder="85.222.65.102&#10;2001:db8:cafe::/48" class="r-input w-full font-mono text-xs">{{.MaintenanceAllow}}</textarea>
-        <p id="f-maintenance_allow-help" class="r-help mt-1">These IPs see the real backend while everyone else gets the 503 page. Handy for testing a fix before lifting maintenance globally.</p>
+        <p id="f-maintenance_allow-help" class="r-help mt-1">{{T $.Lang "hedit.these_ips_see_the_real_backend_while"}}</p>
         {{with index .FieldErrors "maintenance_allow"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
       </div>
-      <p class="t-caption text-muted">HTTP 503 + <code class="text-xs">Retry-After: 60</code>. Branded with your error-page skin. SSL + ForceHTTPS still apply.</p>
+      <p class="t-caption text-muted">HTTP 503 + <code class="text-xs">Retry-After: 60</code>{{T $.Lang "hedit.branded_with_your_error_page_skin_ss"}}</p>
 
       <hr class="border-[rgb(var(--border))]">
-      <h2 class="t-h2">Error page branding</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.error_page_branding"}}</h2>
       <label class="r-toggle">
         <input type="checkbox" name="error_override" value="1" {{if .ErrorOverride}}checked{{end}}>
         <span></span>
-        <span class="t-body ml-2">Override the node-wide maintenance/error branding for this host</span>
+        <span class="t-body ml-2">{{T $.Lang "hedit.override_the_node_wide_maintenance_e"}}</span>
       </label>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label class="r-label mb-1.5" for="f-error_brand">Brand label</label>
+          <label class="r-label mb-1.5" for="f-error_brand">{{T $.Lang "hedit.brand_label"}}</label>
           <input id="f-error_brand" name="error_brand" value="{{.ErrorBrand}}" maxlength="128" placeholder="Acme Inc" class="r-input w-full text-sm">
         </div>
         <div>
-          <label class="r-label mb-1.5" for="f-error_logo_url">Logo URL</label>
-          <input id="f-error_logo_url" name="error_logo_url" value="{{.ErrorLogoURL}}" maxlength="512" placeholder="https://cdn.acme.com/logo.svg" class="r-input w-full text-sm" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
+          <label class="r-label mb-1.5" for="f-error_logo_url">{{T $.Lang "hedit.logo_url"}}</label>
+          <input id="f-error_logo_url" name="error_logo_url" value="{{.ErrorLogoURL}}" maxlength="512" placeholder="https://cdn.acme.com/logo.svg" class="r-input w-full text-sm" pattern="https?://.+|[^:]*" title="{{T $.Lang "hedit.http_s_url_or_a_scheme_less_path"}}">
           {{with index .FieldErrors "error_logo_url"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
         <div>
-          <label class="r-label mb-1.5" for="f-error_bg_color">Background color</label>
-          <input id="f-error_bg_color" name="error_bg_color" value="{{.ErrorBgColor}}" maxlength="32" placeholder="#1f2937" class="r-input w-full text-sm font-mono" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="CSS color: hex, rgb()/rgba(), or a named color">
+          <label class="r-label mb-1.5" for="f-error_bg_color">{{T $.Lang "hedit.background_color"}}</label>
+          <input id="f-error_bg_color" name="error_bg_color" value="{{.ErrorBgColor}}" maxlength="32" placeholder="#1f2937" class="r-input w-full text-sm font-mono" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="{{T $.Lang "hedit.css_color_hex_rgb_rgba_or_a_named_co"}}">
           {{with index .FieldErrors "error_bg_color"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-error_html">Full custom maintenance HTML (optional, max 100 KB)</label>
+        <label class="r-label mb-1.5" for="f-error_html">{{T $.Lang "hedit.full_custom_maintenance_html_optiona"}}</label>
         <textarea id="f-error_html" aria-describedby="f-error_html-help" name="error_html" rows="6" placeholder="&lt;!doctype html&gt;&lt;html&gt;… your own maintenance page …&lt;/html&gt;" class="r-input w-full font-mono text-xs">{{.ErrorHTML}}</textarea>
-        <p id="f-error_html-help" class="r-help mt-1">When set, this exact HTML is served as the maintenance body (served verbatim, admin-trusted). Leave empty to use the brand label / logo / color above on the standard shell.</p>
+        <p id="f-error_html-help" class="r-help mt-1">{{T $.Lang "hedit.when_set_this_exact_html_is_served_a"}}</p>
       </div>
     </section>
 
     <!-- Headers -->
     <section data-pane="headers" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Custom request headers</h2>
-      <label class="r-label mb-1.5" for="hpg-custom-headers">Custom upstream request headers</label>
+      <h2 class="t-h2">{{T $.Lang "hedit.custom_request_headers"}}</h2>
+      <label class="r-label mb-1.5" for="hpg-custom-headers">{{T $.Lang "hedit.custom_upstream_request_headers"}}</label>
       <textarea id="hpg-custom-headers" name="custom_headers" rows="6" placeholder="X-Forwarded-Host: {http.request.host}&#10;X-Real-IP: {http.request.remote.host}" class="r-input w-full font-mono text-xs">{{.CustomHeaders}}</textarea>
-      <p class="t-caption text-muted">One <code class="text-xs">Name: value</code> per line. Caddy placeholders work.</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.one"}} <code class="text-xs">{{T $.Lang "hedit.name_value"}}</code> {{T $.Lang "hedit.per_line_caddy_placeholders_work"}}</p>
     </section>
 
     <!-- Load balancing -->
     <section data-pane="lb" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Load balancing</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.load_balancing"}}</h2>
       <div>
-        <label class="r-label mb-1.5">Additional backends</label>
-        <p class="t-caption text-muted mb-2">Add up to 50 backends here to load-balance across a pool. Ignored for External and WG-tunnel routes.</p>
+        <label class="r-label mb-1.5">{{T $.Lang "hedit.additional_backends"}}</label>
+        <p class="t-caption text-muted mb-2">{{T $.Lang "hedit.add_up_to_50_backends_here_to_load_b"}}</p>
         <div id="hpg-upstreams" class="space-y-2">
           {{range .Upstreams}}
           <div class="hpg-upstream-row r-card">
             <div class="flex flex-wrap items-center gap-2">
               <input type="text" name="upstream_host[]" value="{{.Host}}" placeholder="10.0.0.6 or host.internal" class="r-input flex-1 min-w-32 text-sm">
               <input type="number" name="upstream_port[]" value="{{.Port}}" placeholder="port" min="1" max="65535" class="r-input w-24 text-sm">
-              <input type="number" name="upstream_weight[]" value="{{.Weight}}" title="weight (weighted policy only)" min="1" max="100" class="r-input w-20 text-sm">
-              <input type="number" name="upstream_max_requests[]" value="{{.MaxRequests}}" title="max concurrent requests (0=unlimited)" min="0" max="100000" placeholder="0" class="r-input w-24 text-sm">
+              <input type="number" name="upstream_weight[]" value="{{.Weight}}" title="{{T $.Lang "hedit.weight_weighted_policy_only"}}" min="1" max="100" class="r-input w-20 text-sm">
+              <input type="number" name="upstream_max_requests[]" value="{{.MaxRequests}}" title="{{T $.Lang "hedit.max_concurrent_requests_0_unlimited"}}" min="0" max="100000" placeholder="0" class="r-input w-24 text-sm">
               <input type="hidden" name="upstream_enabled[]" value="{{if .Enabled}}1{{else}}0{{end}}">
               <label class="flex items-center gap-1 t-caption cursor-pointer">
                 <input type="checkbox" class="hpg-upstream-enabled cursor-pointer" {{if .Enabled}}checked{{end}}> on
               </label>
-              <button type="button" class="hpg-upstream-del r-btn-ghost t-small text-danger cursor-pointer">remove</button>
+              <button type="button" class="hpg-upstream-del r-btn-ghost t-small text-danger cursor-pointer">{{T $.Lang "hedit.remove"}}</button>
             </div>
           </div>
           {{end}}
         </div>
         <button type="button" id="hpg-upstream-add" class="r-btn-secondary t-small mt-2 cursor-pointer">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-          Add backend
+          {{T $.Lang "hedit.add_backend"}}
         </button>
-        <p class="r-help mt-1">host - port - weight - max req (0=unlimited) - on/off. Passive health is configured pool-wide below (stock Caddy has no per-upstream override).</p>
+        <p class="r-help mt-1">{{T $.Lang "hedit.host_port_weight_max_req_0_unlimited"}}</p>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <label class="block">
-          <span class="r-label mb-1.5">Selection policy</span>
+          <span class="r-label mb-1.5">{{T $.Lang "hedit.selection_policy"}}</span>
           <select name="lb_policy" id="hpg-lb-policy" class="r-select w-full cursor-pointer">
-            <option value=""                  {{if eq .LBPolicy ""}}selected{{end}}>Default (round-robin)</option>
-            <option value="round_robin"       {{if eq .LBPolicy "round_robin"}}selected{{end}}>Round robin</option>
-            <option value="least_conn"        {{if eq .LBPolicy "least_conn"}}selected{{end}}>Least connections</option>
-            <option value="ip_hash"           {{if eq .LBPolicy "ip_hash"}}selected{{end}}>IP hash (sticky)</option>
-            <option value="uri_hash"          {{if eq .LBPolicy "uri_hash"}}selected{{end}}>URI hash</option>
-            <option value="header"            {{if eq .LBPolicy "header"}}selected{{end}}>Header</option>
-            <option value="cookie"            {{if eq .LBPolicy "cookie"}}selected{{end}}>Cookie</option>
-            <option value="query"             {{if eq .LBPolicy "query"}}selected{{end}}>Query parameter</option>
-            <option value="client_ip_hash"    {{if eq .LBPolicy "client_ip_hash"}}selected{{end}}>Client IP hash (sticky)</option>
-            <option value="random"            {{if eq .LBPolicy "random"}}selected{{end}}>Random</option>
-            <option value="random_choose"     {{if eq .LBPolicy "random_choose"}}selected{{end}}>Random (two choices)</option>
-            <option value="first"             {{if eq .LBPolicy "first"}}selected{{end}}>First available (failover)</option>
-            {{if .WeightedLBAvail}}<option value="weighted_round_robin" {{if eq .LBPolicy "weighted_round_robin"}}selected{{end}}>Weighted round robin</option>{{end}}
+            <option value=""                  {{if eq .LBPolicy ""}}selected{{end}}>{{T $.Lang "hedit.default_round_robin"}}</option>
+            <option value="round_robin"       {{if eq .LBPolicy "round_robin"}}selected{{end}}>{{T $.Lang "hedit.round_robin"}}</option>
+            <option value="least_conn"        {{if eq .LBPolicy "least_conn"}}selected{{end}}>{{T $.Lang "hedit.least_connections"}}</option>
+            <option value="ip_hash"           {{if eq .LBPolicy "ip_hash"}}selected{{end}}>{{T $.Lang "hedit.ip_hash_sticky"}}</option>
+            <option value="uri_hash"          {{if eq .LBPolicy "uri_hash"}}selected{{end}}>{{T $.Lang "hedit.uri_hash"}}</option>
+            <option value="header"            {{if eq .LBPolicy "header"}}selected{{end}}>{{T $.Lang "hedit.header2"}}</option>
+            <option value="cookie"            {{if eq .LBPolicy "cookie"}}selected{{end}}>{{T $.Lang "hedit.cookie"}}</option>
+            <option value="query"             {{if eq .LBPolicy "query"}}selected{{end}}>{{T $.Lang "hedit.query_parameter"}}</option>
+            <option value="client_ip_hash"    {{if eq .LBPolicy "client_ip_hash"}}selected{{end}}>{{T $.Lang "hedit.client_ip_hash_sticky"}}</option>
+            <option value="random"            {{if eq .LBPolicy "random"}}selected{{end}}>{{T $.Lang "hedit.random"}}</option>
+            <option value="random_choose"     {{if eq .LBPolicy "random_choose"}}selected{{end}}>{{T $.Lang "hedit.random_two_choices"}}</option>
+            <option value="first"             {{if eq .LBPolicy "first"}}selected{{end}}>{{T $.Lang "hedit.first_available_failover"}}</option>
+            {{if .WeightedLBAvail}}<option value="weighted_round_robin" {{if eq .LBPolicy "weighted_round_robin"}}selected{{end}}>{{T $.Lang "hedit.weighted_round_robin"}}</option>{{end}}
           </select>
         </label>
       </div>
       <div id="hpg-lb-header-row" class="{{if and (ne .LBPolicy "header") (ne .LBPolicy "query")}}hidden{{end}}">
         <label class="block">
-          <span id="hpg-lb-header-label" class="r-label mb-1.5">{{if eq .LBPolicy "query"}}Query parameter name{{else}}Header name{{end}}</span>
+          <span id="hpg-lb-header-label" class="r-label mb-1.5">{{if eq .LBPolicy "query"}}{{T $.Lang "hedit.js_query_param_name"}}{{else}}{{T $.Lang "hedit.js_header_name"}}{{end}}</span>
           <input type="text" name="lb_header_field" id="hpg-lb-header-input" value="{{.LBHeaderField}}" placeholder="{{if eq .LBPolicy "query"}}user{{else}}X-User-ID{{end}}" class="r-input w-full text-sm">
           {{with index .FieldErrors "lb_header_field"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </label>
       </div>
       <div id="hpg-lb-cookie-row" class="{{if ne .LBPolicy "cookie"}}hidden{{end}} space-y-3">
         <label class="block">
-          <span class="r-label mb-1.5">Cookie name</span>
+          <span class="r-label mb-1.5">{{T $.Lang "hedit.cookie_name"}}</span>
           <input type="text" name="lb_cookie_name" value="{{.LBCookieName}}" placeholder="lb_sticky" class="r-input w-full text-sm">
         </label>
         <label class="block">
-          <span class="r-label mb-1.5">Cookie HMAC secret (optional)</span>
+          <span class="r-label mb-1.5">{{T $.Lang "hedit.cookie_hmac_secret_optional"}}</span>
           <input type="password" name="lb_cookie_secret" autocomplete="new-password" placeholder="{{if .HasLBCookieSecret}}Leave blank to keep the saved secret{{else}}Leave blank to disable signing{{end}}" class="r-input w-full text-sm">
         </label>
-        {{if .FieldErrors}}<p class="t-caption text-muted">If you entered a new secret, enter it again.</p>{{end}}
+        {{if .FieldErrors}}<p class="t-caption text-muted">{{T $.Lang "hedit.if_you_entered_a_new_secret_enter_it"}}</p>{{end}}
         {{if .HasLBCookieSecret}}
         <label class="r-toggle">
           <input type="checkbox" name="lb_cookie_secret_clear" value="1" {{if .ClearLBCookieSecret}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Clear the saved secret and disable cookie signing</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.clear_the_saved_secret_and_disable_c"}}</span>
         </label>
         {{end}}
       </div>
-      {{if not .WeightedLBAvail}}<p class="t-caption text-warning">Weighted round-robin needs the custom Caddy image (WEIGHTED_LB_AVAILABLE); hidden until the fleet runs it.</p>{{end}}
+      {{if not .WeightedLBAvail}}<p class="t-caption text-warning">{{T $.Lang "hedit.weighted_round_robin_needs_the_custo"}}</p>{{end}}
 
       <details class="r-card mt-2"{{if index .FieldErrors "health_uri"}} open{{end}}>
-        <summary class="t-eyebrow cursor-pointer py-1">Active health check</summary>
+        <summary class="t-eyebrow cursor-pointer py-1">{{T $.Lang "hedit.active_health_check"}}</summary>
         <div class="pt-3 space-y-3">
-          <p class="t-caption text-muted">Probes backends on a timer.</p>
+          <p class="t-caption text-muted">{{T $.Lang "hedit.probes_backends_on_a_timer"}}</p>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <label class="block"><span class="r-label mb-1.5">Probe path</span><input type="text" name="health_uri" value="{{.HealthURI}}" placeholder="/healthz" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.probe_path"}}</span><input type="text" name="health_uri" value="{{.HealthURI}}" placeholder="/healthz" class="r-input w-full text-sm"></label>
             {{with index .FieldErrors "health_uri"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-            <label class="block"><span class="r-label mb-1.5">Interval (s)</span><input type="number" name="health_interval" value="{{.HealthInterval}}" min="1" max="300" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="r-label mb-1.5">Timeout (s)</span><input type="number" name="health_timeout" value="{{.HealthTimeout}}" min="1" max="60" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="r-label mb-1.5">Expect status (0=any)</span><input type="number" name="health_expect_status" value="{{.HealthStatus}}" min="0" max="599" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="r-label mb-1.5">Fails to eject</span><input type="number" name="health_fails" value="{{.HealthFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.interval_s"}}</span><input type="number" name="health_interval" value="{{.HealthInterval}}" min="1" max="300" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.timeout_s"}}</span><input type="number" name="health_timeout" value="{{.HealthTimeout}}" min="1" max="60" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.expect_status_0_any"}}</span><input type="number" name="health_expect_status" value="{{.HealthStatus}}" min="0" max="599" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.fails_to_eject"}}</span><input type="number" name="health_fails" value="{{.HealthFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
           </div>
-          <p class="t-caption text-muted">Leave probe path empty to disable active checks.</p>
+          <p class="t-caption text-muted">{{T $.Lang "hedit.leave_probe_path_empty_to_disable_ac"}}</p>
         </div>
       </details>
 
       <details class="r-card mt-2">
-        <summary class="t-eyebrow cursor-pointer py-1">Passive health check</summary>
+        <summary class="t-eyebrow cursor-pointer py-1">{{T $.Lang "hedit.passive_health_check"}}</summary>
         <div class="pt-3 space-y-3">
           <label class="r-toggle">
             <input type="checkbox" name="health_passive" value="1" {{if .HealthPassive}}checked{{end}}>
             <span></span>
-            <span class="t-body ml-2">Passive health check (eject on live-request failures)</span>
+            <span class="t-body ml-2">{{T $.Lang "hedit.passive_health_check_eject_on_live_r"}}</span>
           </label>
           <div class="grid grid-cols-2 gap-3">
-            <label class="block"><span class="r-label mb-1.5">Fail window (s)</span><input type="number" name="health_fail_dur" value="{{.HealthFailDur}}" min="1" max="600" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="r-label mb-1.5">Max fails</span><input type="number" name="health_max_fails" value="{{.HealthMaxFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.fail_window_s"}}</span><input type="number" name="health_fail_dur" value="{{.HealthFailDur}}" min="1" max="600" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">{{T $.Lang "hedit.max_fails"}}</span><input type="number" name="health_max_fails" value="{{.HealthMaxFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
           </div>
         </div>
       </details>
 
       <details class="r-card mt-2">
-        <summary class="t-eyebrow cursor-pointer py-1">Retry &amp; transport timeouts</summary>
+        <summary class="t-eyebrow cursor-pointer py-1">{{T $.Lang "hedit.retry_transport_timeouts"}}</summary>
         <div class="pt-3 space-y-3">
-          <p class="t-caption text-muted">Retry behavior requires a load-balancing policy.</p>
+          <p class="t-caption text-muted">{{T $.Lang "hedit.retry_behavior_requires_a_load_balan"}}</p>
           <div class="grid grid-cols-2 gap-3">
             <label class="block">
-              <span class="r-label mb-1.5">Try duration (ms)</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.try_duration_ms"}}</span>
               <input type="number" name="lb_try_duration_ms" value="{{.LBTryDurationMs}}" min="100" max="300000" placeholder="5000" class="r-input w-full text-sm">
             </label>
             <label class="block">
-              <span class="r-label mb-1.5">Retry interval (ms)</span>
+              <span class="r-label mb-1.5">{{T $.Lang "hedit.retry_interval_ms"}}</span>
               <input type="number" name="lb_try_interval_ms" value="{{.LBTryIntervalMs}}" min="0" max="60000" placeholder="250" class="r-input w-full text-sm">
             </label>
           </div>
-          <p class="t-caption text-muted">Total time Caddy may spend retrying a request across backends, and delay between each attempt. Defaults: 5000 ms / 250 ms.</p>
+          <p class="t-caption text-muted">{{T $.Lang "hedit.total_time_caddy_may_spend_retrying_"}}</p>
           <div class="grid grid-cols-2 gap-3 pt-2 border-t border-[rgb(var(--border))]">
             <div>
-              <label class="r-label mb-1.5" for="f-dial_timeout_ms">Dial timeout (ms, 0=default 10s)</label>
+              <label class="r-label mb-1.5" for="f-dial_timeout_ms">{{T $.Lang "hedit.dial_timeout_ms_0_default_10s"}}</label>
               <input id="f-dial_timeout_ms" type="number" name="dial_timeout_ms" min="0" max="300000" value="{{.DialTimeoutMs}}" class="r-input w-full text-sm">
             </div>
             <div>
-              <label class="r-label mb-1.5" for="f-response_header_timeout_ms">Response header timeout (ms, 0=none)</label>
+              <label class="r-label mb-1.5" for="f-response_header_timeout_ms">{{T $.Lang "hedit.response_header_timeout_ms_0_none"}}</label>
               <input id="f-response_header_timeout_ms" type="number" name="response_header_timeout_ms" min="0" max="300000" value="{{.ResponseHeaderTimeoutMs}}" class="r-input w-full text-sm">
             </div>
           </div>
@@ -877,105 +877,105 @@ X-Authentik-Meta-Version</pre>
 
     <!-- Rate limit -->
     <section data-pane="ratelimit" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Rate limiting</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.rate_limiting"}}</h2>
       {{if not .RateLimitModuleAvailable}}
       <div class="r-callout r-callout-warning">{{icon "alert"}}
-          <span><strong>Module not available.</strong> Needs Caddy built with <code>github.com/mholt/caddy-ratelimit</code> + <code>RATE_LIMIT_AVAILABLE=1</code>. Saving works, but no rate_limit is pushed until the gate is on fleet-wide.</span></div>
+          <span><strong>{{T $.Lang "hedit.module_not_available"}}</strong> {{T $.Lang "hedit.needs_caddy_built_with"}} <code>github.com/mholt/caddy-ratelimit</code> + <code>RATE_LIMIT_AVAILABLE=1</code>{{T $.Lang "hedit.saving_works_but_no_rate_limit_is_pu"}}</span></div>
       {{end}}
       <label class="r-toggle">
         <input type="checkbox" name="rate_enabled" value="1" {{if .RateLimitEnabled}}checked{{end}} id="hpg-rl-toggle">
         <span></span>
-        <span class="t-body ml-2">Enable rate limiting</span>
+        <span class="t-body ml-2">{{T $.Lang "hedit.enable_rate_limiting"}}</span>
       </label>
       <div id="hpg-rl-fields" class="{{if not .RateLimitEnabled}}hidden{{end}} space-y-4">
         <div class="grid grid-cols-2 gap-4">
           <label class="block">
-            <span class="r-label mb-1.5">Window</span>
+            <span class="r-label mb-1.5">{{T $.Lang "hedit.window"}}</span>
             <input name="rate_window" value="{{if .RateLimitWindow}}{{.RateLimitWindow}}{{else}}1m{{end}}" placeholder="1m" class="r-input w-full font-mono text-sm">
-            <span class="t-caption text-muted">Go duration: 30s, 1m, 1h.</span>
+            <span class="t-caption text-muted">{{T $.Lang "hedit.go_duration_30s_1m_1h"}}</span>
           </label>
           <label class="block">
-            <span class="r-label mb-1.5">Max requests / window</span>
+            <span class="r-label mb-1.5">{{T $.Lang "hedit.max_requests_window"}}</span>
             <input name="rate_max_events" type="number" min="1" max="1000000" value="{{if .RateLimitMaxEvents}}{{.RateLimitMaxEvents}}{{else}}100{{end}}" class="r-input w-full text-sm">
           </label>
         </div>
         <label class="block">
-          <span class="r-label mb-1.5">Rate limit key</span>
+          <span class="r-label mb-1.5">{{T $.Lang "hedit.rate_limit_key"}}</span>
           <select name="rate_key" id="hpg-rl-key" class="r-select w-full cursor-pointer">
-            <option value="{http.request.remote.host}" {{if or (eq .RateLimitKey "") (eq .RateLimitKey "{http.request.remote.host}")}}selected{{end}}>Per client IP</option>
-            <option value="static"                     {{if eq .RateLimitKey "static"}}selected{{end}}>Global (one counter)</option>
-            <option value="{http.request.uri}"         {{if eq .RateLimitKey "{http.request.uri}"}}selected{{end}}>Per URL path</option>
-            <option value="custom"                     {{if and (ne .RateLimitKey "") (ne .RateLimitKey "{http.request.remote.host}") (ne .RateLimitKey "static") (ne .RateLimitKey "{http.request.uri}")}}selected{{end}}>Custom placeholder</option>
+            <option value="{http.request.remote.host}" {{if or (eq .RateLimitKey "") (eq .RateLimitKey "{http.request.remote.host}")}}selected{{end}}>{{T $.Lang "hedit.per_client_ip"}}</option>
+            <option value="static"                     {{if eq .RateLimitKey "static"}}selected{{end}}>{{T $.Lang "hedit.global_one_counter"}}</option>
+            <option value="{http.request.uri}"         {{if eq .RateLimitKey "{http.request.uri}"}}selected{{end}}>{{T $.Lang "hedit.per_url_path"}}</option>
+            <option value="custom"                     {{if and (ne .RateLimitKey "") (ne .RateLimitKey "{http.request.remote.host}") (ne .RateLimitKey "static") (ne .RateLimitKey "{http.request.uri}")}}selected{{end}}>{{T $.Lang "hedit.custom_placeholder"}}</option>
           </select>
         </label>
         <div id="hpg-rl-custom-key" class="{{if or (eq .RateLimitKey "") (eq .RateLimitKey "{http.request.remote.host}") (eq .RateLimitKey "static") (eq .RateLimitKey "{http.request.uri}")}}hidden{{end}}">
           <input name="rate_key_custom" value="{{if and (ne .RateLimitKey "") (ne .RateLimitKey "{http.request.remote.host}") (ne .RateLimitKey "static") (ne .RateLimitKey "{http.request.uri}")}}{{.RateLimitKey}}{{end}}" placeholder="{http.request.header.X-API-Key}" class="r-input w-full font-mono text-sm">
         </div>
-        <p class="t-caption text-muted">A capped plan uses the client IP for keys other than IP or global counters. Caddy returns 429 with Retry-After at the limit.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.a_capped_plan_uses_the_client_ip_for"}}</p>
       </div>
     </section>
 
     <!-- WAF -->
     <section data-pane="waf" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Web Application Firewall</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.web_application_firewall"}}</h2>
       {{if not .WAFModuleAvailable}}
       <div class="r-callout r-callout-warning">{{icon "alert"}}
-          <span><strong>Module not available.</strong> Needs Caddy built with <code>github.com/corazawaf/coraza-caddy/v2</code> + <code>WAF_MODULE_AVAILABLE=1</code>. Saving works, but no WAF is pushed until the gate is on fleet-wide.</span></div>
+          <span><strong>{{T $.Lang "hedit.module_not_available"}}</strong> {{T $.Lang "hedit.needs_caddy_built_with"}} <code>github.com/corazawaf/coraza-caddy/v2</code> + <code>WAF_MODULE_AVAILABLE=1</code>{{T $.Lang "hedit.saving_works_but_no_waf_is_pushed_un"}}</span></div>
       {{end}}
       {{if and .WAFEnabled (not .NodeHasWAF)}}
       <div class="r-callout r-callout-danger">{{icon "alert"}}
-          <span><strong>WAF module missing.</strong> This node's Caddy binary was not built with <code>coraza-caddy/v2</code>. {{if .WAFBlocking}}In blocking mode this host answers 503 until the module is back (unless <em>WAF fail-open</em> is set in Settings).{{else}}Detection-only settings are saved but not applied until you redeploy Caddy with that module.{{end}}</span></div>
+          <span><strong>{{T $.Lang "hedit.waf_module_missing"}}</strong> {{T $.Lang "hedit.this_node_s_caddy_binary_was_not_bui"}} <code>coraza-caddy/v2</code>. {{if .WAFBlocking}}{{T $.Lang "hedit.in_blocking_mode_this_host_answers_5"}} <em>WAF fail-open</em> {{T $.Lang "hedit.waf_settings_tail"}}{{else}}{{T $.Lang "hedit.waf_detection_only"}}{{end}}</span></div>
       {{end}}
       <label class="r-toggle">
         <input type="checkbox" name="waf_enabled" value="1" {{if .WAFEnabled}}checked{{end}} id="hpg-waf-toggle">
         <span></span>
-        <span class="t-body ml-2">Enable WAF (OWASP CRS)</span>
+        <span class="t-body ml-2">{{T $.Lang "hedit.enable_waf_owasp_crs"}}</span>
       </label>
       <div id="hpg-waf-fields" class="{{if not .WAFEnabled}}hidden{{end}} space-y-3">
         <label class="r-toggle">
           <input type="checkbox" name="waf_blocking" value="1" {{if .WAFBlocking}}checked{{end}}>
           <span></span>
-          <span class="t-body ml-2">Blocking mode (off = detection-only, logs but never blocks)</span>
+          <span class="t-body ml-2">{{T $.Lang "hedit.blocking_mode_off_detection_only_log"}}</span>
         </label>
         <div>
-          <label class="r-label mb-1.5" for="f-waf_directives">Custom seclang directives (rule exclusions)</label>
+          <label class="r-label mb-1.5" for="f-waf_directives">{{T $.Lang "hedit.custom_seclang_directives_rule_exclu"}}</label>
           <textarea id="f-waf_directives" aria-describedby="f-waf_directives-help" name="waf_directives" rows="4" placeholder="SecRuleRemoveById 920420" class="r-input w-full font-mono text-xs">{{.WAFDirectives}}</textarea>
-          <span id="f-waf_directives-help" class="t-caption text-muted">Applied after the CRS rules are loaded, so overrides like SecRuleRemoveById take effect. 16 KiB max. Start in detection-only and watch logs before enabling blocking.</span>
+          <span id="f-waf_directives-help" class="t-caption text-muted">{{T $.Lang "hedit.applied_after_the_crs_rules_are_load"}}</span>
         </div>
       </div>
     </section>
 
     <!-- Geo -->
     <section data-pane="geo" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Geo blocking</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.geo_blocking"}}</h2>
       {{if not .GeoModuleAvailable}}
       <div class="r-callout r-callout-warning">{{icon "alert"}}
-          <span><strong>Module not available.</strong> Needs Caddy built with the maxmind geolocation module + <code>GEOIP_AVAILABLE=1</code>. Saving works, but no geo rule is pushed until the gate is on fleet-wide.</span></div>
+          <span><strong>{{T $.Lang "hedit.module_not_available"}}</strong> {{T $.Lang "hedit.needs_caddy_built_with_the_maxmind_g"}} <code>GEOIP_AVAILABLE=1</code>{{T $.Lang "hedit.saving_works_but_no_geo_rule_is_push"}}</span></div>
       {{end}}
       {{if and (ne .GeoMode "off") (not .NodeHasGeoIP)}}
       <div class="r-callout r-callout-danger">{{icon "alert"}}
-          <span><strong>Node capability missing.</strong> Geo filtering is active but this node has not confirmed the GeoIP module. Enable it in Node settings or set mode to Off.</span></div>
+          <span><strong>{{T $.Lang "hedit.node_capability_missing"}}</strong> {{T $.Lang "hedit.geo_filtering_is_active_but_this_nod"}}</span></div>
       {{end}}
       {{if and (ne .GeoMode "off") .NodeGeoIPDBMissing}}
       <div class="r-callout r-callout-danger">{{icon "alert"}}
-          <span><strong>GeoIP database missing on node.</strong> The node agent reports no <code>/data/geoip/GeoLite2-Country.mmdb</code>, so geo rules are <strong>not enforced</strong> on this host until it lands. Mount <code>/data/geoip</code> as a volume shared with the caddy container (the agent's <code>doctor</code> check shows the gap).</span></div>
+          <span><strong>{{T $.Lang "hedit.geoip_database_missing_on_node"}}</strong> {{T $.Lang "hedit.the_node_agent_reports_no"}} <code>/data/geoip/GeoLite2-Country.mmdb</code>{{T $.Lang "hedit.so_geo_rules_are"}} <strong>{{T $.Lang "hedit.not_enforced"}}</strong> {{T $.Lang "hedit.on_this_host_until_it_lands_mount"}} <code>/data/geoip</code> {{T $.Lang "hedit.as_a_volume_shared_with_the_caddy_co"}} <code>doctor</code> {{T $.Lang "hedit.check_shows_the_gap"}}</span></div>
       {{end}}
       <div>
-        <label class="r-label mb-1.5" for="f-geo_mode">Mode</label>
+        <label class="r-label mb-1.5" for="f-geo_mode">{{T $.Lang "hedit.mode"}}</label>
         <select id="f-geo_mode" name="geo_mode" class="r-select w-full cursor-pointer">
-          <option value="off"   {{if eq .GeoMode "off"}}selected{{end}}>Off (no geo rule)</option>
-          <option value="allow" {{if eq .GeoMode "allow"}}selected{{end}}>Allow only listed countries</option>
-          <option value="deny"  {{if eq .GeoMode "deny"}}selected{{end}}>Deny listed countries</option>
+          <option value="off"   {{if eq .GeoMode "off"}}selected{{end}}>{{T $.Lang "hedit.off_no_geo_rule"}}</option>
+          <option value="allow" {{if eq .GeoMode "allow"}}selected{{end}}>{{T $.Lang "hedit.allow_only_listed_countries"}}</option>
+          <option value="deny"  {{if eq .GeoMode "deny"}}selected{{end}}>{{T $.Lang "hedit.deny_listed_countries"}}</option>
         </select>
         {{if .GeoIPAvailable}}
-        <span class="r-pill r-pill-success mt-2 inline-flex">GeoIP active</span>
+        <span class="r-pill r-pill-success mt-2 inline-flex">{{T $.Lang "hedit.geoip_active"}}</span>
         {{else if ne .GeoMode "off"}}
         <div class="mt-2 r-callout r-callout-warning">
           <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          GeoIP database not configured - geo filtering will have no effect. Configure in <a href="/admin/settings" class="underline font-medium">Settings &rarr; GeoIP</a>.
+          GeoIP database not configured - geo filtering will have no effect. Configure in <a href="/admin/settings" class="underline font-medium">{{T $.Lang "hedit.settings_geoip"}}</a>.
         </div>
         {{else}}
-        <span class="block mt-1 t-caption text-muted">GeoIP not configured</span>
+        <span class="block mt-1 t-caption text-muted">{{T $.Lang "hedit.geoip_not_configured"}}</span>
         {{end}}
       </div>
       <div data-geo-multi="country" data-none="{{T .Lang "countries.none_countries"}}" data-remove="{{T .Lang "countries.remove"}}">
@@ -995,28 +995,28 @@ X-Authentik-Meta-Version</pre>
         </div>
         <div data-geo-chips class="mt-2 flex flex-wrap gap-1.5"></div>
         <input type="hidden" name="geo_countries" id="geo_countries_input" value="{{.GeoCountries}}">
-        <span class="t-caption text-muted">Selected countries apply with the chosen mode above.</span>
+        <span class="t-caption text-muted">{{T $.Lang "hedit.selected_countries_apply_with_the_ch"}}</span>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-geo_response_code">Block response code</label>
+        <label class="r-label mb-1.5" for="f-geo_response_code">{{T $.Lang "hedit.block_response_code"}}</label>
         <select id="f-geo_response_code" name="geo_response_code" class="r-select w-full cursor-pointer">
           <option value="403" {{if or (eq .GeoResponseCode 0) (eq .GeoResponseCode 403)}}selected{{end}}>403 Forbidden</option>
-          <option value="444" {{if eq .GeoResponseCode 444}}selected{{end}}>444 No Response (Nginx-style)</option>
+          <option value="444" {{if eq .GeoResponseCode 444}}selected{{end}}>{{T $.Lang "hedit.444_no_response_nginx_style"}}</option>
           <option value="503" {{if eq .GeoResponseCode 503}}selected{{end}}>503 Service Unavailable</option>
         </select>
-        <span class="t-caption text-muted">HTTP status returned to blocked requests.</span>
+        <span class="t-caption text-muted">{{T $.Lang "hedit.http_status_returned_to_blocked_requ"}}</span>
       </div>
       <div class="flex items-start gap-3">
         <input type="checkbox" id="geo_fail_closed" name="geo_fail_closed" value="1" {{if .GeoFailClosed}}checked{{end}} class="mt-0.5 cursor-pointer">
         <div>
-          <label for="geo_fail_closed" class="block t-caption font-medium text-[rgb(var(--text))] cursor-pointer">Fail closed</label>
-          <span class="t-caption text-muted">While the node's GeoIP module or country database is unavailable, block everything except the IP allow-list (default). Unticking serves this host with no country filtering in that case.</span>
+          <label for="geo_fail_closed" class="block t-caption font-medium text-[rgb(var(--text))] cursor-pointer">{{T $.Lang "hedit.fail_closed"}}</label>
+          <span class="t-caption text-muted">{{T $.Lang "hedit.while_the_node_s_geoip_module_or_cou"}}</span>
         </div>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-geo_allow_cidrs">IP/CIDR allow-list</label>
+        <label class="r-label mb-1.5" for="f-geo_allow_cidrs">{{T $.Lang "hedit.ip_cidr_allow_list"}}</label>
         <textarea id="f-geo_allow_cidrs" aria-describedby="f-geo_allow_cidrs-help" name="geo_allow_cidrs" rows="3" placeholder="1.2.3.4, 10.0.0.0/8, 2001:db8::/32" class="r-input w-full font-mono text-xs">{{.GeoAllowCIDRs}}</textarea>
-        <span id="f-geo_allow_cidrs-help" class="t-caption text-muted">Comma-separated IPs or CIDR ranges that bypass the country block.</span>
+        <span id="f-geo_allow_cidrs-help" class="t-caption text-muted">{{T $.Lang "hedit.comma_separated_ips_or_cidr_ranges_t"}}</span>
       </div>
       <div data-geo-multi="continent" data-none="{{T .Lang "countries.none_continents"}}" data-remove="{{T .Lang "countries.remove"}}">
         <div class="flex items-center justify-between gap-2 mb-1">
@@ -1034,12 +1034,12 @@ X-Authentik-Meta-Version</pre>
         </div>
         <div data-geo-chips class="mt-2 flex flex-wrap gap-1.5"></div>
         <input type="hidden" name="geo_continents" id="geo_continents_input" value="{{.GeoContinents}}">
-        <span class="t-caption text-muted">Each selected continent expands to its member countries.</span>
+        <span class="t-caption text-muted">{{T $.Lang "hedit.each_selected_continent_expands_to_i"}}</span>
       </div>
       <div>
-        <label class="r-label mb-1.5" for="f-geo_block_cidrs">Always-block IPs/CIDRs</label>
+        <label class="r-label mb-1.5" for="f-geo_block_cidrs">{{T $.Lang "hedit.always_block_ips_cidrs"}}</label>
         <textarea id="f-geo_block_cidrs" aria-describedby="f-geo_block_cidrs-help" name="geo_block_cidrs" rows="3" placeholder="192.0.2.0/24, 1.2.3.4" class="r-input w-full font-mono text-xs">{{.GeoBlockCIDRs}}</textarea>
-        <span id="f-geo_block_cidrs-help" class="t-caption text-muted">Blocked regardless of geo mode. Comma-separated IPs or CIDR ranges (e.g. 192.0.2.0/24, 1.2.3.4).</span>
+        <span id="f-geo_block_cidrs-help" class="t-caption text-muted">{{T $.Lang "hedit.blocked_regardless_of_geo_mode_comma"}}</span>
       </div>
     </section>
 
@@ -1215,10 +1215,10 @@ X-Authentik-Meta-Version</pre>
 
     <!-- mTLS -->
     <section data-pane="mtls" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Mutual TLS (mTLS)</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.mutual_tls_mtls"}}</h2>
       {{if not .MTLSCAs}}
       <div class="r-callout r-callout-warning">{{icon "alert"}}
-          <span><strong>No certificate authorities yet.</strong> Create one under <a href="/admin/mtls" class="underline">mTLS authorities</a> before requiring client certificates.</span></div>
+          <span><strong>{{T $.Lang "hedit.no_certificate_authorities_yet"}}</strong> {{T $.Lang "hedit.create_one_under"}} <a href="/admin/mtls" class="underline">{{T $.Lang "hedit.mtls_authorities"}}</a> {{T $.Lang "hedit.before_requiring_client_certificates"}}</span></div>
       {{end}}
       <!-- mTLS status -->
       <div class="flex items-center gap-2">
@@ -1228,98 +1228,98 @@ X-Authentik-Meta-Version</pre>
              this as enforced. */}}
         <span class="r-pill r-pill-danger inline-flex items-center gap-1">
           <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          mTLS saved - SSL off, not enforced
+          {{T $.Lang "hedit.mtls_saved_ssl_off_not_enforced"}}
         </span>
         {{else if and .RequireClientCert .MTLSCAActive}}
         <span class="r-pill r-pill-success inline-flex items-center gap-1">
           <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/></svg>
-          mTLS enforced
+          {{T $.Lang "hedit.mtls_enforced"}}
         </span>
         {{else if and .RequireClientCert (gt .MTLSCAID 0)}}
         <span class="r-pill r-pill-warning inline-flex items-center gap-1">
           <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
-          mTLS enforced - CA inactive
+          {{T $.Lang "hedit.mtls_enforced_ca_inactive"}}
         </span>
         {{else if .RequireClientCert}}
         <span class="r-pill r-pill-danger inline-flex items-center gap-1">
           <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
-          mTLS configured - CA missing
+          {{T $.Lang "hedit.mtls_configured_ca_missing"}}
         </span>
         {{else}}
         <span class="r-pill r-pill-neutral inline-flex items-center gap-1">
           <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2a5 5 0 00-5 5v2a2 2 0 00-2 2v5a2 2 0 002 2h10a2 2 0 002-2v-5a2 2 0 00-2-2H7V7a3 3 0 016 0v2h2V7a5 5 0 00-5-5z"/></svg>
-          mTLS off
+          {{T $.Lang "hedit.mtls_off"}}
         </span>
         {{end}}
       </div>
       {{if and .RequireClientCert (not .SSL)}}
       <div class="r-callout r-callout-danger">{{icon "alert"}}
-          <span><strong>SSL is off for this host, so no client certificate is ever checked.</strong> Enable SSL on the <em>SSL &amp; Protocols</em> tab, or turn mTLS off - a save that leaves this state is refused.</span></div>
+          <span><strong>{{T $.Lang "hedit.ssl_is_off_for_this_host_so_no_clien"}}</strong> {{T $.Lang "hedit.enable_ssl_on_the"}} <em>{{T $.Lang "hedit.ssl_protocols"}}</em> {{T $.Lang "hedit.tab_or_turn_mtls_off_a_save_that_lea"}}</span></div>
       {{end}}
       {{if and .RequireClientCert (not .MTLSCAID)}}
-      <div class="r-callout r-callout-warning">No CA selected - client certificates will not be verified.</div>
+      <div class="r-callout r-callout-warning">{{T $.Lang "hedit.no_ca_selected_client_certificates_w"}}</div>
       {{end}}
       {{if and .RequireClientCert (gt .MTLSCAID 0) (not .MTLSCAActive)}}
-      <div class="r-callout r-callout-warning">Warning: CA is not active - client cert verification may fail-open. Reactivate or replace the CA.</div>
+      <div class="r-callout r-callout-warning">{{T $.Lang "hedit.warning_ca_is_not_active_client_cert"}}</div>
       {{end}}
       <label class="r-toggle">
         <input type="checkbox" name="require_client_cert" value="1" {{if .RequireClientCert}}checked{{end}} id="hpg-mtls-toggle">
         <span></span>
-        <span class="t-body ml-2">Require a client certificate (mutual TLS)</span>
+        <span class="t-body ml-2">{{T $.Lang "hedit.require_a_client_certificate_mutual_"}}</span>
       </label>
       <div id="hpg-mtls-fields" class="{{if not .RequireClientCert}}hidden{{end}} space-y-3">
         <label class="block">
-          <span class="r-label mb-1.5">Trust anchor (CA)</span>
+          <span class="r-label mb-1.5">{{T $.Lang "hedit.trust_anchor_ca"}}</span>
           <select name="mtls_ca_id" class="r-select w-full cursor-pointer">
-            <option value="0">- select a CA -</option>
+            <option value="0">{{T $.Lang "hedit.select_a_ca"}}</option>
             {{range .MTLSCAs}}<option value="{{.ID}}" {{if eq .ID $.MTLSCAID}}selected{{end}}>{{.Label}}</option>{{end}}
           </select>
-          <span class="t-caption text-muted mt-1 block">Caddy will require + verify a client cert chaining to this CA on the TLS handshake. SSL must stay enabled on this host - the check lives in the TLS connection policy, so with SSL off there is nothing to enforce. Clients without a valid cert are rejected at connect time.</span>
+          <span class="t-caption text-muted mt-1 block">{{T $.Lang "hedit.caddy_will_require_verify_a_client_c"}}</span>
         </label>
       </div>
 
       {{if and .MTLSCAID (gt .MTLSCAID 0)}}
       <!-- Path-based RBAC rules (only available when a CA is selected) -->
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
-        <h2 class="t-h2">Path access rules (RBAC)</h2>
-        <p class="t-caption text-muted">Each rule maps a path pattern to a required role. A client cert must carry that role to reach the path. Exact match or trailing <code>/*</code> prefix match.</p>
+        <h2 class="t-h2">{{T $.Lang "hedit.path_access_rules_rbac"}}</h2>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.each_rule_maps_a_path_pattern_to_a_r"}} <code>/*</code> {{T $.Lang "hedit.prefix_match"}}</p>
 
         {{if .MTLSPathRules}}
         <table class="r-table w-full text-sm">
-          <thead><tr><th>Path pattern</th><th>Required role</th><th></th></tr></thead>
+          <thead><tr><th>{{T $.Lang "hedit.path_pattern"}}</th><th>{{T $.Lang "hedit.required_role"}}</th><th></th></tr></thead>
           <tbody>
           {{range .MTLSPathRules}}
             <tr>
               <td class="font-mono text-xs">{{.PathPattern}}</td>
               <td><span class="r-pill r-pill-neutral">{{.RequiredRole}}</span></td>
               <td class="text-right">
-                <button type="submit" form="del-mpr-{{.ID}}" class="text-[rgb(var(--danger))] hover:underline t-caption cursor-pointer">remove</button>
+                <button type="submit" form="del-mpr-{{.ID}}" class="text-[rgb(var(--danger))] hover:underline t-caption cursor-pointer">{{T $.Lang "hedit.remove"}}</button>
               </td>
             </tr>
           {{end}}
           </tbody>
         </table>
         {{else}}
-        <p class="t-caption text-muted">No path rules yet - all paths are accessible to any valid client cert.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.no_path_rules_yet_all_paths_are_acce"}}</p>
         {{end}}
 
         {{if .MTLSCARoles}}
         <div class="flex items-end gap-2 flex-wrap">
           <div class="flex-1 min-w-0">
-            <label class="r-label mb-1.5" for="f-path_pattern">Path pattern</label>
+            <label class="r-label mb-1.5" for="f-path_pattern">{{T $.Lang "hedit.path_pattern"}}</label>
             <input id="f-path_pattern" name="path_pattern" form="add-mpr" placeholder="/admin/*" class="r-input w-full font-mono text-xs">
           </div>
           <div class="w-40">
-            <label class="r-label mb-1.5" for="f-role_id">Required role</label>
+            <label class="r-label mb-1.5" for="f-role_id">{{T $.Lang "hedit.required_role"}}</label>
             <select id="f-role_id" name="role_id" form="add-mpr" class="r-select w-full cursor-pointer">
-              <option value="">- role -</option>
+              <option value="">{{T $.Lang "hedit.role"}}</option>
               {{range .MTLSCARoles}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
             </select>
           </div>
-          <button type="submit" form="add-mpr" class="r-btn-primary cursor-pointer shrink-0">Add rule</button>
+          <button type="submit" form="add-mpr" class="r-btn-primary cursor-pointer shrink-0">{{T $.Lang "hedit.add_rule"}}</button>
         </div>
         {{else}}
-        <p class="t-caption text-[rgb(var(--warning))]">No roles defined for this CA yet. Add roles under <a href="/admin/mtls" class="underline">mTLS authorities</a>.</p>
+        <p class="t-caption text-[rgb(var(--warning))]">{{T $.Lang "hedit.no_roles_defined_for_this_ca_yet_add"}} <a href="/admin/mtls" class="underline">{{T $.Lang "hedit.mtls_authorities"}}</a>.</p>
         {{end}}
       </div>
       {{end}}
@@ -1328,31 +1328,31 @@ X-Authentik-Meta-Version</pre>
     <!-- Custom JSON -->
     {{if .CustomConfigEditable}}
     <section data-pane="custom" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Custom handler chain (Caddy JSON)</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.custom_handler_chain_caddy_json"}}</h2>
       <textarea name="custom_config" rows="8" placeholder='[{"handler":"headers","response":{"set":{"X-Frame-Options":["DENY"]}}}]' class="r-input w-full font-mono text-xs">{{.CustomConfig}}</textarea>
-      <p class="t-caption text-muted">JSON array of handler objects. Allow-listed handlers only: <code class="text-xs">headers, encode, templates, rewrite, vars, request_body</code>. Nested routes/handlers are rejected. Runs before proxy primary. 16 KiB max.</p>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.json_array_of_handler_objects_allow_"}} <code class="text-xs">headers, encode, templates, rewrite, vars, request_body</code>{{T $.Lang "hedit.nested_routes_handlers_are_rejected_"}}</p>
     </section>
     {{end}}
 
     <!-- Egress IP -->
     <section data-pane="egress" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Outbound / Egress IP</h2>
-      <p class="t-caption text-muted">Controls which source IP the node uses when opening connections to the upstream. Useful when a node has multiple NICs or secondary IPs and the upstream allowlists a specific one.</p>
+      <h2 class="t-h2">{{T $.Lang "hedit.outbound_egress_ip"}}</h2>
+      <p class="t-caption text-muted">{{T $.Lang "hedit.controls_which_source_ip_the_node_us"}}</p>
       {{if not .PlanAllowEgressIP}}
       <div class="r-callout r-callout-warning">
-        Egress IP control is not enabled on this plan. Ask an admin to enable it in the plan settings.
+        {{T $.Lang "hedit.egress_ip_control_is_not_enabled_on_"}}
       </div>
       {{end}}
       <div>
-        <label class="r-label mb-1.5" for="hpg-egress-mode">Mode</label>
+        <label class="r-label mb-1.5" for="hpg-egress-mode">{{T $.Lang "hedit.mode"}}</label>
         <select name="outbound_ip_mode" id="hpg-egress-mode" class="r-select w-full cursor-pointer" {{if not .PlanAllowEgressIP}}disabled{{end}}>
-          <option value="default" {{if eq .OutboundIPMode "default"}}selected{{end}}>Default (OS picks source IP)</option>
-          <option value="fixed"   {{if eq .OutboundIPMode "fixed"}}selected{{end}}>Fixed IP</option>
-          <option value="random"  {{if eq .OutboundIPMode "random"}}selected{{end}}>Random from node inventory (stable per route)</option>
+          <option value="default" {{if eq .OutboundIPMode "default"}}selected{{end}}>{{T $.Lang "hedit.default_os_picks_source_ip"}}</option>
+          <option value="fixed"   {{if eq .OutboundIPMode "fixed"}}selected{{end}}>{{T $.Lang "hedit.fixed_ip"}}</option>
+          <option value="random"  {{if eq .OutboundIPMode "random"}}selected{{end}}>{{T $.Lang "hedit.random_from_node_inventory_stable_pe"}}</option>
         </select>
       </div>
       <div id="hpg-egress-ip-row" class="{{if ne .OutboundIPMode "fixed"}}hidden{{end}}">
-        <label class="r-label mb-1.5" for="hpg-egress-ip">Egress IP</label>
+        <label class="r-label mb-1.5" for="hpg-egress-ip">{{T $.Lang "hedit.egress_ip"}}</label>
         {{if .NodeOutboundIPs}}
         <datalist id="hpg-egress-ip-list">
           {{range .NodeOutboundIPs}}<option value="{{.}}">{{end}}
@@ -1363,70 +1363,70 @@ X-Authentik-Meta-Version</pre>
         <input type="text" name="outbound_ip" id="hpg-egress-ip" value="{{.OutboundIP}}" placeholder="203.0.113.5"
           class="r-input w-full font-mono text-sm">
         {{end}}
-        <p class="r-help mt-1">Must be a bare IPv4 or IPv6 address present on the node NIC. Caddy will reject /load if the address is missing. Not compatible with connection pool reuse across routes that share an upstream.</p>
+        <p class="r-help mt-1">{{T $.Lang "hedit.must_be_a_bare_ipv4_or_ipv6_address_"}}</p>
       </div>
     </section>
 
     <!-- DNS -->
     <section data-pane="dns" class="hpg-pane hidden r-card space-y-5">
       <div>
-        <h2 class="t-h2">DNS resolver controls</h2>
-        <p class="r-help mt-1">Override how Caddy resolves the upstream hostname. Useful when the backend is only resolvable via a private DNS server (e.g. a WireGuard-connected node running dnsmasq) or when you need to force IPv4-only or IPv6-only lookups. Only applies when the upstream is a hostname, not a bare IP.</p>
+        <h2 class="t-h2">{{T $.Lang "hedit.dns_resolver_controls"}}</h2>
+        <p class="r-help mt-1">{{T $.Lang "hedit.override_how_caddy_resolves_the_upst"}}</p>
       </div>
 
       <div>
-        <label class="r-label mb-1.5" for="f-dns_resolver_ip">Custom resolver IP</label>
+        <label class="r-label mb-1.5" for="f-dns_resolver_ip">{{T $.Lang "hedit.custom_resolver_ip"}}</label>
         <input id="f-dns_resolver_ip" type="text" name="dns_resolver_ip" value="{{.DNSResolverIP}}" placeholder="10.8.0.1 or 2001:db8::1"
           class="r-input w-full font-mono text-sm">
-        <p class="r-help mt-1">Direct resolver IP (port 53). When set, the WG peer resolver below is ignored. Leave blank to use OS default.</p>
+        <p class="r-help mt-1">{{T $.Lang "hedit.direct_resolver_ip_port_53_when_set_"}}</p>
       </div>
 
       {{if .ClientTunnels}}
       <div>
-        <label class="r-label mb-1.5" for="f-dns_resolver_via_wg_peer_id">Resolver via WG peer</label>
+        <label class="r-label mb-1.5" for="f-dns_resolver_via_wg_peer_id">{{T $.Lang "hedit.resolver_via_wg_peer"}}</label>
         <select id="f-dns_resolver_via_wg_peer_id" name="dns_resolver_via_wg_peer_id" class="r-select w-full cursor-pointer">
-          <option value="">None (use resolver IP above or OS default)</option>
-          {{range .ClientTunnels}}{{if .DNS}}<option value="{{.ID}}" {{if eq .ID $.DNSResolverViaWGID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
+          <option value="">{{T $.Lang "hedit.none_use_resolver_ip_above_or_os_def"}}</option>
+          {{range .ClientTunnels}}{{if .DNS}}<option value="{{.ID}}" {{if eq .ID $.DNSResolverViaWGID}}selected{{end}}>{{T $.Lang "hnew.via_tunnel"}} #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
         </select>
-        <p class="r-help mt-1">Pick a tunnel peer that runs a DNS server on its assigned IP:53. Ignored when a direct resolver IP is set above.</p>
+        <p class="r-help mt-1">{{T $.Lang "hedit.pick_a_tunnel_peer_that_runs_a_dns_s"}}</p>
       </div>
       {{end}}
 
       <div>
-        <label class="r-label mb-1.5" for="f-dns_address_family">Address family</label>
+        <label class="r-label mb-1.5" for="f-dns_address_family">{{T $.Lang "hedit.address_family"}}</label>
         <select id="f-dns_address_family" name="dns_address_family" class="r-select w-full cursor-pointer">
-          <option value="any"  {{if or (eq .DNSAddressFamily "") (eq .DNSAddressFamily "any")}}selected{{end}}>Any (A records / IPv4)</option>
-          <option value="ipv4" {{if eq .DNSAddressFamily "ipv4"}}selected{{end}}>IPv4 only (A records)</option>
-          <option value="ipv6" {{if eq .DNSAddressFamily "ipv6"}}selected{{end}}>IPv6 only (AAAA records)</option>
+          <option value="any"  {{if or (eq .DNSAddressFamily "") (eq .DNSAddressFamily "any")}}selected{{end}}>{{T $.Lang "hedit.any_a_records_ipv4"}}</option>
+          <option value="ipv4" {{if eq .DNSAddressFamily "ipv4"}}selected{{end}}>{{T $.Lang "hedit.ipv4_only_a_records"}}</option>
+          <option value="ipv6" {{if eq .DNSAddressFamily "ipv6"}}selected{{end}}>{{T $.Lang "hedit.ipv6_only_aaaa_records"}}</option>
         </select>
-        <p class="r-help mt-1">Forces the resolver lookup type. Only takes effect when a custom resolver (IP or WG peer) is configured above.</p>
+        <p class="r-help mt-1">{{T $.Lang "hedit.forces_the_resolver_lookup_type_only"}}</p>
       </div>
 
       <!-- Backend reachability test -->
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-2">
         <div class="flex items-center gap-3">
-          <p class="t-caption font-medium text-[rgb(var(--text))]">Test backend</p>
+          <p class="t-caption font-medium text-[rgb(var(--text))]">{{T $.Lang "hedit.test_backend"}}</p>
           <button type="button" id="hpg-backend-test-btn"
             class="r-btn-secondary t-small text-success cursor-pointer">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/></svg>
-            TCP probe
+            {{T $.Lang "hedit.tcp_probe"}}
           </button>
         </div>
-        <p class="t-caption text-muted">Tests a TCP connection from this panel host to the route's backend IP and upstream port (saved values). Confirms layer-4 reachability before Caddy is involved.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.tests_a_tcp_connection_from_this_pan"}}</p>
         <div id="hpg-backend-test-result" class="hidden rounded-xl p-3 t-caption font-mono space-y-1"></div>
       </div>
 
       <!-- DNS resolver test -->
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-2">
         <div class="flex items-center gap-3">
-          <p class="t-caption font-medium text-[rgb(var(--text))]">Test resolver</p>
+          <p class="t-caption font-medium text-[rgb(var(--text))]">{{T $.Lang "hedit.test_resolver"}}</p>
           <button type="button" id="hpg-dns-test-btn"
             class="r-btn-secondary t-small text-[rgb(var(--accent))] cursor-pointer">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15.91 11.672a.375.375 0 010 .656l-5.603 3.113a.375.375 0 01-.557-.328V8.887c0-.286.307-.466.557-.328l5.603 3.113z"/></svg>
-            Run test
+            {{T $.Lang "hedit.run_test"}}
           </button>
         </div>
-        <p class="t-caption text-muted">Tests DNS resolution of the backend hostname through the configured custom resolver (saved values used, not the current form inputs). Only meaningful when a resolver IP or WG peer is configured and the backend is a hostname.</p>
+        <p class="t-caption text-muted">{{T $.Lang "hedit.tests_dns_resolution_of_the_backend_"}}</p>
         <div id="hpg-dns-test-result" class="hidden rounded-xl p-3 t-caption font-mono space-y-1"></div>
       </div>
     </section>
@@ -1434,7 +1434,7 @@ X-Authentik-Meta-Version</pre>
     {{if .CFViews}}
     <!-- Custom fields -->
     <section data-pane="customfields" class="hpg-pane hidden r-card space-y-5">
-      <h2 class="t-h2">Custom fields</h2>
+      <h2 class="t-h2">{{T $.Lang "hedit.custom_fields"}}</h2>
       {{range .CFViews}}
       {{$cfv := .Value}}
       <div>
@@ -1447,7 +1447,7 @@ X-Authentik-Meta-Version</pre>
         <label class="r-label mb-1.5" for="f-cf-{{.Def.Key}}">{{.Def.Label}}{{if .Def.Required}}<span class="text-danger ml-0.5">*</span>{{end}}</label>
         {{if eq .Def.Type "select"}}
         <select id="f-cf-{{.Def.Key}}" name="cf_{{.Def.Key}}" class="r-select w-full cursor-pointer">
-          <option value="">- select -</option>
+          <option value="">{{T $.Lang "hedit.select"}}</option>
           {{range .Def.Options}}<option value="{{.}}" {{if eq . $cfv}}selected{{end}}>{{.}}</option>{{end}}
         </select>
         {{else if eq .Def.Type "number"}}
@@ -1463,8 +1463,8 @@ X-Authentik-Meta-Version</pre>
     {{end}}
 
     <div class="r-savebar">
-      <button class="r-btn-primary">Save changes</button>
-      <a href="/admin/hosts" class="r-btn-secondary">Cancel</a>
+      <button class="r-btn-primary">{{T $.Lang "hedit.save_changes"}}</button>
+      <a href="/admin/hosts" class="r-btn-secondary">{{T $.Lang "hedit.cancel"}}</a>
     </div>
   </form>
   </div><!-- /two-column layout -->
@@ -1508,12 +1508,12 @@ X-Authentik-Meta-Version</pre>
         method:'POST', headers:{'X-CSRF-Token':'{{.CSRF}}'}, credentials:'same-origin'
       }).then(function(r){ return r.ok ? r.json() : Promise.reject(r.status); })
         .then(function(j){ fld.value=j.secret||''; box.classList.remove('hidden'); box.classList.add('flex'); shown=true; })
-        .catch(function(){ if(fld){ fld.value='(reveal failed)'; box.classList.remove('hidden'); box.classList.add('flex'); } });
+        .catch(function(){ if(fld){ fld.value='{{T $.Lang "hedit.js_reveal_failed"}}'; box.classList.remove('hidden'); box.classList.add('flex'); } });
     });
     if (cp) cp.addEventListener('click', function(){
       if (!fld || !fld.value) return;
       navigator.clipboard && navigator.clipboard.writeText(fld.value);
-      cp.textContent='Copied'; setTimeout(function(){ cp.textContent='Copy'; }, 1500);
+      cp.textContent='{{T $.Lang "hedit.js_copied"}}'; setTimeout(function(){ cp.textContent='{{T $.Lang "hedit.copy"}}'; }, 1500);
     });
   })();
   </script>
@@ -1614,7 +1614,7 @@ X-Authentik-Meta-Version</pre>
       var ip = sel && sel.dataset && sel.dataset.ip;
       if (via.value && ip) {
         beIp.disabled = false;
-        beIp.placeholder = '(empty) - ' + ip + '  or hostname e.g. signyt-prod-frontend-1';
+        beIp.placeholder = '{{T $.Lang "hedit.js_empty_ip"}}' + ip + '  {{T $.Lang "hedit.js_or_hostname_eg"}} signyt-prod-frontend-1';
         if (beNote) beNote.classList.remove('hidden');
       } else {
         beIp.placeholder = '10.0.0.5 or backend.example.com';
@@ -1634,11 +1634,11 @@ X-Authentik-Meta-Version</pre>
         '<div class="flex flex-wrap items-center gap-2">' +
           '<input type="text" name="upstream_host[]" placeholder="10.0.0.6 or host.internal" class="r-input flex-1 min-w-32 text-sm">' +
           '<input type="number" name="upstream_port[]" placeholder="port" min="1" max="65535" class="r-input w-24 text-sm">' +
-          '<input type="number" name="upstream_weight[]" value="1" title="weight (weighted policy only)" min="1" max="100" class="r-input w-20 text-sm">' +
-          '<input type="number" name="upstream_max_requests[]" value="0" title="max concurrent requests (0=unlimited)" min="0" max="100000" placeholder="0" class="r-input w-24 text-sm">' +
+          '<input type="number" name="upstream_weight[]" value="1" title="{{T $.Lang "hedit.weight_weighted_policy_only"}}" min="1" max="100" class="r-input w-20 text-sm">' +
+          '<input type="number" name="upstream_max_requests[]" value="0" title="{{T $.Lang "hedit.max_concurrent_requests_0_unlimited"}}" min="0" max="100000" placeholder="0" class="r-input w-24 text-sm">' +
           '<input type="hidden" name="upstream_enabled[]" value="1">' +
           '<label class="flex items-center gap-1 t-caption cursor-pointer"><input type="checkbox" class="hpg-upstream-enabled cursor-pointer" checked> on</label>' +
-          '<button type="button" class="hpg-upstream-del r-btn-ghost t-small text-danger cursor-pointer">remove</button>' +
+          '<button type="button" class="hpg-upstream-del r-btn-ghost t-small text-danger cursor-pointer">{{T $.Lang "hedit.remove"}}</button>' +
         '</div>';
       return div;
     }
@@ -1667,17 +1667,17 @@ X-Authentik-Meta-Version</pre>
       div.className = 'hpg-location-row r-card space-y-3';
       div.innerHTML =
         '<div class="grid grid-cols-1 md:grid-cols-12 gap-2">' +
-          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">Path</span><input name="loc_path[]" placeholder="/api/*" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">Action</span><select name="loc_action[]" aria-label="Action" class="r-select w-full text-xs cursor-pointer"><option value="proxy">Proxy</option><option value="rewrite">Rewrite</option><option value="redirect">Redirect</option><option value="block">Block</option></select></label>' +
-          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">Scheme</span><select name="loc_upstream_scheme[]" aria-label="Scheme" class="r-select w-full text-xs cursor-pointer"><option value="http">http</option><option value="https">https</option></select></label>' +
-          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">Upstream host</span><input name="loc_upstream_host[]" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-1 block"><span class="r-label mb-1.5">Port</span><input type="number" name="loc_upstream_port[]" min="1" max="65535" class="r-input w-full text-xs"></label>' +
-          '<div class="md:col-span-1 flex items-end"><button type="button" class="hpg-location-del r-btn-ghost t-small text-danger cursor-pointer">remove</button></div>' +
+          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.path"}}</span><input name="loc_path[]" placeholder="/api/*" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.action"}}</span><select name="loc_action[]" aria-label="Action" class="r-select w-full text-xs cursor-pointer"><option value="proxy">{{T $.Lang "hedit.proxy"}}</option><option value="rewrite">{{T $.Lang "hedit.rewrite"}}</option><option value="redirect">{{T $.Lang "hedit.redirect"}}</option><option value="block">{{T $.Lang "hedit.block"}}</option></select></label>' +
+          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.scheme"}}</span><select name="loc_upstream_scheme[]" aria-label="Scheme" class="r-select w-full text-xs cursor-pointer"><option value="http">http</option><option value="https">https</option></select></label>' +
+          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.upstream_host"}}</span><input name="loc_upstream_host[]" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-1 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.port"}}</span><input type="number" name="loc_upstream_port[]" min="1" max="65535" class="r-input w-full text-xs"></label>' +
+          '<div class="md:col-span-1 flex items-end"><button type="button" class="hpg-location-del r-btn-ghost t-small text-danger cursor-pointer">{{T $.Lang "hedit.remove"}}</button></div>' +
         '</div>' +
         '<div class="grid grid-cols-1 md:grid-cols-12 gap-2">' +
-          '<label class="md:col-span-7 block"><span class="r-label mb-1.5">Redirect URL</span><input name="loc_redirect_url[]" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">Code</span><select name="loc_redirect_code[]" aria-label="Code" class="r-select w-full text-xs cursor-pointer"><option value="308">308</option><option value="301">301</option><option value="307">307</option><option value="302">302</option></select></label>' +
-          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">Rewrite URI</span><input name="loc_rewrite_uri[]" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-7 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.redirect_url"}}</span><input name="loc_redirect_url[]" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.code"}}</span><select name="loc_redirect_code[]" aria-label="Code" class="r-select w-full text-xs cursor-pointer"><option value="308">308</option><option value="301">301</option><option value="307">307</option><option value="302">302</option></select></label>' +
+          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">{{T $.Lang "hedit.rewrite_uri"}}</span><input name="loc_rewrite_uri[]" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
         '</div>';
       return div;
     }
@@ -1709,7 +1709,7 @@ X-Authentik-Meta-Version</pre>
       var v = lbPolicySel ? lbPolicySel.value : '';
       // "header" and "query" share one input; only the label/placeholder differ.
       if (lbHeaderRow) lbHeaderRow.classList.toggle('hidden', v !== 'header' && v !== 'query');
-      if (lbHeaderLabel) lbHeaderLabel.textContent = v === 'query' ? 'Query parameter name' : 'Header name';
+      if (lbHeaderLabel) lbHeaderLabel.textContent = v === 'query' ? '{{T $.Lang "hedit.js_query_param_name"}}' : '{{T $.Lang "hedit.js_header_name"}}';
       if (lbHeaderInput) lbHeaderInput.placeholder = v === 'query' ? 'user' : 'X-User-ID';
       if (lbCookieRow) lbCookieRow.classList.toggle('hidden', v !== 'cookie');
     }
@@ -1731,7 +1731,7 @@ X-Authentik-Meta-Version</pre>
       if (!btn || !res) return;
       btn.addEventListener('click', function() {
         res.className = 'rounded-xl p-3 t-caption font-mono bg-[rgb(var(--surface-2))] text-muted';
-        res.textContent = 'Probing...';
+        res.textContent = '{{T $.Lang "hedit.js_probing"}}';
         fetch('/admin/hosts/{{.RouteID}}/backend/test', {
           method: 'POST',
           headers: { 'X-CSRF-Token': '{{.CSRF}}' },
@@ -1742,16 +1742,16 @@ X-Authentik-Meta-Version</pre>
             res.className = ok
               ? 'r-callout r-callout-success block font-mono text-xs space-y-1'
               : 'r-callout r-callout-danger block font-mono text-xs space-y-1';
-            var lines = [ok ? 'reachable' : 'not reachable'];
+            var lines = [ok ? '{{T $.Lang "hedit.js_reachable"}}' : '{{T $.Lang "hedit.js_not_reachable"}}'];
             if (j.host) lines.push('host: ' + j.host);
             if (j.port) lines.push('port: ' + j.port);
-            if (j.latency_ms !== undefined) lines.push('latency: ' + j.latency_ms + ' ms');
+            if (j.latency_ms !== undefined) lines.push('{{T $.Lang "hedit.js_latency"}}' + j.latency_ms + ' ms');
             if (j.error) lines.push('error: ' + j.error);
             res.textContent = lines.join('\n');
           })
           .catch(function(err) {
             res.className = 'r-callout r-callout-danger block font-mono text-xs';
-            res.textContent = 'request failed: ' + err;
+            res.textContent = '{{T $.Lang "hedit.js_request_failed"}}' + err;
           });
       });
     })();
@@ -1762,7 +1762,7 @@ X-Authentik-Meta-Version</pre>
     if (dnsTestBtn && dnsTestResult) {
       dnsTestBtn.addEventListener('click', function() {
         dnsTestResult.className = 'rounded-xl p-3 t-caption font-mono bg-[rgb(var(--surface-2))] text-muted';
-        dnsTestResult.textContent = 'Running...';
+        dnsTestResult.textContent = '{{T $.Lang "hedit.js_running"}}';
         fetch('/admin/hosts/{{.RouteID}}/dns/test', {
           method: 'POST',
           headers: { 'X-CSRF-Token': '{{.CSRF}}' },
@@ -1777,15 +1777,15 @@ X-Authentik-Meta-Version</pre>
             if (j.host) lines.push('host: ' + j.host);
             if (j.resolver) lines.push('resolver: ' + j.resolver);
             if (j.address_family) lines.push('family: ' + j.address_family);
-            if (j.latency_ms !== undefined) lines.push('latency: ' + j.latency_ms + ' ms');
-            if (Array.isArray(j.resolved) && j.resolved.length) lines.push('resolved: ' + j.resolved.join(', '));
+            if (j.latency_ms !== undefined) lines.push('{{T $.Lang "hedit.js_latency"}}' + j.latency_ms + ' ms');
+            if (Array.isArray(j.resolved) && j.resolved.length) lines.push('{{T $.Lang "hedit.js_resolved"}}' + j.resolved.join(', '));
             if (j.error) lines.push('error: ' + j.error);
             if (j.note) lines.push('note: ' + j.note);
             dnsTestResult.textContent = lines.join('\n');
           })
           .catch(function(err) {
             dnsTestResult.className = 'r-callout r-callout-danger block font-mono text-xs';
-            dnsTestResult.textContent = 'request failed: ' + err;
+            dnsTestResult.textContent = '{{T $.Lang "hedit.js_request_failed"}}' + err;
           });
       });
     }

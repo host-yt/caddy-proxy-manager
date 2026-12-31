@@ -1,7 +1,7 @@
 {{define "hosts_new"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "hnew.title"}}</h1>
+    <h1 class="t-h1">{{T .Lang "hosts.zone_add"}}</h1>
     <p>{{T .Lang "hnew.sub"}}</p>
   </div>
 </div>
@@ -23,7 +23,7 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <section class="r-section">
-      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_domain"}}</h2><p>{{T .Lang "hnew.sec_domain_sub"}}</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "hosts.domain"}}</h2><p>{{T .Lang "hnew.sec_domain_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
         <label class="r-label mb-1.5">{{T .Lang "hnew.public_domain"}}</label>
@@ -40,7 +40,8 @@
            data-dns-match="{{T .Lang "hnew.dns_match"}}"
            data-dns-mismatch="{{T .Lang "hnew.dns_mismatch"}}"
            data-dns-failed="{{T .Lang "hnew.dns_failed"}}"
-           data-dns-none="{{T .Lang "hnew.dns_none"}}">{{T .Lang "hnew.dns_help"}}</p>
+           data-dns-none="{{T .Lang "hnew.dns_none"}}"
+           data-dns-node-ip="{{T .Lang "hnew.dns_node_ip"}}">{{T .Lang "hnew.dns_help"}}</p>
       </div>
 
       <label class="r-toggle">
@@ -85,11 +86,11 @@
         </div>
         <div class="col-span-6 sm:col-span-3">
           <label class="r-label mb-1.5">{{T .Lang "hnew.backend_host"}}</label>
-          <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="10.0.0.5 or backend.example.com"
+          <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="{{T .Lang "hnew.backend_ph"}}"
                  class="r-input w-full">
         </div>
         <div class="col-span-3 sm:col-span-2">
-          <label class="r-label mb-1.5">{{T .Lang "hnew.port"}}</label>
+          <label class="r-label mb-1.5">{{T .Lang "portal.col.port"}}</label>
           <input id="hpg-port" name="port" value="{{.Form.Port}}" type="number" min="1" max="65535" placeholder="8080"
                  class="r-input w-full">
         </div>
@@ -127,13 +128,13 @@
       <div class="r-section-head"><h2>{{T .Lang "hnew.sec_place"}}</h2><p>{{T .Lang "hnew.sec_place_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "hnew.node_group"}}</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodes.group"}}</label>
         <select id="hpg-node-group" name="node_group_id" required class="r-select w-full">
           <option value="">{{T .Lang "hnew.pick_group"}}</option>
           {{range .NodeGroups}}
           <option value="{{.ID}}" data-mode="{{.Mode}}"
                   data-nodes="{{range $i, $n := .Nodes}}{{if $i}}, {{end}}{{$n.Name}}{{if $n.IP}} ({{$n.IP}}){{end}}{{end}}"
-                  {{if eq (printf "%d" .ID) $.Form.NodeGroupID}}selected{{end}}>{{.Name}} - {{.Mode}}, {{len .Nodes}} {{if gt (len .Nodes) 1}}{{T $.Lang "hnew.nodes"}}{{else}}{{T $.Lang "hnew.node"}}{{end}}</option>
+                  {{if eq (printf "%d" .ID) $.Form.NodeGroupID}}selected{{end}}>{{.Name}} - {{.Mode}}, {{T $.Lang "nodes.title"}}: {{len .Nodes}}</option>
           {{end}}
         </select>
         <p id="hpg-group-hint" class="t-caption mt-1"
@@ -281,7 +282,7 @@
 
     <div class="flex justify-end gap-2">
       <a href="/admin/hosts" class="r-btn-secondary">{{T .Lang "common.cancel"}}</a>
-      <button class="r-btn-primary cursor-pointer">{{T .Lang "hnew.add"}}</button>
+      <button class="r-btn-primary cursor-pointer">{{T .Lang "hosts.zone_add"}}</button>
     </div>
   </form>
   <script nonce="{{.CSPNonce}}">
@@ -365,7 +366,7 @@
             return;
           }
           var got = (j.resolved && j.resolved.length) ? j.resolved.join(', ') : M.dnsNone;
-          var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || 'node IP');
+          var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || M.dnsNodeIp);
           if (j.match) setPill('text-success', M.dnsMatch + ' ('+got+')');
           else         setPill('text-warning', M.dnsMismatch + ' '+got+' != '+want);
         })

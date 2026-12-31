@@ -24,7 +24,7 @@
     <form method="POST" action="/admin/api-keys" class="space-y-4 text-sm">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "api_keys.name"}}</label>
+        <label class="r-label mb-1.5">{{T .Lang "clients.c_display_name"}}</label>
         <input name="name" required placeholder="fossbilling-integration" class="r-input w-full">
       </div>
       <div>
@@ -32,15 +32,15 @@
         <div class="space-y-1.5">
           <label class="r-check t-small">
             <input type="checkbox" name="scope_services" value="1" checked>
-            {{T .Lang "api_keys.scope_services"}}
+            services
           </label>
           <label class="r-check t-small">
             <input type="checkbox" name="scope_routes" value="1" checked>
-            {{T .Lang "api_keys.scope_routes"}}
+            routes
           </label>
           <label class="r-check t-small">
             <input type="checkbox" name="scope_nodes" value="1" checked>
-            {{T .Lang "api_keys.scope_nodes"}}
+            nodes
           </label>
           <label class="r-check t-small">
             <input type="checkbox" name="scope_admin_read" value="1">
@@ -80,9 +80,9 @@
         {{if .ViewAll}}
         <a href="/admin/api-keys" class="r-btn-secondary">{{T .Lang "api_keys.back_mine"}}</a>
         {{else if eq .Role "super_admin"}}
-        <a href="/admin/api-keys?all=1" class="r-btn-ghost">{{T .Lang "api_keys.view_all"}}</a>
+        <a href="/admin/api-keys?all=1" class="r-btn-ghost">{{T .Lang "dash.view_all"}}</a>
         {{end}}
-        <button type="button" id="ak-save-filter-btn" class="r-btn-ghost">{{T .Lang "api_keys.save_filter"}}</button>
+        <button type="button" id="ak-save-filter-btn" class="r-btn-ghost">{{T .Lang "clients.save_filter"}}</button>
       </div>
     </div>
 
@@ -104,8 +104,8 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            {{if .ViewAll}}<th>{{T .Lang "api_keys.owner"}}</th>{{end}}
-            <th{{if eq .Sort "name"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=name&dir={{if and (eq .Sort "name") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T .Lang "api_keys.name"}}</a></th>
+            {{if .ViewAll}}<th>{{T .Lang "hosts.col_owner"}}</th>{{end}}
+            <th{{if eq .Sort "name"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=name&dir={{if and (eq .Sort "name") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T .Lang "clients.c_display_name"}}</a></th>
             <th>{{T .Lang "api_keys.scopes"}}</th>
             <th{{if eq .Sort "last_used_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=last_used_at&dir={{if and (eq .Sort "last_used_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T .Lang "api_keys.last_used"}}</a></th>
             <th class="num">{{T .Lang "api_keys.requests"}}</th>
@@ -117,7 +117,7 @@
         <tbody>
           {{range .Keys}}
           <tr class="{{if .Revoked}}opacity-50{{end}}">
-            {{if .ViewAll}}<td data-label="{{T $.Lang "api_keys.owner"}}">{{if .OwnerEmail}}{{.OwnerEmail}}{{else}}-{{end}}</td>{{end}}
+            {{if .ViewAll}}<td data-label="{{T $.Lang "hosts.col_owner"}}">{{if .OwnerEmail}}{{.OwnerEmail}}{{else}}-{{end}}</td>{{end}}
             <td class="r-cell-main"><span class="font-medium">{{.Name}}</span><code class="r-sub">hpg_{{.Prefix}}&hellip;</code></td>
             <td data-label="{{T $.Lang "api_keys.scopes"}}"><code class="text-[13px] break-all">{{.Scopes}}</code></td>
             <td class="tnum whitespace-nowrap" data-label="{{T $.Lang "api_keys.last_used"}}"><span>{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}-{{end}}{{if .LastUsedIP}}<span class="r-sub">{{.LastUsedIP}}</span>{{end}}</span></td>
@@ -156,8 +156,8 @@
   <div class="absolute inset-0 flex items-center justify-center p-4">
     <div class="r-dialog" role="dialog" aria-modal="true">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="t-h2">{{T .Lang "api_keys.save_filter"}}</h2>
-        <button type="button" id="ak-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "api_keys.close"}}">{{icon "x"}}</button>
+        <h2 class="t-h2">{{T .Lang "clients.save_filter"}}</h2>
+        <button type="button" id="ak-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}</button>
       </div>
       <form method="POST" action="/admin/saved-filters/api_keys" class="space-y-3 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
