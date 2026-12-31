@@ -25,6 +25,8 @@ type AdminTemplates struct {
 //	T(lang, key)   → i18n.T (returns key when not translated)
 //	flag(cc)       → <img> of a country flag, or "" for anything but a
 //	                 two-letter code.
+//	icon(name)     → decorative inline SVG from icons.go.
+//	tint(v)        → 0-4 for data-tint on .r-avatar.
 //	nonceAttr      → emits ` nonce="<n>"` or "" - useful for conditional
 //	                 third-party script tags that we don't want to mark
 //	                 when the nonce is missing.
@@ -32,6 +34,15 @@ func CommonFuncs() template.FuncMap {
 	return template.FuncMap{
 		"T":    i18n.T,
 		"flag": flag,
+		"icon": icon,
+		// tint picks one of the five avatar tints, stable per id or name.
+		"tint": func(v any) int {
+			n := 0
+			for _, r := range fmt.Sprint(v) {
+				n = (n*31 + int(r)) % 9973
+			}
+			return n % 5
+		},
 		"nonceAttr": func(n string) template.HTMLAttr {
 			if n == "" {
 				return ""

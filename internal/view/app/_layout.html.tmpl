@@ -12,199 +12,81 @@
 <!-- Palette theme bootstrap: client-side pick applies before paint, even before the ui_theme cookie round-trips. Allowlist-guarded so a tampered key cannot inject an arbitrary slug. -->
 <script nonce="{{.Data.CSPNonce}}">(function(){try{var ok={default:1,midnight:1,ocean:1,forest:1,violet:1,sunset:1,nord:1,mono:1};var p=localStorage.getItem('ui_theme');if(p&&ok[p]&&p!==document.documentElement.dataset.theme)document.documentElement.dataset.theme=p;}catch(e){}})();</script>
 {{if .Data.Brand.FaviconURL}}<link rel="icon" href="{{.Data.Brand.FaviconURL}}">{{end}}
+<script nonce="{{.Data.CSPNonce}}">(function(){try{if(localStorage.getItem('hpg-rail')==='1')document.documentElement.classList.add('hpg-rail');}catch(e){}})();</script>
+<script src="/static/js/shell.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/sheet.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/rowactions.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/flags.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/select.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/modal.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/live.js" nonce="{{.Data.CSPNonce}}" defer></script>
-<style>
-  /* Global form-control dark-mode safety net (see install/_layout for context). */
-  input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]),
-  select, textarea { color: rgb(var(--c-slate-900)); }
-  .dark input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]),
-  .dark select, .dark textarea {
-    background-color: rgb(var(--c-zinc-800));
-    border-color: rgb(var(--c-zinc-700));
-    color: rgb(var(--c-zinc-100));
-  }
-  .dark input::placeholder, .dark textarea::placeholder { color: rgb(var(--c-zinc-500)); }
-</style>
 </head>
-<body class="h-full" data-ui-search="{{T .Data.Lang "ui.search"}}" data-ui-no-results="{{T .Data.Lang "ui.no_results"}}" data-ui-load-failed="{{T .Data.Lang "ui.load_failed"}}" data-ui-selected="{{T .Data.Lang "ui.selected"}}" data-ui-updated="{{T .Data.Lang "ui.updated"}}" style="background:rgb(var(--bg));color:rgb(var(--text))">
+<body class="h-full" data-ui-search="{{T .Data.Lang "ui.search"}}" data-ui-no-results="{{T .Data.Lang "ui.no_results"}}" data-ui-load-failed="{{T .Data.Lang "ui.load_failed"}}" data-ui-selected="{{T .Data.Lang "ui.selected"}}" data-ui-updated="{{T .Data.Lang "ui.updated"}}">
 
-<!-- Mobile overlay -->
-<div id="sidebar-overlay" class="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm hidden" data-action="close-sidebar"></div>
-
-<!-- Sidebar -->
-<aside id="sidebar" class="fixed inset-y-0 left-0 z-40 flex flex-col w-64 backdrop-blur border-r -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out" style="background:rgb(var(--surface)/.95);border-color:rgb(var(--border))">
-
-  <!-- Brand -->
-  <div class="flex items-center gap-2.5 px-4 py-4 border-b shrink-0" style="border-color:rgb(var(--border))">
-    {{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="h-5 dark:hidden">{{end}}
-    {{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="h-5 hidden dark:inline-block">{{end}}
-    {{if not .Data.Brand.LogoURLLight}}<span class="w-8 h-8 rounded-xl bg-[rgb(var(--accent))] shrink-0 flex items-center justify-center shadow-sm shadow-[rgb(var(--accent)/.18)]">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-    </span>{{end}}
-    <span class="font-semibold text-sm tracking-tight truncate" style="color:rgb(var(--text))">{{if .Data.Brand.BrandName}}{{.Data.Brand.BrandName}}{{else}}Hostyt Proxy{{end}}</span>
-  </div>
-
-  <!-- Navigation -->
-  <nav id="app-sidebar" class="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
-
-    <div data-nav-group="ops">
-    <button type="button" class="nav-group-btn mb-1 px-2"><span class="nav-eyebrow text-[10px]">Operations</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-    <div class="nav-group-body space-y-0.5 pb-1">
-
-    <a href="/app" class="nav-link {{if eq .Page "dashboard"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-      Dashboard
-    </a>
-
-    <a href="/app/services" class="nav-link {{if eq .Page "services"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
-      Services
-    </a>
-
-    <a href="/app/routes" class="nav-link {{if or (eq .Page "routes_list") (eq .Page "route_new")}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-      Routes
-    </a>
-
-    {{if $.Data.Features.Tunnels}}<a href="/app/tunnels" class="nav-link {{if eq .Page "tunnels"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      Tunnels
-    </a>{{end}}
-
-    <a href="/app/worldmap" class="nav-link {{if eq .Page "worldmap"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-      Traffic map
-    </a>
-
-    </div></div>
-
-    <div data-nav-group="account">
-    <button type="button" class="nav-group-btn mb-1 px-2"><span class="nav-eyebrow text-[10px]">Account</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-    <div class="nav-group-body space-y-0.5 pb-1">
-
-    <a href="/app/account" class="nav-link {{if eq .Page "account"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      Account
-    </a>
-
-    <a href="/app/2fa" class="nav-link {{if eq .Page "twofa"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
-      Security
-    </a>
-
-    {{if $.Data.Features.APITokens}}<a href="/app/api-keys" class="nav-link {{if eq .Page "api_keys"}}is-active{{end}}">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-      API Keys
-    </a>{{end}}
-
-    </div></div>
+<a href="#main-content" class="skip-link">{{T .Data.Lang "shell.skip"}}</a>
+{{$lang := .Data.Lang}}
+<div id="nav-backdrop" class="hidden fixed inset-0 z-30 r-scrim lg:hidden" data-nav-close></div>
+<aside id="hpg-side" class="hpg-side hidden lg:flex">
+  <div class="hpg-side-brand"><div class="hpg-brand">
+        <span class="hpg-brand-mark">{{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="{{if .Data.Brand.LogoURLDark}}dark:hidden{{end}}">{{end}}{{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="{{if .Data.Brand.LogoURLLight}}hidden dark:block{{end}}">{{end}}{{if not (or .Data.Brand.LogoURLLight .Data.Brand.LogoURLDark)}}{{icon "layers"}}{{end}}</span>
+        <span class="hpg-lbl min-w-0 flex-1"><span class="hpg-brand-name truncate">{{if .Data.Brand.BrandName}}{{.Data.Brand.BrandName}}{{else}}Hostyt Proxy{{end}}</span><span class="hpg-brand-sub">{{T .Data.Lang "shell.client_panel"}}</span></span>
+  </div></div>
+  <nav id="app-sidebar" class="hpg-side-nav" aria-label="{{T $lang "shell.main_nav"}}">
+    <a href="/app" class="nav-link{{if eq .Page "dashboard"}} is-active{{end}}" title="{{T $lang "nav.dashboard"}}"{{if eq .Page "dashboard"}} aria-current="page"{{end}}>{{icon "grid"}}<span class="hpg-lbl">{{T $lang "nav.dashboard"}}</span></a>
+    <a href="/app/services" class="nav-link{{if or (eq .Page "services") (eq .Page "service_detail")}} is-active{{end}}" title="{{T $lang "nav.services"}}"{{if or (eq .Page "services") (eq .Page "service_detail")}} aria-current="page"{{end}}>{{icon "layers"}}<span class="hpg-lbl">{{T $lang "nav.services"}}</span></a>
+    <a href="/app/routes" class="nav-link{{if or (eq .Page "routes_list") (eq .Page "route_new") (eq .Page "route_edit") (eq .Page "client_route_logs")}} is-active{{end}}" title="{{T $lang "nav.routes"}}"{{if or (eq .Page "routes_list") (eq .Page "route_new") (eq .Page "route_edit") (eq .Page "client_route_logs")}} aria-current="page"{{end}}>{{icon "globe"}}<span class="hpg-lbl">{{T $lang "nav.routes"}}</span></a>
+    {{if .Data.Features.Tunnels}}<a href="/app/tunnels" class="nav-link{{if eq .Page "tunnels"}} is-active{{end}}" title="{{T $lang "nav.tunnels"}}"{{if eq .Page "tunnels"}} aria-current="page"{{end}}>{{icon "tunnel"}}<span class="hpg-lbl">{{T $lang "nav.tunnels"}}</span></a>{{end}}
+    <a href="/app/worldmap" class="nav-link{{if eq .Page "worldmap"}} is-active{{end}}" title="{{T $lang "nav.worldmap"}}"{{if eq .Page "worldmap"}} aria-current="page"{{end}}>{{icon "map"}}<span class="hpg-lbl">{{T $lang "nav.worldmap"}}</span></a>
+    <a href="/app/account" class="nav-link{{if eq .Page "account"}} is-active{{end}}" title="{{T $lang "nav.account"}}"{{if eq .Page "account"}} aria-current="page"{{end}}>{{icon "user"}}<span class="hpg-lbl">{{T $lang "nav.account"}}</span></a>
+    <a href="/app/2fa" class="nav-link{{if eq .Page "twofa"}} is-active{{end}}" title="{{T $lang "nav.security"}}"{{if eq .Page "twofa"}} aria-current="page"{{end}}>{{icon "shield"}}<span class="hpg-lbl">{{T $lang "nav.security"}}</span></a>
+    {{if .Data.Features.APITokens}}<a href="/app/api-keys" class="nav-link{{if eq .Page "api_keys"}} is-active{{end}}" title="{{T $lang "nav.api_keys"}}"{{if eq .Page "api_keys"}} aria-current="page"{{end}}>{{icon "key"}}<span class="hpg-lbl">{{T $lang "nav.api_keys"}}</span></a>{{end}}
   </nav>
-
-  <!-- Sidebar footer -->
-  <div class="border-t px-3 py-3 shrink-0" style="border-color:rgb(var(--border))">
-    <div class="flex items-center gap-2 mb-3 min-w-0">
-      <div class="w-7 h-7 rounded-full text-[11px] font-semibold flex items-center justify-center shrink-0 uppercase select-none" style="background:rgb(var(--accent)/.15);color:rgb(var(--accent))">
-        {{printf "%.1s" .Data.Email}}
-      </div>
-      <span class="text-xs truncate min-w-0" style="color:rgb(var(--text))">{{.Data.Email}}</span>
-    </div>
-    <div class="flex items-center justify-center">
-      <form method="POST" action="/auth/logout">
-        <input type="hidden" name="csrf_token" value="{{.Data.CSRF}}">
-        <button class="text-xs text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors duration-150 cursor-pointer">Sign out</button>
-      </form>
-    </div>
-    <p class="text-[10px] text-slate-400 dark:text-slate-600 text-center mt-2">Made with ❤️ in 🇺🇦 &amp; 🇵🇱</p>
+  <div class="hpg-side-foot hidden lg:block">
+    <button type="button" class="nav-link" data-rail-toggle data-rail-expand="{{T .Data.Lang "shell.expand"}}" aria-expanded="true">{{icon "panel"}}<span class="hpg-lbl hpg-rail-close">{{T .Data.Lang "shell.collapse"}}</span><span class="hpg-lbl hpg-rail-open">{{T .Data.Lang "shell.expand"}}</span></button>
   </div>
 </aside>
 
-<!-- Main content column -->
-<div class="min-h-full flex flex-col lg:pl-64">
-
+<div class="hpg-frame">
   {{if .Data.ImpersonatorEmail}}
-  <div class="bg-amber-100 dark:bg-amber-900/40 border-b border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs shrink-0">
-    <div class="px-6 py-2 flex items-center justify-between gap-3">
-      <span>Viewing as <strong>{{.Data.Email}}</strong> (admin: {{.Data.ImpersonatorEmail}}). All actions are audit-attributed to the admin.</span>
-      <form method="POST" action="/auth/end-impersonation">
-        <input type="hidden" name="csrf_token" value="{{.Data.CSRF}}">
-        <button class="px-2 py-0.5 rounded bg-amber-600 text-white hover:bg-amber-700 text-xs font-medium cursor-pointer">Back to admin</button>
-      </form>
-    </div>
+  <div class="hpg-impersonation">
+    <span>{{T $lang "shell.viewing_as"}} <strong>{{.Data.Email}}</strong>. {{T $lang "shell.impersonated"}} {{.Data.ImpersonatorEmail}}</span>
+    <form method="POST" action="/auth/end-impersonation">
+      <input type="hidden" name="csrf_token" value="{{.Data.CSRF}}">
+      <button class="font-medium underline cursor-pointer">{{T $lang "shell.back_to_admin"}}</button>
+    </form>
   </div>
   {{end}}
 
-  <!-- Mobile top bar (hamburger) -->
-  <header class="sticky top-0 z-20 border-b px-4 py-3 flex items-center gap-3 lg:hidden shrink-0" style="background:rgb(var(--surface));border-color:rgb(var(--border))">
-    <button data-action="open-sidebar" class="cursor-pointer" style="color:rgb(var(--muted))" aria-label="Open menu">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-    </button>
-    <span class="font-semibold text-sm truncate" style="color:rgb(var(--text))">{{.Data.Title}}</span>
-  </header>
-
-  <!-- Desktop top bar -->
-  <header class="hidden lg:flex sticky top-0 z-20 border-b shrink-0 items-center justify-between gap-4 px-6 h-14" style="background:rgb(var(--surface)/.95);border-color:rgb(var(--border));backdrop-filter:blur(8px)">
-    <div class="flex items-center gap-3 min-w-0">
-      <div class="min-w-0">
-        <div class="t-eyebrow leading-none">Client portal</div>
-        <div data-greeting class="text-xs font-medium leading-tight" style="color:rgb(var(--accent))"></div>
+  <header class="hpg-topbar">
+    <div class="hpg-topbar-title"><span class="truncate">{{.Data.Title}}</span></div>
+    <button type="button" class="hpg-topbar-search" id="cmd-palette-btn" data-palette-open>{{icon "search"}}<span>{{T .Data.Lang "shell.search"}}</span><kbd class="r-kbd">⌘K</kbd></button>
+    <button type="button" class="r-btn-ghost r-btn-icon hpg-search-icon" data-palette-open aria-label="{{T .Data.Lang "shell.search"}}">{{icon "search"}}</button>
+    <button type="button" data-theme-toggle class="r-btn-ghost r-btn-icon" title="{{T .Data.Lang "shell.theme"}}" aria-label="{{T .Data.Lang "shell.theme"}}"><span class="dark:hidden">{{icon "moon"}}</span><span class="hidden dark:block">{{icon "sun"}}</span></button>
+    <span class="hpg-topbar-sep hidden sm:block" aria-hidden="true"></span>
+    <details class="r-menu" data-menu>
+      <summary class="hpg-user" aria-label="{{T .Data.Lang "shell.account_menu"}}"><span class="r-avatar">{{firstRune .Data.Email}}</span>{{icon "chevron-down"}}</summary>
+      <div class="r-menu-panel">
+        <div class="r-person px-2.5 py-2"><span class="r-avatar">{{firstRune .Data.Email}}</span><span class="min-w-0"><span class="block truncate font-medium">{{.Data.Email}}</span><span class="r-sub">{{T $lang "shell.client_panel"}}</span></span></div>
+        <div class="r-menu-sep"></div>
+        <a href="/app/account" class="r-menu-item">{{icon "user"}}{{T $lang "nav.account"}}</a>
+        <a href="/app/2fa" class="r-menu-item">{{icon "shield"}}{{T $lang "shell.twofa"}}</a>
+        <div class="r-menu-sep"></div>
+        <div class="r-menu-label">{{T .Data.Lang "shell.accent"}}</div>
+        <div class="hpg-swatches"><button type="button" data-palette="default" data-sw="default" class="hpg-swatch" title="Blue" aria-label="Blue"></button><button type="button" data-palette="midnight" data-sw="midnight" class="hpg-swatch" title="Midnight" aria-label="Midnight"></button><button type="button" data-palette="ocean" data-sw="ocean" class="hpg-swatch" title="Ocean" aria-label="Ocean"></button><button type="button" data-palette="forest" data-sw="forest" class="hpg-swatch" title="Forest" aria-label="Forest"></button><button type="button" data-palette="violet" data-sw="violet" class="hpg-swatch" title="Violet" aria-label="Violet"></button><button type="button" data-palette="sunset" data-sw="sunset" class="hpg-swatch" title="Sunset" aria-label="Sunset"></button><button type="button" data-palette="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></button><button type="button" data-palette="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></button></div>
+        <div class="r-menu-label">{{T .Data.Lang "shell.language"}}</div>
+        <div class="flex gap-1.5 px-2 pb-1.5"><a href="/lang/en" class="r-chip{{if ne .Data.Lang "pl"}} is-active{{end}}" lang="en">English</a><a href="/lang/pl" class="r-chip{{if eq .Data.Lang "pl"}} is-active{{end}}" lang="pl">Polski</a></div>
+        <div class="r-menu-sep"></div>
+        <form action="/auth/logout" method="POST"><input type="hidden" name="csrf_token" value="{{.Data.CSRF}}"><button class="r-menu-item">{{icon "logout"}}{{T .Data.Lang "nav.signout"}}</button></form>
       </div>
-      <svg class="w-4 h-4 shrink-0" style="color:rgb(var(--border))" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5"><path d="M6 4l4 4-4 4"/></svg>
-      <span class="text-sm font-medium truncate" style="color:rgb(var(--text))">{{.Data.Title}}</span>
-    </div>
-    <div class="flex items-center gap-1 shrink-0">
-      <!-- ⌘K trigger -->
-      <button type="button" id="cmd-palette-btn" class="r-btn-ghost h-8 px-2.5 gap-1.5 text-xs" style="color:rgb(var(--muted))" title="Command palette (⌘K)">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-        <span class="hidden sm:inline">⌘K</span>
-      </button>
-      <!-- Theme toggle -->
-      <button type="button" data-theme-toggle title="Toggle theme" class="r-btn-ghost h-8 w-8 p-0">
-        <span id="icon-moon-top">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-        </span>
-        <span id="icon-sun-top" class="hidden">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-        </span>
-      </button>
-      <!-- Palette picker -->
-      <div class="relative" id="palette-menu-wrap">
-        <button type="button" id="palette-menu-btn" class="r-btn-ghost h-8 w-8 p-0" title="Switch palette">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20"/><path d="M2 12h20"/></svg>
-        </button>
-        <div id="palette-dropdown" class="hidden absolute right-0 top-full mt-1 rounded-[12px] border p-2 z-50 min-w-[10rem] shadow-lg" style="background:rgb(var(--surface-2));border-color:rgb(var(--border))">
-          <div class="t-eyebrow px-2 mb-2">Palette</div>
-          <div class="grid grid-cols-2 gap-1">
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="default" style="color:rgb(var(--text))">default</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="midnight" style="color:rgb(var(--text))">midnight</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="ocean" style="color:rgb(var(--text))">ocean</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="forest" style="color:rgb(var(--text))">forest</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="violet" style="color:rgb(var(--text))">violet</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="sunset" style="color:rgb(var(--text))">sunset</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="nord" style="color:rgb(var(--text))">nord</button>
-            <button type="button" class="palette-pick text-xs px-2 py-1.5 rounded-lg text-left transition-colors" data-palette="mono" style="color:rgb(var(--text))">mono</button>
-          </div>
-        </div>
-      </div>
-      <!-- Account -->
-      <a href="/app/account" class="r-btn-ghost h-8 w-8 p-0" title="Account ({{.Data.Email}})">
-        <div class="w-6 h-6 rounded-full text-[10px] font-semibold flex items-center justify-center uppercase select-none" style="background:rgb(var(--accent)/.15);color:rgb(var(--accent))">{{printf "%.1s" .Data.Email}}</div>
-      </a>
-    </div>
+    </details>
   </header>
-
-  <main class="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-7xl w-full">
-    {{if .Data.Flash}}<div class="mb-4 p-3 rounded-md bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-sm">{{.Data.Flash}}</div>{{end}}
-    {{if .Data.Error}}<div class="mb-4 p-3 rounded-md bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300 text-sm">{{.Data.Error}}</div>{{end}}
+  <main id="main-content" class="hpg-main">
+    {{if .Data.Flash}}<div class="mb-6 r-callout r-callout-success" role="status">{{icon "check-circle"}}<span>{{.Data.Flash}}</span></div>{{end}}
+    {{if .Data.Error}}<div class="mb-6 r-callout r-callout-danger" role="alert">{{icon "alert-circle"}}<span>{{.Data.Error}}</span></div>{{end}}
     {{if .Data.SystemBanner}}
-    <div id="hpg-sys-banner" data-banner-text="{{.Data.SystemBanner}}" class="mb-4 {{if eq .Data.SystemBannerType "error"}}bg-rose-50 border-rose-400 text-rose-800 dark:bg-rose-900/30 dark:border-rose-600 dark:text-rose-200{{else if eq .Data.SystemBannerType "warning"}}bg-amber-50 border-amber-400 text-amber-800 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200{{else}}bg-sky-50 border-sky-400 text-sky-800 dark:bg-sky-900/30 dark:border-sky-600 dark:text-sky-200{{end}} border-l-4 px-4 py-2 text-sm flex items-center gap-2">
-      <span class="flex-1">{{.Data.SystemBanner}}</span>
-      {{if .Data.SystemBannerLink}}<a href="{{.Data.SystemBannerLink}}" target="_blank" rel="noopener" class="ml-2 underline font-medium whitespace-nowrap cursor-pointer">{{if .Data.SystemBannerLinkLabel}}{{.Data.SystemBannerLinkLabel}}{{else}}Learn more{{end}}</a>{{end}}
-      <button id="hpg-sys-banner-x" type="button" class="ml-3 shrink-0 opacity-60 hover:opacity-100 cursor-pointer transition-opacity leading-none" aria-label="Dismiss">&times;</button>
+    <div id="hpg-sys-banner" data-banner-text="{{.Data.SystemBanner}}" class="mb-6 r-callout {{if eq .Data.SystemBannerType "error"}}r-callout-danger{{else if eq .Data.SystemBannerType "warning"}}r-callout-warning{{else}}r-callout-info{{end}}">
+      {{icon "info"}}<span class="flex-1">{{.Data.SystemBanner}}{{if .Data.SystemBannerLink}} <a href="{{.Data.SystemBannerLink}}" target="_blank" rel="noopener" class="font-medium underline">{{if .Data.SystemBannerLinkLabel}}{{.Data.SystemBannerLinkLabel}}{{else}}{{T .Data.Lang "shell.learn_more"}}{{end}}</a>{{end}}</span>
+      <button id="hpg-sys-banner-x" type="button" class="-m-1 p-1 cursor-pointer" aria-label="{{T .Data.Lang "shell.dismiss"}}"><span aria-hidden="true">&times;</span></button>
     </div>
     <script nonce="{{.Data.CSPNonce}}">(function(){var b=document.getElementById('hpg-sys-banner');if(!b)return;function key(s){var h=0,i;for(i=0;i<s.length;i++)h=((h<<5)-h+s.charCodeAt(i))|0;return 'hpg-banner-'+h;}var k=key(b.dataset.bannerText||'');try{if(localStorage.getItem(k)){b.style.display='none';return;}}catch(e){}var x=document.getElementById('hpg-sys-banner-x');if(x)x.addEventListener('click',function(){try{localStorage.setItem(k,'1');}catch(e){}b.style.display='none';});})();</script>
     {{end}}
@@ -222,53 +104,48 @@
     {{if eq .Page "worldmap"}}{{template "worldmap_app" .Data}}{{end}}
     {{if eq .Page "client_route_logs"}}{{template "client_route_logs" .Data}}{{end}}
   </main>
+  <footer class="hpg-foot">Made with ❤️ in 🇺🇦 &amp; 🇵🇱</footer>
 </div>
 
-<!-- AI chat bubble (floating, fixed bottom-right, z-[70] above toasts). -->
+<nav class="hpg-tabbar" aria-label="{{T $lang "shell.main_nav"}}">
+  <a href="/app" class="{{if eq .Page "dashboard"}}is-active{{end}}"{{if eq .Page "dashboard"}} aria-current="page"{{end}}>{{icon "grid"}}<span>{{T $lang "nav.dashboard"}}</span></a>
+  <a href="/app/services" class="{{if or (eq .Page "services") (eq .Page "service_detail")}}is-active{{end}}"{{if or (eq .Page "services") (eq .Page "service_detail")}} aria-current="page"{{end}}>{{icon "layers"}}<span>{{T $lang "nav.services"}}</span></a>
+  <a href="/app/routes" class="{{if or (eq .Page "routes_list") (eq .Page "route_new") (eq .Page "route_edit") (eq .Page "client_route_logs")}}is-active{{end}}"{{if or (eq .Page "routes_list") (eq .Page "route_new") (eq .Page "route_edit") (eq .Page "client_route_logs")}} aria-current="page"{{end}}>{{icon "globe"}}<span>{{T $lang "nav.routes"}}</span></a>
+  <a href="/app/account" class="{{if eq .Page "account"}}is-active{{end}}"{{if eq .Page "account"}} aria-current="page"{{end}}>{{icon "user"}}<span>{{T $lang "nav.account"}}</span></a>
+  <button type="button" data-nav-toggle aria-expanded="false" aria-controls="hpg-side">{{icon "more"}}<span>{{T $lang "shell.more"}}</span></button>
+</nav>
+
 {{if .Data.ClientChatEnabled}}{{template "ai_bubble" .}}{{end}}
 
-<!-- Toasts -->
-<div id="hpg-toasts" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none w-80 max-w-[calc(100vw-2rem)]"></div>
+<div id="hpg-toasts" role="region" aria-live="polite" aria-label="{{T .Data.Lang "shell.notifications"}}" class="hpg-toasts"></div>
 
-<!-- Confirm modal -->
-<div id="hpg-modal" role="dialog" aria-modal="true" aria-labelledby="hpg-modal-msg" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-  <div class="rounded-[var(--r-lg,16px)] border shadow-[var(--shadow-soft)] max-w-md w-full p-5 space-y-4" style="background:rgb(var(--surface));border-color:rgb(var(--border))">
-    <p id="hpg-modal-msg" class="text-sm whitespace-pre-wrap" style="color:rgb(var(--text))"></p>
+<!-- Confirm and prompt dialogs (replace the native ones, which CSP-safe forms cannot style). -->
+<div id="hpg-modal" role="dialog" aria-modal="true" aria-labelledby="hpg-modal-msg" class="hidden fixed inset-0 z-[80] items-center justify-center p-4">
+  <div class="r-dialog space-y-6">
+    <p id="hpg-modal-msg" class="whitespace-pre-wrap text-[15px] leading-6"></p>
     <div class="flex justify-end gap-2">
-      <button id="hpg-modal-cancel" type="button" class="r-btn-ghost text-sm h-8 px-3">Cancel</button>
-      <button id="hpg-modal-ok" type="button" class="px-3 py-1.5 rounded-[var(--r-sm,8px)] bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 cursor-pointer transition-colors">Confirm</button>
+      <button id="hpg-modal-cancel" type="button" class="r-btn-secondary">{{T .Data.Lang "common.cancel"}}</button>
+      <button id="hpg-modal-ok" type="button" class="r-btn-danger">{{T .Data.Lang "common.confirm"}}</button>
     </div>
   </div>
 </div>
-
-<!-- Prompt modal -->
-<div id="hpg-prompt" role="dialog" aria-modal="true" aria-labelledby="hpg-prompt-msg" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-  <div class="rounded-[var(--r-lg,16px)] border shadow-[var(--shadow-soft)] max-w-md w-full p-5 space-y-4" style="background:rgb(var(--surface));border-color:rgb(var(--border))">
-    <p id="hpg-prompt-msg" class="text-sm whitespace-pre-wrap" style="color:rgb(var(--text))"></p>
+<div id="hpg-prompt" role="dialog" aria-modal="true" aria-labelledby="hpg-prompt-msg" class="hidden fixed inset-0 z-[80] items-center justify-center p-4">
+  <div class="r-dialog space-y-4">
+    <p id="hpg-prompt-msg" class="whitespace-pre-wrap text-[15px] leading-6"></p>
     <input id="hpg-prompt-input" aria-labelledby="hpg-prompt-msg" type="text" class="r-input">
-    <div class="flex justify-end gap-2">
-      <button id="hpg-prompt-cancel" type="button" class="r-btn-ghost text-sm h-8 px-3">Cancel</button>
-      <button id="hpg-prompt-ok" type="button" class="r-btn-primary text-sm h-8 px-3">OK</button>
+    <div class="flex justify-end gap-2 pt-2">
+      <button id="hpg-prompt-cancel" type="button" class="r-btn-secondary">{{T .Data.Lang "common.cancel"}}</button>
+      <button id="hpg-prompt-ok" type="button" class="r-btn-primary">OK</button>
     </div>
   </div>
 </div>
 
-<!-- Command palette overlay -->
-<div id="hpg-palette" class="fixed inset-0 z-[60] items-center justify-center p-4" style="display:none;background:rgba(0,0,0,.5);backdrop-filter:blur(4px)" role="dialog" aria-modal="true" aria-label="Command palette">
-  <div class="rounded-[var(--r-lg,16px)] border w-full max-w-xl overflow-hidden" style="background:rgb(var(--surface));border-color:rgb(var(--border));box-shadow:var(--shadow-soft)">
-    <div class="flex items-center gap-2 px-4 py-3 border-b" style="border-color:rgb(var(--border))">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
-      </svg>
-      <input id="hpg-palette-input" type="text" class="flex-1 bg-transparent text-sm outline-none placeholder:opacity-50" style="color:rgb(var(--text))" placeholder="Go to dashboard, routes, tunnels..." autocomplete="off" spellcheck="false">
-      <kbd class="hidden sm:inline px-1.5 py-0.5 rounded text-[10px] border" style="color:rgb(var(--muted));background:rgb(var(--surface));border-color:rgb(var(--border))">Esc</kbd>
-    </div>
-    <ul id="hpg-palette-list" role="listbox" class="max-h-72 overflow-y-auto divide-y" style="border-color:rgb(var(--border))"></ul>
-    <div class="px-4 py-2 flex items-center gap-3 text-[10px] border-t" style="color:rgb(var(--muted));border-color:rgb(var(--border))">
-      <span><kbd class="font-mono">↑↓</kbd> navigate</span>
-      <span><kbd class="font-mono">↵</kbd> open</span>
-      <span><kbd class="font-mono">Esc</kbd> close</span>
-    </div>
+<!-- Command palette -->
+<div id="hpg-palette" class="fixed inset-0 z-[60] items-center justify-center p-4" style="display:none" role="dialog" aria-modal="true" aria-label="{{T .Data.Lang "shell.search"}}">
+  <div class="hpg-cmdk">
+    <div class="hpg-cmdk-field">{{icon "search"}}<input id="hpg-palette-input" type="text" aria-label="{{T .Data.Lang "shell.search"}}" placeholder="{{T .Data.Lang "shell.palette_app"}}" autocomplete="off" spellcheck="false"><kbd class="r-kbd px-1.5">Esc</kbd></div>
+    <ul id="hpg-palette-list" role="listbox" aria-label="{{T .Data.Lang "shell.search"}}"></ul>
+    <div class="hpg-cmdk-foot"><span><kbd class="r-kbd">↑↓</kbd> {{T .Data.Lang "shell.navigate"}}</span><span><kbd class="r-kbd">↵</kbd> {{T .Data.Lang "shell.open"}}</span><span><kbd class="r-kbd px-1.5">Esc</kbd> {{T .Data.Lang "shell.close"}}</span></div>
   </div>
 </div>
 
@@ -277,11 +154,7 @@ window.hpgToast = function(msg, kind){
   if (!msg) return;
   var wrap = document.getElementById('hpg-toasts'); if (!wrap) return;
   var el = document.createElement('div');
-  var palette = kind === 'error'
-    ? 'bg-rose-600 text-white'
-    : kind === 'warn' ? 'bg-amber-500 text-white'
-    : 'bg-emerald-600 text-white';
-  el.className = 'pointer-events-auto rounded-lg shadow-lg px-4 py-3 text-sm ' + palette + ' opacity-0 transition-opacity duration-200';
+  el.className = 'r-toast opacity-0 transition-opacity duration-200' + (kind === 'error' ? ' is-error' : kind === 'warn' ? ' is-warn' : '');
   el.textContent = msg;
   wrap.appendChild(el);
   requestAnimationFrame(function(){ el.classList.remove('opacity-0'); });
@@ -337,49 +210,15 @@ window.hpgPrompt = function(msg, defaultValue){
 };
 </script>
 <script nonce="{{.Data.CSPNonce}}">
-function updateThemeIcons(dark) {
-  var ids = [['icon-moon-top','icon-sun-top']];
-  ids.forEach(function(pair){
-    var moon = document.getElementById(pair[0]);
-    var sun  = document.getElementById(pair[1]);
-    if (moon) moon.classList.toggle('hidden', dark);
-    if (sun)  sun.classList.toggle('hidden', !dark);
-  });
-}
 function toggleTheme(){
   var dark = document.documentElement.classList.toggle('dark');
   localStorage.setItem('theme', dark ? 'dark' : 'light');
-  updateThemeIcons(dark);
 }
-(function(){ updateThemeIcons(document.documentElement.classList.contains('dark')); })();
 
 document.addEventListener('DOMContentLoaded', function(){
   document.querySelectorAll('[data-theme-toggle]').forEach(function(el){
     el.addEventListener('click', toggleTheme);
   });
-
-  // Palette picker dropdown
-  var paletteBtn = document.getElementById('palette-menu-btn');
-  var paletteDrop = document.getElementById('palette-dropdown');
-  if (paletteBtn && paletteDrop) {
-    paletteBtn.addEventListener('click', function(e){
-      e.stopPropagation();
-      paletteDrop.classList.toggle('hidden');
-    });
-    document.addEventListener('click', function(){ paletteDrop.classList.add('hidden'); });
-    paletteDrop.addEventListener('click', function(e){ e.stopPropagation(); });
-    paletteDrop.querySelectorAll('.palette-pick').forEach(function(btn){
-      btn.addEventListener('click', function(){
-        var p = btn.dataset.palette;
-        var ok={default:1,midnight:1,ocean:1,forest:1,violet:1,sunset:1,nord:1,mono:1};
-        if (!ok[p]) return;
-        document.documentElement.dataset.theme = p;
-        try { localStorage.setItem('ui_theme', p); } catch(e){}
-        paletteDrop.classList.add('hidden');
-        fetch('/app/settings/theme', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content}, body:'theme='+encodeURIComponent(p)}).catch(function(){});
-      });
-    });
-  }
 });
 
 // Confirm gates are delegated so rows inserted later (htmx, live lists) are
@@ -406,28 +245,7 @@ document.addEventListener('DOMContentLoaded', function(){
   }, true);
 })();
 
-// Delegated handler - CSP blocks inline on* attributes, nonce only covers <script>.
-document.addEventListener('click', function(e) {
-  var el = e.target.closest('[data-action]');
-  if (!el) return;
-  switch (el.getAttribute('data-action')) {
-    case 'open-sidebar':  openSidebar();  break;
-    case 'close-sidebar': closeSidebar(); break;
-  }
-});
-
-function openSidebar() {
-  document.getElementById('sidebar').classList.remove('-translate-x-full');
-  document.getElementById('sidebar-overlay').classList.remove('hidden');
-  document.body.classList.add('overflow-hidden');
-}
-function closeSidebar() {
-  document.getElementById('sidebar').classList.add('-translate-x-full');
-  document.getElementById('sidebar-overlay').classList.add('hidden');
-  document.body.classList.remove('overflow-hidden');
-}
 </script>
-<script nonce="{{.Data.CSPNonce}}">(function(){var K='hpg-ng';function L(){try{return JSON.parse(localStorage.getItem(K)||'{}')}catch{return{}}}function S(s){try{localStorage.setItem(K,JSON.stringify(s))}catch{}}var st=L();document.querySelectorAll('[data-nav-group]').forEach(function(w){var g=w.dataset.navGroup;var btn=w.querySelector('.nav-group-btn');var body=w.querySelector('.nav-group-body');var chev=btn&&btn.querySelector('.nav-chevron');if(!body)return;var open=st[g]!==false;if(!open){body.style.display='none';if(chev)chev.style.transform='rotate(-90deg)';}if(btn)btn.addEventListener('click',function(){open=!open;st[g]=open;S(st);body.style.display=open?'':'none';if(chev)chev.style.transform=open?'':'rotate(-90deg)';});});document.querySelectorAll('[data-greeting]').forEach(function(el){var h=new Date().getHours();el.textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening';});})();</script>
 <script nonce="{{.Data.CSPNonce}}">
 // Command palette (Cmd/Ctrl+K): client-side fuzzy search over the sidebar nav
 // plus a couple of destinations that aren't standalone nav links.
@@ -435,7 +253,6 @@ function closeSidebar() {
   var pal = document.getElementById('hpg-palette');
   var inp = document.getElementById('hpg-palette-input');
   var lst = document.getElementById('hpg-palette-list');
-  var btn = document.getElementById('cmd-palette-btn');
   if (!pal || !inp || !lst) return;
 
   var items = [], cursor = -1;
@@ -461,9 +278,9 @@ function closeSidebar() {
 
   function setCursor(idx){
     var els = lst.querySelectorAll('[data-idx]');
-    els.forEach(function(el){ el.classList.remove('bg-slate-50','dark:bg-zinc-800'); });
+    els.forEach(function(el){ el.classList.remove('is-active'); });
     cursor = idx;
-    if (idx >= 0 && idx < els.length) { els[idx].classList.add('bg-slate-50','dark:bg-zinc-800'); els[idx].scrollIntoView({block:'nearest'}); }
+    if (idx >= 0 && idx < els.length) { els[idx].classList.add('is-active'); els[idx].scrollIntoView({block:'nearest'}); }
   }
 
   function render(q){
@@ -479,7 +296,6 @@ function closeSidebar() {
       li.setAttribute('role', 'option');
       li.setAttribute('data-idx', i);
       li.dataset.href = r.it.href;
-      li.className = 'flex items-center gap-3 px-4 py-2.5 cursor-pointer select-none hover:bg-slate-50 dark:hover:bg-zinc-800 text-sm';
       li.innerHTML = '<svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" style="opacity:.4;flex-shrink:0"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg><span class="flex-1 min-w-0 truncate" style="color:rgb(var(--text))">' + escHtml(r.it.label) + '</span>';
       li.addEventListener('click', function(){ navigate(i); });
       li.addEventListener('mouseenter', function(){ setCursor(i); });
@@ -520,7 +336,7 @@ function closeSidebar() {
     else if (e.key === 'Escape') { e.preventDefault(); close(); }
   });
   pal.addEventListener('click', function(e){ if (e.target === pal) close(); });
-  if (btn) btn.addEventListener('click', open);
+  document.querySelectorAll('[data-palette-open]').forEach(function(b){ b.addEventListener('click', open); });
   document.addEventListener('keydown', function(e){
     if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
       e.preventDefault();

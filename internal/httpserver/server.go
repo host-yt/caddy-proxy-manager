@@ -438,43 +438,7 @@ func (s *Server) routes() {
 		// Limited-admin boundary (default-deny): a reseller-admin OR a restricted
 		// (client-scoped) admin sees only the surface below; global infra 403s.
 		// Inert for full platform admins. Allow-list expands with the panel.
-		r.Use(mw.ResellerAdminBoundary([]string{
-			"/admin",              // dashboard
-			"/admin/2fa/required", // 2FA enrollment gate
-			"/admin/2fa*",         // self-service 2FA
-			"/admin/account",      // own account
-			"/admin/passkeys*",    // own passkeys
-			"/admin/oauth-identities*",
-			"/admin/map",      // scoped by ScopeFilter to owned clients
-			"/admin/worldmap", // scoped
-			"/admin/ai/chat*", // scoped (tools filter to owned clients)
-			// Tunnels: list scoped via adminClientScope, every {id} op gated by
-			// scopeCheckPeer/Client (reseller-aware). Safe to expose in full.
-			"/admin/tunnels*",
-			// Hosts: list/export filtered by adminClientScope; every {id} op gated
-			// by scopeCheckRoute; global taxonomy (host groups) denied internally.
-			// Create is self-provisioning, so it is gated by selfProvisionScope:
-			// reseller-admins create tenant-owned routes, restricted admins none.
-			"/admin/hosts*",
-			// Services: list filtered by adminClientScope; create/update/delete/
-			// suspend/resume gated by scopeCheckClient/scopeCheckService.
-			"/admin/services*",
-			// Streams (L4): list filtered by client scope; every {id} op gated by
-			// scopeCheckStream (resolves service -> client ownership); create
-			// gated by selfProvisionScope (restricted admins bind no ports).
-			"/admin/streams*",
-			// Plans: reseller-admin sees global + own plans; create makes an
-			// own-reseller plan; edit/delete gated by planManageable.
-			"/admin/plans*",
-			// Backend servers: reseller-admin sees global + own rows; create
-			// makes an own-reseller row; edit/delete gated by serverManageable.
-			"/admin/servers*",
-			// Clients: list/export filtered by adminClientScope; every {id} op
-			// gated by scopeCheckClient; create stamps the reseller_id and is
-			// denied for restricted admins (they own no tenant to create under).
-			"/admin/clients*",
-			// /admin/search NOT allow-listed: AdminSearch unscoped (F3 to scope).
-		}))
+		r.Use(mw.ResellerAdminBoundary(confinedAdminPaths))
 		// Enforce 2FA enrollment for admins when REQUIRE_ADMIN_2FA (env) or the
 		// security.require_admin_2fa settings row is on. Bypasses enrollment +
 		// logout routes internally; grace window avoids an instant lock-out.
@@ -1143,4 +1107,44 @@ func installRedirectMiddleware(state *installstate.Manager) func(http.Handler) h
 			http.Redirect(w, r, "/install", http.StatusSeeOther)
 		})
 	}
+}
+
+// confinedAdminPaths is everything a reseller-admin or a client-scoped admin may
+// open; see mw.ResellerAdminBoundary.
+var confinedAdminPaths = []string{
+	"/admin",              // dashboard
+	"/admin/2fa/required", // 2FA enrollment gate
+	"/admin/2fa*",         // self-service 2FA
+	"/admin/account",      // own account
+	"/admin/passkeys*",    // own passkeys
+	"/admin/oauth-identities*",
+	"/admin/map",      // scoped by ScopeFilter to owned clients
+	"/admin/worldmap", // scoped
+	"/admin/ai/chat*", // scoped (tools filter to owned clients)
+	// Tunnels: list scoped via adminClientScope, every {id} op gated by
+	// scopeCheckPeer/Client (reseller-aware). Safe to expose in full.
+	"/admin/tunnels*",
+	// Hosts: list/export filtered by adminClientScope; every {id} op gated
+	// by scopeCheckRoute; global taxonomy (host groups) denied internally.
+	// Create is self-provisioning, so it is gated by selfProvisionScope:
+	// reseller-admins create tenant-owned routes, restricted admins none.
+	"/admin/hosts*",
+	// Services: list filtered by adminClientScope; create/update/delete/
+	// suspend/resume gated by scopeCheckClient/scopeCheckService.
+	"/admin/services*",
+	// Streams (L4): list filtered by client scope; every {id} op gated by
+	// scopeCheckStream (resolves service -> client ownership); create
+	// gated by selfProvisionScope (restricted admins bind no ports).
+	"/admin/streams*",
+	// Plans: reseller-admin sees global + own plans; create makes an
+	// own-reseller plan; edit/delete gated by planManageable.
+	"/admin/plans*",
+	// Backend servers: reseller-admin sees global + own rows; create
+	// makes an own-reseller row; edit/delete gated by serverManageable.
+	"/admin/servers*",
+	// Clients: list/export filtered by adminClientScope; every {id} op
+	// gated by scopeCheckClient; create stamps the reseller_id and is
+	// denied for restricted admins (they own no tenant to create under).
+	"/admin/clients*",
+	// /admin/search NOT allow-listed: AdminSearch unscoped (F3 to scope).
 }

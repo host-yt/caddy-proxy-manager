@@ -192,6 +192,11 @@ type baseAdminData struct {
 	// request from install_state so the layout shows only enabled modules.
 	Profile  string
 	Features deployment.Features
+	// Confined admins (reseller, client-scoped) reach only their own surface.
+	Confined bool
+	// Numbers next to menu entries; always 0 for confined admins.
+	FailedHosts  int
+	PendingNodes int
 	// SystemBanner is shown site-wide; empty means no banner.
 	SystemBanner          string
 	SystemBannerType      string // "info" | "warning" | "error"
@@ -259,6 +264,8 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		d.AdminName = greetingName(sess.Email)
 		d.Role = sess.Role
 		d.CSRF = sess.CSRFToken
+		// Same rule as middleware.ResellerAdminBoundary.
+		d.Confined = sess.Role != "super_admin" && (sess.ResellerID != 0 || sess.Restricted || sess.Role == "reseller")
 		// Reseller-admin sees their reseller's brand overlaid on global.
 		if sess.ResellerID > 0 {
 			d.Brand = LoadBrandingFor(r.Context(), h.DB(), sess.ResellerID)
@@ -285,6 +292,14 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		db.QueryRowContext(ctx2, "SELECT value FROM settings WHERE `key`=?", "system.banner_type").Scan(&btype)
 		db.QueryRowContext(ctx2, "SELECT value FROM settings WHERE `key`=?", "system.banner_link").Scan(&link)
 		db.QueryRowContext(ctx2, "SELECT value FROM settings WHERE `key`=?", "system.banner_link_label").Scan(&linkLabel)
+		if !d.Confined && d.Role != "support" {
+			if d.Features.Hosts {
+				_ = db.QueryRowContext(ctx2, "SELECT COUNT(*) FROM routes WHERE status='failed'").Scan(&d.FailedHosts)
+			}
+			if d.Features.Nodes {
+				_ = db.QueryRowContext(ctx2, "SELECT COUNT(*) FROM caddy_nodes WHERE approved_at IS NULL").Scan(&d.PendingNodes)
+			}
+		}
 		if strings.TrimSpace(text) != "" {
 			d.SystemBanner = strings.TrimSpace(text)
 			d.SystemBannerType = btype
