@@ -1,43 +1,43 @@
 {{define "twofa"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Two-factor authentication</h1>
-    <p>Protect your account with a second factor.</p>
+    <h1 class="t-h1">{{T .Lang "clientui.twofa.title"}}</h1>
+    <p>{{T .Lang "clientui.twofa.intro"}}</p>
   </div>
 </div>
 <div class="space-y-8">
   <section class="r-section">
-    <div class="r-section-head"><h2>Authenticator app</h2></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.twofa.totp_title"}}</h2></div>
     <div class="r-card">
     {{if .Enabled}}
-    <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">2FA is active on your account</span></p>
+    <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">{{T .Lang "clientui.twofa.active"}}</span></p>
     <form method="POST" action="/app/2fa/disable" data-confirm="Disable 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-danger">Disable 2FA</button>
+      <button class="r-btn-danger">{{T .Lang "clientui.twofa.disable_btn"}}</button>
     </form>
     {{else if .Enrolling}}
-    <p class="t-small mb-3">Scan the QR with your authenticator app, then enter the 6-digit code below.</p>
+    <p class="t-small mb-3">{{T .Lang "clientui.twofa.scan_help"}}</p>
     <div class="flex flex-wrap items-start gap-6">
-      <img src="data:image/png;base64,{{.QRBase64}}" alt="QR" class="rounded-lg" width="220" height="220">
+      <img src="data:image/png;base64,{{.QRBase64}}" alt="{{T .Lang "clientui.twofa.qr_alt"}}" class="rounded-lg" width="220" height="220">
       <div class="text-xs">
-        <div class="t-caption mb-1">Manual entry</div>
+        <div class="t-caption mb-1">{{T .Lang "clientui.twofa.manual"}}</div>
         <code class="block p-2 rounded break-all font-mono" style="background:rgb(var(--surface-2))">{{.Secret}}</code>
       </div>
     </div>
     <form method="POST" action="/app/2fa/confirm" class="mt-4 space-y-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="r-label mb-1.5">6-digit code</label>
+        <label class="r-label mb-1.5">{{T .Lang "clientui.twofa.code_label"}}</label>
         <input name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" required autofocus
                class="r-input w-full max-w-xs font-mono text-center tracking-widest">
       </div>
-      <button class="r-btn-primary">Enable 2FA</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.twofa.enable_btn"}}</button>
     </form>
     {{else}}
-    <p class="t-small mb-3">Protect your account with a second factor.</p>
+    <p class="t-small mb-3">{{T .Lang "clientui.twofa.intro"}}</p>
     <form method="POST" action="/app/2fa/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-primary">Set up 2FA</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.twofa.setup_btn"}}</button>
     </form>
     {{end}}
     </div>
@@ -45,9 +45,9 @@
 
   {{if .RecoveryCodes}}
   <section class="r-section">
-    <div class="r-section-head"><h2>Recovery codes</h2></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.twofa.recovery_title"}}</h2></div>
     <div class="r-card space-y-3">
-    <div class="r-callout r-callout-warning">{{icon "alert"}}<span>Save these. Each works once if you lose your authenticator.</span></div>
+    <div class="r-callout r-callout-warning">{{icon "alert"}}<span>{{T .Lang "clientui.twofa.recovery_help"}}</span></div>
     <ul class="grid grid-cols-2 gap-2 text-sm font-mono">
       {{range .RecoveryCodes}}<li class="rounded-lg px-2 py-1" style="background:rgb(var(--surface-2))">{{.}}</li>{{end}}
     </ul>
@@ -57,79 +57,79 @@
 
   {{if .SMSOTPAvailable}}
   <section class="r-section">
-    <div class="r-section-head"><h2>SMS two-factor authentication</h2></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.twofa.sms_title"}}</h2></div>
     <div class="r-card">
     {{if .SMSOTPEnrolling}}
-    <p class="t-small mb-3">A 6-digit code was sent to your phone. Enter it below to activate SMS 2FA.</p>
+    <p class="t-small mb-3">{{T .Lang "clientui.twofa.sms_sent"}}</p>
     <form method="POST" action="/app/2fa/sms/confirm" class="space-y-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus
              placeholder="123456"
              class="r-input w-full max-w-xs font-mono text-center tracking-widest">
-      <button class="r-btn-primary">Verify &amp; enable</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.twofa.verify_btn"}}</button>
     </form>
     {{else if .SMSOTPEnabled}}
-    <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">SMS 2FA is active</span></p>
+    <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">{{T .Lang "clientui.twofa.sms_active"}}</span></p>
     <form method="POST" action="/app/2fa/sms/disable" data-confirm="Disable SMS 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-danger">Disable SMS 2FA</button>
+      <button class="r-btn-danger">{{T .Lang "clientui.twofa.sms_disable_btn"}}</button>
     </form>
     {{else if .HasPhone}}
-    <p class="t-small mb-3">Use your phone number as a second factor instead of an authenticator app.</p>
+    <p class="t-small mb-3">{{T .Lang "clientui.twofa.sms_help"}}</p>
     <form method="POST" action="/app/2fa/sms/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-primary">Set up SMS 2FA</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.twofa.sms_setup_btn"}}</button>
     </form>
     {{else}}
-    <p class="t-small">Set your phone number in <a href="/app/account" class="hover:underline" style="color:rgb(var(--accent))">Account</a> first.</p>
+    <p class="t-small">{{T .Lang "clientui.twofa.phone_pre"}} <a href="/app/account" class="hover:underline" style="color:rgb(var(--accent))">{{T .Lang "nav.account"}}</a> {{T .Lang "clientui.twofa.phone_post"}}</p>
     {{end}}
     </div>
   </section>
   {{end}}
 
   <section class="r-section">
-    <div class="r-section-head"><h2>Passkeys (WebAuthn)</h2><p>Use Touch ID / Windows Hello / a security key. Passkeys can replace your password on the login page.</p></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.twofa.passkeys_title"}}</h2><p>{{T .Lang "clientui.twofa.passkeys_help"}}</p></div>
     <div class="r-card space-y-3">
     <div class="flex justify-end">
       <button id="passkey-add-btn" data-scope="client"
-        class="r-btn-secondary">+ Add passkey</button>
+        class="r-btn-secondary">{{T .Lang "clientui.twofa.add_passkey"}}</button>
     </div>
-    <label class="r-label">Current password or email code
+    <label class="r-label">{{T .Lang "clientui.common.current_pw_code"}}
       <input id="passkey-confirmation" type="password" autocomplete="current-password" class="r-input mt-1.5 w-full">
     </label>
-    <p class="r-help">For passwordless sign-in, leave this blank and choose Add passkey to request a code.</p>
+    <p class="r-help">{{T .Lang "clientui.twofa.passkey_hint"}}</p>
     <div id="passkeys-list" data-scope="client">
-      <p class="t-small">Loading…</p>
+      <p class="t-small">{{T .Lang "clientui.common.loading"}}</p>
     </div>
     </div>
   </section>
   <script nonce="{{.CSPNonce}}" src="/static/js/passkey.js"></script>
 
   <section class="r-section">
-    <div class="r-section-head"><h2>Email two-factor authentication</h2></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.twofa.email_title"}}</h2></div>
     <div class="r-card">
     {{if .EmailOTPEnrolling}}
-    <p class="t-small mb-3">A 6-digit code was sent to your email. Enter it below to activate Email 2FA.</p>
+    <p class="t-small mb-3">{{T .Lang "clientui.twofa.email_sent"}}</p>
     <form method="POST" action="/app/2fa/email/confirm" class="space-y-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus
              placeholder="123456"
              class="r-input w-full max-w-xs font-mono text-center tracking-widest">
-      <button class="r-btn-primary">Verify &amp; enable</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.twofa.verify_btn"}}</button>
     </form>
     {{else if .EmailOTPEnabled}}
-    <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">Email 2FA is active</span></p>
+    <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">{{T .Lang "clientui.twofa.email_active"}}</span></p>
     <form method="POST" action="/app/2fa/email/disable" data-confirm="Disable Email 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-danger">Disable Email 2FA</button>
+      <button class="r-btn-danger">{{T .Lang "clientui.twofa.email_disable_btn"}}</button>
     </form>
     {{else if not .HasMailer}}
-    <p class="t-small">Email service is not configured yet.</p>
+    <p class="t-small">{{T .Lang "clientui.twofa.email_not_conf"}}</p>
     {{else}}
-    <p class="t-small mb-3">Receive a 6-digit code at your email address during sign-in.</p>
+    <p class="t-small mb-3">{{T .Lang "clientui.twofa.email_help"}}</p>
     <form method="POST" action="/app/2fa/email/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-primary">Set up Email 2FA</button>
+      <button class="r-btn-primary">{{T .Lang "clientui.twofa.email_setup_btn"}}</button>
     </form>
     {{end}}
     </div>
