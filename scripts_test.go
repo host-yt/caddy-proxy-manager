@@ -302,6 +302,9 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 		"existing":                     `"acme_email":"a@b.c"`,
 		"concurrent":                   `"acme_email":"a@b.c"`,
 		"bad key":                      `"preshared_key":"bad"`,
+		"no compose":                   `"acme_email":"a@b.c"`,
+		"daemon down":                  `"acme_email":"a@b.c"`,
+		"port in use":                  `"acme_email":"a@b.c"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -326,6 +329,9 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				"wg-quick":  "#!/bin/sh\nexit 0\n",
 				"docker":    "#!/bin/sh\nexit 0\n",
 				"systemctl": "#!/bin/sh\nexit 0\n",
+				"ss":        "#!/bin/sh\nexit 0\n",
+				"apt-get":   "#!/bin/sh\nexit 0\n",
+				"apt-cache": "#!/bin/sh\necho '  Candidate: 1.29.2-3'\n",
 			}
 			wgDir := filepath.Join(dir, "wireguard")
 			conf := filepath.Join(wgDir, "wg0.conf")
@@ -345,6 +351,12 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				}
 			case "concurrent":
 				fakes["curl"] += "printf old > \"$CONF\"\n"
+			case "no compose":
+				fakes["docker"] = "#!/bin/sh\n[ \"$1\" != compose ]\n"
+			case "daemon down":
+				fakes["docker"] = "#!/bin/sh\n[ \"$1\" != info ]\n"
+			case "port in use":
+				fakes["ss"] = "#!/bin/sh\necho 'LISTEN 0 511 0.0.0.0:80 0.0.0.0:*'\n"
 			case "bad key":
 				fakes["curl"] = strings.Replace(fakes["curl"], `"public_key"`, field+`,"public_key"`, 1)
 			}
@@ -358,16 +370,24 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 			if err := os.WriteFile(tokenFile, []byte("tok"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			unitDir := filepath.Join(dir, "systemd")
+			if err := os.Mkdir(unitDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			nodeDir := filepath.Join(dir, "node")
 			cmd := exec.Command("bash", "-s", "--", "--manager", "https://panel.example", "--token-file", tokenFile,
-				"--install-dir", filepath.Join(dir, "node"))
-			cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(script), "/etc/wireguard", wgDir))
+				"--install-dir", nodeDir)
+			cmd.Stdin = strings.NewReader(strings.NewReplacer("/etc/wireguard", wgDir, "/etc/systemd/system", unitDir).Replace(string(script)))
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CONF="+conf)
 			out, err := cmd.CombinedOutput()
 			data, readErr := os.ReadFile(conf)
 			switch name {
-			case "live":
+			case "live", "no compose", "daemon down", "port in use":
+				if name != "live" && !strings.Contains(string(out), "the join token was not used") {
+					t.Fatalf("missing retry hint:\n%s", out)
+				}
 				if _, requested := os.Stat(conf + ".requested"); err == nil || !os.IsNotExist(requested) || !os.IsNotExist(readErr) {
-					t.Fatalf("live wg0 was not preserved: %v\n%s", err, out)
+					t.Fatalf("join was not stopped before the request: %v\n%s", err, out)
 				}
 				return
 			case "existing", "concurrent":
@@ -393,6 +413,20 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				}
 				if err != nil || !strings.Contains(string(data), "PrivateKey = k") {
 					t.Fatalf("clean response refused:\n%s", out)
+				}
+				// Docker must wait for wg0 at boot or the WG port bind fails.
+				unit, _ := os.ReadFile(filepath.Join(unitDir, "docker.service.d", "hpg-wg0.conf"))
+				if !strings.Contains(string(unit), "After=wg-quick@wg0.service") {
+					t.Fatalf("docker is not ordered after wg0: %q", unit)
+				}
+				stack, _ := os.ReadFile(filepath.Join(nodeDir, "docker-compose.yml"))
+				for _, want := range []string{
+					"caddy-proxy-manager-edge:", "healthcheck:", "max-size:", "/caddy-logs:/var/log/caddy", "/geoip:/data/geoip:ro",
+					`"host.docker.internal:172.18.0.1"`,
+				} {
+					if !strings.Contains(string(stack), want) {
+						t.Errorf("node compose lacks %s", want)
+					}
 				}
 				return
 			}
