@@ -32,6 +32,28 @@ func (h *AdminHandlers) wafScopeOK(ctx context.Context, sess *auth.Session, rout
 	return routeID <= 0 || h.scopeCheckRoute(ctx, sess, routeID)
 }
 
+// wafReadScope authorizes a read. Without a route it narrows f to the clients
+// the caller may see instead of refusing the page.
+func (h *AdminHandlers) wafReadScope(ctx context.Context, sess *auth.Session, f *wafevents.Filter) bool {
+	if h.wafScopeOK(ctx, sess, f.RouteID) {
+		return true
+	}
+	if f.RouteID != 0 {
+		return false
+	}
+	allowed, all, ok := h.adminClientScope(ctx, sess)
+	if !ok {
+		return false
+	}
+	if !all {
+		f.Scoped = true
+		for id := range allowed {
+			f.ClientIDs = append(f.ClientIDs, id)
+		}
+	}
+	return true
+}
+
 // wafFormRouteID reads the route_id form field. A negative ID is rejected: it
 // would pass the per-route scope check (unrestricted admins can access every
 // route) yet land in the global, all-routes branch downstream, sidestepping the
@@ -140,9 +162,7 @@ func (h *AdminHandlers) WafEvents(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.SessionFromContext(ctx)
 	f := parseWAFFilter(r)
 
-	// Scope: scoped admins must target a specific route they can access; the
-	// unfiltered "all routes" view is restricted to super_admin / single-admin.
-	if !h.wafScopeOK(ctx, sess, f.RouteID) {
+	if !h.wafReadScope(ctx, sess, &f) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -526,12 +546,13 @@ func (h *AdminHandlers) WafEventsJSON(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.SessionFromContext(ctx)
 
 	routeID, _ := strconv.ParseInt(r.URL.Query().Get("route_id"), 10, 64)
-	if !h.wafScopeOK(ctx, sess, routeID) {
+	f := wafevents.Filter{RouteID: routeID, Limit: 100}
+	if !h.wafReadScope(ctx, sess, &f) {
 		apiJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
 
-	entries, err := h.WAFEvents.Recent(ctx, routeID, 100)
+	entries, err := h.WAFEvents.Filtered(ctx, f)
 	if err != nil {
 		h.Logger.Warn("waf events json", "err", err)
 		apiJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
@@ -585,7 +606,7 @@ func (h *AdminHandlers) WafEventsExport(w http.ResponseWriter, r *http.Request) 
 	sess := middleware.SessionFromContext(ctx)
 
 	f := parseWAFFilter(r)
-	if !h.wafScopeOK(ctx, sess, f.RouteID) {
+	if !h.wafReadScope(ctx, sess, &f) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

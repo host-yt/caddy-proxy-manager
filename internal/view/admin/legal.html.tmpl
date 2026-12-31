@@ -9,7 +9,7 @@
       <div class="flex items-center justify-between">
         <h2 class="t-h3">
           /legal/{{.Slug}}
-          <a href="/legal/{{.Slug}}" target="_blank" class="t-small ml-2 hover:underline text-[rgb(var(--accent))]">view public →</a>
+          {{if .Body}}<a href="/legal/{{.Slug}}" target="_blank" class="t-small ml-2 hover:underline text-[rgb(var(--accent))]">view public →</a>{{end}}
         </h2>
         {{if .UpdatedAt}}<span class="r-pill r-pill-neutral">updated {{.UpdatedAt}}</span>{{end}}
       </div>

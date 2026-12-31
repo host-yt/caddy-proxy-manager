@@ -40,9 +40,11 @@
         <p class="t-h3 font-semibold">AI assistant not configured</p>
         <p class="mt-1 t-small">Add an API key in Settings to enable AI chat.</p>
       </div>
+      {{if .Can "/admin/settings"}}
       <a href="/admin/settings#ai" class="r-btn-primary">
         Open Settings - AI tab
       </a>
+      {{end}}
     </div>
     {{else}}
 

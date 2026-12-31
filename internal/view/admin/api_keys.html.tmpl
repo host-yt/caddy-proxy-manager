@@ -1,6 +1,6 @@
 {{define "api_keys"}}
 <div class="space-y-4">
-{{template "admin_account_tabs" "api_keys"}}
+{{template "admin_account_tabs" (dict "Tab" "api_keys" "Keys" (.Can "/admin/api-keys"))}}
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{T .Lang "nav.api_keys"}}</h1>

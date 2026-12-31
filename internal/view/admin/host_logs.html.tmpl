@@ -3,7 +3,7 @@
   <div class="r-page-head !mb-0">
     <div>
       <h1 class="t-h1">Access logs</h1>
-      {{if .Domain}}<p><a href="/admin/hosts/{{.RouteID}}/edit" class="hover:underline">{{.Domain}}</a></p>{{end}}
+      {{if .Domain}}<p>{{if .ReadOnly}}{{.Domain}}{{else}}<a href="/admin/hosts/{{.RouteID}}/edit" class="hover:underline">{{.Domain}}</a>{{end}}</p>{{end}}
     </div>
     <div class="r-page-actions">
       <!-- Live tail toggle -->

@@ -7,7 +7,7 @@
       <p class="break-all">{{.Email}} · ID: {{.ID}}</p>
     </div>
   </div>
-  {{if .UserID}}
+  {{if and .UserID (eq .Role "super_admin")}}
   <div class="r-page-actions">
     <form method="POST" action="/admin/users/{{.UserID}}/impersonate">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">

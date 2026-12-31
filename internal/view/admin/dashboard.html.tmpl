@@ -70,7 +70,7 @@
 
     {{if or .RecentEvents (not .Scoped)}}
     <section class="r-card r-card-flush">
-      <div class="r-card-head"><h2>{{T $lang "dash.activity"}}</h2><a href="/admin/audit" class="text-[13px] hover:underline" style="color:rgb(var(--muted))">{{T $lang "dash.view_all"}}</a></div>
+      <div class="r-card-head"><h2>{{T $lang "dash.activity"}}</h2>{{if .Can "/admin/audit"}}<a href="/admin/audit" class="text-[13px] hover:underline" style="color:rgb(var(--muted))">{{T $lang "dash.view_all"}}</a>{{end}}</div>
       {{if .RecentEvents}}
       <ul class="r-list">
         {{range .RecentEvents}}

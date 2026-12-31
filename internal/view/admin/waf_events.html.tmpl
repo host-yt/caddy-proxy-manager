@@ -9,7 +9,7 @@
     <div class="r-page-actions">
       <!-- Follows the route filter: a stale copy would delete events of every route. -->
       <div id="waf-clear">
-      {{if .CanClear}}
+      {{if and .CanClear (not .ReadOnly)}}
       <form method="POST" action="/admin/waf/events/clear" class="inline" data-confirm="Permanently delete {{if gt .Filter.RouteID 0}}this route's{{else}}ALL{{end}} WAF events? This cannot be undone.">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         {{if gt .Filter.RouteID 0}}<input type="hidden" name="route_id" value="{{.Filter.RouteID}}">{{end}}
@@ -159,7 +159,7 @@
               <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="waf-act-{{.ID}}">
                 {{icon "more"}}
               </button>
-              <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">
+              <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">{{if $.ReadOnly}}<span class="hpg-act-item t-muted">Read-only access</span>{{else if not (or .RouteID.Valid (eq $.Role "super_admin"))}}<span class="hpg-act-item t-muted">Super admin only: no host</span>{{else}}
                 {{if not .AcknowledgedAt.Valid}}
                 <form method="POST" action="/admin/waf/events/{{.ID}}/ack" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -179,7 +179,7 @@
                   {{if .RouteID.Valid}}<input type="hidden" name="route_id" value="{{.RouteID.Int64}}">{{end}}
                   <button type="submit" class="hpg-act-item" role="menuitem">Restore rule (delete suppression)</button>
                 </form>
-                {{end}}{{end}}{{end}}
+                {{end}}{{end}}{{end}}{{end}}
               </div>
             </td>
           </tr>
@@ -218,13 +218,13 @@
             <td class="whitespace-nowrap tnum" data-label="Expires">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}permanent{{end}}</td>
             <td class="font-mono tnum whitespace-nowrap" data-label="Created">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
             <td class="r-cell-end">
-              <form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="inline" data-confirm="Delete this suppression?">
+              {{if not $.ReadOnly}}<form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="inline" data-confirm="Delete this suppression?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 {{if .RouteID.Valid}}<input type="hidden" name="route_id" value="{{.RouteID.Int64}}">{{end}}
                 <button type="submit" class="r-btn-danger r-btn-sm cursor-pointer">
                   {{icon "trash"}}Delete
                 </button>
-              </form>
+              </form>{{end}}
             </td>
           </tr>
           {{end}}

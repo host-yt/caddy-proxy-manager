@@ -38,8 +38,8 @@
         <span class="hpg-lbl" style="color:rgb(var(--subtle))">{{icon "chevron-sort"}}</span>
       </summary>
       <div class="r-menu-panel is-start">
-        {{if .Data.Can "/admin/clients"}}<a href="/admin/clients" class="r-menu-item">{{icon "users"}}{{T $lang "shell.client_portals"}}</a>{{end}}
-        {{if .Data.Can "/admin/branding"}}<a href="/admin/branding" class="r-menu-item">{{icon "palette"}}{{T $lang "nav.branding"}}</a>{{end}}
+        {{if .Data.InMenu "/admin/clients"}}<a href="/admin/clients" class="r-menu-item">{{icon "users"}}{{T $lang "shell.client_portals"}}</a>{{end}}
+        {{if .Data.InMenu "/admin/branding"}}<a href="/admin/branding" class="r-menu-item">{{icon "palette"}}{{T $lang "nav.branding"}}</a>{{end}}
         <a href="/api-docs" target="_blank" rel="noopener" class="r-menu-item">{{icon "book"}}{{T $lang "shell.api_docs"}}</a>
       </div>
     </details>{{else}}<div class="hpg-brand">
@@ -72,8 +72,8 @@
       <div class="r-menu-panel">
         <div class="r-person px-2.5 py-2"><span class="r-avatar">{{firstRune .Data.Email}}</span><span class="min-w-0"><span class="block truncate font-medium">{{.Data.Email}}</span><span class="r-sub">{{if eq .Data.Role "super_admin"}}{{T $lang "shell.role_super"}}{{else if eq .Data.Role "support"}}{{T $lang "shell.role_support"}}{{else if eq .Data.Role "reseller"}}{{T $lang "shell.role_reseller"}}{{else}}{{T $lang "shell.role_admin"}}{{end}}</span></span></div>
         <div class="r-menu-sep"></div>
-        {{if $full}}<a href="/admin/account" class="r-menu-item">{{icon "user"}}{{T $lang "nav.account"}}</a>
-        <a href="/admin/2fa" class="r-menu-item">{{icon "shield"}}{{T $lang "shell.twofa"}}</a>{{end}}
+        <a href="/admin/account" class="r-menu-item">{{icon "user"}}{{T $lang "nav.account"}}</a>
+        <a href="/admin/2fa" class="r-menu-item">{{icon "shield"}}{{T $lang "shell.twofa"}}</a>
         <div class="r-menu-sep"></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.accent"}}</div>
         <div class="hpg-swatches"><a href="/theme/default" data-palette-pick="default" data-sw="default" class="hpg-swatch" title="Blue" aria-label="Blue"></a><a href="/theme/midnight" data-palette-pick="midnight" data-sw="midnight" class="hpg-swatch" title="Midnight" aria-label="Midnight"></a><a href="/theme/ocean" data-palette-pick="ocean" data-sw="ocean" class="hpg-swatch" title="Ocean" aria-label="Ocean"></a><a href="/theme/forest" data-palette-pick="forest" data-sw="forest" class="hpg-swatch" title="Forest" aria-label="Forest"></a><a href="/theme/violet" data-palette-pick="violet" data-sw="violet" class="hpg-swatch" title="Violet" aria-label="Violet"></a><a href="/theme/sunset" data-palette-pick="sunset" data-sw="sunset" class="hpg-swatch" title="Sunset" aria-label="Sunset"></a><a href="/theme/nord" data-palette-pick="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></a><a href="/theme/mono" data-palette-pick="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></a></div>

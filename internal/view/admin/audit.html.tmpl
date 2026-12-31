@@ -5,8 +5,10 @@
   </div>
   <div class="r-page-actions">
     <div id="audit-export" class="flex flex-wrap items-center gap-2">
+      {{if .Can "/admin/audit/export"}}
       <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=csv" class="r-btn-secondary">{{icon "download"}}Export CSV</a>
       <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=json" class="r-btn-secondary">{{icon "download"}}Export JSON</a>
+      {{end}}
     </div>
     {{if eq .Role "super_admin"}}
     <form method="POST" action="/admin/audit/clear" class="inline"

@@ -651,11 +651,14 @@ func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseW
 	})
 	h.Metrics.LoginEvent("success", via, mfa)
 	h.Metrics.SessionEvent("create")
-	dest := "/admin"
-	if c.Role == "client" {
-		dest = "/app"
+	http.Redirect(w, r, loginHome(c.Role), http.StatusSeeOther)
+}
+
+func loginHome(role string) string {
+	if home := middleware.RoleHome(role); home != "" {
+		return home
 	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	return "/admin"
 }
 
 // Check the credentials themselves because older accounts can have a stale flag.
@@ -2514,11 +2517,7 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"role": role, "ip": security.ClientIP(r)},
 	})
 
-	dest := "/admin"
-	if role == "client" {
-		dest = "/app"
-	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	http.Redirect(w, r, loginHome(role), http.StatusSeeOther)
 }
 
 // ssoJumpEmailRe and ssoJumpSigRe are pre-compiled for SSOJump validation.

@@ -295,6 +295,20 @@ startup and check SQLite integrations for 64-bit service IDs.
   a large history.
 - The user list is split into pages.
 - The country lookup cache no longer grows with every visitor address.
+- Support users land on the infrastructure map after sign-in instead of a 403
+  page, can open the WAF events they were already allowed to read, and can
+  manage their own account, 2FA, passkeys and linked sign-ins.
+- Menus and pages no longer show resellers, client-scoped admins and support
+  links or buttons that end in a 403.
+- **WAF events** opens from the menu for unrestricted admins and support.
+- The clients CSV export works on SQLite.
+- Resellers and client-scoped admins can save client filters.
+- Panel errors show a page with a way back instead of a line of plain text.
+- Opening the panel root of another role redirects to your own start page.
+- Result messages on **Settings** sections (instances, SSO jump, mTLS, custom
+  fields) are shown again.
+- List filters, sorting and paging survive row and bulk actions.
+- The client portal remembers the chosen palette after a reload.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save

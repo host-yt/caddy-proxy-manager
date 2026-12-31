@@ -379,6 +379,9 @@ type Filter struct {
 	To       time.Time
 	Limit    int
 	Offset   int // pagination offset; 0 = first page
+	// Scoped limits the result to routes owned by ClientIDs; none matches nothing.
+	Scoped    bool
+	ClientIDs []int64
 }
 
 // MaxExportRows is the hard cap for Filtered when Limit exceeds maxPerRoute.
@@ -390,6 +393,17 @@ func wafFilterWhere(f Filter) (string, []any) {
 	var conds []string
 	var args []any
 
+	if f.Scoped {
+		if len(f.ClientIDs) == 0 {
+			conds = append(conds, "1 = 0")
+		} else {
+			conds = append(conds, "route_id IN (SELECT sr.id FROM routes sr JOIN services ss ON ss.id = sr.service_id WHERE ss.client_id IN (?"+
+				strings.Repeat(",?", len(f.ClientIDs)-1)+"))")
+			for _, id := range f.ClientIDs {
+				args = append(args, id)
+			}
+		}
+	}
 	if f.RouteID > 0 {
 		conds = append(conds, "route_id = ?")
 		args = append(args, f.RouteID)

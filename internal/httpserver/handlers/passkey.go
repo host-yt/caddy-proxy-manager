@@ -562,11 +562,7 @@ func (h *PasskeyHandlers) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	h.Metrics.PasskeyOp("login", "success")
 	h.Metrics.LoginEvent("success", via, "passkey")
 	h.Metrics.SessionEvent("create")
-	dest := "/admin"
-	if role == "client" {
-		dest = "/app"
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"redirect": dest})
+	writeJSON(w, http.StatusOK, map[string]any{"redirect": loginHome(role)})
 }
 
 // ---- helpers ------------------------------------------------------------

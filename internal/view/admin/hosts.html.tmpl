@@ -111,8 +111,8 @@
       </tbody>
       {{else if or .Flat .Zone}}
       <tbody>
-        {{if .Flat}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" $.CFTrusted "Flat" true)}}{{end}}
-        {{else}}{{range .Zones}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" $.CFTrusted "Flat" false)}}{{end}}{{end}}{{end}}
+        {{if .Flat}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" (or $.CFTrusted (not ($.Can "/admin/settings"))) "WAF" ($.Can "/admin/waf") "Flat" true)}}{{end}}
+        {{else}}{{range .Zones}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" (or $.CFTrusted (not ($.Can "/admin/settings"))) "WAF" ($.Can "/admin/waf") "Flat" false)}}{{end}}{{end}}{{end}}
       </tbody>
       {{else}}
       {{range .Zones}}
@@ -132,7 +132,7 @@
             </div>
           </td>
         </tr>
-        {{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" $.CFTrusted "Flat" false)}}{{end}}
+        {{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Lang" $lang "CFTrusted" (or $.CFTrusted (not ($.Can "/admin/settings"))) "WAF" ($.Can "/admin/waf") "Flat" false)}}{{end}}
         {{if gt .Hidden 0}}
         <tr data-zone-more>
           <td colspan="6" class="text-center text-[13px]">
@@ -157,6 +157,8 @@
     </div>
   </section>
 
+  {{/* Host groups are shared by the whole platform. */}}
+  {{if not .Confined}}
   <details class="r-more">
     <summary>{{T $lang "hosts.groups"}} <small>{{len .Groups}}</small></summary>
     <div class="space-y-5">
@@ -195,6 +197,7 @@
       {{else}}<p class="t-small">{{T $lang "hosts.no_groups"}}</p>{{end}}
     </div>
   </details>
+  {{end}}
 
   <script nonce="{{.CSPNonce}}">
   (function(){
@@ -394,10 +397,10 @@
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                 {{T $.Lang "hosts.edit"}}
               </a>
-              <a href="/admin/waf?route_id={{.RouteID}}" class="hpg-act-item" role="menuitem">
+              {{if $.WAF}}<a href="/admin/waf?route_id={{.RouteID}}" class="hpg-act-item" role="menuitem">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 {{T $.Lang "hosts.waf_events"}}
-              </a>
+              </a>{{end}}
               <a href="https://{{.Domain}}" target="_blank" rel="noopener" class="hpg-act-item" role="menuitem">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                 {{T $.Lang "hosts.open_site"}}

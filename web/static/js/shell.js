@@ -98,11 +98,7 @@
   document.querySelectorAll('[data-palette]').forEach(function (b) {
     b.addEventListener('click', function () {
       remember(b.dataset.palette);
-      fetch('/app/settings/theme', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': document.querySelector('meta[name=csrf-token]').content },
-        body: 'theme=' + encodeURIComponent(b.dataset.palette)
-      }).catch(function () {});
+      fetch('/theme/' + encodeURIComponent(b.dataset.palette), { credentials: 'same-origin', redirect: 'manual' }).catch(function () {});
     });
   });
 })();

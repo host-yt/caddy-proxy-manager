@@ -5,7 +5,7 @@
     <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span><span>Node {{.NodeName}} ({{.NodeHost}})</span></p>
     {{if .CFProxied}}
     <p class="t-caption mt-1"><span class="r-pill r-pill-info">{{T .Lang "cf.badge"}}</span> {{T .Lang "cf.ssl"}}</p>
-    {{if not .CFTrusted}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">{{T .Lang "cf.trust_off"}} <a href="/admin/settings?tab=cloudflare" class="underline">{{T .Lang "cf.trust_link"}}</a></p>{{end}}
+    {{if and (not .CFTrusted) (.Can "/admin/settings")}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">{{T .Lang "cf.trust_off"}} <a href="/admin/settings?tab=cloudflare" class="underline">{{T .Lang "cf.trust_link"}}</a></p>{{end}}
     {{end}}
   </div>
   <div class="r-page-actions">
@@ -404,7 +404,7 @@
           <input id="f-wildcard_zone" type="text" name="wildcard_zone" value="{{.WildcardZone}}" list="hpg-wild-zones" placeholder="customer.com" class="r-input w-full">
           <datalist id="hpg-wild-zones">{{range .WildcardZones}}<option value="{{.}}">{{end}}</datalist>
           {{with index .FieldErrors "wildcard_zone"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
-          <p class="r-help mt-1">Zone must cover this domain. Add the provider credential under <a href="/admin/settings/dns-providers" class="text-[rgb(var(--accent))] hover:underline">DNS providers</a>, named exactly as the zone. Add alias <code>*.&lt;zone&gt;</code> on the Basics tab to route every subdomain here on one wildcard cert.</p>
+          <p class="r-help mt-1">Zone must cover this domain. Add the provider credential under {{if $.Can "/admin/settings/dns-providers"}}<a href="/admin/settings/dns-providers" class="text-[rgb(var(--accent))] hover:underline">DNS providers</a>{{else}}DNS providers{{end}}, named exactly as the zone. Add alias <code>*.&lt;zone&gt;</code> on the Basics tab to route every subdomain here on one wildcard cert.</p>
         </div>
         {{if .WildcardIssues}}
         <div role="status" class="rounded-lg p-3 t-caption" style="background:rgb(var(--surface-2))">
@@ -654,7 +654,7 @@ X-Authentik-Meta-Version</pre>
     <section data-pane="portal" class="hpg-pane hidden r-card space-y-5">
       <div>
         <h2 class="t-h2">Built-in access portal</h2>
-        <p class="r-help mt-1">Self-hosted login gate, an alternative to external SSO. Protected GET/HEAD page loads are gated by the panel's own verifier; unauthenticated users are redirected to a login form on this host. Members sign in with their normal email + password. Manage groups + members under <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Security &rarr; Access groups</a>.</p>
+        <p class="r-help mt-1">Self-hosted login gate, an alternative to external SSO. Protected GET/HEAD page loads are gated by the panel's own verifier; unauthenticated users are redirected to a login form on this host. Members sign in with their normal email + password. Manage groups + members under {{if $.Can "/admin/access-groups"}}<a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Security &rarr; Access groups</a>{{else}}Security &rarr; Access groups{{end}}.</p>
       </div>
       <label class="r-toggle">
         <input type="checkbox" name="portal_protect" value="1" id="portal_protect" {{if .PortalProtect}}checked{{end}}>
@@ -674,7 +674,7 @@ X-Authentik-Meta-Version</pre>
         </label>
         {{end}}
         {{else}}
-        <p class="t-caption text-muted">No access groups exist for this host's client yet. Create one under <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Access groups</a>.</p>
+        <p class="t-caption text-muted">No access groups exist for this host's client yet. Create one under {{if $.Can "/admin/access-groups"}}<a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Access groups</a>{{else}}Access groups{{end}}.</p>
         {{end}}
       </fieldset>
       <div>
@@ -976,7 +976,7 @@ X-Authentik-Meta-Version</pre>
         {{else if ne .GeoMode "off"}}
         <div class="mt-2 r-callout r-callout-warning">
           <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          GeoIP database not configured - geo filtering will have no effect. Configure in <a href="/admin/settings" class="underline font-medium">Settings &rarr; GeoIP</a>.
+          GeoIP database not configured - geo filtering will have no effect. Configure in {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="underline font-medium">Settings &rarr; GeoIP</a>{{else}}Settings &rarr; GeoIP{{end}}.
         </div>
         {{else}}
         <span class="block mt-1 t-caption text-muted">GeoIP not configured</span>
@@ -1222,7 +1222,7 @@ X-Authentik-Meta-Version</pre>
       <h2 class="t-h2">Mutual TLS (mTLS)</h2>
       {{if not .MTLSCAs}}
       <div class="r-callout r-callout-warning">{{icon "alert"}}
-          <span><strong>No certificate authorities yet.</strong> Create one under <a href="/admin/mtls" class="underline">mTLS authorities</a> before requiring client certificates.</span></div>
+          <span><strong>No certificate authorities yet.</strong> Create one under {{if $.Can "/admin/mtls"}}<a href="/admin/mtls" class="underline">mTLS authorities</a>{{else}}mTLS authorities{{end}} before requiring client certificates.</span></div>
       {{end}}
       <!-- mTLS status -->
       <div class="flex items-center gap-2">
@@ -1323,7 +1323,7 @@ X-Authentik-Meta-Version</pre>
           <button type="submit" form="add-mpr" class="r-btn-primary cursor-pointer shrink-0">Add rule</button>
         </div>
         {{else}}
-        <p class="t-caption text-[rgb(var(--warning))]">No roles defined for this CA yet. Add roles under <a href="/admin/mtls" class="underline">mTLS authorities</a>.</p>
+        <p class="t-caption text-[rgb(var(--warning))]">No roles defined for this CA yet. Add roles under {{if $.Can "/admin/mtls"}}<a href="/admin/mtls" class="underline">mTLS authorities</a>{{else}}mTLS authorities{{end}}.</p>
         {{end}}
       </div>
       {{end}}

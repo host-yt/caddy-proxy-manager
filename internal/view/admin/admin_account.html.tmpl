@@ -1,7 +1,7 @@
 {{define "admin_account"}}
 <div class="space-y-4 max-w-2xl">
   <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.account"}}</h1></div></div>
-  {{template "admin_account_tabs" "general"}}
+  {{template "admin_account_tabs" (dict "Tab" "general" "Keys" (.Can "/admin/api-keys"))}}
 
   <form method="POST" action="/admin/account" class="r-card space-y-5 text-sm">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -100,8 +100,8 @@
 
 {{define "admin_account_tabs"}}
 <nav class="r-tabs">
-  <a href="/admin/account" class="r-tab{{if eq . "general"}} is-active{{end}}">General</a>
-  <a href="/admin/2fa" class="r-tab{{if eq . "twofa"}} is-active{{end}}">Security (2FA)</a>
-  <a href="/admin/api-keys" class="r-tab{{if eq . "api_keys"}} is-active{{end}}">API keys</a>
+  <a href="/admin/account" class="r-tab{{if eq .Tab "general"}} is-active{{end}}">General</a>
+  <a href="/admin/2fa" class="r-tab{{if eq .Tab "twofa"}} is-active{{end}}">Security (2FA)</a>
+  {{if .Keys}}<a href="/admin/api-keys" class="r-tab{{if eq .Tab "api_keys"}} is-active{{end}}">API keys</a>{{end}}
 </nav>
 {{end}}

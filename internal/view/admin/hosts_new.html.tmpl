@@ -11,12 +11,16 @@
   <div class="r-card r-empty">
     <span class="r-empty-icon">{{icon "server"}}</span>
     <div><p class="t-h3">No Caddy nodes are ready yet</p><p class="t-small">A host needs at least one approved and enabled Caddy node to serve traffic.</p></div>
+    {{if .Confined}}
+    <p class="t-small">Your account has no node to place hosts on. Ask the platform administrator to assign one.</p>
+    {{else}}
     <ol class="ml-5 list-decimal space-y-1 text-left">
       <li>Add a node under <a href="/admin/nodes" class="underline">Caddy nodes</a> and install the agent on your server</li>
       <li>Approve and enable the node once it connects</li>
       <li>Come back here and add your host</li>
     </ol>
     <a href="/admin/nodes" class="r-btn-primary">Go to Caddy nodes</a>
+    {{end}}
   </div>
   {{else}}
   <form method="POST" action="/admin/hosts/new" class="space-y-8">
@@ -358,7 +362,7 @@
           var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || 'node IP');
           if (j.proxied){
             setPill(j.cf_trusted ? 'text-success' : 'text-warning', cfText.badge+'. '+cfText.ssl+(j.cf_trusted ? '' : ' '+cfText.off+' '));
-            if (!j.cf_trusted && out){
+            if (!j.cf_trusted && out && {{.Can "/admin/settings"}}){
               var a = document.createElement('a');
               a.href = '/admin/settings?tab=cloudflare'; a.className = 'underline'; a.textContent = cfText.link;
               out.appendChild(a);

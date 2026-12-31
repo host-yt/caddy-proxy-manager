@@ -9,8 +9,7 @@ type NavItem struct {
 	URL    string
 	Active bool
 
-	show     bool
-	confined bool // reachable by reseller-admins and restricted admins
+	show bool
 }
 
 // NavArea is one sidebar entry. Its pages are listed as tabs on the page.
@@ -39,52 +38,52 @@ var navPageAlias = map[string]string{
 func (d baseAdminData) Nav(page string) []NavArea {
 	f, super := d.Features, d.Role == "super_admin"
 	if d.Role == "support" {
-		return navAreas(page, false, []NavArea{
+		return d.navAreas(page, []NavArea{
 			{Key: "tunnels", Label: "nav.tunnels", Icon: "tunnel", Items: []NavItem{{Key: "tunnels", Label: "nav.tunnels", URL: "/admin/tunnels", show: true}}},
 			{Key: "map", Label: "nav.map", Icon: "map", Items: []NavItem{{Key: "map", Label: "nav.map", URL: "/admin/map", show: true}}},
 			{Key: "worldmap", Label: "nav.worldmap", Icon: "globe", Items: []NavItem{{Key: "worldmap", Label: "nav.worldmap", URL: "/admin/worldmap", show: true}}},
+			{Key: "security", Label: "nav.waf", Icon: "shield", Items: []NavItem{{Key: "waf_events", Label: "nav.waf", URL: "/admin/waf", show: f.WAF}}},
 		})
 	}
 	customers := f.Clients || f.Plans || f.Services
 	security := f.Users || f.WAF || f.Certs || f.Audit || f.ExternalAllowlist
 	platform := f.Backups || f.Settings || f.DNSProviders || f.NPMImport || super
-	return navAreas(page, d.Confined, []NavArea{
+	return d.navAreas(page, []NavArea{
 		{Key: "dashboard", Label: "nav.dashboard", Icon: "grid", Items: []NavItem{
-			{Key: "dashboard", Label: "nav.dashboard", URL: "/admin", show: true, confined: true},
+			{Key: "dashboard", Label: "nav.dashboard", URL: "/admin", show: true},
 		}},
 		{Key: "hosts", Label: "nav.hosts", Icon: "globe", Count: d.FailedHosts, Items: []NavItem{
-			{Key: "hosts", Label: "nav.hosts", URL: "/admin/hosts", show: f.Hosts, confined: true},
-			{Key: "streams", Label: "nav.streams", URL: "/admin/streams", show: f.Streams, confined: true},
+			{Key: "hosts", Label: "nav.hosts", URL: "/admin/hosts", show: f.Hosts},
+			{Key: "streams", Label: "nav.streams", URL: "/admin/streams", show: f.Streams},
 			{Key: "certs", Label: "nav.certs", URL: "/admin/certs", show: f.Certs},
 		}},
 		{Key: "clients", Label: "nav.clients", Icon: "users", Items: []NavItem{
-			{Key: "clients", Label: "nav.clients", URL: "/admin/clients", show: f.Clients, confined: true},
-			{Key: "services", Label: "nav.services", URL: "/admin/services", show: f.Services, confined: true},
-			{Key: "plans", Label: "nav.plans", URL: "/admin/plans", show: f.Plans, confined: true},
-			{Key: "servers", Label: "nav.servers", URL: "/admin/servers", show: f.Services, confined: true},
-			{Key: "resellers", Label: "nav.resellers", URL: "/admin/resellers", show: customers && super},
+			{Key: "clients", Label: "nav.clients", URL: "/admin/clients", show: f.Clients},
+			{Key: "services", Label: "nav.services", URL: "/admin/services", show: f.Services},
+			{Key: "plans", Label: "nav.plans", URL: "/admin/plans", show: f.Plans},
+			{Key: "servers", Label: "nav.servers", URL: "/admin/servers", show: f.Services},
+			{Key: "resellers", Label: "nav.resellers", URL: "/admin/resellers", show: customers},
 		}},
 		{Key: "tunnels", Label: "nav.tunnels", Icon: "tunnel", Items: []NavItem{
-			{Key: "tunnels", Label: "nav.tunnels", URL: "/admin/tunnels", show: f.Tunnels, confined: true},
+			{Key: "tunnels", Label: "nav.tunnels", URL: "/admin/tunnels", show: f.Tunnels},
 		}},
 		{Key: "nodes", Label: "nav.nodes_short", Icon: "server", Count: d.PendingNodes, Items: []NavItem{
 			{Key: "nodes", Label: "nav.nodes", URL: "/admin/nodes", show: f.Nodes},
 			{Key: "node_groups", Label: "nav.node_groups", URL: "/admin/node-groups", show: f.Nodes},
 		}},
 		{Key: "security", Label: "nav.security", Icon: "shield", Items: []NavItem{
-			// The fleet-wide WAF and mTLS pages answer 403 to everybody else.
-			{Key: "waf_events", Label: "nav.waf", URL: "/admin/waf", show: f.WAF && super},
+			{Key: "waf_events", Label: "nav.waf", URL: "/admin/waf", show: f.WAF},
 			{Key: "access_groups", Label: "nav.access_groups", URL: "/admin/access-groups", show: security},
-			{Key: "mtls", Label: "nav.mtls", URL: "/admin/mtls", show: f.Certs && super},
+			{Key: "mtls", Label: "nav.mtls", URL: "/admin/mtls", show: f.Certs},
 			{Key: "external_allowlist", Label: "nav.external_allowlist", URL: "/admin/settings/external-allowlist", show: f.ExternalAllowlist},
 			{Key: "users", Label: "nav.users", URL: "/admin/users", show: f.Users},
 			{Key: "audit", Label: "nav.audit", URL: "/admin/audit", show: f.Audit},
-			{Key: "legacy_aliases", Label: "nav.legacy_aliases", URL: "/admin/legacy-aliases", show: security && super},
+			{Key: "legacy_aliases", Label: "nav.legacy_aliases", URL: "/admin/legacy-aliases", show: security},
 		}},
 		{Key: "insights", Label: "nav.insights", Icon: "chart", Items: []NavItem{
 			{Key: "stats", Label: "nav.stats", URL: "/admin/stats", show: f.Stats},
-			{Key: "map", Label: "nav.map", URL: "/admin/map", show: f.Map, confined: true},
-			{Key: "worldmap", Label: "nav.worldmap", URL: "/admin/worldmap", show: f.Map, confined: true},
+			{Key: "map", Label: "nav.map", URL: "/admin/map", show: f.Map},
+			{Key: "worldmap", Label: "nav.worldmap", URL: "/admin/worldmap", show: f.Map},
 			{Key: "alerts", Label: "nav.alerts", URL: "/admin/alerts", show: f.Alerts},
 			{Key: "webhooks", Label: "nav.webhooks", URL: "/admin/webhooks", show: f.Stats || f.Alerts},
 		}},
@@ -101,8 +100,9 @@ func (d baseAdminData) Nav(page string) []NavArea {
 }
 
 // navAreas drops what the admin may not open and marks the current page. An
-// area opens on its first permitted page.
-func navAreas(page string, confined bool, all []NavArea) []NavArea {
+// area opens on its first permitted page. Role limits come only from the
+// router's allow-lists (see Can), so the menu and the router can not disagree.
+func (d baseAdminData) navAreas(page string, all []NavArea) []NavArea {
 	key := page
 	if parent, ok := navPageAlias[page]; ok {
 		key = parent
@@ -110,7 +110,7 @@ func navAreas(page string, confined bool, all []NavArea) []NavArea {
 	out := make([]NavArea, 0, len(all))
 	for _, a := range all {
 		a.Items = slices.DeleteFunc(a.Items, func(i NavItem) bool {
-			return !i.show || (confined && !i.confined)
+			return !i.show || !d.Can(i.URL)
 		})
 		if len(a.Items) == 0 {
 			continue
@@ -140,8 +140,8 @@ func (d baseAdminData) AreaTabs(page string) []NavItem {
 	return nil
 }
 
-// Can reports whether the admin has a link to url anywhere in the menu.
-func (d baseAdminData) Can(url string) bool {
+// InMenu reports whether the admin has a link to url anywhere in the menu.
+func (d baseAdminData) InMenu(url string) bool {
 	for _, a := range d.Nav("") {
 		for _, i := range a.Items {
 			if i.URL == url {
