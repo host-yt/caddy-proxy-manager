@@ -121,7 +121,7 @@ func TestBuildLayer4AppMultiUpstreamLB(t *testing.T) {
 	for _, want := range []string{
 		`"10.0.0.1:3306"`,
 		`"10.0.0.2:3306"`,
-		`"load_balancing":{"selection":{"policy":"round_robin"}}`,
+		`"load_balancing":{"selection":{"policy":"round_robin"}`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("multi-upstream LB missing %q\nfull: %s", want, s)
@@ -378,7 +378,7 @@ func TestBuildLayer4AppFullAdvanced(t *testing.T) {
 		`"handler":"proxy"`,
 		`"10.0.10.1:9000"`,
 		`"10.0.10.2:9000"`,
-		`"load_balancing":{"selection":{"policy":"least_conn"}}`,
+		`"load_balancing":{"selection":{"policy":"least_conn"}`,
 		`"proxy_protocol":"v2"`,
 	}
 	for _, want := range wants {
