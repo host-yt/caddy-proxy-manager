@@ -1,6 +1,8 @@
 package i18n
 
 // Messages of the "server recover-admin" command.
+//
+//nolint:gosec,misspell // UI text about passwords, half of it Polish.
 func init() {
 	register(map[string]string{
 		"recover.usage": `Reset the password and second factors of a locked-out administrator.
@@ -40,10 +42,10 @@ Options:
 		"recover.password":       "The new password is on standard output and will not be shown again.",
 		"recover.print_failed":   "The password was changed but could not be printed. Run the command again to set another one.",
 		"recover.siem":           "The audit entry is saved, but sending it to AUDIT_SIEM_WEBHOOK failed.",
-		"recover.change":         "Sign in, change this password on the Users page and set up a second factor again.",
+		"recover.change":         "Sign in, change this password on the Users page and set up a second factor again. Restricted admins cannot open that page: run the command again with --password-stdin to choose the password.",
 		"recover.exec":           "Run this command with 'docker compose exec'. Docker can keep the output of 'run' containers in its logs.",
 		"recover.wait":           "Failed sign-in counters expire within 15 minutes. The panel can use the old 2FA status for up to a minute.",
-		"recover.slave":          "Warning: HPG_SLAVE=1, this panel is read-only and instance sync does not copy accounts. Run the command on the master, where you can also change the password and set up 2FA.",
+		"recover.slave":          "Warning: HPG_SLAVE=1, this panel is read-only. Recovery changes the database this instance uses. If the master uses the same database, sign in there to change the password and set up 2FA.",
 	}, map[string]string{
 		"recover.usage": `Ustawia nowe hasło i usuwa drugi składnik administratora, który stracił dostęp.
 
@@ -82,9 +84,9 @@ Opcje:
 		"recover.password":       "Nowe hasło jest na standardowym wyjściu i nie zostanie pokazane ponownie.",
 		"recover.print_failed":   "Hasło zmieniono, ale nie udało się go wypisać. Uruchom polecenie jeszcze raz, aby ustawić kolejne.",
 		"recover.siem":           "Wpis audytu jest zapisany, ale nie udało się go wysłać na AUDIT_SIEM_WEBHOOK.",
-		"recover.change":         "Zaloguj się, zmień to hasło na stronie Użytkownicy i ponownie skonfiguruj drugi składnik.",
+		"recover.change":         "Zaloguj się, zmień to hasło na stronie Użytkownicy i ponownie skonfiguruj drugi składnik. Administrator z ograniczonym dostępem nie otworzy tej strony: uruchom polecenie ponownie z --password-stdin, aby podać własne hasło.",
 		"recover.exec":           "Uruchamiaj to polecenie przez 'docker compose exec'. Wyjście kontenerów z 'run' może zostać w logach Dockera.",
 		"recover.wait":           "Liczniki nieudanych logowań wygasają w ciągu 15 minut. Panel może przez maksymalnie minutę używać starego stanu 2FA.",
-		"recover.slave":          "Uwaga: HPG_SLAVE=1, ten panel jest tylko do odczytu, a synchronizacja instancji nie kopiuje kont. Uruchom polecenie na instancji głównej, tam też zmienisz hasło i skonfigurujesz 2FA.",
+		"recover.slave":          "Uwaga: HPG_SLAVE=1, ten panel jest tylko do odczytu. Odzyskiwanie zmienia bazę, z której korzysta ta instancja. Jeśli instancja główna używa tej samej bazy, zaloguj się tam, aby zmienić hasło i skonfigurować 2FA.",
 	})
 }

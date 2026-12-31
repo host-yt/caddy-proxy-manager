@@ -39,10 +39,10 @@ func onBothDatabases(t *testing.T, fn func(t *testing.T, db *sql.DB)) {
 	})
 	t.Run("mysql", func(t *testing.T) {
 		db := openTestDBHandlers(t)
-		defer db.Close()
 		prev := store.Driver()
 		store.SetDriver("mysql")
-		defer store.SetDriver(prev)
+		// Not defer: the seeded rows are deleted in cleanups, which run later.
+		t.Cleanup(func() { _ = db.Close(); store.SetDriver(prev) })
 		fn(t, db)
 	})
 }
@@ -70,11 +70,16 @@ func seedRecoveryUser(t *testing.T, db *sql.DB, role string, active bool) (int64
 		VALUES (?, 'old', 0, ?, 'Name', ?, 1, 's', 'e', 1, 'p', ?, 3, 1, 'h', ?, 1, 'h', ?, 1)`,
 		email, role, active, exp, exp, exp)
 	t.Cleanup(func() {
-		_, _ = db.Exec("DELETE FROM audit_log WHERE entity = 'user' AND entity_id = ?", itoa64(uid))
-		for _, table := range []string{"recovery_codes", "webauthn_credentials", "oauth_identities", "api_keys", "password_resets"} {
-			_, _ = db.Exec("DELETE FROM "+table+" WHERE user_id = ?", uid)
+		del := func(q string, arg any) {
+			if _, err := db.Exec(q, arg); err != nil {
+				t.Errorf("cleanup: %v", err)
+			}
 		}
-		_, _ = db.Exec("DELETE FROM users WHERE id = ?", uid)
+		del("DELETE FROM audit_log WHERE entity = 'user' AND entity_id = ?", itoa64(uid))
+		for _, table := range []string{"recovery_codes", "webauthn_credentials", "oauth_identities", "api_keys", "password_resets"} {
+			del("DELETE FROM "+table+" WHERE user_id = ?", uid)
+		}
+		del("DELETE FROM users WHERE id = ?", uid)
 	})
 	mustExec(t, db, "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, 'x')", uid)
 	mustExec(t, db, "INSERT INTO webauthn_credentials (user_id, credential_id, public_key) VALUES (?, ?, 'k')", uid, tag)
@@ -87,8 +92,7 @@ func seedRecoveryUser(t *testing.T, db *sql.DB, role string, active bool) (int64
 // recoverySnapshot captures everything recovery may change for one account.
 func recoverySnapshot(t *testing.T, db *sql.DB, uid int64) string {
 	t.Helper()
-	var out []string
-	for _, q := range []string{
+	queries := []string{
 		`SELECT CONCAT_WS('|', email, password_hash, password_set, role, is_active, is_restricted, totp_enabled,
 			totp_secret, totp_secret_enc, totp_pending_secret, totp_pending_attempts, totp_pending_exp IS NULL,
 			sms_otp_enabled, sms_otp_pending_hash, sms_otp_pending_exp IS NULL,
@@ -99,7 +103,9 @@ func recoverySnapshot(t *testing.T, db *sql.DB, uid int64) string {
 		"SELECT COUNT(*) FROM oauth_identities WHERE user_id = ?",
 		"SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL AND user_id = ?",
 		"SELECT COUNT(*) FROM password_resets WHERE used_at IS NULL AND user_id = ?",
-	} {
+	}
+	out := make([]string, 0, len(queries))
+	for _, q := range queries {
 		var v string
 		if err := db.QueryRow(q, uid).Scan(&v); err != nil {
 			t.Fatalf("%s: %v", q, err)

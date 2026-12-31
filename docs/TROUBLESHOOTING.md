@@ -560,8 +560,13 @@ second factor again. Notes:
 - The command uses the database saved by the install wizard and never runs
   migrations. If it reports a missing column, start the panel once on the same
   version first.
-- On an instance with `HPG_SLAVE=1` the panel is read-only and instance sync
-  does not copy accounts. Run the command on the master.
+- On an instance with `HPG_SLAVE=1` the panel is read-only, so you cannot
+  change the password or enroll a factor there. Recovery changes the database
+  this instance uses, instance sync does not copy accounts. If the master uses
+  the same database, sign in on the master.
+- Changing the password on the **Users** page removes passkeys. Change it
+  before you add one, or enroll TOTP first when 2FA is mandatory. Restricted
+  admins cannot open that page: use `--password-stdin` for their own password.
 
 ### REQUIRE_ADMIN_2FA enforcement locked everyone out
 
