@@ -223,7 +223,7 @@ func TestDedupeKeyNoLabels(t *testing.T) {
 func TestKnownRuleIDs(t *testing.T) {
 	expected := []string{
 		"node_offline", "route_failed", "cert_failing", "wg_tunnel_stale",
-		"db_pool_saturated", "drill_stale", "wg_key_not_fetched",
+		"db_pool_saturated", "drill_stale", "backup_failed", "wg_key_not_fetched",
 		"manual_cert_expiry", "high_error_rate", "waf_attack_surge",
 	}
 	ids := KnownRuleIDs()

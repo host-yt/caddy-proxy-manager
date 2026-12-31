@@ -302,6 +302,27 @@ The full and Portainer stacks default these to match their bundled edge image; L
 |---|---|---|
 | `AUDIT_SIEM_WEBHOOK` | - | URL to POST each audit event as JSON. RFC1918 and loopback targets are blocked (SSRF guard). Fire-and-forget. |
 
+### Alert recipients (optional)
+
+Set recipients in **Settings -> Alerts** (super admin only). A value saved
+there overrides the variable; an empty field falls back to it. Changes apply
+from the next check without a restart.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALERT_ADMIN_EMAIL` | first active super admin | Address for alert e-mails. Needs SMTP. |
+| `ALERT_ADMIN_PHONE` | - | E.164 number for alert SMS. Needs an SMS gateway. |
+| `ALERT_TELEGRAM_CHAT_ID` | - | Chat ID or `@channelname`. |
+| `ALERT_TELEGRAM_BOT_TOKEN` | - | Bot token from @BotFather. In the panel it is stored encrypted and never shown. |
+
+**Send a test alert** uses the saved settings and shows the result for each
+channel. Webhooks show `queued`, because they are delivered in the background.
+
+A failed backup or verification sends one `backup_failed` alert for that job. A
+later successful run of the same kind to the same destination silences an
+alert that was not sent yet. Webhook endpoints subscribed to all events receive
+both `backup.failed` and `alert.fired` for a failed backup.
+
 ---
 
 ## 4. Install wizard walkthrough

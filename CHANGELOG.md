@@ -446,6 +446,13 @@ startup and check SQLite integrations for 64-bit service IDs.
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
   expiry and has not been renewed.
+- **Settings -> Alerts** sets where alerts go: e-mail, SMS number and Telegram
+  chat and bot. Saved values override `ALERT_ADMIN_EMAIL`, `ALERT_ADMIN_PHONE`,
+  `ALERT_TELEGRAM_CHAT_ID` and `ALERT_TELEGRAM_BOT_TOKEN` without a restart.
+  Only a super admin can see or change them.
+- The test alert waits for the result and shows it for every channel.
+- New `backup_failed` alert: one critical alert for each failed backup or
+  verification, including runs interrupted by a restart.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped
   by domain, lists filter while you type, dropdowns are searchable, countries
   show flags, and the tables fit phone screens better.

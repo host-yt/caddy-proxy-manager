@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -23,75 +24,44 @@ import (
 // "alert.*" or "*" match it.
 const eventAlertFired = "alert.fired"
 
-// dispatch records the alert in alert_log and fans out to webhook/mail/sms
-// unless the rule+label dedupe key is still within its cooldown window.
+// dispatch records the alert in alert_log and fans out to webhook/mail/sms/
+// Telegram unless the rule+label dedupe key is still within its cooldown window.
 func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Alert) {
 	key := dedupeKey(a)
 
 	// Cooldown: suppress if the same dedupe key fired within the window.
 	// COUNT, not MAX(fired_at): SQLite returns aggregates as text, which Go 1.27
 	// no longer scans into time.Time, and a failed read must not bypass the cooldown.
+	q, args := `SELECT COUNT(*) FROM alert_log WHERE dedupe_key = ?`, []any{key}
+	if !a.once {
+		q += ` AND fired_at > (` + store.DateSubParam("SECOND") + `)`
+		args = append(args, cfg.CooldownSeconds)
+	}
 	var recent int
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM alert_log
-		  WHERE dedupe_key = ? AND fired_at > (`+store.DateSubParam("SECOND")+`)`,
-		key, cfg.CooldownSeconds).Scan(&recent); err != nil {
-		if e.Logger != nil {
-			e.Logger.Warn("alert cooldown check failed; not sending", "rule", a.RuleID, "err", err)
-		}
+	if err := db.QueryRowContext(ctx, q, args...).Scan(&recent); err != nil {
+		e.warn("alert cooldown check failed; not sending", "rule", a.RuleID, "err", err)
 		return
 	}
-	if recent > 0 && a.RuleID != "test_fire" {
+	if recent > 0 {
 		return
 	}
 
 	// Log first so the row always lands even if a fanout channel fails.
-	labelsJSON, _ := json.Marshal(a.Labels)
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO alert_log (rule_id, severity, title, detail, labels_json, dedupe_key, fired_at)
-		 VALUES (?, ?, ?, ?, ?, ?, `+store.Now()+`)`,
-		a.RuleID, string(a.Severity), a.Title, a.Detail, string(labelsJSON), key); err != nil {
-		if e.Logger != nil {
-			e.Logger.Warn("alert log insert failed", "rule", a.RuleID, "err", err)
-		}
+	if err := e.record(ctx, db, a, key); err != nil {
+		e.warn("alert log insert failed", "rule", a.RuleID, "err", err)
 		return // do not fan out if we could not record - avoids un-deduped repeat
 	}
 	// Mark only once recorded, so a failed insert leaves the rule free to retry.
 	if a.RuleID == "wg_key_not_fetched" {
 		if _, err := db.ExecContext(ctx,
-			`UPDATE customer_wg_peer SET rotation_alert_sent_at=`+store.Now()+` WHERE id=?`, a.Labels["peer_id"]); err != nil && e.Logger != nil {
-			e.Logger.Warn("wg rotation alert mark failed", "peer", a.Labels["peer_id"], "err", err)
+			`UPDATE customer_wg_peer SET rotation_alert_sent_at=`+store.Now()+` WHERE id=?`, a.Labels["peer_id"]); err != nil {
+			e.warn("wg rotation alert mark failed", "peer", a.Labels["peer_id"], "err", err)
 		}
 	}
 
-	if e.Metrics != nil {
-		e.Metrics.AlertFired(a.RuleID, string(a.Severity))
-	}
-
-	if e.Webhooks != nil {
-		e.Webhooks.Emit(ctx, eventAlertFired, map[string]any{
-			"rule_id":  a.RuleID,
-			"severity": string(a.Severity),
-			"title":    a.Title,
-			"detail":   a.Detail,
-			"labels":   a.Labels,
-		})
-	}
-	if e.Mailer != nil {
-		if to := e.resolveAdminEmail(ctx, db, cfg); to != "" {
-			if err := e.Mailer.Send(ctx, to, "[HPG Alert] "+a.Title, "alert", map[string]any{"Alert": a}); err != nil && e.Logger != nil {
-				e.Logger.Warn("alert email failed", "rule", a.RuleID, "err", err)
-			}
-		}
-	}
-	if e.SMS != nil && cfg.AdminPhone != "" {
-		if err := e.SMS.Send(ctx, cfg.AdminPhone, "[HPG] "+a.Title+": "+a.Detail); err != nil && e.Logger != nil {
-			e.Logger.Warn("alert sms failed", "rule", a.RuleID, "err", err)
-		}
-	}
-	if cfg.TelegramBotToken != "" && cfg.TelegramChatID != "" {
-		if err := sendTelegram(ctx, cfg.TelegramBotToken, cfg.TelegramChatID, telegramText(a)); err != nil && e.Logger != nil {
-			e.Logger.Warn("telegram alert failed", "rule", a.RuleID, "err", err)
+	for _, r := range e.fanout(ctx, db, cfg, a) {
+		if r.Status == StatusFailed || r.Reason != "" {
+			e.warn("alert not delivered", "rule", a.RuleID, "channel", r.Channel, "status", r.Status, "reason", r.Reason)
 		}
 	}
 
@@ -103,6 +73,21 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 			}
 		}
 	}
+}
+
+// record writes the alert_log row and counts the alert.
+func (e *Evaluator) record(ctx context.Context, db *sql.DB, a Alert, key string) error {
+	labelsJSON, _ := json.Marshal(a.Labels)
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO alert_log (rule_id, severity, title, detail, labels_json, dedupe_key, fired_at)
+		 VALUES (?, ?, ?, ?, ?, ?, `+store.Now()+`)`,
+		a.RuleID, string(a.Severity), a.Title, a.Detail, string(labelsJSON), key); err != nil {
+		return err
+	}
+	if e.Metrics != nil {
+		e.Metrics.AlertFired(a.RuleID, string(a.Severity))
+	}
+	return nil
 }
 
 // resolveAdminEmail returns the configured override or the first active
@@ -119,16 +104,23 @@ func (e *Evaluator) resolveAdminEmail(ctx context.Context, db *sql.DB, cfg Confi
 	return email
 }
 
-// TestFire dispatches a one-off alert bypassing cooldown deduplication.
-func (e *Evaluator) TestFire(ctx context.Context, a Alert) {
-	if e.DB == nil {
-		return
+// TestFire sends a one-off alert now and reports what each channel did. It
+// bypasses the cooldown and never triggers failover.
+func (e *Evaluator) TestFire(ctx context.Context, a Alert) ([]ChannelResult, error) {
+	var db *sql.DB
+	if e.DB != nil {
+		db = e.DB()
 	}
-	db := e.DB()
 	if db == nil {
-		return
+		return nil, errors.New("database not connected")
 	}
-	go e.dispatch(context.Background(), db, e.mergedCfg(ctx, db), a)
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	cfg := e.mergedCfg(ctx, db)
+	if err := e.record(ctx, db, a, dedupeKey(a)); err != nil {
+		e.warn("alert log insert failed", "rule", a.RuleID, "err", err)
+	}
+	return e.fanout(ctx, db, cfg, a), nil
 }
 
 // pruneLog bounds table size by dropping rows past the retention window.
@@ -164,7 +156,8 @@ func sendTelegram(ctx context.Context, token, chatID, text string) error {
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		// The parse error quotes the URL, which carries the bot token.
+		return errors.New("telegram: invalid bot token")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -178,6 +171,13 @@ func sendTelegram(ctx context.Context, token, chatID, text string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		var reply struct {
+			Description string `json:"description"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&reply)
+		if reply.Description != "" {
+			return fmt.Errorf("telegram: HTTP %d: %s", resp.StatusCode, strings.ReplaceAll(reply.Description, token, "[redacted]"))
+		}
 		return fmt.Errorf("telegram: HTTP %d", resp.StatusCode)
 	}
 	return nil
@@ -197,6 +197,10 @@ func dedupeKey(a Alert) string {
 			key += "|route_binding=" + a.routeBinding
 		}
 		return key
+	}
+	// Renaming the destination must not repeat an alert already sent.
+	if a.RuleID == "backup_failed" {
+		return a.RuleID + "|job_id=" + a.Labels["job_id"]
 	}
 	keys := make([]string, 0, len(a.Labels))
 	for k := range a.Labels {

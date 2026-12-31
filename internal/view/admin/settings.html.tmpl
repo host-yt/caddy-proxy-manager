@@ -1337,6 +1337,51 @@
         <button type="submit" form="form-alerts" class="r-btn-primary cursor-pointer">{{T $.Lang "st.save_thresholds"}}</button>
       </div>
     </form>
+
+    {{if eq .Role "super_admin"}}
+    <!-- Alert recipients -->
+    <div class="mt-6 border-t border-[rgb(var(--border))] pt-6">
+      <h3 class="t-h4 mb-1">{{T $.Lang "alch.title"}}</h3>
+      <p class="t-small mb-4">{{T $.Lang "alch.intro"}}</p>
+      <form autocomplete="off" method="POST" action="/admin/settings/alert-channels" id="form-alert-channels" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <div>
+          <label class="r-label mb-1.5" for="f-alch-email">{{T $.Lang "alch.email"}}</label>
+          <input id="f-alch-email" name="admin_email" type="email" maxlength="254" value="{{.AlertChannels.Email}}" autocomplete="off" class="r-input">
+          {{with .AlertChannels.EnvEmail}}<p class="t-caption mt-1">{{T $.Lang "alch.from_env"}} <code class="text-xs break-all">{{.}}</code></p>{{end}}
+          <p class="t-caption mt-1">{{T $.Lang "alch.email_hint"}}</p>
+        </div>
+        <div>
+          <label class="r-label mb-1.5" for="f-alch-phone">{{T $.Lang "alch.phone"}}</label>
+          <input id="f-alch-phone" name="admin_phone" type="tel" maxlength="16" value="{{.AlertChannels.Phone}}" autocomplete="off" class="r-input tabular-nums">
+          {{with .AlertChannels.EnvPhone}}<p class="t-caption mt-1">{{T $.Lang "alch.from_env"}} <code class="text-xs break-all">{{.}}</code></p>{{end}}
+          <p class="t-caption mt-1">{{T $.Lang "alch.phone_hint"}}</p>
+        </div>
+        <div>
+          <label class="r-label mb-1.5" for="f-alch-chat">{{T $.Lang "alch.chat"}}</label>
+          <input id="f-alch-chat" name="telegram_chat_id" type="text" maxlength="33" value="{{.AlertChannels.ChatID}}" autocomplete="off" class="r-input">
+          {{with .AlertChannels.EnvChatID}}<p class="t-caption mt-1">{{T $.Lang "alch.from_env"}} <code class="text-xs break-all">{{.}}</code></p>{{end}}
+          <p class="t-caption mt-1">{{T $.Lang "alch.chat_hint"}}</p>
+        </div>
+        <div>
+          <label class="r-label mb-1.5" for="f-alch-token">{{T $.Lang "alch.token"}} {{if .AlertChannels.TokenSaved}}<span class="r-pill r-pill-success" style="font-size:.6rem">{{T $.Lang "st.configured"}}</span>{{end}}</label>
+          <input id="f-alch-token" name="telegram_bot_token" type="password" {{if .AlertChannels.TokenSaved}}placeholder="{{T $.Lang "st.keep_current"}}" {{end}}autocomplete="new-password" class="r-input">
+          {{if .AlertChannels.TokenFromEnv}}<p class="t-caption mt-1">{{T $.Lang "alch.token_from_env"}}</p>{{end}}
+          <p class="t-caption mt-1">{{T $.Lang "alch.token_hint"}}</p>
+          {{if .AlertChannels.TokenSaved}}<label class="r-toggle mt-1 text-xs text-[rgb(var(--danger))]"><input type="checkbox" name="telegram_bot_token_clear" value="1"><span></span>{{T $.Lang "alch.token_clear"}}</label>{{end}}
+        </div>
+        <div class="sm:col-span-2 flex justify-end">
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "alch.save"}}</button>
+        </div>
+      </form>
+      <form method="POST" action="/admin/alerts/test-fire" class="mt-4 flex flex-wrap items-center gap-3">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="hidden" name="from" value="settings">
+        <button type="submit" class="r-btn-secondary cursor-pointer">{{T $.Lang "alch.test"}}</button>
+        <p class="t-caption">{{T $.Lang "alch.test_hint"}}</p>
+      </form>
+    </div>
+    {{end}}
   </section>
 
   <!-- ── GeoIP ─────────────────────────────────────────────── -->

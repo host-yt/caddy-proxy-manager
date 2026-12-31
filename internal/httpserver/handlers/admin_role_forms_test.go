@@ -73,6 +73,7 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 		"/admin/settings/database/tls":          h.SettingsDatabaseEnableTLS,
 		"/admin/settings/failover":              h.SettingsFailover,
 		"/admin/settings/alert":                 h.SettingsAlert,
+		"/admin/settings/alert-channels":        h.SettingsAlertChannels,
 		"/admin/settings/geoip":                 h.SettingsGeoIP,
 		"/admin/settings/geoip/refresh":         h.SettingsGeoIPRefresh,
 		"/admin/settings/sms":                   h.SettingsSMS,
