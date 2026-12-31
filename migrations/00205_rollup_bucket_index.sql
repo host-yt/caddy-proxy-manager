@@ -2,6 +2,8 @@
 -- +goose StatementBegin
 -- Dashboards read the last day or week across all routes. The primary key
 -- starts with route_id, so each view scanned the whole traffic history.
+-- Covering: without the counters each row costs a random read, which is slower
+-- than the scan on a table larger than the buffer pool.
 DROP PROCEDURE IF EXISTS hpg_mig205_up;
 CREATE PROCEDURE hpg_mig205_up()
 BEGIN
