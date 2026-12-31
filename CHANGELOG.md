@@ -239,6 +239,11 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- Admins who are not super admins no longer see forms and buttons the panel
+  refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
+  settings, global access groups, test alert, impersonate); they can now name
+  the owning client when creating an access group, and must link a manual
+  certificate to a route.
 - With the panel set to Polish, page titles in the top bar, the dashboard
   "needs attention" list and the node detail header and summary cards are now
   translated.

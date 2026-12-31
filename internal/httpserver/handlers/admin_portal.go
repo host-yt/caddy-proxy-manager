@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,8 +86,10 @@ func (h *AdminHandlers) AccessGroupsList(w http.ResponseWriter, r *http.Request)
 		row.Members, _ = h.Portal.Members(ctx, g.ID)
 		d.Groups = append(d.Groups, row)
 	}
-	if d.IsSuperAdmin {
-		d.Clients = loadClientOptions(ctx, h.DB())
+	// Others must name an owning client, so they need the picker too.
+	d.Clients = loadClientOptions(ctx, h.DB())
+	if !all {
+		d.Clients = slices.DeleteFunc(d.Clients, func(c clientOption) bool { return !allowed[c.ID] })
 	}
 	h.render(w, "access_groups", d)
 }

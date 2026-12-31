@@ -12,11 +12,11 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button type="submit" class="r-btn-danger cursor-pointer">{{icon "trash"}}Clear log</button>
     </form>
-    {{end}}
     <form method="POST" action="/admin/alerts/test-fire" class="inline">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button class="r-btn-primary cursor-pointer">{{icon "bell"}}Send test alert</button>
     </form>
+    {{end}}
   </div>
 </div>
 

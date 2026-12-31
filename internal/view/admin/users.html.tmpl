@@ -70,7 +70,7 @@
             <td class="r-cell-end">
               <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "hosts.col_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="usr-act-{{.ID}}">{{icon "more"}}</button>
               <div id="usr-act-{{.ID}}" class="hpg-act-menu" role="menu">
-                {{if ne .Role "client"}}
+                {{if and (ne .Role "client") (or $.CanManageScopes (ne .Role "super_admin"))}}
                 <button type="button" class="usr-edit-btn hpg-act-item" role="menuitem"
                   data-id="{{.ID}}" data-fullname="{{.FullName}}" data-email="{{.Email}}" data-role="{{.Role}}" data-active="{{if .IsActive}}1{{else}}0{{end}}">{{T $.Lang "hosts.edit"}}</button>
                 {{end}}
@@ -78,7 +78,7 @@
                 <button type="button" class="usr-scope-btn hpg-act-item" role="menuitem"
                   data-id="{{.ID}}" data-email="{{.Email}}" data-scope="{{range $i, $id := .ScopeIDs}}{{if $i}},{{end}}{{$id}}{{end}}" data-restricted="{{if .Restricted}}1{{else}}0{{end}}">{{T $.Lang "users.scope"}}</button>
                 {{end}}
-                {{if and (eq .Role "client") .IsActive}}
+                {{if and $.CanManageScopes (eq .Role "client") .IsActive}}
                 <form class="contents" method="POST" action="/admin/users/{{.ID}}/impersonate">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button class="hpg-act-item" role="menuitem">{{T $.Lang "users.impersonate"}}</button>

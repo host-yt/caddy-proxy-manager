@@ -116,8 +116,8 @@
             <input id="replace-name" name="name" placeholder="e.g. wildcard *.example.com" class="r-input w-full">
           </div>
           <div>
-            <label class="r-label mb-1.5">Linked route ID (optional)</label>
-            <input id="replace-route-id" name="route_id" placeholder="e.g. 42" type="number" min="1" class="r-input w-full">
+            <label class="r-label mb-1.5">Linked route ID{{if eq .Role "super_admin"}} (optional){{end}}</label>
+            <input id="replace-route-id" name="route_id" placeholder="e.g. 42" type="number" min="1"{{if ne .Role "super_admin"}} required{{end}} class="r-input w-full">
           </div>
         </div>
         <div>
@@ -158,9 +158,9 @@
           <input name="name" placeholder="e.g. wildcard *.example.com" class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">Linked proxy route ID (optional)</label>
-          <input name="route_id" placeholder="e.g. 42" type="number" min="1" class="r-input w-full">
-          <p class="t-caption mt-1" style="color:rgb(var(--muted))">Link a route to have its edge node serve this cert for that domain (no ACME). Leave blank to store only.</p>
+          <label class="r-label mb-1.5">Linked proxy route ID{{if eq .Role "super_admin"}} (optional){{end}}</label>
+          <input name="route_id" placeholder="e.g. 42" type="number" min="1"{{if ne .Role "super_admin"}} required{{end}} class="r-input w-full">
+          <p class="t-caption mt-1" style="color:rgb(var(--muted))">Link a route to have its edge node serve this cert for that domain (no ACME). {{if eq .Role "super_admin"}}Leave blank to store only.{{end}}</p>
         </div>
       </div>
       <div>
