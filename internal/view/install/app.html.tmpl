@@ -1,18 +1,17 @@
 {{define "app"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">Step 5</p>
-<h2 class="r-auth-title mb-2">Panel URL</h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.step"}} 5</p>
+<h2 class="r-auth-title mb-2">{{T .Lang "install.app_title"}}</h2>
 <p class="r-auth-sub mb-6">
-  Public URL where this panel is reachable. Used for email links and OIDC
-  redirects. Include the scheme.
+  {{T .Lang "install.app_body"}}
 </p>
 <form method="POST" action="/install/app" class="r-auth-form">
   <div>
-    <label class="r-label mb-1.5">Panel URL</label>
+    <label class="r-label mb-1.5">{{T .Lang "install.app_title"}}</label>
     <input name="url" value="{{.Form.URL}}" type="url" required placeholder="https://panel.example.com" class="r-input font-mono">
-    <p class="r-help mt-1.5">e.g. <code>https://panel.example.com</code> or <code>http://localhost:8080</code></p>
+    <p class="r-help mt-1.5">{{T .Lang "install.e_g"}} <code>https://panel.example.com</code> {{T .Lang "install.or"}} <code>http://localhost:8080</code></p>
   </div>
   <div>
-    <button class="r-btn-primary r-auth-btn" type="submit">Save</button>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T .Lang "common.save"}}</button>
   </div>
 </form>
 {{end}}
