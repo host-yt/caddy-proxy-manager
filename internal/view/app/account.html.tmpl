@@ -4,15 +4,15 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <div>
-      <label class="block text-xs font-medium mb-1" style="color:rgb(var(--text))">Email</label>
-      <input value="{{.Email}}" disabled class="r-input w-full" style="color:rgb(var(--muted))">
+      <label for="acc-email" class="block text-xs font-medium mb-1" style="color:rgb(var(--text))">Email</label>
+      <input id="acc-email" value="{{.Email}}" disabled class="r-input w-full" style="color:rgb(var(--muted))">
       <p class="text-[11px] mt-1" style="color:rgb(var(--muted))">Email changes go through the operator.</p>
     </div>
 
     {{if .PhoneEnabled}}
     <div>
-      <label class="block text-xs font-medium mb-1" style="color:rgb(var(--text))">Phone (E.164)</label>
-      <input name="phone_e164" value="{{.Phone}}" placeholder="+48555111222" pattern="^\+[1-9]\d{1,14}$" class="r-input w-full font-mono">
+      <label for="acc-phone-e164" class="block text-xs font-medium mb-1" style="color:rgb(var(--text))">Phone (E.164)</label>
+      <input id="acc-phone-e164" name="phone_e164" value="{{.Phone}}" placeholder="+48555111222" pattern="^\+[1-9]\d{1,14}$" class="r-input w-full font-mono">
       <p class="text-[11px] mt-1" style="color:rgb(var(--muted))">Used for SMS alerts on outages and (optionally) 2FA fallback. Leave blank to remove.</p>
     </div>
     <div class="flex justify-end pt-2">
@@ -133,34 +133,34 @@
     <form method="POST" action="/app/geo-block" class="space-y-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="block font-medium mb-1">Action</label>
-        <select name="geo_block_action" class="r-select w-full cursor-pointer">
+        <label for="acc-geo-block-action" class="block font-medium mb-1">Action</label>
+        <select id="acc-geo-block-action" name="geo_block_action" class="r-select w-full cursor-pointer">
           <option value=""        {{if eq .GeoBlock.Action ""}}selected{{end}}>Inherit panel default</option>
           <option value="page"     {{if eq .GeoBlock.Action "page"}}selected{{end}}>Show a branded block page</option>
           <option value="redirect" {{if eq .GeoBlock.Action "redirect"}}selected{{end}}>Redirect to another URL</option>
         </select>
       </div>
       <div>
-        <label class="block font-medium mb-1">Redirect URL <span style="color:rgb(var(--muted))">(used when action = Redirect)</span></label>
-        <input type="url" name="geo_block_redirect_url" value="{{.GeoBlock.RedirectURL}}" placeholder="https://example.com/not-available" class="r-input w-full">
+        <label for="acc-geo-block-redirect-url" class="block font-medium mb-1">Redirect URL <span style="color:rgb(var(--muted))">(used when action = Redirect)</span></label>
+        <input id="acc-geo-block-redirect-url" type="url" name="geo_block_redirect_url" value="{{.GeoBlock.RedirectURL}}" placeholder="https://example.com/not-available" class="r-input w-full">
       </div>
       <div class="grid sm:grid-cols-2 gap-3">
         <div>
-          <label class="block font-medium mb-1">Page title</label>
-          <input name="geo_block_title" value="{{.GeoBlock.Title}}" maxlength="128" placeholder="Access denied" class="r-input w-full">
+          <label for="acc-geo-block-title" class="block font-medium mb-1">Page title</label>
+          <input id="acc-geo-block-title" name="geo_block_title" value="{{.GeoBlock.Title}}" maxlength="128" placeholder="Access denied" class="r-input w-full">
         </div>
         <div>
-          <label class="block font-medium mb-1">Background colour</label>
-          <input name="geo_block_bg_color" value="{{.GeoBlock.BgColor}}" placeholder="#1f2937" class="r-input w-full font-mono text-xs">
+          <label for="acc-geo-block-bg-color" class="block font-medium mb-1">Background colour</label>
+          <input id="acc-geo-block-bg-color" name="geo_block_bg_color" value="{{.GeoBlock.BgColor}}" placeholder="#1f2937" class="r-input w-full font-mono text-xs">
         </div>
       </div>
       <div>
-        <label class="block font-medium mb-1">Message</label>
-        <textarea name="geo_block_message" rows="2" maxlength="1000" placeholder="Access from your region is not allowed." class="r-input w-full">{{.GeoBlock.Message}}</textarea>
+        <label for="acc-geo-block-message" class="block font-medium mb-1">Message</label>
+        <textarea id="acc-geo-block-message" name="geo_block_message" rows="2" maxlength="1000" placeholder="Access from your region is not allowed." class="r-input w-full">{{.GeoBlock.Message}}</textarea>
       </div>
       <div>
-        <label class="block font-medium mb-1">Logo URL <span style="color:rgb(var(--muted))">(optional)</span></label>
-        <input type="url" name="geo_block_logo_url" value="{{.GeoBlock.LogoURL}}" placeholder="https://example.com/logo.svg" class="r-input w-full font-mono text-xs">
+        <label for="acc-geo-block-logo-url" class="block font-medium mb-1">Logo URL <span style="color:rgb(var(--muted))">(optional)</span></label>
+        <input id="acc-geo-block-logo-url" type="url" name="geo_block_logo_url" value="{{.GeoBlock.LogoURL}}" placeholder="https://example.com/logo.svg" class="r-input w-full font-mono text-xs">
       </div>
       <button class="r-btn-primary">Save block page</button>
     </form>
