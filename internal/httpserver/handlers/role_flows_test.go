@@ -47,7 +47,7 @@ func TestRolesSeeOnlyLinksTheyCanOpen(t *testing.T) {
 			"host_logs": hostLogsData{baseAdminData: base},
 			"audit":     auditData{baseAdminData: base},
 		} {
-			if tc.role == "support" && (page == "dashboard" || page == "audit") {
+			if !base.Can(map[string]string{"dashboard": "/admin", "audit": "/admin/audit"}[page]) && (page == "dashboard" || page == "audit") {
 				continue // not reachable
 			}
 			var buf bytes.Buffer
