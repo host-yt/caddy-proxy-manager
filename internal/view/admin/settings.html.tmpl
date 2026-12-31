@@ -419,7 +419,7 @@
       <p class="t-small mb-4">Pick a color palette. Themes are per-browser and switch instantly - they do not change settings for other users. This is separate from the light/dark toggle in the top bar.</p>
     {{$cur := .Theme}}
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-      <a href="/theme/default" data-palette-pick="default" data-palette-card="default" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "default" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"default" $cur}}border:1px solid rgb(var(--accent)); ring-color:rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/default" data-palette-pick="default" data-palette-card="default" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "default" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "default" $cur}}border:1px solid rgb(var(--accent)); ring-color:rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="default" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -431,7 +431,7 @@
           {{if eq "default" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/midnight" data-palette-pick="midnight" data-palette-card="midnight" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "midnight" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"midnight" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/midnight" data-palette-pick="midnight" data-palette-card="midnight" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "midnight" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "midnight" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="midnight" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -443,7 +443,7 @@
           {{if eq "midnight" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/ocean" data-palette-pick="ocean" data-palette-card="ocean" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "ocean" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"ocean" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/ocean" data-palette-pick="ocean" data-palette-card="ocean" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "ocean" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "ocean" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="ocean" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -455,7 +455,7 @@
           {{if eq "ocean" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/forest" data-palette-pick="forest" data-palette-card="forest" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "forest" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"forest" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/forest" data-palette-pick="forest" data-palette-card="forest" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "forest" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "forest" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="forest" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -467,7 +467,7 @@
           {{if eq "forest" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/violet" data-palette-pick="violet" data-palette-card="violet" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "violet" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"violet" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/violet" data-palette-pick="violet" data-palette-card="violet" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "violet" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "violet" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="violet" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -479,7 +479,7 @@
           {{if eq "violet" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/sunset" data-palette-pick="sunset" data-palette-card="sunset" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "sunset" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"sunset" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/sunset" data-palette-pick="sunset" data-palette-card="sunset" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "sunset" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "sunset" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="sunset" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -491,7 +491,7 @@
           {{if eq "sunset" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/nord" data-palette-pick="nord" data-palette-card="nord" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "nord" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"nord" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/nord" data-palette-pick="nord" data-palette-card="nord" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "nord" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "nord" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="nord" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
@@ -503,7 +503,7 @@
           {{if eq "nord" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">Active</span>{{end}}
         </div>
       </a>
-      <a href="/theme/mono" data-palette-pick="mono" data-palette-card="mono" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "mono" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq"mono" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
+      <a href="/theme/mono" data-palette-pick="mono" data-palette-card="mono" class="group block rounded-2xl p-3 transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer {{if eq "mono" $cur}}ring-2 ring-offset-1{{else}}ring-1{{end}}" style="{{if eq "mono" $cur}}border:1px solid rgb(var(--accent));{{else}}border:1px solid rgb(var(--border));{{end}}">
         <div data-theme="mono" class="flex gap-1.5 mb-2">
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-slate-50"></span>
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-zinc-900"></span>
