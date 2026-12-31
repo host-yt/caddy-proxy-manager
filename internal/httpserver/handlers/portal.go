@@ -909,23 +909,36 @@ func (h *PortalHandlers) render2FA(w http.ResponseWriter, r *http.Request, statu
 	_, _ = w.Write(buf.Bytes())
 }
 
+// portalCSS is inlined in every portal page: the protected host serves no /static.
+const portalCSS = `
+ :root{color-scheme:light dark;--bg:#f1f3f4;--card:#fff;--field:#f4f5f7;--line:#e4e7eb;--text:#080b0c;--muted:#526071;--ink:#0b0d12;--on-ink:#fff;--soft:#eceef2;--accent:#0064d9;--err:#b42318;--err-bg:#feece9}
+ @media (prefers-color-scheme:dark){:root{--bg:#0a0c10;--card:#13161e;--field:#0c1015;--line:#212732;--text:#f5f7fa;--muted:#a9b6c7;--ink:#f5f7fa;--on-ink:#0b0d12;--soft:#1b2230;--accent:#5ea2ff;--err:#ff9b93;--err-bg:#3d1d1d}}
+ *{box-sizing:border-box}
+ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:32px 16px;display:flex;min-height:100vh;align-items:center;justify-content:center}
+ .card{background:var(--card);border-radius:20px;box-shadow:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line);padding:32px 28px;width:100%;max-width:400px}
+ h1{font-size:24px;line-height:30px;letter-spacing:-.02em;margin:0 0 4px}
+ p.sub{color:var(--muted);font-size:14px;margin:0 0 20px;overflow-wrap:anywhere}
+ label{display:block;font-size:13px;font-weight:500;margin:14px 0 6px}
+ input[type=text],input[type=email],input[type=password]{width:100%;height:44px;padding:0 12px;border:1px solid transparent;border-radius:10px;background:var(--field);color:var(--text);font-size:15px}
+ input#code{font-size:22px;letter-spacing:.15em;text-align:center}
+ :focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+ .remember{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px}
+ .remember input{width:16px;height:16px;margin:0;accent-color:var(--ink)}
+ button,.oauth-btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin-top:16px;padding:8px 12px;border:0;border-radius:10px;background:var(--ink);color:var(--on-ink);font-family:inherit;font-size:14px;font-weight:500;text-decoration:none;cursor:pointer}
+ button.alt,.oauth-btn{background:var(--soft);color:var(--text)}
+ .oauth-btn{margin-top:8px}
+ .err{background:var(--err-bg);color:var(--err);border-radius:12px;padding:10px 14px;font-size:14px;margin-bottom:8px}
+ .divider{display:flex;align-items:center;gap:12px;margin:18px 0 8px;color:var(--muted);font-size:13px}
+ .divider::before,.divider::after{content:"";flex:1;border-top:1px solid var(--line)}
+ a.link{display:block;margin-top:16px;font-size:14px;color:var(--accent);text-align:center;text-decoration:none}
+ .alts a.link{margin-top:10px}
+`
+
 var portal2FATmpl = template.Must(template.New("portal_2fa").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Two-factor authentication</title>
-<style nonce="{{.CSPNonce}}">
- body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
- .card{background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.08);padding:28px;width:340px}
- h1{font-size:18px;margin:0 0 4px}
- p.sub{color:#64748b;font-size:13px;margin:0 0 18px}
- label{display:block;font-size:12px;color:#334155;margin:12px 0 4px}
- input[type=text]{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:18px;letter-spacing:.15em;text-align:center}
- button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-size:14px;cursor:pointer}
- .err{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:8px}
- a{display:block;margin-top:14px;font-size:13px;color:#64748b;text-align:center;text-decoration:none}
- button.alt{background:#fff;color:#4f46e5;border:1px solid #c7d2fe}
- .alts a{margin-top:8px}
-</style></head><body>
+<style nonce="{{.CSPNonce}}">` + portalCSS + `</style></head><body>
 <div class="card">
  <h1>Two-factor authentication</h1>
  <p class="sub">{{.Host}}</p>
@@ -951,12 +964,12 @@ var portal2FATmpl = template.Must(template.New("portal_2fa").Parse(`<!doctype ht
  </form>
  {{end}}
  <div class="alts">
-  {{if and .HasTOTP (ne .Method "totp")}}<a href="/hpg-portal/2fa?m=totp&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use authenticator app</a>{{end}}
-  {{if and .HasSMS (ne .Method "sms")}}<a href="/hpg-portal/2fa?m=sms&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use SMS</a>{{end}}
-  {{if and .HasEmail (ne .Method "email")}}<a href="/hpg-portal/2fa?m=email&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use email</a>{{end}}
-  {{if and .HasRecovery (ne .Method "recovery")}}<a href="/hpg-portal/2fa?m=recovery&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use a recovery code</a>{{end}}
+  {{if and .HasTOTP (ne .Method "totp")}}<a class="link" href="/hpg-portal/2fa?m=totp&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use authenticator app</a>{{end}}
+  {{if and .HasSMS (ne .Method "sms")}}<a class="link" href="/hpg-portal/2fa?m=sms&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use SMS</a>{{end}}
+  {{if and .HasEmail (ne .Method "email")}}<a class="link" href="/hpg-portal/2fa?m=email&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use email</a>{{end}}
+  {{if and .HasRecovery (ne .Method "recovery")}}<a class="link" href="/hpg-portal/2fa?m=recovery&amp;back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Use a recovery code</a>{{end}}
  </div>
- <a href="/hpg-portal/login?back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Back to sign in</a>
+ <a class="link" href="/hpg-portal/login?back={{.Back}}{{if .Gate}}&amp;gate={{.Gate}}{{end}}">Back to sign in</a>
 </div>
 </body></html>`))
 
@@ -1022,13 +1035,7 @@ var portalLogoutTmpl = template.Must(template.New("portal_logout").Parse(`<!doct
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign out</title>
-<style nonce="{{.CSPNonce}}">
- body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
- .card{background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.08);padding:28px;width:340px;text-align:center}
- h1{font-size:18px;margin:0 0 4px}
- p.sub{color:#64748b;font-size:13px;margin:0 0 18px}
- button{width:100%;padding:10px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-size:14px;cursor:pointer}
-</style></head><body>
+<style nonce="{{.CSPNonce}}">` + portalCSS + `</style></head><body>
 <div class="card">
  <h1>Sign out</h1>
  <p class="sub">{{.Host}}</p>
@@ -1363,23 +1370,7 @@ var portalLoginTmpl = template.Must(template.New("portal_login").Parse(`<!doctyp
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in</title>
-<style nonce="{{.CSPNonce}}">
- body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
- .card{background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.08);padding:28px;width:340px}
- h1{font-size:18px;margin:0 0 4px}
- p.sub{color:#64748b;font-size:13px;margin:0 0 18px}
- label{display:block;font-size:12px;color:#334155;margin:12px 0 4px}
- input[type=email],input[type=password]{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px}
- .remember{display:flex;align-items:center;gap:8px;margin-top:14px}
- .remember input{width:auto}
- .remember span{font-size:13px;color:#334155}
- button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-size:14px;cursor:pointer;cursor:pointer}
- .err{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:8px}
- .divider{display:flex;align-items:center;gap:8px;margin:18px 0 2px;color:#94a3b8;font-size:12px}
- .divider::before,.divider::after{content:"";flex:1;border-top:1px solid #e2e8f0}
- .oauth-btn{display:block;margin-top:10px;width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-size:14px;color:#334155;text-align:center;text-decoration:none;cursor:pointer;transition:background .15s}
- .oauth-btn:hover{background:#f8fafc}
-</style></head><body>
+<style nonce="{{.CSPNonce}}">` + portalCSS + `</style></head><body>
 <div class="card">
  <h1>Sign in</h1>
  <p class="sub">{{.Host}}</p>
