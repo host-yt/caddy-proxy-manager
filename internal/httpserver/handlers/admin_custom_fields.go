@@ -266,12 +266,28 @@ func (h *AdminHandlers) CustomFieldReorder(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, page, "", "Could not reorder custom fields.")
+		return
+	}
+	defer tx.Rollback()
+	seen := make(map[int64]bool, len(ids))
 	for i, sid := range ids {
-		id, _ := strconv.ParseInt(sid, 10, 64)
-		if id == 0 {
-			continue
+		id, err := strconv.ParseInt(sid, 10, 64)
+		if err != nil || id <= 0 || seen[id] {
+			redirectWithFlash(w, r, page, "", "Invalid custom field order.")
+			return
 		}
-		_, _ = db.ExecContext(ctx, "UPDATE custom_field_defs SET sort_order=? WHERE id=?", i, id)
+		seen[id] = true
+		if _, err := tx.ExecContext(ctx, "UPDATE custom_field_defs SET sort_order=? WHERE id=?", i, id); err != nil {
+			redirectWithFlash(w, r, page, "", "Could not reorder custom fields.")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, page, "", "Could not reorder custom fields.")
+		return
 	}
 
 	sess := middleware.SessionFromContext(r.Context())

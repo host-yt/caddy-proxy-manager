@@ -76,3 +76,20 @@ func TestHostsList_StatusCountsRespectClientScope(t *testing.T) {
 		})
 	}
 }
+
+func TestHostsListBreaksTimestampTiesByID(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, `INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status)
+		VALUES (8, 1, 1, 'newer.example', 10002, 'active')`)
+	packageExec(t, db, "UPDATE routes SET updated_at='2025-01-01 00:00:00'")
+	h := editFormHandlers(t, db)
+	req := httptest.NewRequest(http.MethodGet, "/admin/hosts", nil)
+	ctx := middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"})
+	rec := httptest.NewRecorder()
+	h.HostsList(rec, req.WithContext(ctx))
+	body := rec.Body.String()
+	newer, older := strings.Index(body, "newer.example"), strings.Index(body, "locked.example")
+	if newer < 0 || older <= newer {
+		t.Fatalf("expected higher ID first for equal timestamps, positions %d and %d", newer, older)
+	}
+}

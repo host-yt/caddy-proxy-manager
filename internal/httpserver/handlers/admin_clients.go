@@ -304,8 +304,16 @@ func (h *AdminHandlers) ClientsExport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
+	plans := `SELECT GROUP_CONCAT(DISTINCT p2.name ORDER BY p2.name SEPARATOR '/')
+		FROM services s2 JOIN plans p2 ON p2.id=s2.plan_id WHERE s2.client_id=c.id`
+	if store.Driver() == "sqlite3" {
+		// SQLite requires a single argument for DISTINCT aggregates.
+		plans = `SELECT GROUP_CONCAT(name, '/') FROM (
+			SELECT DISTINCT p2.name FROM services s2 JOIN plans p2 ON p2.id=s2.plan_id
+			WHERE s2.client_id=c.id ORDER BY p2.name)`
+	}
 	query := `SELECT COALESCE(c.display_name, u.full_name, u.email), u.email,
-	               COALESCE((SELECT GROUP_CONCAT(DISTINCT p2.name ORDER BY p2.name SEPARATOR '/') FROM services s2 JOIN plans p2 ON p2.id=s2.plan_id WHERE s2.client_id=c.id),''),
+	               COALESCE((` + plans + `),''),
 	               u.is_active, u.role,
 	               (SELECT COUNT(*) FROM services s WHERE s.client_id=c.id),
 	               (SELECT COUNT(*) FROM routes r JOIN services s ON s.id=r.service_id WHERE s.client_id=c.id AND r.status='active'),
@@ -473,7 +481,11 @@ func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 		UserID: actorUserID(sess), Action: "admin.client.bulk", Entity: "client",
 		Meta: map[string]any{"action": action, "ok": ok, "fail": fail},
 	})
-	redirectWithFlash(w, r, "/admin/clients", strconv.Itoa(ok)+" client(s) "+action+"d", "")
+	var failure string
+	if fail > 0 {
+		failure = fmt.Sprintf("%d client action(s) failed", fail)
+	}
+	redirectWithFlash(w, r, "/admin/clients", fmt.Sprintf("%d client action(s) succeeded", ok), failure)
 }
 
 // ClientChangePlan updates plan_id for all services of a client.

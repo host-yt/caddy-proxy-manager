@@ -378,11 +378,15 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 		parts = append(parts, "err="+escapeQuery(errMsg))
 	}
 	if len(parts) > 0 {
+		base, fragment, hasFragment := strings.Cut(path, "#")
 		sep := "?"
-		if strings.Contains(path, "?") {
+		if strings.Contains(base, "?") {
 			sep = "&"
 		}
-		path += sep + strings.Join(parts, "&")
+		path = base + sep + strings.Join(parts, "&")
+		if hasFragment {
+			path += "#" + fragment
+		}
 	}
 	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // The destination is restricted to local paths above.
 }

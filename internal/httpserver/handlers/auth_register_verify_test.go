@@ -141,6 +141,9 @@ func TestClientsBulkActivatePreservesPendingSignups(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "flash=3+") {
 		t.Fatalf("expected three successes including the active client, got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	if !strings.Contains(rec.Header().Get("Location"), "err=2+") {
+		t.Fatalf("expected two failures in %q", rec.Header().Get("Location"))
+	}
 	if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id IN (7, 8) AND is_active = 0 AND email_verified = 0") != 2 ||
 		countRows(t, db, "SELECT COUNT(*) FROM users WHERE id IN (9, 10) AND is_active = 1") != 2 {
 		t.Fatal("only the invited and SSO clients should have been reactivated")
