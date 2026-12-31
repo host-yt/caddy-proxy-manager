@@ -339,6 +339,7 @@
     // Auto DNS precheck: fire on domain blur + group change (manual button kept),
     // with a debounce + stale-response guard. Renders a status pill into
     // #hpg-dns-result. Vanilla fetch, same-origin (CSP connect-src 'self').
+    var cfText = {badge: {{T .Lang "cf.badge"}}, ssl: {{T .Lang "cf.ssl"}}, off: {{T .Lang "cf.trust_off"}}, link: {{T .Lang "cf.trust_link"}}};
     var domEl  = document.getElementById('hpg-domain');
     var out    = document.getElementById('hpg-dns-result');
     var btn    = document.getElementById('hpg-dns-check');
@@ -368,7 +369,15 @@
           }
           var got = (j.resolved && j.resolved.length) ? j.resolved.join(', ') : '(none)';
           var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || 'node IP');
-          if (j.match) setPill('text-emerald-600', 'resolves to a group node ('+got+')');
+          if (j.proxied){
+            setPill(j.cf_trusted ? 'text-emerald-600' : 'text-amber-600', cfText.badge+'. '+cfText.ssl+(j.cf_trusted ? '' : ' '+cfText.off+' '));
+            if (!j.cf_trusted && out){
+              var a = document.createElement('a');
+              a.href = '/admin/settings?tab=cloudflare'; a.className = 'underline'; a.textContent = cfText.link;
+              out.appendChild(a);
+            }
+          }
+          else if (j.match) setPill('text-emerald-600', 'resolves to a group node ('+got+')');
           else         setPill('text-amber-600', 'mismatch: '+got+' != '+want);
         })
         .catch(function(){ if (my === seq) setPill('text-rose-600', 'x lookup failed'); });

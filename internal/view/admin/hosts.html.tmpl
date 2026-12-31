@@ -211,6 +211,8 @@
                 {{if eq .Health "pending_ssl"}}<span class="r-pill r-pill-info">pending SSL</span>{{end}}
                 {{if eq .Health "failed"}}<span class="r-pill r-pill-danger" title="{{.LastError}}">failed</span>{{end}}
                 {{if eq .Health "disabled"}}<span class="r-pill r-pill-neutral">disabled</span>{{end}}
+                {{if .CFProxied}}<span class="r-pill r-pill-info" title="{{T $.Lang "cf.ssl"}}">{{T $.Lang "cf.badge"}}</span>
+                {{if not $.CFTrusted}}<a href="/admin/settings?tab=cloudflare" class="r-pill r-pill-warning" title="{{T $.Lang "cf.trust_off"}}">{{T $.Lang "cf.trust_link"}}</a>{{end}}{{end}}
               </div>
               {{/* line 1b: last compile outcome - can contradict Health, that contradiction is the point */}}
               <div>

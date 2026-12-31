@@ -322,6 +322,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- A host proxied by Cloudflare (orange cloud) no longer stays in pending DNS:
+  if its ownership is already proven it goes live and is marked "Behind
+  Cloudflare", with SSL mode and client IP advice.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is

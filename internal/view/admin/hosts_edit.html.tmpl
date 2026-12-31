@@ -8,6 +8,10 @@
         All hosts
       </a>
       <p class="t-caption text-muted font-mono mt-1">{{.Domain}}{{.PathPrefix}} &middot; node {{.NodeName}} ({{.NodeHost}}) &middot; status: {{.Status}}</p>
+      {{if .CFProxied}}
+      <p class="t-caption mt-1"><span class="r-pill r-pill-info">{{T .Lang "cf.badge"}}</span> {{T .Lang "cf.ssl"}}</p>
+      {{if not .CFTrusted}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">{{T .Lang "cf.trust_off"}} <a href="/admin/settings?tab=cloudflare" class="underline">{{T .Lang "cf.trust_link"}}</a></p>{{end}}
+      {{end}}
     </div>
     <div class="flex items-center gap-2 flex-wrap">
       <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary t-small">

@@ -1,6 +1,9 @@
 package cloudflare
 
-import "net"
+import (
+	"net"
+	"slices"
+)
 
 // edgeCIDRs — IP ranges Cloudflare publishes as their edge POPs
 // (https://www.cloudflare.com/ips/). Refreshed manually here; the CF list
@@ -29,6 +32,19 @@ func EdgeCIDRs() []string {
 
 // EdgeIPNets returns the parsed edge ranges, for in-panel peer checks.
 func EdgeIPNets() []*net.IPNet { return edgeIPNets }
+
+// AllEdge reports whether every address is a Cloudflare edge address, i.e. the
+// name is served through Cloudflare's proxy. One foreign address is enough for
+// false.
+func AllEdge(addrs []string) bool {
+	for _, a := range addrs {
+		ip := net.ParseIP(a)
+		if ip == nil || !slices.ContainsFunc(edgeIPNets, func(n *net.IPNet) bool { return n.Contains(ip) }) {
+			return false
+		}
+	}
+	return len(addrs) > 0
+}
 
 func mustParseCIDRs(in []string) []*net.IPNet {
 	out := make([]*net.IPNet, 0, len(in))

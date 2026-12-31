@@ -18,6 +18,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/cloudflare"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -571,6 +572,10 @@ func (h *AdminHandlers) HostsCheckDNS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp["match"] = match
+	if !match && cloudflare.AllEdge(addrs) {
+		resp["proxied"] = true
+		resp["cf_trusted"] = h.cloudflareTrusted(ctx)
+	}
 	apiJSON(w, http.StatusOK, resp)
 }
 
