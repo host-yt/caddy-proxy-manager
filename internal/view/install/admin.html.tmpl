@@ -1,32 +1,31 @@
 {{define "admin"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">Step 4</p>
-<h2 class="r-auth-title mb-2">Admin account</h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.step"}} 4</p>
+<h2 class="r-auth-title mb-2">{{T .Lang "install.admin_title"}}</h2>
 <p class="r-auth-sub mb-6">
-  This account gets the <code>super_admin</code> role. Password is
-  Argon2id-hashed at rest. Enable 2FA after first login.
+  {{T .Lang "install.admin_body_1"}} <code>super_admin</code>{{T .Lang "install.admin_body_2"}}
 </p>
 <form method="POST" action="/install/admin" class="r-auth-form">
   <div>
-    <label class="r-label mb-1.5">Full name</label>
+    <label class="r-label mb-1.5">{{T .Lang "install.full_name"}}</label>
     <input name="full_name" value="{{.Form.FullName}}" required class="r-input">
   </div>
   <div>
-    <label class="r-label mb-1.5">Email</label>
+    <label class="r-label mb-1.5">{{T .Lang "login.email"}}</label>
     <input name="email" value="{{.Form.Email}}" type="email" required class="r-input">
   </div>
   <div class="r-grid-2">
     <div>
-      <label class="r-label mb-1.5">Password</label>
+      <label class="r-label mb-1.5">{{T .Lang "login.password"}}</label>
       <input name="password" type="password" autocomplete="new-password" minlength="12" required class="r-input">
     </div>
     <div>
-      <label class="r-label mb-1.5">Confirm password</label>
+      <label class="r-label mb-1.5">{{T .Lang "auth.reset.confirm_password"}}</label>
       <input name="password_confirm" type="password" autocomplete="new-password" minlength="12" required class="r-input">
     </div>
   </div>
-  <p class="r-help mt-1.5">Min 12 characters.</p>
+  <p class="r-help mt-1.5">{{T .Lang "install.min_12"}}</p>
   <div>
-    <button class="r-btn-primary r-auth-btn" type="submit">Create admin</button>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T .Lang "install.create_admin"}}</button>
   </div>
 </form>
 {{end}}
