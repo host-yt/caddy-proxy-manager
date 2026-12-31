@@ -70,6 +70,10 @@ func (h *AdminHandlers) AdminAccountUpdate(w http.ResponseWriter, r *http.Reques
 	} else {
 		arg = phone
 	}
+	if smsNumberLocked(ctx, db, sess.UserID, phone) {
+		redirectWithFlash(w, r, "/admin/account", "", "turn off SMS 2FA before changing the number")
+		return
+	}
 	if _, err := db.ExecContext(ctx,
 		`UPDATE users SET trust_generation = trust_generation +
 		 CASE WHEN sms_otp_enabled = 1 AND COALESCE(phone_e164, '') <> ? THEN 1 ELSE 0 END,

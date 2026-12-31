@@ -832,7 +832,7 @@ func (s *Server) routes() {
 			r.Get("/{id}/bandwidth.json", s.deps.Client.ClientTunnelsBandwidthJSON)
 		})
 		r.Get("/account", s.deps.Client.AccountPage)
-		r.Post("/account", s.deps.Client.AccountUpdate)
+		r.With(mw.BlockImpersonatedWrites).Post("/account", s.deps.Client.AccountUpdate)
 		r.Post("/account/portal-password", s.deps.Auth.PortalPasswordStart)
 		r.Post("/geo-block", s.deps.Client.GeoBlockUpdate)
 		if s.deps.OAuthIdentity != nil {

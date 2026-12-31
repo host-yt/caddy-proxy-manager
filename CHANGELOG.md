@@ -29,6 +29,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- The SMS number can no longer be changed while SMS 2FA is on: turn it off
+  first, which asks for your password. Impersonating admins cannot save the
+  client account page.
 - Manual certificate import refuses expired certificates and ones that do not
   cover the linked host, and stores certificate blocks only.
 - The access portal now sets `X-Forwarded-User` and `X-Forwarded-Email` for

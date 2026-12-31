@@ -89,7 +89,7 @@ func (w *errorPageWriter) renderPage(r *http.Request) {
 		}
 	}
 	back := home
-	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && ref.Path != r.URL.Path && strings.HasPrefix(ref.Path, "/") {
+	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && ref.Path != r.URL.Path && strings.HasPrefix(ref.Path, "/") && !strings.HasPrefix(ref.RequestURI(), "//") {
 		back = ref.RequestURI()
 	}
 	title := http.StatusText(w.status)

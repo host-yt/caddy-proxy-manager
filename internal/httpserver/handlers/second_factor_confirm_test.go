@@ -40,3 +40,20 @@ func TestSecondFactorChangeNeedsConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestSMSNumberLockedWhileSMSFactorIsOn(t *testing.T) {
+	_, db := registerTestHandlers(t, "sms-number-lock.db")
+	packageExec(t, db, `INSERT INTO users (id, email, password_hash, role, phone_e164, sms_otp_enabled)
+		VALUES (7, 'owner@example.com', 'x', 'admin', '+48555111222', 1)`)
+	ctx := t.Context()
+	if !smsNumberLocked(ctx, db, 7, "+48555999999") || !smsNumberLocked(ctx, db, 7, "") {
+		t.Error("number change must be refused")
+	}
+	if smsNumberLocked(ctx, db, 7, "+48555111222") {
+		t.Error("unchanged number must pass")
+	}
+	packageExec(t, db, `UPDATE users SET sms_otp_enabled = 0 WHERE id = 7`)
+	if smsNumberLocked(ctx, db, 7, "+48555999999") {
+		t.Error("change without the SMS factor must pass")
+	}
+}
