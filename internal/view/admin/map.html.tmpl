@@ -650,6 +650,8 @@
   }
 
   function buildEdgesForLane(lane) {
+    var colors = {};
+    Object.keys(EDGE_TOKEN).forEach(function(k){ colors[k] = edgeColor(k); });
     var paths = [];
 
     /* Client card (first column). */
