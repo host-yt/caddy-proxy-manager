@@ -72,7 +72,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
     el.select(); el.setSelectionRange(0, 99999);
     try { navigator.clipboard.writeText(el.value); }
     catch(e){ document.execCommand && document.execCommand('copy'); }
-    window.hpgToast && window.hpgToast('Copied', 'ok');
+    window.hpgToast && window.hpgToast('{{T $.Lang "ux.js.copied"}}', 'ok');
   }
   document.querySelectorAll('[data-copy-target]').forEach(function(b){
     b.addEventListener('click', function(){ copy(b.dataset.copyTarget); });
@@ -204,7 +204,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
               </button>
               <div id="node-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if not .Approved}}
-                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/approve" data-confirm="Approve {{.Name}}? Verify the fingerprint above matches the bootstrap script output.">
+                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/approve" data-confirm="{{T $.Lang "ux.nodes.approve"}} {{.Name}}{{T $.Lang "ux.nodes.verify_the_fingerprint_above_mat"}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "nodesadm.approve"}}</button>
                 </form>
@@ -220,7 +220,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 </form>
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/toggle">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{if .Enabled}}{{T $.Lang "ux.nodes.disable"}}{{else}}{{T $.Lang "ux.nodes.enable"}}{{end}}</button>
                 </form>
                 {{else if .Enabled}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/toggle">
@@ -228,19 +228,19 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                   <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "nodesadm.disable"}}</button>
                 </form>
                 {{end}}
-                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/rekey" data-confirm="Rotate WG key for {{.Name}}? New private key will be stashed in settings encrypted; copy it to the node.">
+                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/rekey" data-confirm="{{T $.Lang "ux.nodes.rotate_wg_key_for"}} {{.Name}}{{T $.Lang "ux.nodes.new_private_key_will_be_stashed"}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "nodesadm.rekey"}}</button>
                 </form>
-                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/drain" data-confirm="Drain {{.Name}}? Routes will be moved to a healthy peer in the same group + node is disabled (maintenance mode). Re-enable later without re-approval.">
+                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/drain" data-confirm="{{T $.Lang "ux.nodes.drain"}} {{.Name}}{{T $.Lang "ux.nodes.routes_will_be_moved_to_a_health"}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "nodesadm.drain"}}</button>
                 </form>
-                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/decommission" data-confirm="Decommission {{.Name}}? Routes will be migrated to a peer in the same group; then the node is removed." data-confirm-type="{{.Name}}">
+                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/decommission" data-confirm="{{T $.Lang "ux.nodes.decommission"}} {{.Name}}{{T $.Lang "ux.nodes.routes_will_be_migrated_to_a_pee"}}" data-confirm-type="{{.Name}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "nodesadm.decommission"}}</button>
                 </form>
-                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/decommission" data-confirm="Force-decommission {{.Name}}? Use only for an unreachable node: it is removed even if its Caddy config cannot be cleared, so stop Caddy on that server by hand." data-confirm-type="{{.Name}}">
+                <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/decommission" data-confirm="{{T $.Lang "ux.nodes.force_decommission"}} {{.Name}}{{T $.Lang "ux.nodes.use_only_for_an_unreachable_node"}}" data-confirm-type="{{.Name}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <input type="hidden" name="force" value="1">
                   <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "nodesadm.force_decommission"}}</button>
@@ -263,7 +263,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 </span>
                 {{if .FwdIPForward.Valid}}
                 <span class="r-pill {{if .FwdIPForward.Bool}}r-pill-success{{else}}r-pill-danger{{end}}">
-                  ip_forward {{if .FwdIPForward.Bool}}on{{else}}OFF{{end}}
+                  ip_forward {{if .FwdIPForward.Bool}}{{T $.Lang "ux.hosts_edit.on"}}{{else}}{{T $.Lang "ux.nodes.off"}}{{end}}
                 </span>
                 {{end}}
                 {{if .FwdPolicyDrop.Valid}}{{if .FwdPolicyDrop.Bool}}
@@ -278,16 +278,16 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 {{end}}
                 {{if .WstunnelHealthy.Valid}}
                 <span class="r-pill {{if .WstunnelHealthy.Bool}}r-pill-success{{else}}r-pill-danger{{end}}">
-                  wstunnel {{if .WstunnelHealthy.Bool}}ok{{else}}down{{end}}
+                  wstunnel {{if .WstunnelHealthy.Bool}}ok{{else}}{{T $.Lang "ux.nodes.down"}}{{end}}
                 </span>
                 {{end}}
                 {{if .FwdLastSetupError.Valid}}{{if .FwdLastSetupError.String}}
                 <span class="r-pill r-pill-danger max-w-xs truncate" title="{{.FwdLastSetupError.String}}">
-                  err: {{.FwdLastSetupError.String}}
+                  {{T $.Lang "ux.nodes.err"}}: {{.FwdLastSetupError.String}}
                 </span>
                 {{end}}{{end}}
                 {{if .FwdReportedAt.Valid}}{{if .FwdReportedAt.String}}
-                <span class="t-caption ml-auto">reported {{.FwdReportedAt.String}}</span>
+                <span class="t-caption ml-auto">{{T $.Lang "ux.nodes.reported"}} {{.FwdReportedAt.String}}</span>
                 {{end}}{{end}}
               </div>
             </td>
@@ -483,7 +483,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
         </div>
       </div>
       <div class="flex justify-end gap-2 pt-2 border-t border-[rgb(var(--border))]">
-        <button type="button" data-add-node-close class="r-btn-secondary">Cancel</button>
+        <button type="button" data-add-node-close class="r-btn-secondary">{{T $.Lang "ux.manual_certs.cancel"}}</button>
         <button class="r-btn-primary cursor-pointer">{{T $.Lang "nodesadm.add_node"}}</button>
       </div>
     </form>
@@ -498,7 +498,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
       var n = rowChecks().filter(function(c){ return c.checked; }).length;
       if (bar) bar.classList.toggle('hidden', n === 0);
       var count = document.getElementById('nodes-bulk-count');
-      if (count) count.textContent = (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', n);
+      if (count) count.textContent = (document.body.dataset.uiSelected || '{{T $.Lang "ux.js.selected_n"}}').replace('{n}', n);
     }
     // The shared data-check-all handler sets the rows and skips filtered ones.
     if (allChk) allChk.addEventListener('change', updateBar);

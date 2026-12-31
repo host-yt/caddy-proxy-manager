@@ -11,7 +11,7 @@
     <div class="r-card">
     {{if .Enabled}}
     <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">{{T $.Lang "clientui.twofa.active"}}</span></p>
-    <form method="POST" action="/app/2fa/disable" data-confirm="Disable 2FA?">
+    <form method="POST" action="/app/2fa/disable" data-confirm="{{T $.Lang "ux.twofa.disable_2fa"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
@@ -76,7 +76,7 @@
     </form>
     {{else if .SMSOTPEnabled}}
     <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">{{T $.Lang "clientui.twofa.sms_active"}}</span></p>
-    <form method="POST" action="/app/2fa/sms/disable" data-confirm="Disable SMS 2FA?">
+    <form method="POST" action="/app/2fa/sms/disable" data-confirm="{{T $.Lang "ux.twofa.disable_sms_2fa"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
@@ -131,7 +131,7 @@
     </form>
     {{else if .EmailOTPEnabled}}
     <p class="mb-4"><span class="r-pill r-pill-dot r-pill-success">{{T $.Lang "clientui.twofa.email_active"}}</span></p>
-    <form method="POST" action="/app/2fa/email/disable" data-confirm="Disable Email 2FA?">
+    <form method="POST" action="/app/2fa/email/disable" data-confirm="{{T $.Lang "ux.twofa.disable_email_2fa"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">

@@ -28,13 +28,11 @@
         <input name="description" maxlength="255" placeholder="{{T $.Lang "access_groups.ph_description"}}" class="r-input w-full">
       </div>
       <div class="sm:col-span-1">
-        {{if .IsSuperAdmin}}
         <label class="r-label mb-1.5">{{T $.Lang "access_groups.owner"}}</label>
         <select name="client_id" class="r-select w-full">
-          <option value="0">{{T $.Lang "access_groups.global_opt"}}</option>
+          {{if .IsSuperAdmin}}<option value="0">{{T $.Lang "access_groups.global_opt"}}</option>{{end}}
           {{range .Clients}}<option value="{{.ID}}">{{.Email}}</option>{{end}}
         </select>
-        {{end}}
         <button type="submit" class="r-btn-primary mt-2 w-full cursor-pointer">{{T $.Lang "access_groups.create"}}</button>
       </div>
     </form>
@@ -48,16 +46,19 @@
   <div id="access-groups-rows" class="r-stack">
   {{range .Groups}}
   {{$gid := .ID}}
+  {{$manage := or $.IsSuperAdmin .ClientID.Valid}}
   <section class="r-card" data-filter-text="{{.Name}} {{.Description}} {{if .ClientID.Valid}}{{.ClientName}}{{else}}{{T $.Lang "access_groups.global"}}{{end}}{{range .Members}} {{.Email}} {{.Name}}{{end}}">
     <div class="r-card-head">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2"><h2>{{.Name}}</h2><span class="r-tag">#{{.ID}}</span><span class="r-tag">{{if .ClientID.Valid}}{{T $.Lang "access_groups.client"}}: {{if .ClientName}}{{.ClientName}}{{else}}#{{.ClientID.Int64}}{{end}}{{else}}{{T $.Lang "access_groups.global"}}{{end}}</span></div>
         <p class="t-small" style="color:rgb(var(--muted))">{{if .Description}}{{.Description}} · {{end}}{{T $.Lang "access_groups.members"}}: {{len .Members}}</p>
       </div>
+      {{if $manage}}
       <form method="POST" action="/admin/access-groups/{{.ID}}/delete" data-confirm="{{T $.Lang "access_groups.delete_confirm"}} {{.Name}}{{T $.Lang "access_groups.delete_confirm_tail"}}">
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
         <button class="r-btn-ghost r-btn-sm">{{T $.Lang "access_groups.delete"}}</button>
       </form>
+      {{end}}
     </div>
 
     <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -67,16 +68,19 @@
           {{range .Members}}
           <li class="r-list-row t-small">
             <span class="min-w-0 break-all">{{.Email}}{{if .Name}} <span style="color:rgb(var(--muted))">({{.Name}})</span>{{end}}</span>
+            {{if $manage}}
             <form method="POST" action="/admin/access-groups/{{$gid}}/members/{{.UserID}}/delete" class="r-list-end" data-no-confirm>
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
               <button class="r-btn-ghost r-btn-sm">{{T $.Lang "access_groups.remove"}}</button>
             </form>
+            {{end}}
           </li>
           {{else}}
           <li class="t-small" style="color:rgb(var(--muted))">{{T $.Lang "access_groups.no_members"}}</li>
           {{end}}
         </ul>
       </div>
+      {{if $manage}}
       <div>
         <p class="r-label mb-1.5">{{T $.Lang "access_groups.add_member"}}</p>
         <form method="POST" action="/admin/access-groups/{{.ID}}/members" class="flex gap-2 text-sm">
@@ -86,6 +90,7 @@
         </form>
         <p class="r-help mt-1.5">{{T $.Lang "access_groups.add_member_help"}}</p>
       </div>
+      {{end}}
     </div>
   </section>
   {{else}}

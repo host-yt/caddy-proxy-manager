@@ -6,13 +6,13 @@
 
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">Revocation list</h1>
+      <h1 class="t-h1">{{T $.Lang "ux.mtls_crl.revocation_list"}}</h1>
       <p>
-        Revoked client certificates for CA {{if .CAName}}<strong>{{.CAName}}</strong>{{else}}#{{.CAID}}{{end}}.
-        Caddy verifies the cert chain at the TLS handshake; revoked subjects must also be removed from the trust path where applicable.
+        {{T $.Lang "ux.mtls_crl.revoked_client_certificates_for"}} {{if .CAName}}<strong>{{.CAName}}</strong>{{else}}#{{.CAID}}{{end}}.
+        {{T $.Lang "ux.mtls_crl.caddy_verifies_the_cert_chain_at"}}
       </p>
     </div>
-    <div class="r-page-actions"><a href="/admin/mtls" class="r-btn-secondary">Back to authorities</a></div>
+    <div class="r-page-actions"><a href="/admin/mtls" class="r-btn-secondary">{{T $.Lang "ux.mtls_crl.back_to_authorities"}}</a></div>
   </div>
 
   <section class="r-table-card">
@@ -20,24 +20,24 @@
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>Subject</th>
-          <th>Serial</th>
-          <th>Issued</th>
-          <th>Expires</th>
-          <th>Revoked</th>
+          <th>{{T $.Lang "ux.mtls.subject"}}</th>
+          <th>{{T $.Lang "ux.mtls.serial"}}</th>
+          <th>{{T $.Lang "ux.mtls.issued"}}</th>
+          <th>{{T $.Lang "ux.certs.expires"}}</th>
+          <th>{{T $.Lang "ux.mtls_crl.revoked"}}</th>
         </tr>
       </thead>
       <tbody>
       {{range .Revoked}}
         <tr>
           <td class="r-cell-main font-medium">{{.Subject}}</td>
-          <td data-label="Serial" class="font-mono t-caption break-all">{{.Serial}}</td>
-          <td data-label="Issued" class="t-small whitespace-nowrap tnum">{{.IssuedAt}}</td>
-          <td data-label="Expires" class="t-small whitespace-nowrap tnum">{{.NotAfter}}</td>
-          <td data-label="Revoked" class="whitespace-nowrap"><span class="r-pill r-pill-danger tnum">{{.RevokedAt}}</span></td>
+          <td data-label="{{T $.Lang "ux.mtls.serial"}}" class="font-mono t-caption break-all">{{.Serial}}</td>
+          <td data-label="{{T $.Lang "ux.mtls.issued"}}" class="t-small whitespace-nowrap tnum">{{.IssuedAt}}</td>
+          <td data-label="{{T $.Lang "ux.certs.expires"}}" class="t-small whitespace-nowrap tnum">{{.NotAfter}}</td>
+          <td data-label="{{T $.Lang "ux.mtls_crl.revoked"}}" class="whitespace-nowrap"><span class="r-pill r-pill-danger tnum">{{.RevokedAt}}</span></td>
         </tr>
       {{else}}
-        <tr><td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">No revoked certificates for this CA.</td></tr>
+        <tr><td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">{{T $.Lang "ux.mtls_crl.no_revoked_certificates_for_this"}}</td></tr>
       {{end}}
       </tbody>
     </table>

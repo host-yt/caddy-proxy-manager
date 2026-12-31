@@ -3,21 +3,20 @@
   <div class="icon-chip mx-auto">
     {{icon "lock"}}
   </div>
-  <h1 class="t-h2">Protect this admin account with a second factor.</h1>
+  <h1 class="t-h2">{{T $.Lang "ux.2fa_required.protect_this_admin_account_with"}}</h1>
   <p class="t-small">
-    This panel requires all admin accounts to protect sign-in with a second
-    factor. Set one up now to continue.
+    {{T $.Lang "ux.2fa_required.this_panel_requires_all_admin_ac"}}
   </p>
   <div class="flex flex-col gap-3">
     <a href="/admin/2fa{{if .Next}}?next={{.Next}}{{end}}"
        class="r-btn-primary inline-flex justify-center items-center gap-2">
-      Set up 2FA now
+      {{T $.Lang "ux.2fa_required.set_up_2fa_now"}}
     </a>
-    {{if .Next}}<p class="t-caption">You will be taken back to your original page after setup.</p>{{end}}
+    {{if .Next}}<p class="t-caption">{{T $.Lang "ux.2fa_required.you_will_be_taken_back_to_your_o"}}</p>{{end}}
   </div>
   <form method="POST" action="/auth/logout" class="mt-2">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" class="t-caption cursor-pointer hover:underline">Sign out</button>
+    <button type="submit" class="t-caption cursor-pointer hover:underline">{{T $.Lang "ux.2fa_required.sign_out"}}</button>
   </form>
 </div>
 {{end}}

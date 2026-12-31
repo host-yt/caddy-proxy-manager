@@ -44,10 +44,10 @@
           <tr data-filter-text="{{.Name}} {{.URL}} {{.Events}} {{.LastDelivStatus}}{{if not .Enabled}} disabled{{end}}">
             <td class="r-cell-main font-medium">{{.Name}}</td>
             <td class="t-small break-all" data-label="URL"><code>{{.URL}}</code></td>
-            <td class="t-muted" data-label="Events">{{.Events}}</td>
-            <td data-label="Enabled">{{if .Enabled}}<span class="r-pill r-pill-success">{{T $.Lang "webhooks.yes"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "webhooks.no"}}</span>{{end}}</td>
-            <td class="t-muted tnum" data-label="Created">{{.Created}}</td>
-            <td data-label="Last delivery"><span>
+            <td class="t-muted" data-label="{{T $.Lang "ux.webhooks.events"}}">{{.Events}}</td>
+            <td data-label="{{T $.Lang "ux.webhooks.enabled"}}">{{if .Enabled}}<span class="r-pill r-pill-success">{{T $.Lang "webhooks.yes"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "webhooks.no"}}</span>{{end}}</td>
+            <td class="t-muted tnum" data-label="{{T $.Lang "ux.waf_events.created"}}">{{.Created}}</td>
+            <td data-label="{{T $.Lang "ux.webhooks.last_delivery"}}"><span>
               {{if eq .LastDelivStatus "never"}}<span class="t-muted">{{T $.Lang "webhooks.never"}}</span>
               {{else if eq .LastDelivStatus "success"}}<span class="r-pill r-pill-success">&#10003; {{.LastDelivHTTP}}</span><span class="t-small t-muted ml-1">{{.LastDelivAge}}</span>
               {{else if eq .LastDelivStatus "failed"}}<span class="r-pill r-pill-danger" title="{{.LastDelivErr}}">&#10007; {{.LastDelivHTTP}}</span><span class="t-small t-muted ml-1">{{.LastDelivAge}}</span>
@@ -60,11 +60,11 @@
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button class="hpg-act-item" role="menuitem">{{T $.Lang "webhooks.act_test"}}</button>
               </form>
-              <form method="POST" action="/admin/webhooks/{{.ID}}/rotate-secret" class="contents" data-confirm="Rotate signing secret for {{.Name}}? Current secret will stop working immediately.">
+              <form method="POST" action="/admin/webhooks/{{.ID}}/rotate-secret" class="contents" data-confirm="{{T $.Lang "ux.webhooks.rotate_signing_secret_for"}} {{.Name}}{{T $.Lang "ux.webhooks.current_secret_will_stop_working"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "webhooks.act_rotate"}}</button>
               </form>
-              <form method="POST" action="/admin/webhooks/{{.ID}}/delete" class="contents" data-confirm="Delete {{.Name}}?">
+              <form method="POST" action="/admin/webhooks/{{.ID}}/delete" class="contents" data-confirm="{{T $.Lang "ux.manual_certs.delete"}} {{.Name}}?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "webhooks.act_delete"}}</button>
               </form>
@@ -138,18 +138,18 @@
           {{range .Deliveries}}
           <tr data-filter-text="{{.ID}} {{.EndpointID}} {{.EventType}} {{.Status}}{{if .HTTPCode}} {{.HTTPCode}}{{end}} {{.LastError}}">
             <td class="r-cell-main tnum">{{.ID}}</td>
-            <td data-label="Endpoint">{{.EndpointID}}</td>
-            <td data-label="Event">{{.EventType}}</td>
-            <td data-label="Status"><span>
+            <td data-label="{{T $.Lang "ux.webhooks.endpoint"}}">{{.EndpointID}}</td>
+            <td data-label="{{T $.Lang "ux.webhooks.event"}}">{{.EventType}}</td>
+            <td data-label="{{T $.Lang "ux.certs.status"}}"><span>
               {{if or (eq .Status "success") (eq .Status "delivered")}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>
               {{else if or (eq .Status "failed") (eq .Status "dead") (eq .Status "error")}}<span class="r-pill r-pill-danger">{{state $.Lang .Status}}</span>
               {{else if eq .Status "pending"}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>
               {{else}}<span class="r-pill r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
             </span></td>
             <td class="tnum" data-label="HTTP">{{if .HTTPCode}}{{.HTTPCode}}{{else}}-{{end}}</td>
-            <td class="tnum" data-label="Tries">{{.Attempts}}</td>
-            <td class="t-muted tnum" data-label="Created">{{.CreatedAt}}</td>
-            <td class="t-small text-[rgb(var(--danger))]" data-label="Error"><span>{{.LastError}}</span></td>
+            <td class="tnum" data-label="{{T $.Lang "ux.webhooks.tries"}}">{{.Attempts}}</td>
+            <td class="t-muted tnum" data-label="{{T $.Lang "ux.waf_events.created"}}">{{.CreatedAt}}</td>
+            <td class="t-small text-[rgb(var(--danger))]" data-label="{{T $.Lang "ux.webhooks.error"}}"><span>{{.LastError}}</span></td>
             <td class="r-cell-end">
               {{if or (eq .Status "failed") (eq .Status "dead") (eq .Status "error")}}
               <form method="POST" action="/admin/webhooks/deliveries/{{.ID}}/retry" class="inline">

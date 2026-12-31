@@ -4,10 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
@@ -76,5 +80,26 @@ func TestManualCertRouteAllowed(t *testing.T) {
 				t.Errorf("manualCertRouteAllowed(route=%d) = %v, want %v", c.routeID, got, c.want)
 			}
 		})
+	}
+}
+
+// A plain admin may import only for a route, so the form requires one.
+func TestManualCertImportPlainAdminNeedsRoute(t *testing.T) {
+	db := openManualCertScopeDB(t)
+	if _, err := db.Exec(`INSERT INTO users (id, email) VALUES (30, 'plain@example.test')`); err != nil {
+		t.Fatal(err)
+	}
+	st, err := installstate.New(t.TempDir(), strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, State: st,
+		AdminScope: adminscope.New(func() *sql.DB { return db }), Logger: slog.Default()}
+	sess := &auth.Session{UserID: 30, Role: "admin"}
+	for route, forbidden := range map[string]bool{"": true, "11": false} {
+		rec := packagePost(h.ManualCertsImport, sess, "", url.Values{"route_id": {route}})
+		if got := rec.Code == http.StatusForbidden; got != forbidden {
+			t.Errorf("route %q: status %d", route, rec.Code)
+		}
 	}
 }

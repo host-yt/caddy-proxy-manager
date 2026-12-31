@@ -328,8 +328,8 @@ func buildProxyHandler(proto string, r StreamRoute) map[string]any {
 	}
 
 	// Pool failover. TCP only: a UDP dial never fails and a TCP probe of a UDP
-	// backend would mark the whole pool down. caddy-l4 has no dial timeout, so
-	// active probes are what drop a blackholed backend.
+	// backend would mark the whole pool down. caddy-l4 v0.1.1 cannot set a
+	// connect timeout on the proxy dial, so active probes drop blackholed backends.
 	if proto == "tcp" && len(upstreams) > 1 {
 		lb := h["load_balancing"].(map[string]any)
 		lb["try_duration"], lb["try_interval"] = "5s", "250ms"

@@ -289,11 +289,13 @@ func checkProbeCerts(t *testing.T, db *sql.DB, serviceID int64) {
 	}
 	sweep()
 	var node int64
-	if err := db.QueryRow("SELECT status, node_id, fail_count FROM route_certs WHERE route_id = ?", ids[good]).
-		Scan(&status, &node, &fails); err != nil {
+	var staleErr sql.NullString
+	if err := db.QueryRow(`SELECT status, node_id, fail_count, last_error FROM route_certs
+		WHERE route_id = ? AND node_id = ?`, ids[good], nodeID).
+		Scan(&status, &node, &fails, &staleErr); err != nil {
 		t.Fatal(err)
 	}
-	if status != CertIssued || node != nodeID || fails != 0 || errOf(ids[good]) != "" {
+	if status != CertIssued || node != nodeID || fails != 0 || staleErr.Valid {
 		t.Fatalf("stale row not re-probed: %s node=%d fails=%d", status, node, fails)
 	}
 
@@ -407,6 +409,33 @@ func capProbed(db *sql.DB, id int64) bool {
 	var n int
 	_ = db.QueryRow("SELECT COUNT(*) FROM route_certs WHERE route_id = ? AND checked_at IS NOT NULL", id).Scan(&n)
 	return n == 1
+}
+
+func TestProbeCertsChecksEachServingNodeWithinTheSweepBudget(t *testing.T) {
+	const domain = "fanout.example.test"
+	addr, leaf := startTLSNode(t, domain)
+	db, primary, add := capSeed(t, addr)
+	route := add(domain)[0]
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, health_status, approved_at)
+		SELECT 'peer', api_url, node_group_id, 'healthy', CURRENT_TIMESTAMP FROM caddy_nodes WHERE id = ?`, primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := res.LastInsertId()
+	if _, err := db.Exec(`INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, ?), (?, ?)`,
+		route, primary, route, peer); err != nil {
+		t.Fatal(err)
+	}
+
+	for sweep, want := range []int{1, 2, 2} {
+		capSweep(t, db)
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM route_certs
+			WHERE route_id = ? AND status = 'issued' AND fingerprint = ?`,
+			route, CertFingerprint(leaf)).Scan(&count); err != nil || count != want {
+			t.Fatalf("sweep %d: stored %d issued observations, want %d (err %v)", sweep+1, count, want, err)
+		}
+	}
 }
 
 // Routes that already serve a cert issued long ago (e.g. on upgrade, when

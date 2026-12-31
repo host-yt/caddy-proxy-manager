@@ -239,6 +239,18 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- Admins who are not super admins no longer see forms and buttons the panel
+  refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
+  settings, global access groups, test alert, impersonate, deployment mode); they can now name
+  the owning client when creating an access group, and must link a manual
+  certificate to a route.
+- With the panel set to Polish, much more of the English left in the page
+  templates and inline scripts (mTLS, access logs, manual certificates, two-factor
+  setup, NPM import, confirm dialogs and more) is now translated.
+- With the panel set to Polish, page titles in the top bar, the dashboard
+  "needs attention" list and the node detail header and summary cards are now
+  translated.
+- `/readyz` returns HTTP 503 within two seconds when a dependency check stalls.
 - SMTP, AI and branding settings save completely or not at all. A failed write
   now reports an error.
 - Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.
@@ -249,6 +261,11 @@ startup and check SQLite integrations for 64-bit service IDs.
 - Sign-in, password reset and verification messages follow the chosen language.
 - UDP streams now reach their upstream over UDP. The generated node config
   did not name the network, so the proxy dialed the upstream over TCP.
+- Automatic failover moves eligible TCP and UDP streams to healthy peers in
+  their failover group. Recovery and fleet-wide refreshes include nodes that
+  serve only streams.
+- Certificate probes check the primary and assigned peers of each route,
+  with independent results and retry schedules for each node.
 - Automatic failover in an `active_active` node group no longer drops the down
   node from the route: it gets the route back as soon as it returns.
 - A backend that stops answering in a pool of two or more is now skipped and
@@ -425,6 +442,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- The route API exposes load-balancing and health-check settings. Admin keys
+  can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
   expiry and has not been renewed.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped

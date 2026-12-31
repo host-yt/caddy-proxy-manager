@@ -37,6 +37,10 @@ func CommonFuncs() template.FuncMap {
 			l, _ := lang.(string)
 			return i18n.T(l, key)
 		},
+		"pageTitle": func(lang any, title string) string {
+			l, _ := lang.(string)
+			return i18n.PageTitle(l, title)
+		},
 		"flag": flag,
 		// state turns a stored status value into a label; unknown values pass through.
 		"state": func(lang, value any) string {

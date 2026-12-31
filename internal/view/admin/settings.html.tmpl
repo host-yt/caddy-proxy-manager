@@ -57,7 +57,10 @@
   <section data-settings-pane="security" class="hpg-settings-pane hidden r-card">
     <h2 class="t-h3 mb-2">{{T $.Lang "st.req2fa"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.req2fa_hint"}}{{if .Require2FAEnvForced}} <strong class="text-[rgb(var(--warning))]">{{T $.Lang "st.req2fa_locked"}}</strong>{{end}}</p>
-    <form method="POST" action="/admin/settings/require-2fa" class="space-y-4">
+    {{if ne $.Role "super_admin"}}
+      <p class="t-small mb-3">{{T $.Lang "st.readonly_note"}}</p>
+    <fieldset disabled class="min-w-0">{{end}}
+    <form {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/require-2fa"{{end}} class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="r-toggle">
         <input type="checkbox" name="require_admin_2fa" value="1" {{if .Require2FA}}checked{{end}}{{if or .Require2FAEnvForced (ne .Role "super_admin")}} disabled{{end}}>
@@ -70,6 +73,7 @@
       </div>
       {{end}}
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
   </section>
 
   <!-- ── Self-registration ─────────────────────────────────── -->
@@ -357,27 +361,27 @@
 
         <div>
           <label class="r-label mb-1.5" for="f-tagline">{{T $.Lang "brand.tagline"}}</label>
-          <input id="f-tagline" name="tagline" value="{{.Branding.Tagline}}" maxlength="128" placeholder="Self-hosted reverse-proxy panel" class="r-input">
+          <input id="f-tagline" name="tagline" value="{{.Branding.Tagline}}" maxlength="128" placeholder="{{T $.Lang "ux.branding.self_hosted_reverse_proxy_panel"}}" class="r-input">
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="r-label mb-1.5" for="f-logo_url_light">{{T $.Lang "brand.logo_light"}}</label>
-            <input id="f-logo_url_light" name="logo_url_light" value="{{.Branding.LogoURLLight}}" placeholder="https://cdn.example.com/logo-dark.svg" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-            {{if .Branding.LogoURLLight}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLLight}}" alt="light preview" class="h-8"></div>{{end}}
+            <input id="f-logo_url_light" name="logo_url_light" value="{{.Branding.LogoURLLight}}" placeholder="https://cdn.example.com/logo-dark.svg" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
+            {{if .Branding.LogoURLLight}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLLight}}" alt="{{T $.Lang "ux.branding.light_preview"}}" class="h-8"></div>{{end}}
             <p class="t-caption mt-1">{{T $.Lang "brand.logo_light_hint"}}</p>
           </div>
           <div>
             <label class="r-label mb-1.5" for="f-logo_url_dark">{{T $.Lang "brand.logo_dark"}}</label>
-            <input id="f-logo_url_dark" name="logo_url_dark" value="{{.Branding.LogoURLDark}}" placeholder="https://cdn.example.com/logo-light.svg" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-            {{if .Branding.LogoURLDark}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLDark}}" alt="dark preview" class="h-8"></div>{{end}}
+            <input id="f-logo_url_dark" name="logo_url_dark" value="{{.Branding.LogoURLDark}}" placeholder="https://cdn.example.com/logo-light.svg" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
+            {{if .Branding.LogoURLDark}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLDark}}" alt="{{T $.Lang "ux.branding.dark_preview"}}" class="h-8"></div>{{end}}
             <p class="t-caption mt-1">{{T $.Lang "brand.logo_dark_hint"}}</p>
           </div>
         </div>
 
         <div>
           <label class="r-label mb-1.5" for="f-favicon_url">{{T $.Lang "brand.favicon"}}</label>
-          <input id="f-favicon_url" name="favicon_url" value="{{.Branding.FaviconURL}}" placeholder="https://cdn.example.com/favicon.ico" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
+          <input id="f-favicon_url" name="favicon_url" value="{{.Branding.FaviconURL}}" placeholder="https://cdn.example.com/favicon.ico" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
           <p class="t-caption mt-1">{{T $.Lang "brand.favicon_hint"}}</p>
         </div>
 
@@ -388,18 +392,18 @@
           <div class="space-y-3">
             <div>
               <label class="r-label mb-1.5" for="f-error_logo_url">{{T $.Lang "brand.error_logo"}}</label>
-              <input id="f-error_logo_url" name="error_logo_url" value="{{.Branding.ErrorLogoURL}}" placeholder="https://cdn.example.com/logo-error.svg" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-              {{if .Branding.ErrorLogoURL}}<div class="mt-2 inline-block p-2 rounded-lg" style="background: {{if .Branding.ErrorBgColor}}{{.Branding.ErrorBgColor}}{{else}}#1f2937{{end}}"><img src="{{.Branding.ErrorLogoURL}}" alt="error logo preview" class="h-8"></div>{{end}}
+              <input id="f-error_logo_url" name="error_logo_url" value="{{.Branding.ErrorLogoURL}}" placeholder="https://cdn.example.com/logo-error.svg" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
+              {{if .Branding.ErrorLogoURL}}<div class="mt-2 inline-block p-2 rounded-lg" style="background: {{if .Branding.ErrorBgColor}}{{.Branding.ErrorBgColor}}{{else}}#1f2937{{end}}"><img src="{{.Branding.ErrorLogoURL}}" alt="{{T $.Lang "ux.branding.error_logo_preview"}}" class="h-8"></div>{{end}}
             </div>
             <div>
               <label class="r-label mb-1.5" for="f-error_logo_link">{{T $.Lang "brand.error_logo_link"}}</label>
-              <input id="f-error_logo_link" name="error_logo_link" value="{{.Branding.ErrorLogoLink}}" placeholder="https://www.your-brand.com/" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path - never javascript:/data:">
+              <input id="f-error_logo_link" name="error_logo_link" value="{{.Branding.ErrorLogoLink}}" placeholder="https://www.your-brand.com/" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path_2"}}:">
               <p class="t-caption mt-1">{{T $.Lang "brand.error_logo_link_hint"}}</p>
             </div>
             <div>
               <label class="r-label mb-1.5" for="f-error_bg_color">{{T $.Lang "brand.bg_color"}}</label>
               <div class="flex gap-2 items-center">
-                <input id="f-error_bg_color" name="error_bg_color" value="{{.Branding.ErrorBgColor}}" placeholder="#1f2937" class="r-input font-mono flex-1" maxlength="64" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="CSS color: hex, rgb()/rgba(), or a named color">
+                <input id="f-error_bg_color" name="error_bg_color" value="{{.Branding.ErrorBgColor}}" placeholder="#1f2937" class="r-input font-mono flex-1" maxlength="64" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="{{T $.Lang "ux.settings.css_color_hex_rgb_rgba_or_a_name"}}">
                 <span class="inline-block w-8 h-8 rounded-lg shrink-0" style="background: {{if .Branding.ErrorBgColor}}{{.Branding.ErrorBgColor}}{{else}}#1f2937{{end}};border:1px solid rgb(var(--border))"></span>
               </div>
               <p class="t-caption mt-1">{{T $.Lang "brand.bg_color_hint"}}</p>
@@ -439,7 +443,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Midnight</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.midnight"}}</span>
           {{if eq "midnight" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -451,7 +455,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Ocean</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.ocean"}}</span>
           {{if eq "ocean" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -463,7 +467,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Forest</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.forest"}}</span>
           {{if eq "forest" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -475,7 +479,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Violet</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.violet"}}</span>
           {{if eq "violet" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -487,7 +491,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Sunset</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.sunset"}}</span>
           {{if eq "sunset" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -524,7 +528,7 @@
     <h2 class="t-h3 mb-3">SMTP</h2>
 
     <!-- Preset cards - JS-only convenience, no hidden field needed -->
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-4" id="smtp-preset-cards">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-4{{if ne .Role "super_admin"}} hidden{{end}}" id="smtp-preset-cards">
       <button type="button" class="smtp-preset-card text-left rounded-xl border p-3 cursor-pointer transition" data-smtp-preset="custom" style="border-color:rgb(var(--border));background:rgb(var(--surface-2)/.4)">
         <span class="block text-sm font-medium text-[rgb(var(--text))]">{{T $.Lang "st.preset_custom"}}</span>
         <span class="block t-caption">{{T $.Lang "st.preset_manual"}}</span>
@@ -551,7 +555,9 @@
       </button>
     </div>
 
-    <form autocomplete="off" method="POST" action="/admin/settings/smtp" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    {{if ne $.Role "super_admin"}}
+    <fieldset disabled class="min-w-0">{{end}}
+    <form autocomplete="off" {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/smtp"{{end}} class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="sm:col-span-2">
         <label class="r-label mb-1.5" for="smtp-host">{{T $.Lang "st.host"}}</label>
@@ -594,13 +600,16 @@
         {{end}}
       </div>
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
   </section>
 
   <!-- ── OIDC / SSO ─────────────────────────────────────────── -->
   <section data-settings-pane="auth" class="hpg-settings-pane hidden r-card">
     <h2 class="t-h3 mb-2">{{T $.Lang "st.oidc_title"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.oidc_intro"}}</p>
-    <form autocomplete="off" id="oidc-form" method="POST" action="/admin/settings/oidc" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    {{if ne $.Role "super_admin"}}
+    <fieldset disabled class="min-w-0">{{end}}
+    <form autocomplete="off" id="oidc-form" {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/oidc"{{end}} class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="sm:col-span-2">
         <label class="r-toggle">
@@ -684,6 +693,7 @@
       </div>
       <div id="oidc-test-result" class="sm:col-span-2 hidden t-caption"></div>
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
   </section>
 
   <!-- ── Social login ──────────────────────────────────────── -->
@@ -692,7 +702,10 @@
     <p class="t-small mb-4">{{T $.Lang "st.social_hint"}}</p>
     <div class="space-y-6">
       {{range .OAuthProviders}}
-      <form autocomplete="off" method="POST" action="/admin/settings/oauth-provider/{{.Provider}}" class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-[rgb(var(--border))] pt-6">
+      {{if ne $.Role "super_admin"}}
+        <p class="t-small mb-3">{{T $.Lang "st.readonly_note"}}</p>
+      <fieldset disabled class="min-w-0">{{end}}
+      <form autocomplete="off" {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/oauth-provider/{{.Provider}}"{{end}} class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-[rgb(var(--border))] pt-6">
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
         <div class="sm:col-span-2 flex items-center gap-2">
           {{if eq .Provider "github"}}
@@ -742,10 +755,13 @@
             {{T $.Lang "st.social_auto_a"}} {{.Label}} {{T $.Lang "st.social_auto_b"}}
           </label>
         </div>
+        {{if eq $.Role "super_admin"}}
         <div class="sm:col-span-2 flex justify-end">
           <button class="r-btn-primary cursor-pointer">{{T $.Lang "common.save"}} {{.Label}}</button>
         </div>
+        {{end}}
       </form>
+      {{if ne $.Role "super_admin"}}</fieldset>{{end}}
       {{end}}
     </div>
   </section>
@@ -876,7 +892,7 @@
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4 text-[rgb(var(--accent))]"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
       </span>
     </div>
-    <h2 class="t-h3 mb-2">AI assistant</h2>
+    <h2 class="t-h3 mb-2">{{T $.Lang "ux.ai_bubble.ai_assistant"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.ai_intro_a"}} <strong>{{T $.Lang "st.test"}}</strong> {{T $.Lang "st.ai_intro_b"}}</p>
     <form autocomplete="off" method="POST" action="/admin/settings/ai" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -954,7 +970,10 @@
   <section data-settings-pane="wireguard" class="hpg-settings-pane hidden r-card">
     <h2 class="t-h3 mb-2">{{T $.Lang "st.wg_title"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.wg_hint"}}</p>
-    <form method="POST" action="/admin/settings/wireguard" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    {{if ne $.Role "super_admin"}}
+      <p class="t-small mb-3">{{T $.Lang "st.readonly_note"}}</p>
+    <fieldset disabled class="min-w-0">{{end}}
+    <form {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/wireguard"{{end}} class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="sm:col-span-2">
         <label class="r-toggle">
@@ -993,10 +1012,13 @@
         <p class="t-caption mt-1">{{T $.Lang "st.wg_priv"}} {{if .WireGuard.HasPrivate}}<span class="text-[rgb(var(--success))]">{{T $.Lang "st.wg_priv_enc"}}</span>{{else}}<span class="text-[rgb(var(--danger))]">{{T $.Lang "st.wg_priv_missing"}}</span>{{end}}.</p>
       </div>
       {{end}}
+      {{if eq .Role "super_admin"}}
       <div class="sm:col-span-2 flex justify-end">
         <button class="r-btn-primary">{{T $.Lang "st.save_wg"}}</button>
       </div>
+      {{end}}
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
   </section>
 
   <!-- ── ACME / TLS ─────────────────────────────────────────── -->
@@ -1075,7 +1097,10 @@
   <section data-settings-pane="mtls" class="hpg-settings-pane hidden r-card">
     <h2 class="t-h3 mb-2">{{T $.Lang "st.mtls_title"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.mtls_intro"}}</p>
-    <form method="POST" action="/admin/settings/mtls" class="space-y-4">
+    {{if ne $.Role "super_admin"}}
+      <p class="t-small mb-3">{{T $.Lang "st.readonly_note"}}</p>
+    <fieldset disabled class="min-w-0">{{end}}
+    <form {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/mtls"{{end}} class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="r-toggle">
         <input type="checkbox" name="mtls_fail_open" value="1" {{if .MTLSFailOpen}}checked{{end}}>
@@ -1089,10 +1114,13 @@
         {{T $.Lang "st.waf_fail_open"}}
       </label>
       <p class="t-caption">{{T $.Lang "st.waf_hint"}}</p>
+      {{if eq .Role "super_admin"}}
       <div class="flex justify-end">
         <button class="r-btn-primary cursor-pointer">{{T $.Lang "common.save"}}</button>
       </div>
+      {{end}}
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
   </section>
 
   <!-- ── Post-quantum readiness (read-only) ─────────────────── -->
@@ -1376,7 +1404,9 @@
     <h2 class="t-h3 mb-2">{{T $.Lang "st.sms_title"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.sms_intro"}}</p>
 
-    <form autocomplete="off" method="POST" action="/admin/settings/sms">
+    {{if ne $.Role "super_admin"}}
+    <fieldset disabled class="min-w-0">{{end}}
+    <form autocomplete="off" {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/sms"{{end}}>
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <!-- sms_provider value is kept in sync by the card-picker JS below -->
       <input type="hidden" id="sms_provider_input" name="sms_provider" value="{{if .SMS.Provider}}{{.SMS.Provider}}{{else}}bulkgate{{end}}">
@@ -1477,6 +1507,7 @@
         {{end}}
       </div>
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
 
     {{if eq .Role "super_admin"}}
     <!-- Test SMS -->
@@ -1560,7 +1591,10 @@
     </div>
     {{end}}
 
-    <form method="POST" action="/admin/settings/sso-jump" class="space-y-4 mb-4">
+    {{if ne $.Role "super_admin"}}
+      <p class="t-small mb-3">{{T $.Lang "st.readonly_note"}}</p>
+    <fieldset disabled class="min-w-0">{{end}}
+    <form {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/sso-jump"{{end}} class="space-y-4 mb-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label class="r-toggle">
         <input type="checkbox" name="sso_jump_enabled" value="1" {{if .SSOJump.Enabled}}checked{{end}}>
@@ -1575,20 +1609,25 @@
         </label>
         <p class="t-caption mt-1 ml-9 text-[rgb(var(--warning))]">{{T $.Lang "st.sso_all_roles_hint"}}</p>
       </div>
+      {{if eq .Role "super_admin"}}
       <div class="flex justify-end">
         <button class="r-btn-primary">{{T $.Lang "st.save_settings"}}</button>
       </div>
+      {{end}}
     </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
 
     <div class="space-y-3 pt-4 border-t border-[rgb(var(--border))]">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="t-body font-medium">{{T $.Lang "st.sso_shared"}}</span>
+        {{if eq .Role "super_admin"}}
         <form method="POST" action="/admin/settings/sso-jump/rotate" class="inline" data-confirm="{{if .SSOJump.HasSecret}}{{T $.Lang "st.sso_rotate_confirm"}}{{end}}">
           <input type="hidden" name="csrf_token" value="{{.CSRF}}">
           <button class="{{if .SSOJump.HasSecret}}r-btn-danger{{else}}r-btn-primary{{end}} text-xs">
             {{if .SSOJump.HasSecret}}{{T $.Lang "st.sso_rotate"}}{{else}}{{T $.Lang "st.sso_generate"}}{{end}}
           </button>
         </form>
+        {{end}}
       </div>
       <div>
         <p class="t-caption mb-1">{{T $.Lang "st.sso_example"}}</p>
@@ -1981,6 +2020,7 @@
         {{else}}<span class="r-pill r-pill-neutral">-</span>{{end}}
       </td>
       <td class="text-right space-x-2">
+        {{if eq $.Role "super_admin"}}
         <form method="POST" action="/admin/settings/instances/{{.ID}}/sync" class="inline">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="r-btn r-btn-sm r-btn-secondary cursor-pointer" type="submit">{{T $.Lang "st.inst_sync"}}</button>
@@ -1989,6 +2029,7 @@
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="r-btn r-btn-sm r-btn-danger cursor-pointer" type="submit">{{T $.Lang "st.inst_remove"}}</button>
         </form>
+        {{end}}
       </td>
     </tr>
     {{end}}
@@ -1997,6 +2038,7 @@
   {{else}}
   <p class="t-small mb-4">{{T $.Lang "st.inst_none"}}</p>
   {{end}}
+  {{if eq .Role "super_admin"}}
   <p class="t-eyebrow mb-2">{{T $.Lang "st.inst_add"}}</p>
   <p class="t-caption mb-3">{{T $.Lang "st.inst_add_a"}} <code>HPG_SLAVE=1</code> {{T $.Lang "st.inst_add_b"}} <code>HPG_SLAVE_TOKEN=&lt;token&gt;</code> {{T $.Lang "st.inst_add_c"}}</p>
   <form method="POST" action="/admin/settings/instances" class="space-y-3 max-w-lg">
@@ -2015,6 +2057,9 @@
     </div>
     <button class="r-btn r-btn-primary cursor-pointer" type="submit">{{T $.Lang "st.inst_add_btn"}}</button>
   </form>
+  {{else}}
+  <p class="t-small">{{T $.Lang "st.readonly_note"}}</p>
+  {{end}}
   {{end}}
 </section>
   </div>

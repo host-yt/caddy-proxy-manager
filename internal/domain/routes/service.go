@@ -82,11 +82,12 @@ type Service struct {
 
 	// AutoFailoverEnabled is the ENABLE_AUTO_FAILOVER default for the
 	// failover switch; a saved failover.auto_enabled setting overrides it.
-	AutoFailoverEnabled bool
-	failoverCursor      atomic.Int64
-	standbyCursor       atomic.Int64
-	peerCursor          atomic.Int64
-	hadRoutes           sync.Map // node id -> last probe saw panel routes
+	AutoFailoverEnabled  bool
+	failoverCursor       atomic.Int64
+	streamFailoverCursor atomic.Int64
+	standbyCursor        atomic.Int64
+	peerCursor           atomic.Int64
+	hadRoutes            sync.Map // node id -> workloads seen by the last probe
 
 	// GeoModuleAvailable gates per-route geo blocking (caddy-maxmind-geolocation).
 	// Env GEOIP_AVAILABLE=1; same never-flip-early footgun as WAF/DNS01.
@@ -302,6 +303,8 @@ type CreateInput struct {
 	Scope reseller.FeatureScope
 	// Policy applied by the API immediately after creation.
 	EnableWAF, EnableRate bool
+
+	Balance BalancePatch
 
 	ServiceID      int64
 	UpstreamPort   int

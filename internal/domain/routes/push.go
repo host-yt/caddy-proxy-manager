@@ -119,16 +119,16 @@ func (s *Service) schedulePush(nodeID int64) {
 // change but don't want to import the full push path directly.
 func (s *Service) SchedulePush(nodeID int64) { s.schedulePush(nodeID) }
 
-// SchedulePushAllNodes re-pushes every node that hosts a route (anchor or
-// fan-out assignment). Used when a
-// panel-wide setting baked into generated config (geo-block default, error-page
-// branding) changes and must reach all nodes, not just one client's.
+// SchedulePushAllNodes re-pushes every node that hosts a stream or HTTP route
+// (anchor or fan-out assignment). Used when a panel-wide setting baked into
+// generated config (geo-block default, error-page branding) changes.
 func (s *Service) SchedulePushAllNodes(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
 	s.scheduleQueried(ctx, `SELECT caddy_node_id FROM routes WHERE caddy_node_id IS NOT NULL
-		 UNION SELECT node_id FROM route_node_assignments`)
+		 UNION SELECT node_id FROM route_node_assignments
+		 UNION SELECT caddy_node_id FROM stream_routes`)
 }
 
 // scheduleQueried schedules every node id the query returns. Rows are drained

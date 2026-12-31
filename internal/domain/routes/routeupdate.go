@@ -312,6 +312,7 @@ type UpdateInput struct {
 	RateWindow            *string
 	RateMaxEvents         *int
 	RateKey               *string
+	Balance               BalancePatch
 }
 
 // routePolicy is the scheme/WAF/rate-limit slice of a route row.
@@ -416,6 +417,8 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		curPath                        string
 		curSSL, curWS, curForce        int
 		cur                            routePolicy
+		curBalance                     BalanceSettings
+		curCookieSecret                string
 	)
 	// Scoped feature checks lock the client. Match creation's client-before-service
 	// order and recheck the preflight ownership under those locks.
@@ -450,19 +453,22 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	} else if _, _, err := LockServicePortRange(ctx, tx, serviceID); err != nil {
 		return false, err
 	}
-	switch err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed dialect lock clause.
+	scan := []any{&ownerClient, &nodeID, &kind, &domain, &external, &enforced,
+		&curPort, &curPath, &curSSL, &curWS, &curForce,
+		&cur.Scheme, &cur.SkipTLSVerify, &cur.WAF, &cur.WAFBlock, &cur.Rate, &cur.RateWindow, &cur.RateMaxEvents, &cur.RateKey,
+		&curCookieSecret}
+	switch err := tx.QueryRowContext(ctx, //nolint:gosec // Fixed columns and dialect lock clause.
 		`SELECT sv.client_id, COALESCE(r.caddy_node_id,0), r.kind, r.domain,
 		        COALESCE(r.upstream_external,0), COALESCE(r.require_client_cert,0),
 		        r.upstream_port, COALESCE(r.path_prefix,''), COALESCE(r.ssl_enabled,0),
 		        COALESCE(r.websocket,0), COALESCE(r.force_https,0),
 		        r.upstream_scheme, COALESCE(r.upstream_skip_tls_verify,0), COALESCE(r.waf_enabled,0), COALESCE(r.waf_blocking,0),
-		        COALESCE(r.rate_enabled,0), COALESCE(r.rate_window,''), COALESCE(r.rate_max_events,0), COALESCE(r.rate_key,'')
+		        COALESCE(r.rate_enabled,0), COALESCE(r.rate_window,''), COALESCE(r.rate_max_events,0), COALESCE(r.rate_key,''),
+		        COALESCE(r.lb_cookie_secret,''), `+BalanceColumns+`
 		   FROM routes r JOIN services sv ON sv.id = r.service_id
 		  WHERE r.id = ? AND r.service_id = ?`+store.ForUpdate(),
 		routeID, serviceID,
-	).Scan(&ownerClient, &nodeID, &kind, &domain, &external, &enforced,
-		&curPort, &curPath, &curSSL, &curWS, &curForce,
-		&cur.Scheme, &cur.SkipTLSVerify, &cur.WAF, &cur.WAFBlock, &cur.Rate, &cur.RateWindow, &cur.RateMaxEvents, &cur.RateKey); {
+	).Scan(append(scan, curBalance.ScanArgs()...)...); {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, ErrRouteNotFound
 	case err != nil:
@@ -544,11 +550,24 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 		pol.RateWindow, pol.RateMaxEvents, pol.RateKey = cur.RateWindow, cur.RateMaxEvents, cur.RateKey
 	}
 
+	balance, err := in.Balance.Apply(curBalance, s.WeightedLBAvailable)
+	if err != nil {
+		return false, err
+	}
+	cookieSecret := curCookieSecret
+	if in.Balance.LBCookieSecret != nil {
+		cookieSecret, err = s.balanceCookieSecret(in.Balance.LBCookieSecret)
+		if err != nil {
+			return false, fmt.Errorf("encrypt load-balancing cookie secret: %w", err)
+		}
+	}
+	balanceChanged := balance != curBalance || cookieSecret != curCookieSecret
+
 	// Nothing new to write: an authorized no-op is a success. Checked before the
 	// UPDATE because MySQL reports 0 affected rows for a write that changes
 	// nothing (no clientFoundRows), which is not "row missing".
 	if next.UpstreamPort == curPort && next.PathPrefix == curPath &&
-		next.SSL == (curSSL == 1) && next.WebSocket == (curWS == 1) && nextForce == (curForce == 1) && !polChanged {
+		next.SSL == (curSSL == 1) && next.WebSocket == (curWS == 1) && nextForce == (curForce == 1) && !polChanged && !balanceChanged {
 		return false, nil
 	}
 
@@ -561,10 +580,18 @@ func (s *Service) UpdateRoute(ctx context.Context, clientID, routeID int64, in U
 	res, err := tx.ExecContext(ctx,
 		`UPDATE routes SET upstream_port=?, path_prefix=COALESCE(?, path_prefix), ssl_enabled=?, websocket=?,
 		        force_https=(? OR COALESCE(require_client_cert,0)), upstream_scheme=?,
-		        upstream_skip_tls_verify=?, waf_enabled=?, waf_blocking=?, rate_enabled=?, rate_window=?, rate_max_events=?, rate_key=?, updated_at=NOW()
+		        upstream_skip_tls_verify=?, waf_enabled=?, waf_blocking=?, rate_enabled=?, rate_window=?, rate_max_events=?, rate_key=?,
+		        lb_policy=?, lb_header_field=?, lb_cookie_name=?, lb_cookie_secret=?,
+		        health_active_uri=?, health_active_interval=?, health_active_timeout=?, health_active_status=?, health_active_fails=?,
+		        health_passive_enabled=?, health_passive_fail_dur=?, health_passive_max_fail=?,
+		        lb_try_duration_ms=?, lb_try_interval_ms=?, updated_at=NOW()
 		  WHERE id=? AND (? OR COALESCE(require_client_cert,0)=0)`,
 		next.UpstreamPort, newPath, next.SSL, next.WebSocket, nextForce, pol.Scheme,
-		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey, routeID, next.SSL)
+		pol.SkipTLSVerify, pol.WAF, pol.WAFBlock, pol.Rate, pol.RateWindow, pol.RateMaxEvents, pol.RateKey,
+		balance.LBPolicy, balance.LBHeaderField, balance.LBCookieName, cookieSecret,
+		balance.HealthURI, balance.HealthInterval, balance.HealthTimeout, balance.HealthStatus, balance.HealthFails,
+		balance.HealthPassive, balance.HealthFailDur, balance.HealthMaxFails, balance.LBTryDuration, balance.LBTryInterval,
+		routeID, next.SSL)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return false, ErrDomainTaken

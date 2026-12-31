@@ -554,6 +554,8 @@ Create a route.
 | `strip_path_prefix` | boolean | no | Default `false`. Strip `path_prefix` before proxying; the route then matches only `path_prefix` and `path_prefix/...`. Requires `path_prefix` |
 | `ttl_seconds` | integer | no | `0` (default) = permanent. `1`-`86400`: the route is deleted automatically once it expires |
 
+Admin keys can also set [load balancing and health checks](#route-load-balancing-and-health-checks).
+
 ```json
 {
   "service_id": 42,
@@ -628,7 +630,9 @@ web console), served under your own domain:
 
 One route, with the same fields as an entry of `GET /api/v1/routes`, plus
 `certificate`: the certificate the route's node actually serves. Owner
-client or an admin in scope; other callers get 403.
+client or an admin in scope; other callers get 403. Both endpoints include
+the [load-balancing and health-check settings](#route-load-balancing-and-health-checks)
+that can be read back.
 
 ```json
 {
@@ -720,6 +724,7 @@ Update a route.
 **Auth:** Admin bearer token. Reseller-scoped edits that add or expand a feature require its package grant. Existing features may be retained or removed. Missing grants return `403`.
 
 All fields are optional. Omit a field to leave it unchanged.
+See [load balancing and health checks](#route-load-balancing-and-health-checks) for additional fields.
 
 **Request body**
 
@@ -764,6 +769,32 @@ pushing a resync.
 | 404 | Route not found |
 | 429 | Rate limit exceeded |
 | 500 | Internal error |
+
+---
+
+#### Route load balancing and health checks
+
+Admin keys can send these optional fields on create and patch. Values follow
+the web editor's normalization rules. The numeric ranges below are clamped.
+An invalid health path or a missing header name or query key for the selected
+policy returns `400`. The cookie secret is write-only and encrypted at rest.
+
+| Field | Type | Default and behavior |
+|-------|------|----------------------|
+| `lb_policy` | string | Empty or unknown values use the Caddy default. Supported values are `round_robin`, `least_conn`, `ip_hash`, `uri_hash`, `header`, `cookie`, `random`, `random_choose`, `client_ip_hash`, `query`, `first` and `weighted_round_robin`. Weighted falls back to `round_robin` when unavailable. |
+| `lb_header_field` | string | Header name for `header` or query key for `query`. Required for those policies. |
+| `lb_cookie_name` | string | Cookie name for the `cookie` policy. Empty uses the Caddy default. |
+| `lb_cookie_secret` | string | Cookie signing secret. Send an empty string to clear it. |
+| `lb_try_duration_ms` | integer | Retry budget. Defaults to 5000 ms, clamped to 100–300000. |
+| `lb_try_interval_ms` | integer | Retry interval. Defaults to 250 ms, clamped to 0–60000. Zero disables the delay. |
+| `health_uri` | string | Active health-check path. A leading slash is added if needed. Empty disables active checks. |
+| `health_interval` | integer | Active check interval. Defaults to 10 seconds, clamped to 1–300. |
+| `health_timeout` | integer | Active check timeout. Defaults to 5 seconds, clamped to 1–60. |
+| `health_expect_status` | integer | Expected HTTP status. Values outside 100–599 use the Caddy default. |
+| `health_fails` | integer | Consecutive active failures. Defaults to 3, clamped to 1–10. |
+| `health_passive` | boolean | Enable passive checks. Defaults to false. |
+| `health_fail_dur` | integer | Passive failure window. Defaults to 30 seconds, clamped to 1–600. |
+| `health_max_fails` | integer | Passive failure threshold. Defaults to 3, clamped to 1–10. |
 
 ---
 

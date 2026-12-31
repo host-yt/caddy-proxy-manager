@@ -1,27 +1,27 @@
 {{define "ai_chat"}}
 <script src="/static/js/mdlite.js" nonce="{{.CSPNonce}}"></script>
 <div class="flex flex-col md:flex-row gap-4 h-[calc(100vh-10rem)] min-h-[32rem]">
-  <h1 class="sr-only">AI assistant</h1>
+  <h1 class="sr-only">{{T $.Lang "ux.ai_bubble.ai_assistant"}}</h1>
 
   <!-- Session list (left column) -->
   <aside class="md:w-64 shrink-0 max-h-48 md:max-h-none flex flex-col gap-3">
     <div class="flex items-center justify-between">
-      <p class="t-eyebrow">Conversations</p>
+      <p class="t-eyebrow">{{T $.Lang "ux.ai_chat.conversations"}}</p>
       {{if .AIConfigured}}
       <button id="ai-new-btn" type="button"
         class="r-btn-secondary r-btn-sm">
         {{icon "plus"}}
-        New chat
+        {{T $.Lang "ux.ai_chat.new_chat"}}
       </button>
       {{end}}
     </div>
 
     <div id="ai-session-list" class="r-card p-0 flex-1 overflow-y-auto">
-      <p id="ai-sessions-empty" class="px-4 py-6 t-caption text-center">No conversations yet.</p>
+      <p id="ai-sessions-empty" class="px-4 py-6 t-caption text-center">{{T $.Lang "ux.ai_chat.no_conversations_yet"}}</p>
     </div>
 
     {{if .DefaultProvider}}
-    <p class="t-caption px-1">Provider: <span class="font-medium">{{.DefaultProvider}}</span></p>
+    <p class="t-caption px-1">{{T $.Lang "ux.ai_chat.provider"}}: <span class="font-medium">{{.DefaultProvider}}</span></p>
     {{end}}
   </aside>
 
@@ -37,12 +37,12 @@
         </svg>
       </div>
       <div>
-        <p class="t-h3 font-semibold">AI assistant not configured</p>
-        <p class="mt-1 t-small">Add an API key in Settings to enable AI chat.</p>
+        <p class="t-h3 font-semibold">{{T $.Lang "ux.ai_bubble.ai_assistant_not_configured"}}</p>
+        <p class="mt-1 t-small">{{T $.Lang "ux.ai_bubble.add_an_api_key_in_settings_to_en"}}</p>
       </div>
       {{if .Can "/admin/settings"}}
       <a href="/admin/settings#ai" class="r-btn-primary">
-        Open Settings - AI tab
+        {{T $.Lang "ux.ai_chat.open_settings_ai_tab"}}
       </a>
       {{end}}
     </div>
@@ -56,7 +56,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z"/>
           </svg>
         </div>
-        <p class="t-small">Select a conversation or start a new one.</p>
+        <p class="t-small">{{T $.Lang "ux.ai_chat.select_a_conversation_or_start_a"}}</p>
       </div>
     </div>
 
@@ -66,7 +66,7 @@
     <!-- Composer -->
     <div class="p-4 border-t border-[rgb(var(--border))]">
       <div class="flex gap-2 items-end">
-        <textarea id="ai-composer" rows="2" placeholder="Send a message..."
+        <textarea id="ai-composer" rows="2" placeholder="{{T $.Lang "ux.ai_chat.send_a_message"}}"
           class="r-input flex-1 resize-none"
           disabled></textarea>
         <button id="ai-send-btn" type="button" disabled
@@ -74,10 +74,10 @@
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5"/>
           </svg>
-          Send
+          {{T $.Lang "ux.ai_chat.send"}}
         </button>
       </div>
-      <p id="ai-session-hint" class="mt-1.5 t-caption">Pick or start a conversation to enable input.</p>
+      <p id="ai-session-hint" class="mt-1.5 t-caption">{{T $.Lang "ux.ai_chat.pick_or_start_a_conversation_to"}}</p>
     </div>
     {{end}}
   </div>
@@ -156,7 +156,7 @@
   function setComposerEnabled(on){
     composer.disabled = !on;
     sendBtn.disabled  = !on;
-    if (hintEl) hintEl.textContent = on ? '' : 'Pick or start a conversation to enable input.';
+    if (hintEl) hintEl.textContent = on ? '' : '{{T $.Lang "ux.js.pick_or_start_a_conversation_to"}}';
   }
 
   function showStreamError(msg){
@@ -201,12 +201,12 @@
 
       var label = document.createElement('span');
       label.className = 'flex-1 min-w-0 t-small truncate';
-      label.textContent = s.title || 'Untitled';
+      label.textContent = s.title || '{{T $.Lang "ux.js.untitled"}}';
       item.appendChild(label);
 
       var delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.title = 'Delete conversation';
+      delBtn.title = '{{T $.Lang "ux.js.delete_conversation"}}';
       delBtn.className = 'shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded cursor-pointer';
       delBtn.style.color = 'rgb(var(--muted))';
       delBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
@@ -244,11 +244,11 @@
     })
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(data){
-      if (!data || !data.id){ if (window.hpgToast) window.hpgToast('Failed to create session.', 'error'); return; }
+      if (!data || !data.id){ if (window.hpgToast) window.hpgToast('{{T $.Lang "ux.js.failed_to_create_session"}}', 'error'); return; }
       loadSessions();
       openSession(data.id);
     })
-    .catch(function(){ if (window.hpgToast) window.hpgToast('Failed to create session.', 'error'); });
+    .catch(function(){ if (window.hpgToast) window.hpgToast('{{T $.Lang "ux.js.failed_to_create_session"}}', 'error'); });
   }
 
   function openSession(id){
@@ -270,7 +270,7 @@
         composer.focus();
       })
       .catch(function(e){
-        showStreamError('Could not load session: '+e.message);
+        showStreamError('{{T $.Lang "ux.js.could_not_load_session"}}'+e.message);
       });
   }
 
@@ -284,7 +284,7 @@
     olderEl = document.createElement('button');
     olderEl.type = 'button';
     olderEl.className = 'text-xs underline mx-auto block my-2';
-    olderEl.textContent = 'Load older messages';
+    olderEl.textContent = '{{T $.Lang "ux.js.load_older_messages"}}';
     olderEl.onclick = function(){
       fetch('/admin/ai/chat/sessions/'+id+'?before='+first, {credentials:'same-origin', headers:{Accept:'application/json'}})
         .then(function(r){ if (!r.ok){ throw new Error('status '+r.status); } return r.json(); })
@@ -297,13 +297,13 @@
           });
           setOlder(id, d);
         })
-        .catch(function(e){ showStreamError('Could not load older messages: '+e.message); });
+        .catch(function(e){ showStreamError('{{T $.Lang "ux.js.could_not_load_older_messages"}}'+e.message); });
     };
     threadEl.insertBefore(olderEl, threadEl.firstChild);
   }
 
   function deleteSession(id){
-    window.hpgConfirm('Delete this conversation?').then(function(ok){
+    window.hpgConfirm('{{T $.Lang "ux.js.delete_this_conversation"}}').then(function(ok){
       if (!ok) return;
       fetch('/admin/ai/chat/sessions/'+id, {
         method: 'DELETE',
@@ -320,7 +320,7 @@
           loadSessions();
         }
       })
-      .catch(function(){ window.hpgToast('Delete failed.', 'error'); });
+      .catch(function(){ window.hpgToast('{{T $.Lang "ux.js.delete_failed"}}', 'error'); });
     });
   }
 
@@ -400,7 +400,7 @@
     .then(function(r){
       if (r.status === 409){
         return r.json().then(function(body){
-          throw {type:'not_configured', msg: body.error || 'AI provider not configured.'};
+          throw {type:'not_configured', msg: body.error || '{{T $.Lang "ux.js.ai_provider_not_configured"}}'};
         });
       }
       if (!r.ok) throw {type:'http', msg:'HTTP '+r.status};
@@ -415,7 +415,7 @@
     })
     .catch(function(e){
       streaming = false;
-      var msg = (e && e.msg) ? e.msg : (e && e.message) ? e.message : 'Streaming error.';
+      var msg = (e && e.msg) ? e.msg : (e && e.message) ? e.message : '{{T $.Lang "ux.js.streaming_error"}}';
       showStreamError(msg);
       // Remove empty assistant bubble if nothing was written
       if (aiBubble && !aiBubble.textContent && !aiBubble.innerHTML.trim()){
@@ -456,7 +456,7 @@
                   return;
                 }
                 if (currentEvent === 'error'){
-                  reject({msg: obj.error || 'Stream error.'});
+                  reject({msg: obj.error || '{{T $.Lang "ux.js.stream_error"}}'});
                   return;
                 }
                 // Default: delta text chunk
@@ -476,7 +476,7 @@
           });
 
           pump();
-        }).catch(function(e){ reject({msg: e.message || 'Read error.'}); });
+        }).catch(function(e){ reject({msg: e.message || '{{T $.Lang "ux.js.read_error"}}'}); });
       }
 
       pump();
