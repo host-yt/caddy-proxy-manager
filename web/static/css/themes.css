@@ -154,7 +154,7 @@
   --surface-2: 244 244 245;
   --border:    228 228 231;
   --text:      24 24 27;
-  --muted:     113 113 122;
+  --muted:     106 106 115; /* 4.5:1 on surface-2 */
   --muted-2:   var(--c-zinc-400);
 
   /* teal accent - light (readable on white, teal-600) */
