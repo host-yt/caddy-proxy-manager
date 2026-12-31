@@ -175,6 +175,46 @@ func TestHealthProbeResyncsAQuicklyRestartedNode(t *testing.T) {
 	t.Fatal("no resync after the config was lost")
 }
 
+func TestHealthProbeFillsANewActiveActivePeer(t *testing.T) {
+	db := newPushTestDB(t)
+	anchor := seedCapacityFixture(t, db, 2)
+	first, joined := newRecordingNode(t), newRecordingNode(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", first.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	if _, err := svc.Create(t.Context(), 0, CreateInput{
+		ServiceID: 1, Domain: "app.example", UpstreamPort: 10001, Disabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, is_enabled, health_status, approved_at)
+		VALUES ('joined', ?, 1, 2, 1, 'healthy', CURRENT_TIMESTAMP)`, joined.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := res.LastInsertId()
+	for _, q := range []string{
+		"UPDATE node_groups SET mode='active_active'",
+		"UPDATE routes SET domain_verified=1, status='active'",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		svc.HealthProbe(t.Context())
+		var copies, slots int
+		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM route_node_assignments WHERE node_id IN (?, ?)),
+			current_routes FROM caddy_nodes WHERE id=?`, anchor, peer, peer).Scan(&copies, &slots); err != nil || copies != 2 || slots != 1 {
+			t.Fatalf("copies=%d peer slots=%d err=%v", copies, slots, err)
+		}
+	}
+	if built, _, err := svc.buildRoutesForNode(t.Context(), peer); err != nil || len(built) != 1 || built[0].TargetRejected {
+		t.Fatalf("peer routes=%d err=%v", len(built), err)
+	}
+}
+
 func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {
 	db := newPushTestDB(t)
 	healthy := seedCapacityFixture(t, db, 10)

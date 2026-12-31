@@ -128,6 +128,9 @@ func (s *Service) HealthProbe(ctx context.Context) {
 	if err := s.reconcileStandbys(ctx, resync); err != nil {
 		s.Logger.Warn("health: reconcile standbys", "err", err)
 	}
+	if err := s.reconcilePeers(ctx, resync); err != nil {
+		s.Logger.Warn("health: reconcile peers", "err", err)
+	}
 	if len(resync) > 0 {
 		go s.pushNodesConcurrent(s.BackgroundCtx(), slices.Collect(maps.Keys(resync)), "auto-resync on recovery")
 	}
@@ -222,6 +225,107 @@ func (s *Service) addStandby(ctx context.Context, routeID int64, answers *Placem
 		return 0, err
 	}
 	return dest, nil
+}
+
+// Fan-out is written when a route activates, so a node that joins an
+// active_active group later (or a group promoted to it) starts with nothing.
+func (s *Service) reconcilePeers(ctx context.Context, resync map[int64]bool) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, p.id FROM node_groups g
+		JOIN caddy_nodes n ON n.node_group_id = g.id
+		JOIN routes r ON r.caddy_node_id = n.id
+		JOIN caddy_nodes p ON p.node_group_id = g.id AND p.id <> n.id
+		WHERE g.mode = 'active_active' AND n.is_enabled = 1 AND n.is_draining = 0 AND r.id > ?
+		  AND r.status IN ('active','dns_ok','pending_ssl')
+		  AND p.health_status = 'healthy' AND p.is_enabled = 1 AND p.is_draining = 0 AND p.approved_at IS NOT NULL
+		  AND p.current_routes < p.max_routes
+		  AND NOT EXISTS (SELECT 1 FROM route_node_assignments a WHERE a.route_id = r.id AND a.node_id = p.id)
+		ORDER BY r.id, p.id LIMIT ?`, s.peerCursor.Load(), failoverBatch)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type gap struct{ route, node int64 }
+	var gaps []gap
+	var ids []int64
+	for rows.Next() {
+		var g gap
+		if err := rows.Scan(&g.route, &g.node); err != nil {
+			return err
+		}
+		if len(ids) == 0 || ids[len(ids)-1] != g.route {
+			ids = append(ids, g.route)
+		}
+		gaps = append(gaps, g)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	plans := ResolveFailoverPlacements(ctx, s.DB, ids)
+	for _, g := range gaps {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.peerCursor.Store(g.route)
+		if plans[g.route].Err != nil {
+			continue
+		}
+		added, err := s.addPeer(ctx, g.route, g.node, plans[g.route].Answers)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.Logger.Warn("health: add peer", "route_id", g.route, "node_id", g.node, "err", err)
+		}
+		if added {
+			resync[g.node] = true
+		}
+	}
+	if len(gaps) < failoverBatch {
+		s.peerCursor.Store(0)
+	}
+	return nil
+}
+
+func (s *Service) addPeer(ctx context.Context, routeID, peer int64, answers *PlacementDNS) (bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer rollbackRouteWrite(tx)
+	// Lock the anchor first, as drain does.
+	var anchor int64
+	if err := tx.QueryRowContext(ctx, `SELECT n.id FROM routes r
+		JOIN caddy_nodes n ON n.id = r.caddy_node_id
+		JOIN node_groups g ON g.id = n.node_group_id
+		WHERE r.id = ? AND n.is_enabled = 1 AND n.is_draining = 0 AND g.mode = 'active_active'`+store.ForUpdate(),
+		routeID).Scan(&anchor); err != nil {
+		return false, err
+	}
+	err = CheckRoutePlacement(ctx, tx, routeID, peer, true, answers)
+	if errors.Is(err, ErrForeignTunnel) || errors.Is(err, ErrTunnelNotOnNode) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE caddy_nodes SET current_routes = current_routes + 1
+		WHERE id = ? AND current_routes < max_routes AND is_enabled = 1 AND is_draining = 0 AND approved_at IS NOT NULL`, peer)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	// A route activated while the group had one node has no rows at all.
+	if _, err := tx.ExecContext(ctx, store.InsertOrIgnore()+
+		" INTO route_node_assignments (route_id, node_id) VALUES (?, ?)", routeID, anchor); err != nil {
+		return false, err
+	}
+	// Plain insert: losing a race must roll the slot claim back.
+	if _, err := tx.ExecContext(ctx, "INSERT INTO route_node_assignments (route_id, node_id) VALUES (?, ?)", routeID, peer); err != nil {
+		return false, err
+	}
+	if err := s.markPushPending(ctx, tx, peer); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // markHealthAndChanged records new status and returns true iff this is a

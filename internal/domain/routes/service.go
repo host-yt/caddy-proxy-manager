@@ -85,6 +85,7 @@ type Service struct {
 	AutoFailoverEnabled bool
 	failoverCursor      atomic.Int64
 	standbyCursor       atomic.Int64
+	peerCursor          atomic.Int64
 	hadRoutes           sync.Map // node id -> last probe saw panel routes
 
 	// GeoModuleAvailable gates per-route geo blocking (caddy-maxmind-geolocation).
