@@ -119,8 +119,8 @@ func TestBuildLayer4AppMultiUpstreamLB(t *testing.T) {
 	s := string(b)
 
 	for _, want := range []string{
-		`"10.0.0.1:3306"`,
-		`"10.0.0.2:3306"`,
+		`"tcp/10.0.0.1:3306"`,
+		`"tcp/10.0.0.2:3306"`,
 		`"load_balancing":{"selection":{"policy":"round_robin"}`,
 	} {
 		if !strings.Contains(s, want) {
@@ -376,8 +376,8 @@ func TestBuildLayer4AppFullAdvanced(t *testing.T) {
 		`"tls":{"sni":["db.corp.internal"]}`,
 		`"handler":"proxy_protocol"`,
 		`"handler":"proxy"`,
-		`"10.0.10.1:9000"`,
-		`"10.0.10.2:9000"`,
+		`"tcp/10.0.10.1:9000"`,
+		`"tcp/10.0.10.2:9000"`,
 		`"load_balancing":{"selection":{"policy":"least_conn"}`,
 		`"proxy_protocol":"v2"`,
 	}

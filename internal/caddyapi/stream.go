@@ -335,7 +335,7 @@ func buildProxyHandler(proto string, r StreamRoute) map[string]any {
 		lb["try_duration"], lb["try_interval"] = "5s", "250ms"
 		h["health_checks"] = map[string]any{
 			"active":  map[string]any{"interval": "10s", "timeout": "3s"},
-			"passive": map[string]any{"fail_duration": "30s", "max_fails": 1},
+			"passive": map[string]any{"fail_duration": "15s", "max_fails": 1},
 		}
 	}
 
@@ -351,8 +351,14 @@ func buildProxyHandler(proto string, r StreamRoute) map[string]any {
 // caddy-l4 dials TCP unless the address names another network.
 func buildUpstreamList(proto string, r StreamRoute) []any {
 	network := ""
-	if proto == "udp" {
+	switch {
+	case proto == "udp":
 		network = "udp/"
+	case len(r.Upstreams) > 1:
+		// caddy-l4 shares health state by dial string and keeps it across
+		// reloads. A distinct spelling stops a later single-upstream stream from
+		// inheriting a "down" mark that nothing would ever clear.
+		network = "tcp/"
 	}
 	if len(r.Upstreams) > 0 {
 		out := make([]any, 0, len(r.Upstreams))
