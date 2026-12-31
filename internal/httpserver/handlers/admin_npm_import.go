@@ -551,9 +551,9 @@ func reportUnsupported(result *npmImportResult, backup npmBackup) {
 		}
 		proto := "tcp"
 		switch {
-		case s.UDPForwarding && s.TCPForwarding:
+		case bool(s.UDPForwarding && s.TCPForwarding):
 			proto = "tcp+udp"
-		case s.UDPForwarding:
+		case bool(s.UDPForwarding):
 			proto = "udp"
 		}
 		result.add("stream", fmt.Sprintf(":%d", s.IncomingPort), npmActionManual,
