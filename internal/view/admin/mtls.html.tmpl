@@ -84,6 +84,12 @@
       </div>
     </div>
 
+    {{if .Certs}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" (printf "mtls-%d" $caID) "Label" "locallist.mtls")}}
+    </div>
+    {{end}}
+    <div class="overflow-x-auto">
     <table class="r-table w-full text-sm">
       <thead>
         <tr>
@@ -96,10 +102,10 @@
           <th></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="mtls-{{$caID}}-rows">
       {{range .Certs}}
         {{$certID := .ID}}
-        <tr>
+        <tr data-filter-text="{{.Subject}} {{.Serial}} {{if .Revoked}}revoked{{else if .Expired}}expired{{else}}active{{end}}{{range .AssignedRoles}} {{.Name}}{{end}}">
           <td class="font-medium text-[rgb(var(--text))] text-xs">{{.Subject}}</td>
           <td class="font-mono t-caption text-[rgb(var(--muted))]">{{.Serial}}</td>
           <td class="t-caption text-[rgb(var(--muted))] whitespace-nowrap tabular-nums">{{.IssuedAt}}</td>
@@ -148,6 +154,7 @@
       {{end}}
       </tbody>
     </table>
+    </div>
   </section>
   {{else}}
   <section class="r-card">
