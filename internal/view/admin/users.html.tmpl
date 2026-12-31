@@ -1,31 +1,31 @@
 {{define "users"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.users"}} <span id="usr-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{.Total}})</span></h1>
-    <p>{{T .Lang "users.sub"}}</p>
+    <h1 class="t-h1">{{T $.Lang "nav.users"}} <span id="usr-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{.Total}})</span></h1>
+    <p>{{T $.Lang "users.sub"}}</p>
   </div>
-  <div class="r-page-actions"><button type="button" id="usr-new-btn" class="r-btn-primary">{{icon "plus"}}{{T .Lang "users.new"}}</button></div>
+  <div class="r-page-actions"><button type="button" id="usr-new-btn" class="r-btn-primary">{{icon "plus"}}{{T $.Lang "users.new"}}</button></div>
 </div>
 
 <div class="r-stack">
   <details class="r-more">
-    <summary>{{icon "info"}}{{T .Lang "users.roles_toggle"}}</summary>
+    <summary>{{icon "info"}}{{T $.Lang "users.roles_toggle"}}</summary>
     <div class="px-5 pb-5">
-      <p class="t-small mb-3">{{T .Lang "users.roles_intro"}}</p>
-      <dl class="r-dl"><div><dt class="font-medium">{{T .Lang "users.role_super"}}</dt><dd style="color:rgb(var(--muted))">{{T .Lang "users.role_super_desc"}}</dd></div><div><dt class="font-medium">{{T .Lang "shell.role_admin"}}</dt><dd style="color:rgb(var(--muted))">{{T .Lang "users.role_admin_desc"}}</dd></div><div><dt class="font-medium">{{T .Lang "shell.role_support"}}</dt><dd style="color:rgb(var(--muted))">{{T .Lang "users.role_support_desc"}}</dd></div><div><dt class="font-medium">{{T .Lang "users.role_client"}}</dt><dd style="color:rgb(var(--muted))">{{T .Lang "users.role_client_desc"}}</dd></div></dl>
+      <p class="t-small mb-3">{{T $.Lang "users.roles_intro"}}</p>
+      <dl class="r-dl"><div><dt class="font-medium">{{T $.Lang "users.role_super"}}</dt><dd style="color:rgb(var(--muted))">{{T $.Lang "users.role_super_desc"}}</dd></div><div><dt class="font-medium">{{T $.Lang "shell.role_admin"}}</dt><dd style="color:rgb(var(--muted))">{{T $.Lang "users.role_admin_desc"}}</dd></div><div><dt class="font-medium">{{T $.Lang "shell.role_support"}}</dt><dd style="color:rgb(var(--muted))">{{T $.Lang "users.role_support_desc"}}</dd></div><div><dt class="font-medium">{{T $.Lang "users.role_client"}}</dt><dd style="color:rgb(var(--muted))">{{T $.Lang "users.role_client_desc"}}</dd></div></dl>
     </div>
   </details>
 
   <section class="r-table-card">
     <form method="GET" action="/admin/users" class="r-toolbar" role="search" data-live="#usr-count,#usr-chips,#usr-list">
-      <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_users"}}" aria-label="{{T .Lang "list.search_users"}}" class="r-input"></label>
+      <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T $.Lang "list.search_users"}}" aria-label="{{T $.Lang "list.search_users"}}" class="r-input"></label>
       {{if .Filter}}<input type="hidden" name="role" value="{{.Filter}}">{{end}}
-      <div id="usr-chips" class="r-toolbar-chips r-chips" role="group" aria-label="{{T .Lang "list.role"}}">
-      <a href="/admin/users?q={{.Q}}" class="r-chip{{if eq .Filter ""}} is-active{{end}}">{{T .Lang "users.role_all"}}</a>
-      <a href="/admin/users?q={{.Q}}&role=super_admin" class="r-chip{{if eq .Filter "super_admin"}} is-active{{end}}">{{T .Lang "users.role_super"}}</a>
-      <a href="/admin/users?q={{.Q}}&role=admin" class="r-chip{{if eq .Filter "admin"}} is-active{{end}}">{{T .Lang "shell.role_admin"}}</a>
-      <a href="/admin/users?q={{.Q}}&role=client" class="r-chip{{if eq .Filter "client"}} is-active{{end}}">{{T .Lang "users.role_client"}}</a>
-      <a href="/admin/users?q={{.Q}}&role=support" class="r-chip{{if eq .Filter "support"}} is-active{{end}}">{{T .Lang "shell.role_support"}}</a>
+      <div id="usr-chips" class="r-toolbar-chips r-chips" role="group" aria-label="{{T $.Lang "list.role"}}">
+      <a href="/admin/users?q={{.Q}}" class="r-chip{{if eq .Filter ""}} is-active{{end}}">{{T $.Lang "users.role_all"}}</a>
+      <a href="/admin/users?q={{.Q}}&role=super_admin" class="r-chip{{if eq .Filter "super_admin"}} is-active{{end}}">{{T $.Lang "users.role_super"}}</a>
+      <a href="/admin/users?q={{.Q}}&role=admin" class="r-chip{{if eq .Filter "admin"}} is-active{{end}}">{{T $.Lang "shell.role_admin"}}</a>
+      <a href="/admin/users?q={{.Q}}&role=client" class="r-chip{{if eq .Filter "client"}} is-active{{end}}">{{T $.Lang "users.role_client"}}</a>
+      <a href="/admin/users?q={{.Q}}&role=support" class="r-chip{{if eq .Filter "support"}} is-active{{end}}">{{T $.Lang "shell.role_support"}}</a>
       </div>
     </form>
     <div id="usr-list">
@@ -33,12 +33,12 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "users.h_user"}}</th>
-            <th>{{T .Lang "list.role"}}</th>
-            <th>{{T .Lang "users.h_scope"}}</th>
-            <th>{{T .Lang "nav.security"}}</th>
-            <th>{{T .Lang "users.h_last_login"}}</th>
-            <th class="w-px"><span class="sr-only">{{T .Lang "hosts.col_actions"}}</span></th>
+            <th>{{T $.Lang "users.h_user"}}</th>
+            <th>{{T $.Lang "list.role"}}</th>
+            <th>{{T $.Lang "users.h_scope"}}</th>
+            <th>{{T $.Lang "nav.security"}}</th>
+            <th>{{T $.Lang "users.h_last_login"}}</th>
+            <th class="w-px"><span class="sr-only">{{T $.Lang "hosts.col_actions"}}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -106,7 +106,7 @@
             </td>
           </tr>
           {{else}}
-          <tr><td colspan="6"><div class="r-empty"><span class="r-empty-icon">{{icon "users"}}</span><div><p class="t-h3">{{if or .Q .Filter}}{{T .Lang "list.no_match"}}{{else}}{{T .Lang "users.no_users"}}{{end}}</p></div></div></td></tr>
+          <tr><td colspan="6"><div class="r-empty"><span class="r-empty-icon">{{icon "users"}}</span><div><p class="t-h3">{{if or .Q .Filter}}{{T $.Lang "list.no_match"}}{{else}}{{T $.Lang "users.no_users"}}{{end}}</p></div></div></td></tr>
           {{end}}
         </tbody>
       </table>
@@ -116,18 +116,18 @@
   </section>
 </div>
 
-<div id="usr-modal" class="fixed inset-0 z-50 hidden" data-t-new="{{T .Lang "users.new"}}" data-t-edit="{{T .Lang "users.edit_title"}}" data-pw-initial="{{T .Lang "users.pw_initial"}}" data-pw-new="{{T .Lang "users.pw_new"}}" data-pw-keep="{{T .Lang "users.pw_keep"}}">
+<div id="usr-modal" class="fixed inset-0 z-50 hidden" data-t-new="{{T $.Lang "users.new"}}" data-t-edit="{{T $.Lang "users.edit_title"}}" data-pw-initial="{{T $.Lang "users.pw_initial"}}" data-pw-new="{{T $.Lang "users.pw_new"}}" data-pw-keep="{{T $.Lang "users.pw_keep"}}">
   <div id="usr-modal-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
     <div class="r-dialog relative max-h-[90vh] max-w-lg overflow-y-auto" role="dialog" aria-modal="true">
       <div class="flex items-start justify-between mb-5">
-        <h2 id="usr-modal-title" class="t-h2">{{T .Lang "users.new"}}</h2>
-        <button type="button" id="usr-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}</button>
+        <h2 id="usr-modal-title" class="t-h2">{{T $.Lang "users.new"}}</h2>
+        <button type="button" id="usr-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $.Lang "nodes.close"}}">{{icon "x"}}</button>
       </div>
       <form autocomplete="off" id="usr-form" method="POST" action="/admin/users" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "users.full_name"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "users.full_name"}}</label>
           <input name="full_name" required class="r-input w-full">
         </div>
         <div>
@@ -135,24 +135,24 @@
           <input name="email" type="email" required class="r-input w-full">
         </div>
         <div>
-          <label id="usr-pw-label" class="r-label mb-1.5">{{T .Lang "users.pw_initial"}}</label>
+          <label id="usr-pw-label" class="r-label mb-1.5">{{T $.Lang "users.pw_initial"}}</label>
           <input id="usr-pw-input" name="password" type="password" autocomplete="new-password" minlength="12" required class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "list.role"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "list.role"}}</label>
           <select name="role" required class="r-select w-full">
-            <option value="support">{{T .Lang "users.role_support_opt"}}</option>
-            <option value="admin">{{T .Lang "shell.role_admin"}}</option>
-            {{if .CanCreateSuperAdmin}}<option value="super_admin">{{T .Lang "users.role_super"}}</option>{{end}}
+            <option value="support">{{T $.Lang "users.role_support_opt"}}</option>
+            <option value="admin">{{T $.Lang "shell.role_admin"}}</option>
+            {{if .CanCreateSuperAdmin}}<option value="super_admin">{{T $.Lang "users.role_super"}}</option>{{end}}
           </select>
         </div>
         <label class="r-check">
           <input type="checkbox" name="is_active" value="1" checked>
-          <span class="t-small">{{T .Lang "hosts.s_active"}}</span>
+          <span class="t-small">{{T $.Lang "hosts.s_active"}}</span>
         </label>
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button type="button" id="usr-modal-cancel" class="r-btn-secondary cursor-pointer">{{T .Lang "common.cancel"}}</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "users.save"}}</button>
+          <button type="button" id="usr-modal-cancel" class="r-btn-secondary cursor-pointer">{{T $.Lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "users.save"}}</button>
         </div>
       </form>
     </div>
@@ -160,24 +160,24 @@
 </div>
 
 {{if .CanManageScopes}}
-<div id="usr-scope-modal" class="fixed inset-0 z-50 hidden" data-assign-to="{{T .Lang "users.assign_to"}}">
+<div id="usr-scope-modal" class="fixed inset-0 z-50 hidden" data-assign-to="{{T $.Lang "users.assign_to"}}">
   <div id="usr-scope-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
     <div class="r-dialog relative max-h-[90vh] max-w-2xl overflow-y-auto" role="dialog" aria-modal="true">
       <div class="flex items-start justify-between mb-5">
-        <h2 id="usr-scope-title" class="t-h2">{{T .Lang "users.assign_title"}}</h2>
-        <button type="button" id="usr-scope-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}</button>
+        <h2 id="usr-scope-title" class="t-h2">{{T $.Lang "users.assign_title"}}</h2>
+        <button type="button" id="usr-scope-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $.Lang "nodes.close"}}">{{icon "x"}}</button>
       </div>
       <form id="usr-scope-form" method="POST" action="/admin/users/0/scope" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <label class="flex items-start gap-2 rounded-lg bg-[rgb(var(--surface))] ring-1 ring-[rgb(var(--border))] p-3 cursor-pointer">
           <input type="checkbox" id="usr-scope-restricted" name="is_restricted" value="1" class="mt-1 rounded cursor-pointer">
           <span class="min-w-0">
-            <span class="block font-medium text-[rgb(var(--text))]">{{T .Lang "users.restrict"}}</span>
-            <span class="block t-caption text-[rgb(var(--muted))]">{{T .Lang "users.restrict_help"}}</span>
+            <span class="block font-medium text-[rgb(var(--text))]">{{T $.Lang "users.restrict"}}</span>
+            <span class="block t-caption text-[rgb(var(--muted))]">{{T $.Lang "users.restrict_help"}}</span>
           </span>
         </label>
-        {{if .ScopeTruncated}}<p>{{T .Lang "users.trunc_1"}} {{len .ScopeClients}} {{T .Lang "users.trunc_2"}}</p>{{end}}
+        {{if .ScopeTruncated}}<p>{{T $.Lang "users.trunc_1"}} {{len .ScopeClients}} {{T $.Lang "users.trunc_2"}}</p>{{end}}
         <div class="rounded-xl bg-[rgb(var(--surface-2))] ring-1 ring-[rgb(var(--border))] p-3 max-h-80 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
           {{range .ScopeClients}}
           <input type="hidden" name="visible_client_ids" value="{{.ID}}">
@@ -189,13 +189,13 @@
             </span>
           </label>
           {{else}}
-          <div class="sm:col-span-2 py-8 text-center text-[rgb(var(--muted))]">{{T .Lang "users.no_clients"}}</div>
+          <div class="sm:col-span-2 py-8 text-center text-[rgb(var(--muted))]">{{T $.Lang "users.no_clients"}}</div>
           {{end}}
         </div>
         <div class="flex items-center justify-end gap-2 pt-1">
           <input type="hidden" name="scope_loaded" value="1">
-          <button type="button" id="usr-scope-cancel" class="r-btn-secondary cursor-pointer">{{T .Lang "common.cancel"}}</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "users.save_scope"}}</button>
+          <button type="button" id="usr-scope-cancel" class="r-btn-secondary cursor-pointer">{{T $.Lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "users.save_scope"}}</button>
         </div>
       </form>
     </div>

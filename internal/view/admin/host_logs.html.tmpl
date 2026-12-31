@@ -353,9 +353,9 @@
     </div>
     <!-- Country -->
     <div class="flex flex-col gap-1">
-      <label class="r-label" for="log-country">{{T .Lang "countries.label"}}</label>
+      <label class="r-label" for="log-country">{{T $.Lang "countries.label"}}</label>
       <select id="log-country" name="country" data-flags class="r-select cursor-pointer" style="max-width:13rem">
-        <option value="">{{T .Lang "countries.any"}}</option>
+        <option value="">{{T $.Lang "countries.any"}}</option>
         {{range .CountryOptions}}
         <option value="{{.Code}}" {{if eq $.Filter.Country .Code}}selected{{end}}>{{.Name}}</option>
         {{end}}
@@ -401,7 +401,7 @@
         Clear
       </a>
     </div>
-    <p id="tail-filter-hint" class="hidden w-full t-caption text-muted" role="status">{{T .Lang "countries.tail_filter"}}</p>
+    <p id="tail-filter-hint" class="hidden w-full t-caption text-muted" role="status">{{T $.Lang "countries.tail_filter"}}</p>
   </form>
 
   <div id="log-results" class="space-y-4">

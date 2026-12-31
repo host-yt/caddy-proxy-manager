@@ -1,10 +1,10 @@
 {{define "settings"}}
 <div class="space-y-4">
 
-  <div class="r-page-head"><div><h1 class="sr-only">{{T .Lang "nav.settings"}}</h1><p>{{T .Lang "settings.per_section"}}</p></div></div>
+  <div class="r-page-head"><div><h1 class="sr-only">{{T $.Lang "nav.settings"}}</h1><p>{{T $.Lang "settings.per_section"}}</p></div></div>
 
   <div class="r-with-vnav">
-  <nav class="r-vnav" aria-label="{{T .Lang "nav.settings"}}">
+  <nav class="r-vnav" aria-label="{{T $.Lang "nav.settings"}}">
     <span class="r-vnav-label">{{T $.Lang "settings.group.identity"}}</span>
     <button type="button" data-settings-tab="general" class="hpg-settings-tab hpg-settings-tab-active r-segment-item is-active">{{T $.Lang "settings.tab.general"}}</button>
     <button type="button" data-settings-tab="branding" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.branding"}}</button>
@@ -32,7 +32,7 @@
     <span class="r-vnav-label">{{T $.Lang "settings.group.developer"}}</span>
     <button type="button" data-settings-tab="ai" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.ai"}}</button>
     <button type="button" data-settings-tab="instances" class="hpg-settings-tab r-segment-item">{{T $.Lang "settings.tab.instances"}}</button>
-    <span class="r-vnav-label">{{T .Lang "settings.pages"}}</span>
+    <span class="r-vnav-label">{{T $.Lang "settings.pages"}}</span>
     {{if .Role}}{{range .AreaTabs "settings"}}{{if and (ne .Key "settings") (ne .Key "branding")}}<a href="{{.URL}}" class="hpg-settings-tab r-segment-item">{{T $.Lang .Label}}</a>{{end}}{{end}}{{end}}
   </nav>
   <div class="min-w-0 flex flex-col gap-4">
@@ -882,9 +882,9 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <!-- hidden input kept in sync by the card-picker JS below; Go handler reads "default_provider" -->
       <input type="hidden" id="ai-provider-input" name="default_provider" value="{{.AI.DefaultProvider}}">
-      <label class="block t-small">{{T .Lang "chat.daily"}}
+      <label class="block t-small">{{T $.Lang "chat.daily"}}
         <input type="number" name="client_daily_limit" min="0" max="2147483647" value="{{.AI.ClientDailyLimit}}" class="r-input w-full">
-        <span class="t-caption">{{T .Lang "chat.daily_hint"}}</span>
+        <span class="t-caption">{{T $.Lang "chat.daily_hint"}}</span>
       </label>
 
       <!-- Provider cards -->

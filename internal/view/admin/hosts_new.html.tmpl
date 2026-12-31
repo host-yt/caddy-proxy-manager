@@ -1,8 +1,8 @@
 {{define "hosts_new"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "hosts.zone_add"}}</h1>
-    <p>{{T .Lang "hnew.sub"}}</p>
+    <h1 class="t-h1">{{T $.Lang "hosts.zone_add"}}</h1>
+    <p>{{T $.Lang "hnew.sub"}}</p>
   </div>
 </div>
 <div>
@@ -10,16 +10,16 @@
   <!-- First-run: no eligible nodes yet - guide instead of a dead form. -->
   <div class="r-card r-empty">
     <span class="r-empty-icon">{{icon "server"}}</span>
-    <div><p class="t-h3">{{T .Lang "hnew.no_nodes"}}</p><p class="t-small">{{T .Lang "hnew.no_nodes_sub"}}</p></div>
+    <div><p class="t-h3">{{T $.Lang "hnew.no_nodes"}}</p><p class="t-small">{{T $.Lang "hnew.no_nodes_sub"}}</p></div>
     {{if .Confined}}
-    <p class="t-small">{{T .Lang "hnew.confined"}}</p>
+    <p class="t-small">{{T $.Lang "hnew.confined"}}</p>
     {{else}}
     <ol class="ml-5 list-decimal space-y-1 text-left">
-      <li>{{T .Lang "hnew.step_1_a"}} <a href="/admin/nodes" class="underline">{{T .Lang "hnew.step_1_link"}}</a> {{T .Lang "hnew.step_1_b"}}</li>
-      <li>{{T .Lang "hnew.step_2"}}</li>
-      <li>{{T .Lang "hnew.step_3"}}</li>
+      <li>{{T $.Lang "hnew.step_1_a"}} <a href="/admin/nodes" class="underline">{{T $.Lang "hnew.step_1_link"}}</a> {{T $.Lang "hnew.step_1_b"}}</li>
+      <li>{{T $.Lang "hnew.step_2"}}</li>
+      <li>{{T $.Lang "hnew.step_3"}}</li>
     </ol>
-    <a href="/admin/nodes" class="r-btn-primary">{{T .Lang "hnew.go_nodes"}}</a>
+    <a href="/admin/nodes" class="r-btn-primary">{{T $.Lang "hnew.go_nodes"}}</a>
     {{end}}
   </div>
   {{else}}
@@ -27,74 +27,74 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <section class="r-section">
-      <div class="r-section-head"><h2>{{T .Lang "hosts.domain"}}</h2><p>{{T .Lang "hnew.sec_domain_sub"}}</p></div>
+      <div class="r-section-head"><h2>{{T $.Lang "hosts.domain"}}</h2><p>{{T $.Lang "hnew.sec_domain_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "hnew.public_domain"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "hnew.public_domain"}}</label>
         <div class="flex flex-wrap gap-2 sm:flex-nowrap">
           <input id="hpg-domain" name="domain" value="{{.Form.Domain}}" required placeholder="app.example.com"
                  class="r-input flex-1">
-          <button type="button" id="hpg-dns-check" class="r-btn-secondary" data-enter-first="{{T .Lang "hnew.enter_first"}}">{{T .Lang "hnew.check_dns"}}</button>
+          <button type="button" id="hpg-dns-check" class="r-btn-secondary" data-enter-first="{{T $.Lang "hnew.enter_first"}}">{{T $.Lang "hnew.check_dns"}}</button>
         </div>
-        {{if hasPrefix .Form.Domain "."}}<p class="r-help mt-1.5">{{T .Lang "hosts.new_prefix_hint"}}</p>{{end}}
+        {{if hasPrefix .Form.Domain "."}}<p class="r-help mt-1.5">{{T $.Lang "hosts.new_prefix_hint"}}</p>{{end}}
         <p id="hpg-dns-result" class="t-caption mt-1"
-           data-dns-checking="{{T .Lang "hnew.dns_checking"}}"
-           data-dns-nxdomain="{{T .Lang "hnew.dns_nxdomain"}}"
-           data-dns-lookup="{{T .Lang "hnew.dns_lookup"}}"
-           data-dns-match="{{T .Lang "hnew.dns_match"}}"
-           data-dns-mismatch="{{T .Lang "hnew.dns_mismatch"}}"
-           data-dns-failed="{{T .Lang "hnew.dns_failed"}}"
-           data-dns-none="{{T .Lang "hnew.dns_none"}}"
-           data-dns-node-ip="{{T .Lang "hnew.dns_node_ip"}}">{{T .Lang "hnew.dns_help"}}</p>
+           data-dns-checking="{{T $.Lang "hnew.dns_checking"}}"
+           data-dns-nxdomain="{{T $.Lang "hnew.dns_nxdomain"}}"
+           data-dns-lookup="{{T $.Lang "hnew.dns_lookup"}}"
+           data-dns-match="{{T $.Lang "hnew.dns_match"}}"
+           data-dns-mismatch="{{T $.Lang "hnew.dns_mismatch"}}"
+           data-dns-failed="{{T $.Lang "hnew.dns_failed"}}"
+           data-dns-none="{{T $.Lang "hnew.dns_none"}}"
+           data-dns-node-ip="{{T $.Lang "hnew.dns_node_ip"}}">{{T $.Lang "hnew.dns_help"}}</p>
       </div>
 
       <label class="r-toggle">
         <input type="checkbox" name="ssl" value="1" {{if .Form.SSL}}checked{{end}}>
-        <span class="t-body">{{T .Lang "hnew.ssl"}}<span class="r-sub">{{T .Lang "hnew.ssl_sub"}}</span></span>
+        <span class="t-body">{{T $.Lang "hnew.ssl"}}<span class="r-sub">{{T $.Lang "hnew.ssl_sub"}}</span></span>
       </label>
       </div>
     </section>
 
     <section class="r-section">
-      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_dest"}}</h2><p>{{T .Lang "hnew.sec_dest_sub"}}</p></div>
+      <div class="r-section-head"><h2>{{T $.Lang "hnew.sec_dest"}}</h2><p>{{T $.Lang "hnew.sec_dest_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "hnew.kind"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "hnew.kind"}}</label>
         <select id="hpg-kind" name="kind" class="r-select w-full">
-          <option value="proxy" {{if ne .Form.Kind "redirect"}}selected{{end}}>{{T .Lang "hnew.kind_proxy"}}</option>
-          <option value="redirect" {{if eq .Form.Kind "redirect"}}selected{{end}}>{{T .Lang "hnew.kind_redirect"}}</option>
+          <option value="proxy" {{if ne .Form.Kind "redirect"}}selected{{end}}>{{T $.Lang "hnew.kind_proxy"}}</option>
+          <option value="redirect" {{if eq .Form.Kind "redirect"}}selected{{end}}>{{T $.Lang "hnew.kind_redirect"}}</option>
         </select>
       </div>
 
       {{if .ClientTunnels}}
       <div id="hpg-tunnel-field">
-        <label class="r-label mb-1.5">{{T .Lang "hnew.via"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "hnew.via"}}</label>
         <select name="via_wg_peer_id" id="hpg-via-tunnel" class="r-select w-full">
-          <option value="">{{T .Lang "hnew.via_direct"}}</option>
+          <option value="">{{T $.Lang "hnew.via_direct"}}</option>
           {{$sel := .Form.ViaWGPeerID}}
           {{range .ClientTunnels}}
           <option value="{{.ID}}" {{if eq $sel (printf "%d" .ID)}}selected{{end}}>{{T $.Lang "hnew.via_tunnel"}} #{{.ID}} · {{.Name}} ({{.AssignedIP}})</option>
           {{end}}
         </select>
-        <p class="r-help mt-1.5">{{T .Lang "hnew.via_help"}}</p>
+        <p class="r-help mt-1.5">{{T $.Lang "hnew.via_help"}}</p>
       </div>
       {{end}}
 
       <div id="hpg-proxy-fields" class="grid grid-cols-6 gap-4">
         <div class="col-span-3 sm:col-span-1">
-          <label class="r-label mb-1.5">{{T .Lang "hnew.scheme"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "hnew.scheme"}}</label>
           <select name="upstream_scheme" class="r-select w-full">
             <option value="http"  {{if ne .Form.UpstreamScheme "https"}}selected{{end}}>http</option>
             <option value="https" {{if eq .Form.UpstreamScheme "https"}}selected{{end}}>https</option>
           </select>
         </div>
         <div class="col-span-6 sm:col-span-3">
-          <label class="r-label mb-1.5">{{T .Lang "hnew.backend_host"}}</label>
-          <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="{{T .Lang "hnew.backend_ph"}}"
+          <label class="r-label mb-1.5">{{T $.Lang "hnew.backend_host"}}</label>
+          <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="{{T $.Lang "hnew.backend_ph"}}"
                  class="r-input w-full">
         </div>
         <div class="col-span-3 sm:col-span-2">
-          <label class="r-label mb-1.5">{{T .Lang "portal.col.port"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "portal.col.port"}}</label>
           <input id="hpg-port" name="port" value="{{.Form.Port}}" type="number" min="1" max="65535" placeholder="8080"
                  class="r-input w-full">
         </div>
@@ -102,24 +102,24 @@
           <input type="checkbox" name="backend_resolve_node_side" value="1" {{if .Form.ResolveNodeSide}}checked{{end}}>
           <span></span>
           <div class="ml-2">
-            <span class="t-caption font-medium cursor-pointer">{{T .Lang "hnew.resolve_node"}}</span>
-            <p class="r-help">{{T .Lang "hnew.resolve_node_help"}}</p>
+            <span class="t-caption font-medium cursor-pointer">{{T $.Lang "hnew.resolve_node"}}</span>
+            <p class="r-help">{{T $.Lang "hnew.resolve_node_help"}}</p>
           </div>
         </label>
       </div>
 
       <div id="hpg-redirect-fields" class="grid grid-cols-4 gap-3 hidden">
         <div class="col-span-3">
-          <label class="r-label mb-1.5">{{T .Lang "hnew.redirect_url"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "hnew.redirect_url"}}</label>
           <input id="hpg-redirect-url" name="redirect_url" value="{{.Form.RedirectURL}}" placeholder="https://target.example.com"
                  class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "hnew.code"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "hnew.code"}}</label>
           <select name="redirect_code" class="r-select w-full">
-            <option value="308" {{if eq .Form.RedirectCode "308"}}selected{{end}}>308 {{T .Lang "hnew.perm"}}</option>
-            <option value="301" {{if eq .Form.RedirectCode "301"}}selected{{end}}>301 {{T .Lang "hnew.perm_legacy"}}</option>
-            <option value="307" {{if eq .Form.RedirectCode "307"}}selected{{end}}>307 {{T .Lang "hnew.temp"}}</option>
+            <option value="308" {{if eq .Form.RedirectCode "308"}}selected{{end}}>308 {{T $.Lang "hnew.perm"}}</option>
+            <option value="301" {{if eq .Form.RedirectCode "301"}}selected{{end}}>301 {{T $.Lang "hnew.perm_legacy"}}</option>
+            <option value="307" {{if eq .Form.RedirectCode "307"}}selected{{end}}>307 {{T $.Lang "hnew.temp"}}</option>
             <option value="302" {{if eq .Form.RedirectCode "302"}}selected{{end}}>302 Found</option>
           </select>
         </div>
@@ -129,12 +129,12 @@
     </section>
 
     <section class="r-section">
-      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_place"}}</h2><p>{{T .Lang "hnew.sec_place_sub"}}</p></div>
+      <div class="r-section-head"><h2>{{T $.Lang "hnew.sec_place"}}</h2><p>{{T $.Lang "hnew.sec_place_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "nodes.group"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "nodes.group"}}</label>
         <select id="hpg-node-group" name="node_group_id" required class="r-select w-full">
-          <option value="">{{T .Lang "hnew.pick_group"}}</option>
+          <option value="">{{T $.Lang "hnew.pick_group"}}</option>
           {{range .NodeGroups}}
           <option value="{{.ID}}" data-mode="{{.Mode}}"
                   data-nodes="{{range $i, $n := .Nodes}}{{if $i}}, {{end}}{{$n.Name}}{{if $n.IP}} ({{$n.IP}}){{end}}{{end}}"
@@ -142,10 +142,10 @@
           {{end}}
         </select>
         <p id="hpg-group-hint" class="t-caption mt-1"
-           data-hint-none="{{T .Lang "hnew.hint_none"}}"
-           data-hint-aa="{{T .Lang "hnew.hint_aa"}}"
-           data-hint-failover="{{T .Lang "hnew.hint_failover"}}"
-           data-hint-default="{{T .Lang "hnew.hint_default"}}">{{T .Lang "hnew.hint_none"}}</p>
+           data-hint-none="{{T $.Lang "hnew.hint_none"}}"
+           data-hint-aa="{{T $.Lang "hnew.hint_aa"}}"
+           data-hint-failover="{{T $.Lang "hnew.hint_failover"}}"
+           data-hint-default="{{T $.Lang "hnew.hint_default"}}">{{T $.Lang "hnew.hint_none"}}</p>
       </div>
 
       </div>
@@ -153,42 +153,42 @@
 
     <!-- ADVANCED: collapsed accordion groups, visually subordinate to the core -->
     <section class="r-section">
-      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_adv"}}</h2><p>{{T .Lang "hnew.sec_adv_sub"}}</p></div>
+      <div class="r-section-head"><h2>{{T $.Lang "hnew.sec_adv"}}</h2><p>{{T $.Lang "hnew.sec_adv_sub"}}</p></div>
       <div class="r-more-group">
 
       <!-- Protocols / WebSocket -->
       <details class="hpg-adv r-more">
-        <summary>{{T .Lang "hnew.protocols"}}</summary>
+        <summary>{{T $.Lang "hnew.protocols"}}</summary>
         <div class="space-y-1">
           <label id="hpg-ws-row" class="r-check">
             <input type="checkbox" name="websocket" value="1" {{if .Form.WebSocket}}checked{{end}}>
-            {{T .Lang "hnew.ws"}}
+            {{T $.Lang "hnew.ws"}}
           </label>
         </div>
       </details>
 
       <!-- External HTTPS upstream -->
       <details class="hpg-adv r-more">
-        <summary>{{T .Lang "hnew.ext_upstream"}}</summary>
+        <summary>{{T $.Lang "hnew.ext_upstream"}}</summary>
         <div class="space-y-4">
           <div class="space-y-4">
             <label class="r-check font-medium">
               <input type="checkbox" name="upstream_external" value="1" {{if .Form.External}}checked{{end}}>
-              {{T .Lang "hnew.ext_upstream_check"}}
+              {{T $.Lang "hnew.ext_upstream_check"}}
             </label>
             <p class="r-help">
-              {{T .Lang "hnew.ext_help_1"}} <code>https://&lt;this domain&gt;/&lt;path&gt;</code> {{T .Lang "hnew.ext_help_2"}}
-              <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>{{T .Lang "hnew.ext_help_3"}} <code>Authorization: Bearer ...</code>{{T .Lang "hnew.ext_help_4"}}
+              {{T $.Lang "hnew.ext_help_1"}} <code>https://&lt;this domain&gt;/&lt;path&gt;</code> {{T $.Lang "hnew.ext_help_2"}}
+              <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>{{T $.Lang "hnew.ext_help_3"}} <code>Authorization: Bearer ...</code>{{T $.Lang "hnew.ext_help_4"}}
             </p>
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="r-label mb-1.5">{{T .Lang "hnew.ext_host"}}</label>
+                <label class="r-label mb-1.5">{{T $.Lang "hnew.ext_host"}}</label>
                 <input name="external_host" value="{{.Form.ExternalHost}}" placeholder="adm.tools"
                        class="r-input w-full">
               </div>
               <div>
-                <label class="r-label mb-1.5">{{T .Lang "hnew.sni"}}</label>
-                <input name="upstream_host_header" value="{{.Form.UpstreamHostHeader}}" placeholder="{{T .Lang "hnew.sni_ph"}}"
+                <label class="r-label mb-1.5">{{T $.Lang "hnew.sni"}}</label>
+                <input name="upstream_host_header" value="{{.Form.UpstreamHostHeader}}" placeholder="{{T $.Lang "hnew.sni_ph"}}"
                        class="r-input w-full">
               </div>
             </div>
@@ -198,13 +198,13 @@
 
       <!-- Wildcard cert (DNS-01) -->
       <details class="hpg-adv r-more">
-        <summary>{{T .Lang "hnew.wildcard"}}</summary>
+        <summary>{{T $.Lang "hnew.wildcard"}}</summary>
         <div class="flex flex-wrap items-center gap-3">
           <label class="r-check">
             <input type="checkbox" name="wildcard_enabled" value="1" {{if .Form.WildcardEnabled}}checked{{end}}>
-            {{T .Lang "hnew.wildcard"}}
+            {{T $.Lang "hnew.wildcard"}}
           </label>
-          <input name="wildcard_zone" value="{{.Form.WildcardZone}}" placeholder="{{T .Lang "hnew.wildcard_ph"}}" class="r-input">
+          <input name="wildcard_zone" value="{{.Form.WildcardZone}}" placeholder="{{T $.Lang "hnew.wildcard_ph"}}" class="r-input">
         </div>
       </details>
 
@@ -212,20 +212,20 @@
       <!-- Client certificates (mTLS). Only rendered when at least one active
            CA exists - otherwise the control could never be honoured. -->
       <details class="hpg-adv r-more" {{if .Form.RequireClientCert}}open{{end}}>
-        <summary>{{T .Lang "hnew.mtls"}}</summary>
+        <summary>{{T $.Lang "hnew.mtls"}}</summary>
         <div class="space-y-4">
-          <div class="r-callout r-callout-warning">{{icon "alert"}}<span><strong>{{T .Lang "hnew.mtls_warn_b"}}</strong> {{T .Lang "hnew.mtls_warn"}}</span></div>
+          <div class="r-callout r-callout-warning">{{icon "alert"}}<span><strong>{{T $.Lang "hnew.mtls_warn_b"}}</strong> {{T $.Lang "hnew.mtls_warn"}}</span></div>
           <label class="r-check">
             <input type="checkbox" name="require_client_cert" value="1" {{if .Form.RequireClientCert}}checked{{end}}>
-            {{T .Lang "hnew.mtls_require"}}
+            {{T $.Lang "hnew.mtls_require"}}
           </label>
           <div>
-            <label class="r-label mb-1.5">{{T .Lang "hnew.mtls_ca"}}</label>
+            <label class="r-label mb-1.5">{{T $.Lang "hnew.mtls_ca"}}</label>
             <select name="mtls_ca_id" class="r-select w-full cursor-pointer">
-              <option value="0">{{T .Lang "hnew.mtls_ca_none"}}</option>
+              <option value="0">{{T $.Lang "hnew.mtls_ca_none"}}</option>
               {{range .MTLSCAs}}<option value="{{.ID}}" {{if eq .ID $.Form.MTLSCAID}}selected{{end}}>{{.Label}}</option>{{end}}
             </select>
-            <p class="r-help mt-1.5">{{T .Lang "hnew.mtls_help"}}</p>
+            <p class="r-help mt-1.5">{{T $.Lang "hnew.mtls_help"}}</p>
           </div>
         </div>
       </details>
@@ -233,21 +233,21 @@
 
       <!-- Routing metadata -->
       <details class="hpg-adv r-more">
-        <summary>{{T .Lang "hnew.tag_group"}}</summary>
+        <summary>{{T $.Lang "hnew.tag_group"}}</summary>
         <div class="space-y-4">
           <div>
-            <label class="r-label mb-1.5">{{T .Lang "hnew.tag_opt"}}</label>
+            <label class="r-label mb-1.5">{{T $.Lang "hnew.tag_opt"}}</label>
             <input name="tag" value="{{.Form.Tag}}" placeholder="saas-customer-1" maxlength="64" class="r-input w-full">
           </div>
           <div>
-            <label class="r-label mb-1.5">{{T .Lang "hnew.host_group"}}</label>
+            <label class="r-label mb-1.5">{{T $.Lang "hnew.host_group"}}</label>
             <select name="group_id" class="r-select w-full cursor-pointer">
-              <option value="0">{{T .Lang "hnew.none"}}</option>
+              <option value="0">{{T $.Lang "hnew.none"}}</option>
               {{range .Groups}}
               <option value="{{.ID}}">{{.Name}}</option>
               {{end}}
             </select>
-            <p class="r-help mt-1.5">{{T .Lang "hnew.group_help"}}</p>
+            <p class="r-help mt-1.5">{{T $.Lang "hnew.group_help"}}</p>
           </div>
         </div>
       </details>
@@ -255,7 +255,7 @@
       {{if .CFViews}}
       <!-- Custom fields -->
       <details class="hpg-adv r-more">
-        <summary>{{T .Lang "hnew.custom_fields"}}</summary>
+        <summary>{{T $.Lang "hnew.custom_fields"}}</summary>
         <div class="space-y-4">
           {{range .CFViews}}
           {{$cfv := .Value}}
@@ -285,8 +285,8 @@
     </section>
 
     <div class="flex justify-end gap-2">
-      <a href="/admin/hosts" class="r-btn-secondary">{{T .Lang "common.cancel"}}</a>
-      <button class="r-btn-primary cursor-pointer">{{T .Lang "hosts.zone_add"}}</button>
+      <a href="/admin/hosts" class="r-btn-secondary">{{T $.Lang "common.cancel"}}</a>
+      <button class="r-btn-primary cursor-pointer">{{T $.Lang "hosts.zone_add"}}</button>
     </div>
   </form>
   <script nonce="{{.CSPNonce}}">
@@ -339,7 +339,7 @@
     // Auto DNS precheck: fire on domain blur + group change (manual button kept),
     // with a debounce + stale-response guard. Renders a status pill into
     // #hpg-dns-result. Vanilla fetch, same-origin (CSP connect-src 'self').
-    var cfText = {badge: {{T .Lang "cf.badge"}}, ssl: {{T .Lang "cf.ssl"}}, off: {{T .Lang "cf.trust_off"}}, link: {{T .Lang "cf.trust_link"}}};
+    var cfText = {badge: {{T $.Lang "cf.badge"}}, ssl: {{T $.Lang "cf.ssl"}}, off: {{T $.Lang "cf.trust_off"}}, link: {{T $.Lang "cf.trust_link"}}};
     var domEl  = document.getElementById('hpg-domain');
     var out    = document.getElementById('hpg-dns-result');
     var btn    = document.getElementById('hpg-dns-check');

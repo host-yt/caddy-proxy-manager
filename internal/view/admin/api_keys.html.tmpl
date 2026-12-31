@@ -3,32 +3,32 @@
 {{template "admin_account_tabs" (dict "Tab" "api_keys" "Keys" (.Can "/admin/api-keys"))}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.api_keys"}}</h1>
-    <p>{{T .Lang "api_keys.sub"}}</p>
+    <h1 class="t-h1">{{T $.Lang "nav.api_keys"}}</h1>
+    <p>{{T $.Lang "api_keys.sub"}}</p>
   </div>
 </div>
 
 <div class="r-stack">
   {{if .NewPlain}}
   <div class="r-callout r-callout-warning block">
-    <h3 class="t-h3 mb-1">{{T .Lang "api_keys.key_created"}}</h3>
-    <p class="t-small mb-2">{{T .Lang "api_keys.once"}}</p>
+    <h3 class="t-h3 mb-1">{{T $.Lang "api_keys.key_created"}}</h3>
+    <p class="t-small mb-2">{{T $.Lang "api_keys.once"}}</p>
     <code class="block break-all text-sm">{{.NewPlain}}</code>
   </div>
   {{end}}
 
   <details class="r-more"{{if and (not .Keys) (not .Q)}} open{{end}}>
-    <summary>{{icon "plus"}}{{T .Lang "api_keys.new"}}</summary>
+    <summary>{{icon "plus"}}{{T $.Lang "api_keys.new"}}</summary>
     <div class="max-w-lg px-5 pb-5">
-    <p class="t-small text-[rgb(var(--muted))] mb-4">{{T .Lang "api_keys.belong_1"}} <code>/api/v1/*</code> {{T .Lang "api_keys.belong_2"}} <code>Authorization: Bearer &hellip;</code>.</p>
+    <p class="t-small text-[rgb(var(--muted))] mb-4">{{T $.Lang "api_keys.belong_1"}} <code>/api/v1/*</code> {{T $.Lang "api_keys.belong_2"}} <code>Authorization: Bearer &hellip;</code>.</p>
     <form method="POST" action="/admin/api-keys" class="space-y-4 text-sm">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "clients.c_display_name"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "clients.c_display_name"}}</label>
         <input name="name" required placeholder="fossbilling-integration" class="r-input w-full">
       </div>
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "api_keys.scopes"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "api_keys.scopes"}}</label>
         <div class="space-y-1.5">
           <label class="r-check t-small">
             <input type="checkbox" name="scope_services" value="1" checked>
@@ -51,19 +51,19 @@
             admin:write
           </label>
         </div>
-        <p class="r-help mt-1.5">{{T .Lang "api_keys.scopes_help"}}</p>
+        <p class="r-help mt-1.5">{{T $.Lang "api_keys.scopes_help"}}</p>
       </div>
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "api_keys.expires"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "api_keys.expires"}}</label>
         <input name="expires_days" type="number" min="0" max="3650" value="0" class="r-input w-full tabular-nums">
-        <p class="r-help mt-1.5">{{T .Lang "api_keys.expires_help"}}</p>
+        <p class="r-help mt-1.5">{{T $.Lang "api_keys.expires_help"}}</p>
       </div>
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "api_keys.rate"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "api_keys.rate"}}</label>
         <input name="rate_limit_rpm" type="number" min="0" max="100000" value="0" class="r-input w-full tabular-nums">
-        <p class="r-help mt-1.5">{{T .Lang "api_keys.rate_help"}}</p>
+        <p class="r-help mt-1.5">{{T $.Lang "api_keys.rate_help"}}</p>
       </div>
-      <button class="r-btn-primary">{{T .Lang "api_keys.create"}}</button>
+      <button class="r-btn-primary">{{T $.Lang "api_keys.create"}}</button>
     </form>
     </div>
   </details>
@@ -74,15 +74,15 @@
       <form method="GET" action="/admin/api-keys" class="contents" role="search" data-live="#ak-list,#ak-query">
         {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
         {{if .ViewAll}}<input type="hidden" name="all" value="1">{{end}}
-        <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_keys"}}" aria-label="{{T .Lang "list.search_keys"}}" class="r-input"></label>
+        <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T $.Lang "list.search_keys"}}" aria-label="{{T $.Lang "list.search_keys"}}" class="r-input"></label>
       </form>
       <div class="r-toolbar-end">
         {{if .ViewAll}}
-        <a href="/admin/api-keys" class="r-btn-secondary">{{T .Lang "api_keys.back_mine"}}</a>
+        <a href="/admin/api-keys" class="r-btn-secondary">{{T $.Lang "api_keys.back_mine"}}</a>
         {{else if eq .Role "super_admin"}}
-        <a href="/admin/api-keys?all=1" class="r-btn-ghost">{{T .Lang "dash.view_all"}}</a>
+        <a href="/admin/api-keys?all=1" class="r-btn-ghost">{{T $.Lang "dash.view_all"}}</a>
         {{end}}
-        <button type="button" id="ak-save-filter-btn" class="r-btn-ghost">{{T .Lang "clients.save_filter"}}</button>
+        <button type="button" id="ak-save-filter-btn" class="r-btn-ghost">{{T $.Lang "clients.save_filter"}}</button>
       </div>
     </div>
 
@@ -104,14 +104,14 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            {{if .ViewAll}}<th>{{T .Lang "hosts.col_owner"}}</th>{{end}}
-            <th{{if eq .Sort "name"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=name&dir={{if and (eq .Sort "name") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T .Lang "clients.c_display_name"}}</a></th>
-            <th>{{T .Lang "api_keys.scopes"}}</th>
-            <th{{if eq .Sort "last_used_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=last_used_at&dir={{if and (eq .Sort "last_used_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T .Lang "api_keys.last_used"}}</a></th>
-            <th class="num">{{T .Lang "api_keys.requests"}}</th>
-            <th{{if eq .Sort "created_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T .Lang "api_keys.created"}}</a></th>
-            <th>{{T .Lang "api_keys.expires_col"}}</th>
-            <th class="w-px"><span class="sr-only">{{T .Lang "hosts.col_actions"}}</span></th>
+            {{if .ViewAll}}<th>{{T $.Lang "hosts.col_owner"}}</th>{{end}}
+            <th{{if eq .Sort "name"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=name&dir={{if and (eq .Sort "name") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T $.Lang "clients.c_display_name"}}</a></th>
+            <th>{{T $.Lang "api_keys.scopes"}}</th>
+            <th{{if eq .Sort "last_used_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=last_used_at&dir={{if and (eq .Sort "last_used_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T $.Lang "api_keys.last_used"}}</a></th>
+            <th class="num">{{T $.Lang "api_keys.requests"}}</th>
+            <th{{if eq .Sort "created_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/api-keys?q={{.Q}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}{{if .ViewAll}}&all=1{{end}}" class="r-sort">{{T $.Lang "api_keys.created"}}</a></th>
+            <th>{{T $.Lang "api_keys.expires_col"}}</th>
+            <th class="w-px"><span class="sr-only">{{T $.Lang "hosts.col_actions"}}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -137,8 +137,8 @@
           <tr><td colspan="{{if $.ViewAll}}8{{else}}7{{end}}">
             <div class="r-empty">
               <span class="r-empty-icon">{{icon "key"}}</span>
-              <p class="font-medium text-[rgb(var(--text))]">{{if .Q}}{{T .Lang "list.no_match"}}{{else}}{{T .Lang "api_keys.empty_title"}}{{end}}</p>
-              <p class="t-small text-[rgb(var(--muted))]">{{if .Q}}{{T .Lang "list.no_match_hint"}}{{else}}{{T .Lang "api_keys.empty_sub"}}{{end}}</p>
+              <p class="font-medium text-[rgb(var(--text))]">{{if .Q}}{{T $.Lang "list.no_match"}}{{else}}{{T $.Lang "api_keys.empty_title"}}{{end}}</p>
+              <p class="t-small text-[rgb(var(--muted))]">{{if .Q}}{{T $.Lang "list.no_match_hint"}}{{else}}{{T $.Lang "api_keys.empty_sub"}}{{end}}</p>
             </div>
           </td></tr>
           {{end}}
@@ -156,19 +156,19 @@
   <div class="absolute inset-0 flex items-center justify-center p-4">
     <div class="r-dialog" role="dialog" aria-modal="true">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="t-h2">{{T .Lang "clients.save_filter"}}</h2>
-        <button type="button" id="ak-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}</button>
+        <h2 class="t-h2">{{T $.Lang "clients.save_filter"}}</h2>
+        <button type="button" id="ak-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $.Lang "nodes.close"}}">{{icon "x"}}</button>
       </div>
       <form method="POST" action="/admin/saved-filters/api_keys" class="space-y-3 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div id="ak-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "api_keys.filter_name"}}</label>
-          <input name="filter_name" required placeholder="{{T .Lang "api_keys.ph_filter"}}" class="r-input w-full">
+          <label class="r-label mb-1.5">{{T $.Lang "api_keys.filter_name"}}</label>
+          <input name="filter_name" required placeholder="{{T $.Lang "api_keys.ph_filter"}}" class="r-input w-full">
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" id="ak-sf-cancel" class="r-btn-secondary cursor-pointer">{{T .Lang "common.cancel"}}</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "common.save"}}</button>
+          <button type="button" id="ak-sf-cancel" class="r-btn-secondary cursor-pointer">{{T $.Lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "common.save"}}</button>
         </div>
       </form>
     </div>

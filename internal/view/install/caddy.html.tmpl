@@ -1,30 +1,30 @@
 {{define "caddy"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.step"}} 7</p>
-<h2 class="r-auth-title mb-2">{{T .Lang "install.caddy_title"}}</h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T $.Lang "install.step"}} 7</p>
+<h2 class="r-auth-title mb-2">{{T $.Lang "install.caddy_title"}}</h2>
 <p class="r-auth-sub mb-6">
-  {{T .Lang "install.caddy_body"}} <strong>{{T .Lang "install.caddy_no_expose"}}</strong>.
+  {{T $.Lang "install.caddy_body"}} <strong>{{T $.Lang "install.caddy_no_expose"}}</strong>.
 </p>
 <form method="POST" action="/install/caddy" class="r-auth-form">
   <div>
-    <label class="r-label mb-1.5">{{T .Lang "install.node_name"}}</label>
+    <label class="r-label mb-1.5">{{T $.Lang "install.node_name"}}</label>
     <input name="name" value="{{.Form.Name}}" required placeholder="node-1" class="r-input">
   </div>
   <div>
-    <label class="r-label mb-1.5">{{T .Lang "install.admin_api"}}</label>
+    <label class="r-label mb-1.5">{{T $.Lang "install.admin_api"}}</label>
     <input name="api_url" value="{{.Form.APIURL}}" required placeholder="http://caddy:2019" class="r-input font-mono">
   </div>
   <div class="r-grid-2">
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.public_host"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.public_host"}}</label>
       <input name="public_hostname" value="{{.Form.PublicHostname}}" required placeholder="proxy.node.example.com" class="r-input">
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.public_ip"}} <span style="font-weight:400;color:rgb(var(--muted));">{{T .Lang "install.optional"}}</span></label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.public_ip"}} <span style="font-weight:400;color:rgb(var(--muted));">{{T $.Lang "install.optional"}}</span></label>
       <input name="public_ip" value="{{.Form.PublicIP}}" placeholder="203.0.113.10" class="r-input tnum">
     </div>
   </div>
   <div>
-    <button class="r-btn-primary r-auth-btn" type="submit">{{T .Lang "install.register_finish"}}</button>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T $.Lang "install.register_finish"}}</button>
   </div>
 </form>
 {{end}}

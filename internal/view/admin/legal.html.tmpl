@@ -1,6 +1,6 @@
 {{define "legal"}}
 <div class="space-y-6">
-  <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.legal"}}</h1><p>{{T .Lang "legal.intro_a"}} <code>/legal/&lt;slug&gt;</code>. {{T .Lang "legal.intro_b"}}</p></div></div>
+  <div class="r-page-head"><div><h1 class="t-h1">{{T $.Lang "nav.legal"}}</h1><p>{{T $.Lang "legal.intro_a"}} <code>/legal/&lt;slug&gt;</code>. {{T $.Lang "legal.intro_b"}}</p></div></div>
   {{range .Docs}}
   <section class="r-card">
     <form method="POST" action="/admin/legal/save" class="space-y-3 text-sm">

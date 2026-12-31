@@ -1,51 +1,51 @@
 {{define "smtp"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.step"}} 6</p>
-<h2 class="r-auth-title mb-2">SMTP <span class="t-small font-normal" style="color:rgb(var(--muted));">{{T .Lang "install.optional"}}</span></h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T $.Lang "install.step"}} 6</p>
+<h2 class="r-auth-title mb-2">SMTP <span class="t-small font-normal" style="color:rgb(var(--muted));">{{T $.Lang "install.optional"}}</span></h2>
 <p class="r-auth-sub mb-6">
-  {{T .Lang "install.smtp_body"}}
+  {{T $.Lang "install.smtp_body"}}
 </p>
 <form autocomplete="off" method="POST" action="/install/smtp" class="r-auth-form">
   <div class="grid grid-cols-[2fr_1fr] gap-4">
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.smtp_host"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.smtp_host"}}</label>
       <input name="host" value="{{.Form.Host}}" placeholder="smtp.example.com" class="r-input">
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.port"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.port"}}</label>
       <input name="port" value="{{.Form.Port}}" type="number" min="1" max="65535" placeholder="587" class="r-input tnum">
     </div>
   </div>
   <div>
-    <label class="r-label mb-1.5">{{T .Lang "install.encryption"}}</label>
+    <label class="r-label mb-1.5">{{T $.Lang "install.encryption"}}</label>
     <select name="encryption" class="r-select">
       <option value="tls" {{if eq .Form.Encryption "tls"}}selected{{end}}>STARTTLS</option>
       <option value="ssl" {{if eq .Form.Encryption "ssl"}}selected{{end}}>SSL/TLS</option>
-      <option value="none" {{if eq .Form.Encryption "none"}}selected{{end}}>{{T .Lang "install.none"}}</option>
+      <option value="none" {{if eq .Form.Encryption "none"}}selected{{end}}>{{T $.Lang "install.none"}}</option>
     </select>
   </div>
   <div class="r-grid-2">
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.username"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.username"}}</label>
       <input name="username" value="{{.Form.Username}}" class="r-input">
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "login.password"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "login.password"}}</label>
       <input name="password" type="password" autocomplete="new-password" class="r-input">
     </div>
   </div>
   <div class="r-grid-2">
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.from_email"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.from_email"}}</label>
       <input name="from_email" value="{{.Form.FromEmail}}" type="email" class="r-input">
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "install.from_name"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "install.from_name"}}</label>
       <input name="from_name" value="{{.Form.FromName}}" class="r-input">
     </div>
   </div>
   <div class="flex flex-col-reverse sm:flex-row gap-2">
-    <button name="skip" value="1" class="r-btn-secondary r-auth-btn" type="submit">{{T .Lang "install.skip"}}</button>
-    <button class="r-btn-primary r-auth-btn" type="submit">{{T .Lang "common.save"}}</button>
+    <button name="skip" value="1" class="r-btn-secondary r-auth-btn" type="submit">{{T $.Lang "install.skip"}}</button>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T $.Lang "common.save"}}</button>
   </div>
 </form>
 {{end}}

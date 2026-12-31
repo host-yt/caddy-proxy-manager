@@ -3,7 +3,7 @@
 
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">{{T .Lang "nodegroups.title"}} <span class="t-small tnum" style="color:rgb(var(--muted))">({{len .Groups}})</span></h1>
+      <h1 class="t-h1">{{T $.Lang "nodegroups.title"}} <span class="t-small tnum" style="color:rgb(var(--muted))">({{len .Groups}})</span></h1>
     </div>
     <div class="r-page-actions"><a class="r-btn-primary" href="#node-group-new">{{icon "plus"}}New node group</a></div>
   </div>
@@ -23,11 +23,11 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "nodegroups.col_name"}}</th>
-            <th>{{T .Lang "nodegroups.col_mode"}}</th>
-            <th class="num">{{T .Lang "nodegroups.col_nodes"}}</th>
-            <th class="num">{{T .Lang "nodegroups.col_plans"}}</th>
-            <th class="text-right">{{T .Lang "nodegroups.col_actions"}}</th>
+            <th>{{T $.Lang "nodegroups.col_name"}}</th>
+            <th>{{T $.Lang "nodegroups.col_mode"}}</th>
+            <th class="num">{{T $.Lang "nodegroups.col_nodes"}}</th>
+            <th class="num">{{T $.Lang "nodegroups.col_plans"}}</th>
+            <th class="text-right">{{T $.Lang "nodegroups.col_actions"}}</th>
           </tr>
         </thead>
         <tbody id="node-groups-rows">
@@ -36,11 +36,11 @@
             <td class="r-cell-main font-medium">{{.Name}}</td>
             <td data-label="Mode">
               {{if eq .Mode "failover"}}
-              <span class="r-pill r-pill-info">{{T .Lang "nodegroups.mode_failover"}}</span>
+              <span class="r-pill r-pill-info">{{T $.Lang "nodegroups.mode_failover"}}</span>
               {{else if eq .Mode "active_active"}}
-              <span class="r-pill r-pill-warning">{{T .Lang "nodegroups.mode_active"}}</span>
+              <span class="r-pill r-pill-warning">{{T $.Lang "nodegroups.mode_active"}}</span>
               {{else}}
-              <span class="r-pill r-pill-neutral">{{T .Lang "nodegroups.mode_single"}}</span>
+              <span class="r-pill r-pill-neutral">{{T $.Lang "nodegroups.mode_single"}}</span>
               {{end}}
             </td>
             <td data-label="Nodes" class="num">{{.NodeCount}}</td>
@@ -60,25 +60,25 @@
               <form method="POST" action="/admin/node-groups/{{.ID}}/update" class="flex flex-wrap gap-3 items-end">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <div class="flex-1 min-w-[180px]">
-                  <label class="r-label mb-1.5">{{T .Lang "nodegroups.col_name"}}</label>
+                  <label class="r-label mb-1.5">{{T $.Lang "nodegroups.col_name"}}</label>
                   <input name="name" required maxlength="128" value="{{.Name}}" class="r-input w-full">
                 </div>
                 <div class="w-44">
-                  <label class="r-label mb-1.5">{{T .Lang "nodegroups.col_mode"}}</label>
+                  <label class="r-label mb-1.5">{{T $.Lang "nodegroups.col_mode"}}</label>
                   <select name="mode" class="r-select w-full cursor-pointer">
-                    <option value="single"{{if eq .Mode "single"}} selected{{end}}>{{T .Lang "nodegroups.mode_single"}}</option>
-                    <option value="active_active"{{if eq .Mode "active_active"}} selected{{end}}>{{T .Lang "nodegroups.mode_active"}}</option>
-                    <option value="failover"{{if eq .Mode "failover"}} selected{{end}}>{{T .Lang "nodegroups.mode_failover"}}</option>
+                    <option value="single"{{if eq .Mode "single"}} selected{{end}}>{{T $.Lang "nodegroups.mode_single"}}</option>
+                    <option value="active_active"{{if eq .Mode "active_active"}} selected{{end}}>{{T $.Lang "nodegroups.mode_active"}}</option>
+                    <option value="failover"{{if eq .Mode "failover"}} selected{{end}}>{{T $.Lang "nodegroups.mode_failover"}}</option>
                   </select>
                 </div>
-                <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "common.save"}}</button>
-                <button type="button" class="ng-cancel-btn r-btn-secondary cursor-pointer" data-id="{{.ID}}">{{T .Lang "common.cancel"}}</button>
+                <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "common.save"}}</button>
+                <button type="button" class="ng-cancel-btn r-btn-secondary cursor-pointer" data-id="{{.ID}}">{{T $.Lang "common.cancel"}}</button>
               </form>
             </td>
           </tr>
           {{else}}
           <tr>
-            <td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">{{T .Lang "nodegroups.empty"}}</td>
+            <td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">{{T $.Lang "nodegroups.empty"}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -87,23 +87,23 @@
   </section>
 
   <section class="r-section" id="node-group-new">
-    <div class="r-section-head"><h2 class="t-h3">{{T .Lang "nodegroups.new_title"}}</h2></div>
+    <div class="r-section-head"><h2 class="t-h3">{{T $.Lang "nodegroups.new_title"}}</h2></div>
     <div class="r-card">
     <form method="POST" action="/admin/node-groups" class="flex flex-wrap gap-3 items-end">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="flex-1 min-w-[180px]">
-        <label class="r-label mb-1.5">{{T .Lang "nodegroups.col_name"}}</label>
-        <input name="name" required maxlength="128" placeholder="{{T .Lang "nodegroups.name_ph"}}" class="r-input w-full">
+        <label class="r-label mb-1.5">{{T $.Lang "nodegroups.col_name"}}</label>
+        <input name="name" required maxlength="128" placeholder="{{T $.Lang "nodegroups.name_ph"}}" class="r-input w-full">
       </div>
       <div class="w-44">
-        <label class="r-label mb-1.5">{{T .Lang "nodegroups.col_mode"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "nodegroups.col_mode"}}</label>
         <select name="mode" class="r-select w-full">
-          <option value="single">{{T .Lang "nodegroups.mode_single"}}</option>
-          <option value="active_active">{{T .Lang "nodegroups.mode_active"}}</option>
-          <option value="failover">{{T .Lang "nodegroups.mode_failover"}}</option>
+          <option value="single">{{T $.Lang "nodegroups.mode_single"}}</option>
+          <option value="active_active">{{T $.Lang "nodegroups.mode_active"}}</option>
+          <option value="failover">{{T $.Lang "nodegroups.mode_failover"}}</option>
         </select>
       </div>
-      <button type="submit" class="r-btn-primary">{{T .Lang "nodegroups.create"}}</button>
+      <button type="submit" class="r-btn-primary">{{T $.Lang "nodegroups.create"}}</button>
     </form>
     </div>
   </section>

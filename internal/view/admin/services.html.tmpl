@@ -8,33 +8,33 @@
 
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.services"}} <span id="svc-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{len .Services}})</span></h1>
-    <p>{{T .Lang "services.sub"}}</p>
+    <h1 class="t-h1">{{T $.Lang "nav.services"}} <span id="svc-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{len .Services}})</span></h1>
+    <p>{{T $.Lang "services.sub"}}</p>
   </div>
-  <div class="r-page-actions"><button type="button" id="svc-new-btn" class="r-btn-primary">{{icon "plus"}}{{T .Lang "services.new"}}</button></div>
+  <div class="r-page-actions"><button type="button" id="svc-new-btn" class="r-btn-primary">{{icon "plus"}}{{T $.Lang "services.new"}}</button></div>
 </div>
 
 <section class="r-table-card">
   <form method="GET" action="/admin/services" class="r-toolbar" role="search" data-live="#svc-count,#svc-chips,#svc-list">
-    <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_services"}}" aria-label="{{T .Lang "list.search_services"}}" class="r-input"></label>
+    <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T $.Lang "list.search_services"}}" aria-label="{{T $.Lang "list.search_services"}}" class="r-input"></label>
     {{if .StatusFilter}}<input type="hidden" name="status" value="{{.StatusFilter}}">{{end}}
-    <div id="svc-chips" class="r-toolbar-chips r-chips" role="group" aria-label="{{T .Lang "list.status"}}">
-      <a href="/admin/services?q={{.Q}}" class="r-chip{{if eq .StatusFilter ""}} is-active{{end}}">{{T .Lang "hosts.s_all"}}</a>
-      <a href="/admin/services?q={{.Q}}&status=active" class="r-chip{{if eq .StatusFilter "active"}} is-active{{end}}">{{T .Lang "state.active"}}</a>
-      <a href="/admin/services?q={{.Q}}&status=suspended" class="r-chip{{if eq .StatusFilter "suspended"}} is-active{{end}}">{{T .Lang "state.suspended"}}</a>
-      <a href="/admin/services?q={{.Q}}&status=terminated" class="r-chip{{if eq .StatusFilter "terminated"}} is-active{{end}}">{{T .Lang "services.terminated"}}</a>
+    <div id="svc-chips" class="r-toolbar-chips r-chips" role="group" aria-label="{{T $.Lang "list.status"}}">
+      <a href="/admin/services?q={{.Q}}" class="r-chip{{if eq .StatusFilter ""}} is-active{{end}}">{{T $.Lang "hosts.s_all"}}</a>
+      <a href="/admin/services?q={{.Q}}&status=active" class="r-chip{{if eq .StatusFilter "active"}} is-active{{end}}">{{T $.Lang "state.active"}}</a>
+      <a href="/admin/services?q={{.Q}}&status=suspended" class="r-chip{{if eq .StatusFilter "suspended"}} is-active{{end}}">{{T $.Lang "state.suspended"}}</a>
+      <a href="/admin/services?q={{.Q}}&status=terminated" class="r-chip{{if eq .StatusFilter "terminated"}} is-active{{end}}">{{T $.Lang "services.terminated"}}</a>
     </div>
   </form>
 
   <!-- Bulk action bar - hidden until a checkbox is selected -->
-  <div id="svc-bulk-bar" class="r-bulk hidden" data-msg-delete="{{T .Lang "services.msg_delete"}}" data-msg-suspend="{{T .Lang "services.msg_suspend"}}" data-msg-resume="{{T .Lang "services.msg_resume"}}">
+  <div id="svc-bulk-bar" class="r-bulk hidden" data-msg-delete="{{T $.Lang "services.msg_delete"}}" data-msg-suspend="{{T $.Lang "services.msg_suspend"}}" data-msg-resume="{{T $.Lang "services.msg_resume"}}">
     <span id="svc-bulk-count" class="mr-2 font-medium" aria-live="polite"></span>
-    <select id="svc-bulk-select" class="r-select" aria-label="{{T .Lang "services.bulk_aria"}}">
-      <option value="suspend">{{T .Lang "services.bulk_suspend"}}</option>
-      <option value="resume">{{T .Lang "services.bulk_resume"}}</option>
-      <option value="delete">{{T .Lang "services.bulk_delete"}}</option>
+    <select id="svc-bulk-select" class="r-select" aria-label="{{T $.Lang "services.bulk_aria"}}">
+      <option value="suspend">{{T $.Lang "services.bulk_suspend"}}</option>
+      <option value="resume">{{T $.Lang "services.bulk_resume"}}</option>
+      <option value="delete">{{T $.Lang "services.bulk_delete"}}</option>
     </select>
-    <button type="button" id="svc-bulk-apply" class="r-btn-primary r-btn-sm">{{T .Lang "hosts.apply"}}</button>
+    <button type="button" id="svc-bulk-apply" class="r-btn-primary r-btn-sm">{{T $.Lang "hosts.apply"}}</button>
   </div>
 
   <div id="svc-list" class="overflow-x-auto">
@@ -42,12 +42,12 @@
       <thead>
         <tr>
           <th class="w-12" data-label="{{T (or .Lang "en") "locallist.select_all"}}"><input type="checkbox" data-check-all="ids[]" aria-label="{{T (or .Lang "en") "locallist.select_all"}}" class="rounded"></th>
-          <th>{{T .Lang "portal.col.service"}}</th>
-          <th>{{T .Lang "services.h_client"}}</th>
-          <th>{{T .Lang "services.h_backend"}}</th>
-          <th>{{T .Lang "services.h_plan"}}</th>
-          <th>{{T .Lang "list.status"}}</th>
-          <th class="w-px"><span class="sr-only">{{T .Lang "hosts.col_actions"}}</span></th>
+          <th>{{T $.Lang "portal.col.service"}}</th>
+          <th>{{T $.Lang "services.h_client"}}</th>
+          <th>{{T $.Lang "services.h_backend"}}</th>
+          <th>{{T $.Lang "services.h_plan"}}</th>
+          <th>{{T $.Lang "list.status"}}</th>
+          <th class="w-px"><span class="sr-only">{{T $.Lang "hosts.col_actions"}}</span></th>
         </tr>
       </thead>
       <tbody>
@@ -94,7 +94,7 @@
           </td>
         </tr>
         {{else}}
-        <tr><td colspan="7"><div class="r-empty"><span class="r-empty-icon">{{icon "layers"}}</span><div><p class="t-h3">{{if or .Q .StatusFilter}}{{T .Lang "list.no_match"}}{{else}}{{T .Lang "services.empty"}}{{end}}</p></div></div></td></tr>
+        <tr><td colspan="7"><div class="r-empty"><span class="r-empty-icon">{{icon "layers"}}</span><div><p class="t-h3">{{if or .Q .StatusFilter}}{{T $.Lang "list.no_match"}}{{else}}{{T $.Lang "services.empty"}}{{end}}</p></div></div></td></tr>
         {{end}}
       </tbody>
     </table>
@@ -102,79 +102,79 @@
 </section>
 
 <!-- Create/Edit modal -->
-<div id="svc-modal" class="fixed inset-0 z-50 hidden" data-t-new="{{T .Lang "services.new"}}" data-t-edit="{{T .Lang "services.edit_title"}}">
+<div id="svc-modal" class="fixed inset-0 z-50 hidden" data-t-new="{{T $.Lang "services.new"}}" data-t-edit="{{T $.Lang "services.edit_title"}}">
   <div id="svc-modal-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
     <div class="r-dialog relative max-h-[90vh] max-w-lg overflow-y-auto" role="dialog" aria-modal="true">
       <div class="flex items-start justify-between mb-5">
-        <h2 id="svc-modal-title" class="t-h2">{{T .Lang "services.new"}}</h2>
+        <h2 id="svc-modal-title" class="t-h2">{{T $.Lang "services.new"}}</h2>
         <button type="button" id="svc-modal-close"
-          class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}
+          class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $.Lang "nodes.close"}}">{{icon "x"}}
         </button>
       </div>
 
       {{if not .Clients}}
-        <p class="r-callout r-callout-danger block mb-3">{{T .Lang "services.need_client_1"}} <a href="/admin/clients" class="underline">{{T .Lang "services.link_client"}}</a>{{T .Lang "services.need_client_2"}}</p>
+        <p class="r-callout r-callout-danger block mb-3">{{T $.Lang "services.need_client_1"}} <a href="/admin/clients" class="underline">{{T $.Lang "services.link_client"}}</a>{{T $.Lang "services.need_client_2"}}</p>
       {{end}}
       {{if not .Plans}}
-        <p class="r-callout r-callout-danger block mb-3">{{T .Lang "services.need_plan_1"}} <a href="/admin/plans" class="underline">{{T .Lang "services.link_plan"}}</a>{{T .Lang "services.need_plan_2"}}</p>
+        <p class="r-callout r-callout-danger block mb-3">{{T $.Lang "services.need_plan_1"}} <a href="/admin/plans" class="underline">{{T $.Lang "services.link_plan"}}</a>{{T $.Lang "services.need_plan_2"}}</p>
       {{end}}
 
       <form id="svc-form" method="POST" action="/admin/services" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "services.h_client"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "services.h_client"}}</label>
           <select name="client_id" required class="r-select w-full">
             {{range .Clients}}<option value="{{.ID}}">{{.DisplayName}} ({{.Email}})</option>{{end}}
           </select>
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "services.f_name"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "services.f_name"}}</label>
           <input name="name" required placeholder="vps-fra-01" class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "services.f_backend_server"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "services.f_backend_server"}}</label>
           <select id="svc-server-select" class="r-select w-full">
-            <option value="">{{T .Lang "services.custom_ip"}}</option>
+            <option value="">{{T $.Lang "services.custom_ip"}}</option>
             {{range .Servers}}<option value="{{.IP}}">{{.Name}} - {{.IP}}{{if .ExternalRef}} ({{.ExternalRef}}){{end}}</option>{{end}}
           </select>
         </div>
         <div id="svc-backend-ip-wrap">
-          <label class="r-label mb-1.5">{{T .Lang "portal.svc.backend_ip"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "portal.svc.backend_ip"}}</label>
           <input name="backend_ip" id="svc-backend-ip" placeholder="10.0.0.5" class="r-input w-full font-mono">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="r-label mb-1.5">{{T .Lang "services.f_port_start"}}</label>
+            <label class="r-label mb-1.5">{{T $.Lang "services.f_port_start"}}</label>
             <input name="port_start" type="number" min="1" max="65535" value="30000" required class="r-input w-full font-mono">
           </div>
           <div>
-            <label class="r-label mb-1.5">{{T .Lang "services.f_port_end"}} <span class="font-normal normal-case">{{T .Lang "services.f_auto_port"}}</span></label>
+            <label class="r-label mb-1.5">{{T $.Lang "services.f_port_end"}} <span class="font-normal normal-case">{{T $.Lang "services.f_auto_port"}}</span></label>
             <input name="port_end" type="number" min="1" max="65535" value="30019" class="r-input w-full font-mono">
           </div>
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "services.h_plan"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "services.h_plan"}}</label>
           <select name="plan_id" required class="r-select w-full">
             {{range .Plans}}<option value="{{.ID}}" data-ports="{{.MaxPorts}}">{{.Name}}</option>{{end}}
           </select>
         </div>
-        <details class="r-more"><summary>{{T .Lang "services.f_ref_notes"}}</summary>
+        <details class="r-more"><summary>{{T $.Lang "services.f_ref_notes"}}</summary>
         <div class="space-y-4 pt-3">
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "services.f_ext_ref"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "services.f_ext_ref"}}</label>
           <input name="external_reference" class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "services.f_notes"}}</label>
-          <textarea name="notes" rows="3" placeholder="{{T .Lang "services.f_notes_ph"}}"
+          <label class="r-label mb-1.5">{{T $.Lang "services.f_notes"}}</label>
+          <textarea name="notes" rows="3" placeholder="{{T $.Lang "services.f_notes_ph"}}"
                     class="r-input w-full resize-y"></textarea>
         </div>
         </div>
         </details>
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button type="button" id="svc-modal-cancel" class="r-btn-ghost cursor-pointer">{{T .Lang "common.cancel"}}</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "services.save"}}</button>
+          <button type="button" id="svc-modal-cancel" class="r-btn-ghost cursor-pointer">{{T $.Lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "services.save"}}</button>
         </div>
       </form>
     </div>

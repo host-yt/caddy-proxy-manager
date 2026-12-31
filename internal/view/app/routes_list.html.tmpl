@@ -1,12 +1,12 @@
 {{define "routes_list"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.routes"}}</h1>
+    <h1 class="t-h1">{{T $.Lang "nav.routes"}}</h1>
     <p>{{T $.Lang "portal.routes.sub"}}</p>
   </div>
   <div class="r-page-actions">
     <a href="/app/routes/export.csv" class="r-btn-secondary" download>{{icon "download"}}{{T $.Lang "portal.routes.export"}}</a>
-    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}{{T .Lang "portal.route.new_title"}}</a>
+    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}{{T $.Lang "portal.route.new_title"}}</a>
   </div>
 </div>
 
@@ -21,11 +21,11 @@
   <section class="r-table-card">
     <form method="GET" action="/app/routes" data-live="#routes-region" class="r-toolbar" role="search">
       <label class="r-search">
-        <span class="sr-only">{{T .Lang "portal.routes.search"}}</span>
+        <span class="sr-only">{{T $.Lang "portal.routes.search"}}</span>
         {{icon "search"}}
-        <input type="search" id="routes-q" name="q" value="{{.Q}}" placeholder="{{T .Lang "portal.routes.search"}}" autocomplete="off" class="r-input">
+        <input type="search" id="routes-q" name="q" value="{{.Q}}" placeholder="{{T $.Lang "portal.routes.search"}}" autocomplete="off" class="r-input">
       </label>
-      <noscript><button type="submit" class="r-btn-primary">{{T .Lang "portal.search"}}</button></noscript>
+      <noscript><button type="submit" class="r-btn-primary">{{T $.Lang "portal.search"}}</button></noscript>
     </form>
 
     <div id="routes-region">
@@ -116,9 +116,9 @@
             <td colspan="5" class="r-cell-full">
               <div class="r-empty">
               {{if .Q}}
-                <h2 class="t-h3">{{T .Lang "portal.routes.no_match"}}</h2>
+                <h2 class="t-h3">{{T $.Lang "portal.routes.no_match"}}</h2>
                 <p class="t-small break-all">"{{.Q}}"</p>
-                <a href="/app/routes" class="r-btn-secondary">{{T .Lang "portal.routes.show_all"}}</a>
+                <a href="/app/routes" class="r-btn-secondary">{{T $.Lang "portal.routes.show_all"}}</a>
               {{else}}
                 <span class="r-empty-icon">{{icon "globe"}}</span>
                 <h2 class="t-h3">{{T $.Lang "portal.routes.empty"}}</h2>
@@ -132,7 +132,7 @@
         {{end}}
       </table>
     </div>
-    {{if .Routes}}<div class="r-table-foot tnum">{{T .Lang "portal.routes.count"}} {{len .Routes}}</div>{{end}}
+    {{if .Routes}}<div class="r-table-foot tnum">{{T $.Lang "portal.routes.count"}} {{len .Routes}}</div>{{end}}
     </div>
   </section>
   <script nonce="{{.CSPNonce}}">

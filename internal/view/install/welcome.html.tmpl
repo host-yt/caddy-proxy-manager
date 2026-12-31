@@ -1,29 +1,29 @@
 {{define "welcome"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.setup"}}</p>
-<h2 class="r-auth-title mb-2">{{T .Lang "install.welcome"}}</h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T $.Lang "install.setup"}}</p>
+<h2 class="r-auth-title mb-2">{{T $.Lang "install.welcome"}}</h2>
 <p class="r-auth-sub mb-6">
-  {{T .Lang "install.welcome_body"}}
+  {{T $.Lang "install.welcome_body"}}
 </p>
 <ul class="r-callout block t-small list-disc !pl-9 mb-6 space-y-1">
-  <li>{{T .Lang "install.req_db"}}</li>
-  <li>{{T .Lang "install.req_engine"}} <code>mariadb</code>{{T .Lang "install.req_engine_post"}}</li>
-  <li>{{T .Lang "install.req_password"}}</li>
-  <li>{{T .Lang "install.req_node"}}</li>
+  <li>{{T $.Lang "install.req_db"}}</li>
+  <li>{{T $.Lang "install.req_engine"}} <code>mariadb</code>{{T $.Lang "install.req_engine_post"}}</li>
+  <li>{{T $.Lang "install.req_password"}}</li>
+  <li>{{T $.Lang "install.req_node"}}</li>
 </ul>
 <form method="POST" action="/install/start" class="r-auth-form">
   <div>
-    <label class="r-label mb-1.5" for="install_token">{{T .Lang "install.token_label"}}</label>
+    <label class="r-label mb-1.5" for="install_token">{{T $.Lang "install.token_label"}}</label>
     <input id="install_token" name="install_token" type="text" autocomplete="off" class="r-input font-mono"
           
-           placeholder="{{T .Lang "install.token_placeholder"}}">
+           placeholder="{{T $.Lang "install.token_placeholder"}}">
     <p class="r-help mt-1.5">
-      {{T .Lang "install.token_help_1"}} <code>INSTALL_TOKEN</code> {{T .Lang "install.token_help_2"}}
-      <code>.env</code> {{T .Lang "install.token_help_3"}} <code>127.0.0.1</code>{{T .Lang "install.token_help_4"}}
-      {{T .Lang "install.token_help_5"}}
+      {{T $.Lang "install.token_help_1"}} <code>INSTALL_TOKEN</code> {{T $.Lang "install.token_help_2"}}
+      <code>.env</code> {{T $.Lang "install.token_help_3"}} <code>127.0.0.1</code>{{T $.Lang "install.token_help_4"}}
+      {{T $.Lang "install.token_help_5"}}
     </p>
   </div>
   <div>
-    <button class="r-btn-primary r-auth-btn" type="submit">{{T .Lang "install.start"}}</button>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T $.Lang "install.start"}}</button>
   </div>
 </form>
 {{end}}

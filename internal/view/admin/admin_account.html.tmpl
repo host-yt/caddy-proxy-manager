@@ -1,6 +1,6 @@
 {{define "admin_account"}}
 <div class="space-y-4 max-w-2xl">
-  <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.account"}}</h1></div></div>
+  <div class="r-page-head"><div><h1 class="t-h1">{{T $.Lang "nav.account"}}</h1></div></div>
   {{template "admin_account_tabs" (dict "Tab" "general" "Keys" (.Can "/admin/api-keys"))}}
 
   <form method="POST" action="/admin/account" class="r-card space-y-5 text-sm">

@@ -5,18 +5,18 @@
     <p>{{T $.Lang "portal.svc.sub"}}</p>
   </div>
   <div class="r-page-actions">
-    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}{{T .Lang "portal.route.new_title"}}</a>
+    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}{{T $.Lang "portal.route.new_title"}}</a>
   </div>
 </div>
 <div class="r-stack">
 {{if gt (len .Services) 1}}
   <div class="flex flex-wrap items-center gap-3">
     <label class="r-search">
-      <span class="sr-only">{{T .Lang "portal.services.filter"}}</span>
+      <span class="sr-only">{{T $.Lang "portal.services.filter"}}</span>
       {{icon "search"}}
-      <input type="search" id="svc-filter" data-filter-rows="#svc-list" data-filter-count="#svc-filter-count" placeholder="{{T .Lang "portal.services.filter"}}" autocomplete="off" class="r-input">
+      <input type="search" id="svc-filter" data-filter-rows="#svc-list" data-filter-count="#svc-filter-count" placeholder="{{T $.Lang "portal.services.filter"}}" autocomplete="off" class="r-input">
     </label>
-    <span class="ml-auto t-caption tnum">{{T .Lang "portal.shown"}} <span id="svc-filter-count">{{len .Services}}/{{len .Services}}</span></span>
+    <span class="ml-auto t-caption tnum">{{T $.Lang "portal.shown"}} <span id="svc-filter-count">{{len .Services}}/{{len .Services}}</span></span>
   </div>
 {{end}}
 <div id="svc-list" class="r-stack">

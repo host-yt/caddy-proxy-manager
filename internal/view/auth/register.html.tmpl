@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{T .Lang "auth.register.title"}} - {{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</title>
+<title>{{T $.Lang "auth.register.title"}} - {{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
@@ -16,7 +16,7 @@
 
   <div class="r-card r-auth-card">
     <div class="r-auth-head">
-      <h1 class="r-auth-title">{{T .Lang "auth.register.heading"}}</h1>
+      <h1 class="r-auth-title">{{T $.Lang "auth.register.heading"}}</h1>
     </div>
     {{if .Flash}}
     <div class="r-callout r-callout-success block" role="status">{{.Flash}}</div>
@@ -27,17 +27,17 @@
 
     <form method="POST" action="/auth/register" class="r-auth-form">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "login.email"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "login.email"}}</label>
         <input name="email" type="email" required autofocus autocomplete="username"
                class="r-input w-full">
       </div>
-      <p class="r-help">{{T .Lang "auth.register.help"}}</p>
-      <button class="r-btn-primary r-auth-btn">{{T .Lang "auth.forgot.send_verify"}}</button>
+      <p class="r-help">{{T $.Lang "auth.register.help"}}</p>
+      <button class="r-btn-primary r-auth-btn">{{T $.Lang "auth.forgot.send_verify"}}</button>
     </form>
 
     <p class="r-auth-foot">
       Already have an account?
-      <a href="/auth/login" class="r-auth-link">{{T .Lang "login.submit"}}</a>
+      <a href="/auth/login" class="r-auth-link">{{T $.Lang "login.submit"}}</a>
     </p>
   </div>
 

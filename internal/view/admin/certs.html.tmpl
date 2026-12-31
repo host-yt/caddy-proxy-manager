@@ -2,8 +2,8 @@
 <div class="r-stack">
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">{{T .Lang "certs.title"}} <span class="t-small tnum" style="color:rgb(var(--muted))">({{.Total}})</span></h1>
-      <p>{{T .Lang "certs.desc"}}</p>
+      <h1 class="t-h1">{{T $.Lang "certs.title"}} <span class="t-small tnum" style="color:rgb(var(--muted))">({{.Total}})</span></h1>
+      <p>{{T $.Lang "certs.desc"}}</p>
     </div>
   </div>
 
@@ -11,21 +11,21 @@
     {{if .Certs}}
     <div class="r-toolbar">
       {{template "local_filter" (dict "Lang" $.Lang "ID" "certs" "Label" "locallist.certs")}}
-      {{if ge (len .Certs) 500}}<span class="t-caption">{{T .Lang "locallist.first_500"}}</span>{{end}}
+      {{if ge (len .Certs) 500}}<span class="t-caption">{{T $.Lang "locallist.first_500"}}</span>{{end}}
     </div>
     {{end}}
     <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "certs.col_domain"}}</th>
+          <th>{{T $.Lang "certs.col_domain"}}</th>
           <th>SSL</th>
-          <th>{{T .Lang "certs.col_status"}}</th>
-          <th>{{T .Lang "certs.col_cert"}}</th>
-          <th>{{T .Lang "certs.col_expires"}}</th>
-          <th>{{T .Lang "certs.col_pushed"}}</th>
-          <th>{{T .Lang "certs.col_node"}}</th>
-          <th>{{T .Lang "certs.col_client"}}</th>
+          <th>{{T $.Lang "certs.col_status"}}</th>
+          <th>{{T $.Lang "certs.col_cert"}}</th>
+          <th>{{T $.Lang "certs.col_expires"}}</th>
+          <th>{{T $.Lang "certs.col_pushed"}}</th>
+          <th>{{T $.Lang "certs.col_node"}}</th>
+          <th>{{T $.Lang "certs.col_client"}}</th>
           <th class="text-right"></th>
         </tr>
       </thead>
@@ -34,7 +34,7 @@
         <tr data-filter-text="{{.Domain}} {{.Status}} {{.CertStatus}} {{.NodeName}} {{.NodeHost}} {{.ClientEmail}}">
           <td class="r-cell-main font-mono t-small">{{.Domain}}</td>
           <td data-label="SSL">
-            {{if .SSLEnabled}}<span class="r-pill r-pill-success">{{T .Lang "certs.on"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T .Lang "certs.off"}}</span>{{end}}
+            {{if .SSLEnabled}}<span class="r-pill r-pill-success">{{T $.Lang "certs.on"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "certs.off"}}</span>{{end}}
           </td>
           <td data-label="Status">
             {{if eq .Status "active"}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>{{end}}
@@ -45,10 +45,10 @@
             {{if eq .Status "disabled"}}<span class="r-pill r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
           </td>
           <td data-label="Certificate">
-            {{if eq .CertStatus "issued"}}<span class="r-pill r-pill-success">{{T .Lang "certs.issued"}}</span>
-            {{else if eq .CertStatus "manual"}}<span class="r-pill r-pill-success">{{T .Lang "certs.manual"}}</span>
-            {{else if eq .CertStatus "pending"}}<span class="r-pill r-pill-info" title="{{.CertError}}">{{T .Lang "certs.pending"}}</span>
-            {{else if eq .CertStatus "failed"}}<span class="r-pill r-pill-danger" title="{{.CertError}}">{{T .Lang "certs.failed"}}</span>
+            {{if eq .CertStatus "issued"}}<span class="r-pill r-pill-success">{{T $.Lang "certs.issued"}}</span>
+            {{else if eq .CertStatus "manual"}}<span class="r-pill r-pill-success">{{T $.Lang "certs.manual"}}</span>
+            {{else if eq .CertStatus "pending"}}<span class="r-pill r-pill-info" title="{{.CertError}}">{{T $.Lang "certs.pending"}}</span>
+            {{else if eq .CertStatus "failed"}}<span class="r-pill r-pill-danger" title="{{.CertError}}">{{T $.Lang "certs.failed"}}</span>
             {{else}}<span style="color:rgb(var(--muted))">-</span>{{end}}
           </td>
           <td data-label="Expires" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .CertExpiry}}{{.CertExpiry}}{{else}}-{{end}}</td>
@@ -58,7 +58,7 @@
           <td class="r-cell-end text-right whitespace-nowrap">
             <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" class="inline">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-              <button class="r-btn-ghost r-btn-sm">{{T .Lang "certs.renew"}}</button>
+              <button class="r-btn-ghost r-btn-sm">{{T $.Lang "certs.renew"}}</button>
             </form>
           </td>
         </tr>
@@ -69,7 +69,7 @@
               <span class="r-empty-icon">
                 {{icon "shield"}}
               </span>
-              <p class="t-body font-medium mt-2">{{T .Lang "certs.empty"}}</p>
+              <p class="t-body font-medium mt-2">{{T $.Lang "certs.empty"}}</p>
             </div>
           </td>
         </tr>

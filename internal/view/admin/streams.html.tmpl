@@ -2,8 +2,8 @@
 <div class="r-stack">
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">{{T .Lang "streams.title"}}</h1>
-      <p>{{T .Lang "streams.desc_1"}} <code>caddy-l4</code>{{T .Lang "streams.desc_2"}}</p>
+      <h1 class="t-h1">{{T $.Lang "streams.title"}}</h1>
+      <p>{{T $.Lang "streams.desc_1"}} <code>caddy-l4</code>{{T $.Lang "streams.desc_2"}}</p>
     </div>
     <div class="r-page-actions">
       <span class="r-pill {{if .ModuleAvailable}}r-pill-success{{else}}r-pill-danger{{end}}">
@@ -24,13 +24,13 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "streams.col_proto"}}</th>
-            <th>{{T .Lang "streams.col_listen"}}</th>
-            <th>{{T .Lang "streams.col_backend"}}</th>
-            <th>{{T .Lang "streams.col_match"}}</th>
+            <th>{{T $.Lang "streams.col_proto"}}</th>
+            <th>{{T $.Lang "streams.col_listen"}}</th>
+            <th>{{T $.Lang "streams.col_backend"}}</th>
+            <th>{{T $.Lang "streams.col_match"}}</th>
             <th>LB</th>
-            <th>{{T .Lang "streams.col_node"}}</th>
-            <th>{{T .Lang "streams.col_status"}}</th>
+            <th>{{T $.Lang "streams.col_node"}}</th>
+            <th>{{T $.Lang "streams.col_status"}}</th>
             <th></th>
           </tr>
         </thead>
@@ -50,31 +50,31 @@
               {{if .Quarantined}}
               <span class="t-caption mt-1 max-w-[22rem] flex items-start gap-1">
                 <span class="inline-flex flex-none [&>svg]:w-3.5 [&>svg]:h-3.5" style="color:rgb(var(--danger))">{{icon "alert-circle"}}</span>
-                <span>{{T .Lang "streams.not_emitted"}} {{if .QuarantineReason}}{{.QuarantineReason}}{{else}}{{T .Lang "streams.screen_failed"}}{{end}}</span>
+                <span>{{T $.Lang "streams.not_emitted"}} {{if .QuarantineReason}}{{.QuarantineReason}}{{else}}{{T $.Lang "streams.screen_failed"}}{{end}}</span>
               </span>
               {{end}}</span>
             </td>
             <td class="r-cell-end text-right whitespace-nowrap">
-              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T .Lang "streams.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="stream-act-{{.ID}}">
+              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T $.Lang "streams.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="stream-act-{{.ID}}">
                 {{icon "more"}}
               </button>
               <div id="stream-act-{{.ID}}" class="hpg-act-menu" role="menu">
-                <a href="/admin/streams/{{.ID}}/edit" class="hpg-act-item" role="menuitem">{{T .Lang "streams.act_edit"}}</a>
+                <a href="/admin/streams/{{.ID}}/edit" class="hpg-act-item" role="menuitem">{{T $.Lang "streams.act_edit"}}</a>
                 {{if .Quarantined}}
                 <form method="POST" action="/admin/streams/{{.ID}}/recheck" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "streams.act_recheck"}}</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "streams.act_recheck"}}</button>
                 </form>
                 {{end}}
                 <form method="POST" action="/admin/streams/{{.ID}}/delete" class="contents" data-confirm="Delete stream {{.Protocol}} :{{.ListenPort}} → {{.BackendIP}}:{{.UpstreamPort}}?">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T .Lang "common.delete"}}</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "common.delete"}}</button>
                 </form>
               </div>
             </td>
           </tr>
           {{else}}
-          <tr><td colspan="8" class="r-cell-main text-center" style="color:rgb(var(--muted))">{{T .Lang "streams.empty"}}</td></tr>
+          <tr><td colspan="8" class="r-cell-main text-center" style="color:rgb(var(--muted))">{{T $.Lang "streams.empty"}}</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -83,16 +83,16 @@
 
   <section class="r-section" id="stream-new">
     <div class="r-section-head">
-      <h2 class="t-h3">{{T .Lang "streams.add_title"}}</h2>
-      <p class="t-small">{{T .Lang "streams.add_desc_1"}} <code class="font-mono">caddy-l4</code> {{T .Lang "streams.add_desc_2"}}</p>
+      <h2 class="t-h3">{{T $.Lang "streams.add_title"}}</h2>
+      <p class="t-small">{{T $.Lang "streams.add_desc_1"}} <code class="font-mono">caddy-l4</code> {{T $.Lang "streams.add_desc_2"}}</p>
     </div>
     <div class="r-card">
     <!-- Tab strip for create form -->
     <nav class="r-tabs mb-4" id="hpg-create-tabs">
-      <button type="button" data-ctab="listener"  class="hpg-ctab r-tab is-active">{{T .Lang "streams.tab_listener"}}</button>
-      <button type="button" data-ctab="match"     class="hpg-ctab r-tab">{{T .Lang "streams.col_match"}}</button>
-      <button type="button" data-ctab="upstreams" class="hpg-ctab r-tab">{{T .Lang "streams.tab_upstreams"}}</button>
-      <button type="button" data-ctab="security"  class="hpg-ctab r-tab">{{T .Lang "streams.tab_security"}}</button>
+      <button type="button" data-ctab="listener"  class="hpg-ctab r-tab is-active">{{T $.Lang "streams.tab_listener"}}</button>
+      <button type="button" data-ctab="match"     class="hpg-ctab r-tab">{{T $.Lang "streams.col_match"}}</button>
+      <button type="button" data-ctab="upstreams" class="hpg-ctab r-tab">{{T $.Lang "streams.tab_upstreams"}}</button>
+      <button type="button" data-ctab="security"  class="hpg-ctab r-tab">{{T $.Lang "streams.tab_security"}}</button>
     </nav>
 
     <form method="POST" action="/admin/streams/new" class="space-y-4">
@@ -101,7 +101,7 @@
       <!-- Listener pane -->
       <div data-cpane="listener" class="hpg-cpane grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.protocol"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.protocol"}}</label>
           <select name="protocol" class="r-select w-full cursor-pointer">
             <option value="tcp"  {{if eq .Form.Protocol "tcp"}}selected{{end}}>TCP</option>
             <option value="udp"  {{if eq .Form.Protocol "udp"}}selected{{end}}>UDP</option>
@@ -109,28 +109,28 @@
           </select>
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.listen_port"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.listen_port"}}</label>
           <input name="listen_port" type="number" min="1" max="65535" value="{{.Form.ListenPort}}" required class="r-input w-full">
-          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.web_ports"}}</p>
-          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.wg_hint"}}</p>
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T $.Lang "streams.web_ports"}}</p>
+          <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T $.Lang "streams.wg_hint"}}</p>
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.backend_ip"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.backend_ip"}}</label>
           <input name="backend_ip" value="{{.Form.BackendIP}}" placeholder="10.0.0.5" required class="r-input w-full font-mono">
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.backend_port"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.backend_port"}}</label>
           <input name="upstream_port" type="number" min="1" max="65535" value="{{.Form.UpstreamPort}}" required class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.caddy_node"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.caddy_node"}}</label>
           <select name="node_id" required class="r-select w-full cursor-pointer">
-            <option value="">{{T .Lang "streams.pick"}}</option>
+            <option value="">{{T $.Lang "streams.pick"}}</option>
             {{range .Nodes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.Form.NodeID}}selected{{end}}>{{.Name}} ({{.Hostname}})</option>{{end}}
           </select>
         </div>
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.tag"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.tag"}}</label>
           <input name="tag" value="{{.Form.Tag}}" maxlength="64" placeholder="game-1" class="r-input w-full">
         </div>
       </div>
@@ -138,21 +138,21 @@
       <!-- Match pane -->
       <div data-cpane="match" class="hpg-cpane hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label class="r-label mb-1.5">{{T .Lang "streams.match_mode"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.match_mode"}}</label>
           <select name="match_mode" id="hpg-create-match-mode" class="r-select w-full cursor-pointer">
-            <option value="any"       {{if eq .Form.MatchMode "any"}}selected{{end}}>{{T .Lang "streams.opt_any"}}</option>
-            <option value="sni"       {{if eq .Form.MatchMode "sni"}}selected{{end}}>{{T .Lang "streams.opt_sni"}}</option>
-            <option value="http_host" {{if eq .Form.MatchMode "http_host"}}selected{{end}}>{{T .Lang "streams.opt_http_host"}}</option>
-            <option value="rdp"       {{if eq .Form.MatchMode "rdp"}}selected{{end}}>{{T .Lang "streams.opt_rdp"}}</option>
+            <option value="any"       {{if eq .Form.MatchMode "any"}}selected{{end}}>{{T $.Lang "streams.opt_any"}}</option>
+            <option value="sni"       {{if eq .Form.MatchMode "sni"}}selected{{end}}>{{T $.Lang "streams.opt_sni"}}</option>
+            <option value="http_host" {{if eq .Form.MatchMode "http_host"}}selected{{end}}>{{T $.Lang "streams.opt_http_host"}}</option>
+            <option value="rdp"       {{if eq .Form.MatchMode "rdp"}}selected{{end}}>{{T $.Lang "streams.opt_rdp"}}</option>
           </select>
         </div>
         <div id="hpg-create-rdp-note" class="sm:col-span-2 {{if ne .Form.MatchMode "rdp"}}hidden{{end}} rounded-xl border border-[rgb(var(--border))] p-3 t-caption">
-          <p>{{T .Lang "streams.rdp1"}}</p>
-          <p class="mt-1">{{T .Lang "streams.rdp2a"}} <strong>{{T .Lang "streams.rdp2_prefixes"}}</strong> {{T .Lang "streams.rdp2b"}} <code class="text-xs">ww</code>{{T .Lang "streams.rdp2c"}} <code class="text-xs">mstshash</code>{{T .Lang "streams.rdp2d"}}</p>
-          <p class="mt-1" style="color:rgb(var(--warning))"><strong>Warning:</strong> {{T .Lang "streams.rdp_warn"}}</p>
+          <p>{{T $.Lang "streams.rdp1"}}</p>
+          <p class="mt-1">{{T $.Lang "streams.rdp2a"}} <strong>{{T $.Lang "streams.rdp2_prefixes"}}</strong> {{T $.Lang "streams.rdp2b"}} <code class="text-xs">ww</code>{{T $.Lang "streams.rdp2c"}} <code class="text-xs">mstshash</code>{{T $.Lang "streams.rdp2d"}}</p>
+          <p class="mt-1" style="color:rgb(var(--warning))"><strong>Warning:</strong> {{T $.Lang "streams.rdp_warn"}}</p>
         </div>
         <div id="hpg-create-match-values-wrap" class="{{if eq .Form.MatchMode "any"}}hidden{{end}}">
-          <label class="r-label mb-1.5">{{T .Lang "streams.match_values"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.match_values"}}</label>
           <textarea name="match_values" rows="3" placeholder="db.example.com"
                     class="r-input w-full font-mono t-small">{{.Form.MatchValues}}</textarea>
         </div>
@@ -160,7 +160,7 @@
           <label class="r-label mb-1.5">
             PROXY protocol in          </label>
           <select name="proxy_proto_in" class="r-select w-full cursor-pointer">
-            <option value="none" {{if eq .Form.ProxyProtoIn "none"}}selected{{end}}>{{T .Lang "streams.opt_none"}}</option>
+            <option value="none" {{if eq .Form.ProxyProtoIn "none"}}selected{{end}}>{{T $.Lang "streams.opt_none"}}</option>
             <option value="v1"   {{if eq .Form.ProxyProtoIn "v1"}}selected{{end}}>PROXY v1</option>
             <option value="v2"   {{if eq .Form.ProxyProtoIn "v2"}}selected{{end}}>PROXY v2</option>
           </select>
@@ -169,16 +169,16 @@
           <label class="r-label mb-1.5">
             PROXY protocol out          </label>
           <select name="proxy_proto_out" class="r-select w-full cursor-pointer">
-            <option value="none" {{if eq .Form.ProxyProtoOut "none"}}selected{{end}}>{{T .Lang "streams.opt_none"}}</option>
+            <option value="none" {{if eq .Form.ProxyProtoOut "none"}}selected{{end}}>{{T $.Lang "streams.opt_none"}}</option>
             <option value="v1"   {{if eq .Form.ProxyProtoOut "v1"}}selected{{end}}>PROXY v1</option>
             <option value="v2"   {{if eq .Form.ProxyProtoOut "v2"}}selected{{end}}>PROXY v2</option>
           </select>
         </div>
         <div class="sm:col-span-2">
-          <label class="r-label mb-1.5">{{T .Lang "streams.trusted_proxy"}}</label>
+          <label class="r-label mb-1.5">{{T $.Lang "streams.trusted_proxy"}}</label>
           <textarea name="proxy_proto_trusted" rows="2" placeholder="203.0.113.10/32"
                     class="r-input w-full font-mono t-small">{{.Form.ProxyProtoTrusted}}</textarea>
-          <p class="t-caption mt-1">{{T .Lang "streams.trusted_hint"}}</p>
+          <p class="t-caption mt-1">{{T $.Lang "streams.trusted_hint"}}</p>
         </div>
       </div>
 
@@ -189,16 +189,16 @@
             Additional upstreams (one per line: host:port)          </label>
           <textarea name="upstreams_raw" rows="4" placeholder="10.0.0.2:3306&#10;10.0.0.3:3306"
                     class="r-input w-full font-mono t-small">{{.Form.UpstreamsRaw}}</textarea>
-          <p class="t-caption text-[rgb(var(--muted))] mt-1">{{T .Lang "streams.leave_blank"}}</p>
+          <p class="t-caption text-[rgb(var(--muted))] mt-1">{{T $.Lang "streams.leave_blank"}}</p>
         </div>
         <div>
           <label class="r-label mb-1.5">
             LB policy          </label>
           <select name="lb_policy" class="r-select w-full sm:w-56 cursor-pointer">
-            <option value="round_robin" {{if eq .Form.LBPolicy "round_robin"}}selected{{end}}>{{T .Lang "streams.lb_rr"}}</option>
-            <option value="random"      {{if eq .Form.LBPolicy "random"}}selected{{end}}>{{T .Lang "streams.lb_random"}}</option>
-            <option value="least_conn"  {{if eq .Form.LBPolicy "least_conn"}}selected{{end}}>{{T .Lang "streams.lb_least"}}</option>
-            <option value="first"       {{if eq .Form.LBPolicy "first"}}selected{{end}}>{{T .Lang "streams.lb_first"}}</option>
+            <option value="round_robin" {{if eq .Form.LBPolicy "round_robin"}}selected{{end}}>{{T $.Lang "streams.lb_rr"}}</option>
+            <option value="random"      {{if eq .Form.LBPolicy "random"}}selected{{end}}>{{T $.Lang "streams.lb_random"}}</option>
+            <option value="least_conn"  {{if eq .Form.LBPolicy "least_conn"}}selected{{end}}>{{T $.Lang "streams.lb_least"}}</option>
+            <option value="first"       {{if eq .Form.LBPolicy "first"}}selected{{end}}>{{T $.Lang "streams.lb_first"}}</option>
           </select>
         </div>
       </div>
@@ -220,13 +220,13 @@
       </div>
 
       <div class="flex justify-end pt-1">
-        <button class="r-btn-primary cursor-pointer">{{T .Lang "streams.add_btn"}}</button>
+        <button class="r-btn-primary cursor-pointer">{{T $.Lang "streams.add_btn"}}</button>
       </div>
     </form>
 
     <!-- Port conflict / reservation notice -->
     <div class="r-callout r-callout-info block mt-4">
-      <p class="t-caption">{{T .Lang "streams.reserved"}} For any other port the Caddy container must publish the listen port on the host (edit <code>deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code>caddy-l4</code> module.</p>
+      <p class="t-caption">{{T $.Lang "streams.reserved"}} For any other port the Caddy container must publish the listen port on the host (edit <code>deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code>caddy-l4</code> module.</p>
     </div>
     </div>
   </section>

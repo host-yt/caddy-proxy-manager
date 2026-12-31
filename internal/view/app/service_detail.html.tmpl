@@ -33,11 +33,11 @@
     {{if gt (len .Routes) 1}}
     <div class="r-toolbar">
       <label class="r-search">
-        <span class="sr-only">{{T .Lang "portal.routes.filter"}}</span>
+        <span class="sr-only">{{T $.Lang "portal.routes.filter"}}</span>
         {{icon "search"}}
-        <input type="search" id="sroute-filter" data-filter-rows="#sroute-rows" data-filter-count="#sroute-filter-count" placeholder="{{T .Lang "portal.routes.filter"}}" autocomplete="off" class="r-input">
+        <input type="search" id="sroute-filter" data-filter-rows="#sroute-rows" data-filter-count="#sroute-filter-count" placeholder="{{T $.Lang "portal.routes.filter"}}" autocomplete="off" class="r-input">
       </label>
-      <span class="r-toolbar-end t-caption tnum">{{T .Lang "portal.shown"}} <span id="sroute-filter-count">{{len .Routes}}/{{len .Routes}}</span></span>
+      <span class="r-toolbar-end t-caption tnum">{{T $.Lang "portal.shown"}} <span id="sroute-filter-count">{{len .Routes}}/{{len .Routes}}</span></span>
     </div>
     {{end}}
     <div class="overflow-x-auto">

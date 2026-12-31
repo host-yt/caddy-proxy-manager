@@ -2,8 +2,8 @@
 <div class="r-stack">
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">{{T .Lang "tunnels.title"}}</h1>
-      <p>{{T .Lang "tunnels.desc"}}</p>
+      <h1 class="t-h1">{{T $.Lang "tunnels.title"}}</h1>
+      <p>{{T $.Lang "tunnels.desc"}}</p>
     </div>
     {{if ne .Role "support"}}
     <div class="r-page-actions"><button type="button" data-open-tunnel-modal class="r-btn-primary">{{icon "plus"}}Create tunnel</button></div>
@@ -21,26 +21,26 @@
         </span>
         <div>
           <h3 class="t-h3">Tunnel ready &middot; {{.NewTunnel.Name}}</h3>
-          <p class="t-small" style="color:rgb(var(--muted))">{{T .Lang "tunnels.client_label"}} <span class="font-mono">{{.NewTunnel.ClientEmail}}</span> &middot; {{T .Lang "tunnels.node_label"}} <span class="font-mono">{{.NewTunnel.NodeName}}</span> &middot; IP: <span class="font-mono">{{.NewTunnel.AssignedIP}}</span></p>
+          <p class="t-small" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.client_label"}} <span class="font-mono">{{.NewTunnel.ClientEmail}}</span> &middot; {{T $.Lang "tunnels.node_label"}} <span class="font-mono">{{.NewTunnel.NodeName}}</span> &middot; IP: <span class="font-mono">{{.NewTunnel.AssignedIP}}</span></p>
         </div>
       </div>
-      <span id="hpg-tun-status" class="r-pill r-pill-warning">{{T .Lang "tunnels.waiting"}}</span>
+      <span id="hpg-tun-status" class="r-pill r-pill-warning">{{T $.Lang "tunnels.waiting"}}</span>
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "tunnels.run_on"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "tunnels.run_on"}}</label>
       <div class="flex gap-2 items-stretch">
         <code id="hpg-tun-cmd" class="flex-1 min-w-0 block font-mono t-small p-3 rounded-lg break-all" style="background:rgb(var(--surface-2));color:rgb(var(--text))">{{.NewTunnel.InstallCommand}}</code>
-        <button type="button" data-copy-target="hpg-tun-cmd" class="r-btn-secondary r-btn-sm">{{T .Lang "tunnels.copy"}}</button>
+        <button type="button" data-copy-target="hpg-tun-cmd" class="r-btn-secondary r-btn-sm">{{T $.Lang "tunnels.copy"}}</button>
       </div>
-      <label class="r-label mt-3 mb-1.5">{{T .Lang "tunnels.paste_token"}}</label>
+      <label class="r-label mt-3 mb-1.5">{{T $.Lang "tunnels.paste_token"}}</label>
       <div class="flex gap-2 items-stretch">
         <code id="hpg-tun-token" class="flex-1 min-w-0 block font-mono t-small p-3 rounded-lg break-all" style="background:rgb(var(--surface-2));color:rgb(var(--text))">{{.NewTunnel.Token}}</code>
-        <button type="button" data-copy-target="hpg-tun-token" class="r-btn-secondary r-btn-sm">{{T .Lang "tunnels.copy"}}</button>
+        <button type="button" data-copy-target="hpg-tun-token" class="r-btn-secondary r-btn-sm">{{T $.Lang "tunnels.copy"}}</button>
       </div>
-      <p class="t-caption mt-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.single_use"}} <time class="font-mono" data-expires="{{.NewTunnel.ExpiresAt}}">{{.NewTunnel.ExpiresAt}}</time>.</p>
+      <p class="t-caption mt-1" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.single_use"}} <time class="font-mono" data-expires="{{.NewTunnel.ExpiresAt}}">{{.NewTunnel.ExpiresAt}}</time>.</p>
       <form method="POST" action="{{.NewTunnel.ConfURL}}" class="mt-1">
         <input type="hidden" name="token" value="{{.NewTunnel.Token}}">
-        <button type="submit" class="t-caption underline cursor-pointer">{{T .Lang "tunnels.alt_download"}}</button>
+        <button type="submit" class="t-caption underline cursor-pointer">{{T $.Lang "tunnels.alt_download"}}</button>
       </form>
     </div>
   </div>
@@ -51,20 +51,20 @@
     {{if .Tunnels}}
     <div class="r-toolbar">
       {{template "local_filter" (dict "Lang" $.Lang "ID" "tunnels" "Label" "locallist.tunnels")}}
-      {{if ge (len .Tunnels) 500}}<span class="t-caption">{{T .Lang "locallist.newest_500"}}</span>{{end}}
+      {{if ge (len .Tunnels) 500}}<span class="t-caption">{{T $.Lang "locallist.newest_500"}}</span>{{end}}
     </div>
     {{end}}
     <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "tunnels.col_name"}}</th>
-          <th>{{T .Lang "tunnels.col_client"}}</th>
-          <th>{{T .Lang "tunnels.col_node"}}</th>
-          <th>{{T .Lang "tunnels.col_ip"}}</th>
-          <th class="whitespace-nowrap">{{T .Lang "tunnels.col_status"}}</th>
-          <th class="whitespace-nowrap">{{T .Lang "tunnels.col_handshake"}}</th>
-          <th class="whitespace-nowrap">{{T .Lang "tunnels.col_traffic"}}</th>
+          <th>{{T $.Lang "tunnels.col_name"}}</th>
+          <th>{{T $.Lang "tunnels.col_client"}}</th>
+          <th>{{T $.Lang "tunnels.col_node"}}</th>
+          <th>{{T $.Lang "tunnels.col_ip"}}</th>
+          <th class="whitespace-nowrap">{{T $.Lang "tunnels.col_status"}}</th>
+          <th class="whitespace-nowrap">{{T $.Lang "tunnels.col_handshake"}}</th>
+          <th class="whitespace-nowrap">{{T $.Lang "tunnels.col_traffic"}}</th>
           <th class="text-right"></th>
         </tr>
       </thead>
@@ -78,9 +78,9 @@
           <td data-label="Client" class="t-small">{{.ClientEmail}}</td>
           <td data-label="Node" class="t-small"><span>
             {{.NodeName}}
-            <span class="r-sub whitespace-nowrap" title="{{T .Lang "tunnels.usage_title"}}">{{T .Lang "tunnels.client_usage"}} {{.ClientNodeCount}} / {{if $.TunnelLimit}}{{$.TunnelLimit}}{{else}}unlimited{{end}}</span></span>
+            <span class="r-sub whitespace-nowrap" title="{{T $.Lang "tunnels.usage_title"}}">{{T $.Lang "tunnels.client_usage"}} {{.ClientNodeCount}} / {{if $.TunnelLimit}}{{$.TunnelLimit}}{{else}}unlimited{{end}}</span></span>
           </td>
-          <td data-label="Assigned IP" class="font-mono t-small whitespace-nowrap"><span>{{.AssignedIP}}<span class="r-sub" title="{{T .Lang "tunnels.endpoint"}}">{{if .Endpoint}}{{.Endpoint}}{{else}}&mdash;{{end}}</span></span></td>
+          <td data-label="Assigned IP" class="font-mono t-small whitespace-nowrap"><span>{{.AssignedIP}}<span class="r-sub" title="{{T $.Lang "tunnels.endpoint"}}">{{if .Endpoint}}{{.Endpoint}}{{else}}&mdash;{{end}}</span></span></td>
           <td data-label="Status" class="whitespace-nowrap">
             {{if .Healthy}}<span class="r-pill r-pill-success"><span class="r-pill-dot"></span>{{state $.Lang "connected"}}</span>
             {{else if eq .Status "active"}}<span class="r-pill r-pill-warning"><span class="r-pill-dot"></span>{{state $.Lang "stale"}}</span>
@@ -93,33 +93,33 @@
             <span class="flex flex-col tabular-nums leading-tight">
               <span><span style="color:rgb(var(--muted))">&#x2193;</span> {{.RxHuman}}</span>
               <span><span style="color:rgb(var(--muted))">&#x2191;</span> {{.TxHuman}}</span>
-              <span class="t-caption mt-0.5" style="color:rgb(var(--muted))" title="{{T .Lang "tunnels.lifetime_title"}}">&Sigma; {{.CumRxHuman}} / {{.CumTxHuman}}</span>
+              <span class="t-caption mt-0.5" style="color:rgb(var(--muted))" title="{{T $.Lang "tunnels.lifetime_title"}}">&Sigma; {{.CumRxHuman}} / {{.CumTxHuman}}</span>
             </span>
           </td>
           <td class="r-cell-end text-right whitespace-nowrap">
-            <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T .Lang "tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="tun-act-{{.ID}}">
+            <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T $.Lang "tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="tun-act-{{.ID}}">
               {{icon "more"}}
             </button>
             <div id="tun-act-{{.ID}}" class="hpg-act-menu" role="menu">
-              <button type="button" data-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">{{T .Lang "tunnels.act_bandwidth"}}</button>
+              <button type="button" data-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">{{T $.Lang "tunnels.act_bandwidth"}}</button>
               {{if ne $.Role "support"}}
               {{if ne .Status "revoked"}}
               <form method="POST" action="/admin/tunnels/{{.ID}}/reissue" class="contents" data-confirm="Re-issue config for {{.Name}}? Same keys, fresh install URL with current template (e.g. MTU/MSS updates).">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "tunnels.act_reissue"}}</button>
+                <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "tunnels.act_reissue"}}</button>
               </form>
               <form method="POST" action="/admin/tunnels/{{.ID}}/rotate" class="contents" data-confirm="Rotate key for {{.Name}}? Customer will need to re-run install with the new token.">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "tunnels.act_rotate"}}</button>
+                <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "tunnels.act_rotate"}}</button>
               </form>
               <form method="POST" action="/admin/tunnels/{{.ID}}/revoke" class="contents" data-confirm="Revoke tunnel {{.Name}}? The customer's connection will drop on next node reconcile (~30s).">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T .Lang "tunnels.act_revoke"}}</button>
+                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "tunnels.act_revoke"}}</button>
               </form>
               {{end}}
               <form method="POST" action="/admin/tunnels/{{.ID}}/delete" class="contents" data-confirm="Hard-delete tunnel {{.Name}}? Row + bootstrap tokens removed permanently. Reclaims assigned_ip. Cannot be undone." data-confirm-type="{{.Name}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T .Lang "common.delete"}}</button>
+                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "common.delete"}}</button>
               </form>
               {{end}}
             </div>
@@ -129,7 +129,7 @@
         <tr id="hpg-bw-row-{{.ID}}" class="hidden" data-filter-with="tunnel-row-{{.ID}}">
           <td colspan="8" class="r-cell-main" style="background:rgb(var(--surface-2) / .5)">
             <div class="flex items-center justify-between mb-3 gap-3">
-              <span class="t-small font-medium">{{T .Lang "tunnels.act_bandwidth"}} &middot; <span class="font-mono">{{.Name}}</span></span>
+              <span class="t-small font-medium">{{T $.Lang "tunnels.act_bandwidth"}} &middot; <span class="font-mono">{{.Name}}</span></span>
               <div class="r-segment" data-bw-periods="{{.ID}}">
                 <button type="button" data-period="24h" class="r-segment-item is-active hpg-bw-period-btn cursor-pointer">24h</button>
                 <button type="button" data-period="7d"  class="r-segment-item hpg-bw-period-btn cursor-pointer">7d</button>
@@ -138,15 +138,15 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.rx"}}</div>
+                <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.rx"}}</div>
                 <canvas id="hpg-bw-rx-{{.ID}}" height="100"></canvas>
               </div>
               <div>
-                <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.tx"}}</div>
+                <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.tx"}}</div>
                 <canvas id="hpg-bw-tx-{{.ID}}" height="100"></canvas>
               </div>
             </div>
-            <p class="t-caption mt-2" style="color:rgb(var(--muted))">{{T .Lang "tunnels.sampled_pre"}} <code>customer_wg_peer_usage_sample</code>{{T .Lang "tunnels.sampled_post"}}</p>
+            <p class="t-caption mt-2" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.sampled_pre"}} <code>customer_wg_peer_usage_sample</code>{{T $.Lang "tunnels.sampled_post"}}</p>
           </td>
         </tr>
       {{else}}
@@ -156,8 +156,8 @@
               <span class="r-empty-icon">
                 {{icon "tunnel"}}
               </span>
-              <p class="t-body font-medium mt-2">{{T .Lang "tunnels.empty"}}</p>
-              <p class="t-small mt-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.empty_hint"}}</p>
+              <p class="t-body font-medium mt-2">{{T $.Lang "tunnels.empty"}}</p>
+              <p class="t-small mt-1" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.empty_hint"}}</p>
             </div>
           </td>
         </tr>
@@ -171,47 +171,47 @@
 <!-- Create-tunnel modal (Cloudflare-style wizard, single step for now). -->
 {{if ne .Role "support"}}
 <div id="hpg-tunnel-modal" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
-  <form method="POST" action="/admin/tunnels" class="r-dialog space-y-4 overflow-y-auto max-h-[90vh]" style="max-width:32rem" role="dialog" aria-modal="true" aria-label="{{T .Lang "tunnels.create_title"}}">
+  <form method="POST" action="/admin/tunnels" class="r-dialog space-y-4 overflow-y-auto max-h-[90vh]" style="max-width:32rem" role="dialog" aria-modal="true" aria-label="{{T $.Lang "tunnels.create_title"}}">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <h3 class="t-h3">{{T .Lang "tunnels.create_title"}}</h3>
+    <h3 class="t-h3">{{T $.Lang "tunnels.create_title"}}</h3>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "tunnels.name"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "tunnels.name"}}</label>
       <input name="name" placeholder="prod-backend" required class="r-input w-full">
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "tunnels.client"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "tunnels.client"}}</label>
       <select name="client_id" required class="r-select w-full">
-        <option value="">{{T .Lang "tunnels.select_client"}}</option>
-        <option value="self">- {{T .Lang "tunnels.my_own"}} -</option>
+        <option value="">{{T $.Lang "tunnels.select_client"}}</option>
+        <option value="self">- {{T $.Lang "tunnels.my_own"}} -</option>
         {{range .Clients}}<option value="{{.ID}}">{{.Email}}</option>{{end}}
       </select>
-      <p class="t-caption mt-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.my_own_hint"}}</p>
+      <p class="t-caption mt-1" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.my_own_hint"}}</p>
     </div>
     <div>
-      <label class="r-label mb-1.5">{{T .Lang "tunnels.mode"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "tunnels.mode"}}</label>
       <select id="hpg-tun-mode" name="ha" class="r-select w-full">
-        <option value="0">{{T .Lang "tunnels.single_node"}}</option>
-        <option value="1">{{T .Lang "tunnels.ha"}}</option>
+        <option value="0">{{T $.Lang "tunnels.single_node"}}</option>
+        <option value="1">{{T $.Lang "tunnels.ha"}}</option>
       </select>
     </div>
     <div id="hpg-tun-single">
-      <label class="r-label mb-1.5">{{T .Lang "tunnels.tunnel_node"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "tunnels.tunnel_node"}}</label>
       <select name="node_id" class="r-select w-full">
-        <option value="">{{T .Lang "tunnels.select_node"}}</option>
+        <option value="">{{T $.Lang "tunnels.select_node"}}</option>
         {{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
     </div>
     <div id="hpg-tun-ha" class="hidden">
-      <label class="r-label mb-1.5">{{T .Lang "tunnels.tunnel_nodes"}}</label>
+      <label class="r-label mb-1.5">{{T $.Lang "tunnels.tunnel_nodes"}}</label>
       <select name="node_ids" multiple size="4" class="r-select w-full">
         {{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
-      <p class="t-caption mt-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.ha_hint"}}</p>
+      <p class="t-caption mt-1" style="color:rgb(var(--muted))">{{T $.Lang "tunnels.ha_hint"}}</p>
     </div>
-    {{if not .Nodes}}<p class="t-caption mt-1" style="color:rgb(var(--danger))">{{T .Lang "tunnels.no_nodes"}}</p>{{end}}
+    {{if not .Nodes}}<p class="t-caption mt-1" style="color:rgb(var(--danger))">{{T $.Lang "tunnels.no_nodes"}}</p>{{end}}
     <div class="flex justify-end gap-2 pt-2">
-      <button type="button" data-close-tunnel-modal class="r-btn-secondary">{{T .Lang "common.cancel"}}</button>
-      <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "tunnels.create_btn"}}</button>
+      <button type="button" data-close-tunnel-modal class="r-btn-secondary">{{T $.Lang "common.cancel"}}</button>
+      <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "tunnels.create_btn"}}</button>
     </div>
   </form>
 </div>

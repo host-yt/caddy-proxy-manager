@@ -1,6 +1,6 @@
 {{define "twofa"}}
 <div class="space-y-4">
-<div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.account"}}</h1></div></div>
+<div class="r-page-head"><div><h1 class="t-h1">{{T $.Lang "nav.account"}}</h1></div></div>
 {{template "admin_account_tabs" (dict "Tab" "twofa" "Keys" (.Can "/admin/api-keys"))}}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
   <section class="r-card">

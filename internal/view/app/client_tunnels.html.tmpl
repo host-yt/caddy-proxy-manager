@@ -1,12 +1,12 @@
 {{define "client_tunnels"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "clientui.tunnels.title"}}</h1>
-    <p>{{T .Lang "clientui.tunnels.intro"}}</p>
+    <h1 class="t-h1">{{T $.Lang "clientui.tunnels.title"}}</h1>
+    <p>{{T $.Lang "clientui.tunnels.intro"}}</p>
   </div>
   {{if .Nodes}}
   <div class="r-page-actions">
-    <button type="button" data-open-client-tunnel class="r-btn-primary">{{icon "plus"}}{{T .Lang "clientui.tunnels.new_btn"}}</button>
+    <button type="button" data-open-client-tunnel class="r-btn-primary">{{icon "plus"}}{{T $.Lang "clientui.tunnels.new_btn"}}</button>
   </div>
   {{end}}
 </div>
@@ -16,20 +16,20 @@
   <section class="r-card space-y-3">
     <div class="r-callout r-callout-success">
       {{icon "check-circle"}}
-      <span><strong>{{T .Lang "clientui.tunnels.ready"}}</strong><br>{{T .Lang "clientui.tunnels.ready_help"}}</span>
+      <span><strong>{{T $.Lang "clientui.tunnels.ready"}}</strong><br>{{T $.Lang "clientui.tunnels.ready_help"}}</span>
     </div>
     <div class="flex flex-col items-stretch gap-2 sm:flex-row">
       <code id="hpg-cln-cmd" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewTunnel.InstallCommand}}</code>
-      <button type="button" data-copy-target="hpg-cln-cmd" class="r-btn-secondary">{{T .Lang "clientui.common.copy"}}</button>
+      <button type="button" data-copy-target="hpg-cln-cmd" class="r-btn-secondary">{{T $.Lang "clientui.common.copy"}}</button>
     </div>
-    <p class="t-small">{{T .Lang "clientui.tunnels.token_help"}}</p>
+    <p class="t-small">{{T $.Lang "clientui.tunnels.token_help"}}</p>
     <div class="flex flex-col items-stretch gap-2 sm:flex-row">
       <code id="hpg-cln-token" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewTunnel.Token}}</code>
-      <button type="button" data-copy-target="hpg-cln-token" class="r-btn-secondary">{{T .Lang "clientui.common.copy"}}</button>
+      <button type="button" data-copy-target="hpg-cln-token" class="r-btn-secondary">{{T $.Lang "clientui.common.copy"}}</button>
     </div>
     <form method="POST" action="{{.NewTunnel.ConfURL}}">
       <input type="hidden" name="token" value="{{.NewTunnel.Token}}">
-      <button type="submit" class="r-btn-ghost r-btn-sm">{{icon "download"}}{{T .Lang "clientui.tunnels.download_conf"}}</button>
+      <button type="submit" class="r-btn-ghost r-btn-sm">{{icon "download"}}{{T $.Lang "clientui.tunnels.download_conf"}}</button>
     </form>
   </section>
   {{end}}
@@ -38,26 +38,26 @@
   {{if gt (len .Tunnels) 1}}
   <div class="r-toolbar">
     <label class="r-search">
-      <span class="sr-only">{{T .Lang "portal.tunnels.filter"}}</span>
+      <span class="sr-only">{{T $.Lang "portal.tunnels.filter"}}</span>
       {{icon "search"}}
-      <input type="search" id="ctun-filter" data-filter-rows="#ctun-rows" data-filter-count="#ctun-filter-count" placeholder="{{T .Lang "portal.tunnels.filter"}}" autocomplete="off" class="r-input">
+      <input type="search" id="ctun-filter" data-filter-rows="#ctun-rows" data-filter-count="#ctun-filter-count" placeholder="{{T $.Lang "portal.tunnels.filter"}}" autocomplete="off" class="r-input">
     </label>
-    <span class="r-toolbar-end t-caption tnum">{{T .Lang "portal.shown"}} <span id="ctun-filter-count">{{len .Tunnels}}/{{len .Tunnels}}</span>
+    <span class="r-toolbar-end t-caption tnum">{{T $.Lang "portal.shown"}} <span id="ctun-filter-count">{{len .Tunnels}}/{{len .Tunnels}}</span>
     {{/* The handler lists at most 200 rows. */}}
-    {{if ge (len .Tunnels) 200}}<span>{{T .Lang "portal.tunnels.cap"}}</span>{{end}}</span>
+    {{if ge (len .Tunnels) 200}}<span>{{T $.Lang "portal.tunnels.cap"}}</span>{{end}}</span>
   </div>
   {{end}}
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "clientui.tunnels.col_tunnel"}}</th>
-            <th>{{T .Lang "clientui.tunnels.col_node"}}</th>
-            <th>{{T .Lang "clientui.tunnels.col_ip"}}</th>
-            <th>{{T .Lang "clientui.tunnels.col_state"}}</th>
-            <th>{{T .Lang "clientui.tunnels.col_handshake"}}</th>
-            <th>{{T .Lang "clientui.tunnels.col_traffic"}}</th>
-            <th><span class="sr-only">{{T .Lang "clientui.common.actions"}}</span></th>
+            <th>{{T $.Lang "clientui.tunnels.col_tunnel"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_node"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_ip"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_state"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_handshake"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_traffic"}}</th>
+            <th><span class="sr-only">{{T $.Lang "clientui.common.actions"}}</span></th>
           </tr>
         </thead>
         <tbody id="ctun-rows">
@@ -80,7 +80,7 @@
             <td class="font-mono t-caption" data-label="Handshake">{{.LastHandshake}}</td>
             <td class="t-caption tnum" data-label="Traffic"><span>↓ {{.RxHuman}}<br>↑ {{.TxHuman}}</span></td>
             <td class="r-cell-end">
-              <button type="button" class="hpg-act-toggle" aria-label="{{T .Lang "clientui.tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">{{icon "more"}}</button>
+              <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "clientui.tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">{{icon "more"}}</button>
               <div id="ctun-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if ne .Status "revoked"}}
                 <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.charts"}}</button>
@@ -141,21 +141,21 @@
 <div id="hpg-cln-modal" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
   <form method="POST" action="/app/tunnels" class="r-dialog space-y-4" role="dialog" aria-modal="true" aria-labelledby="ctun-modal-title">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <h2 id="ctun-modal-title" class="t-h2">{{T .Lang "clientui.tunnels.modal_title"}}</h2>
+    <h2 id="ctun-modal-title" class="t-h2">{{T $.Lang "clientui.tunnels.modal_title"}}</h2>
     <div class="r-field">
-      <label for="ctun-name">{{T .Lang "clientui.common.name"}}</label>
+      <label for="ctun-name">{{T $.Lang "clientui.common.name"}}</label>
       <input id="ctun-name" name="name" placeholder="prod-backend" required class="r-input">
     </div>
     <div class="r-field">
-      <label for="ctun-node">{{T .Lang "clientui.tunnels.node_label"}}</label>
+      <label for="ctun-node">{{T $.Lang "clientui.tunnels.node_label"}}</label>
       <select id="ctun-node" name="node_id" required class="r-select">
-        <option value="">{{T .Lang "clientui.tunnels.select_node"}}</option>
+        <option value="">{{T $.Lang "clientui.tunnels.select_node"}}</option>
         {{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
     </div>
     <div class="flex justify-end gap-2 pt-2">
-      <button type="button" data-close-client-tunnel class="r-btn-ghost">{{T .Lang "common.cancel"}}</button>
-      <button class="r-btn-primary">{{T .Lang "clientui.common.create"}}</button>
+      <button type="button" data-close-client-tunnel class="r-btn-ghost">{{T $.Lang "common.cancel"}}</button>
+      <button class="r-btn-primary">{{T $.Lang "clientui.common.create"}}</button>
     </div>
   </form>
 </div>
@@ -247,7 +247,7 @@
     b.addEventListener('click', function(){
       var t = document.getElementById(b.dataset.copyTarget);
       navigator.clipboard.writeText(t.textContent.trim()).then(function(){
-        b.textContent = {{T .Lang "clientui.common.copied"}}; setTimeout(function(){ b.textContent = {{T .Lang "clientui.common.copy"}}; }, 1500);
+        b.textContent = {{T $.Lang "clientui.common.copied"}}; setTimeout(function(){ b.textContent = {{T $.Lang "clientui.common.copy"}}; }, 1500);
       });
     });
   });

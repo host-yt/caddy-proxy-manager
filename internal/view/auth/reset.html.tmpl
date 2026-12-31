@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .VerifyMailbox}}{{T .Lang "auth.reset.verify_email"}}{{else}}{{T .Lang "auth.reset.set_title"}}{{end}} - Hostyt Proxy</title>
+<title>{{if .VerifyMailbox}}{{T $.Lang "auth.reset.verify_email"}}{{else}}{{T $.Lang "auth.reset.set_title"}}{{end}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
@@ -16,11 +16,11 @@
   <div class="r-card r-auth-card">
     <div class="r-auth-head">
       {{if .VerifyMailbox}}
-      <h1 class="r-auth-title">{{T .Lang "auth.reset.sso_heading"}}</h1>
-      <p class="r-auth-sub">{{T .Lang "auth.reset.sso_sub"}}</p>
+      <h1 class="r-auth-title">{{T $.Lang "auth.reset.sso_heading"}}</h1>
+      <p class="r-auth-sub">{{T $.Lang "auth.reset.sso_sub"}}</p>
       {{else}}
-      <h1 class="r-auth-title">{{T .Lang "auth.reset.new_heading"}}</h1>
-      <p class="r-auth-sub">{{T .Lang "auth.reset.min_len"}}</p>
+      <h1 class="r-auth-title">{{T $.Lang "auth.reset.new_heading"}}</h1>
+      <p class="r-auth-sub">{{T $.Lang "auth.reset.min_len"}}</p>
       {{end}}
     </div>
     {{if .Error}}
@@ -30,17 +30,17 @@
     <form method="POST" action="{{if .Verify}}/auth/verify{{else}}/auth/reset{{end}}" class="r-auth-form">
       <input type="hidden" name="token" value="{{.Token}}">
       {{if .VerifyMailbox}}
-      <button class="r-btn-primary r-auth-btn">{{T .Lang "auth.reset.verify_email"}}</button>
+      <button class="r-btn-primary r-auth-btn">{{T $.Lang "auth.reset.verify_email"}}</button>
       {{else}}
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "auth.reset.new_password"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "auth.reset.new_password"}}</label>
         <input name="password" type="password" autocomplete="new-password" minlength="12" required autofocus class="r-input w-full">
       </div>
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "auth.reset.confirm_password"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "auth.reset.confirm_password"}}</label>
         <input name="password_confirm" type="password" autocomplete="new-password" minlength="12" required class="r-input w-full">
       </div>
-      <button class="r-btn-primary r-auth-btn">{{if .Verify}}{{T .Lang "auth.reset.verify_and_set"}}{{else}}{{T .Lang "auth.reset.set"}}{{end}}</button>
+      <button class="r-btn-primary r-auth-btn">{{if .Verify}}{{T $.Lang "auth.reset.verify_and_set"}}{{else}}{{T $.Lang "auth.reset.set"}}{{end}}</button>
       {{end}}
     </form>
   </div>

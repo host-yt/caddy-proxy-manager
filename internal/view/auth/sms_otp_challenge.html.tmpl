@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{T .Lang "auth.sms_otp.title"}} - Hostyt Proxy</title>
+<title>{{T $.Lang "auth.sms_otp.title"}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
@@ -15,11 +15,11 @@
 
   <div class="r-card r-auth-card">
     <div class="r-auth-head">
-      <h1 class="r-auth-title">{{T .Lang "auth.sms_otp.title"}}</h1>
+      <h1 class="r-auth-title">{{T $.Lang "auth.sms_otp.title"}}</h1>
       {{if .MaskedPhone}}
       <p class="t-eyebrow mt-2">{{.MaskedPhone}}</p>
       {{end}}
-      <p class="r-auth-sub">{{T .Lang "auth.sms_otp.sub"}}</p>
+      <p class="r-auth-sub">{{T $.Lang "auth.sms_otp.sub"}}</p>
     </div>
     {{if .Error}}
     <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
@@ -27,15 +27,15 @@
 
     <form method="POST" action="/auth/sms-otp" class="r-auth-form">
       <div>
-        <label class="r-label mb-1.5">{{T .Lang "auth.otp.code"}}</label>
+        <label class="r-label mb-1.5">{{T $.Lang "auth.otp.code"}}</label>
         <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code"
                placeholder="123456"
                class="r-input r-auth-code font-mono">
       </div>
-      <button class="r-btn-primary r-auth-btn">{{T .Lang "auth.otp.verify"}}</button>
+      <button class="r-btn-primary r-auth-btn">{{T $.Lang "auth.otp.verify"}}</button>
     </form>
 
-    <p class="r-auth-foot">{{T .Lang "auth.sms_otp.expires"}}</p>
+    <p class="r-auth-foot">{{T $.Lang "auth.sms_otp.expires"}}</p>
   </div>
 
 </main>

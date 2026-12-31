@@ -146,10 +146,10 @@
           <input name="email" type="email" required placeholder="ops@acme.com" class="r-input w-full">
         </div>
         <label id="cli-chat-field" class="hidden">
-          <span class="r-label mb-1.5">{{T .Lang "client.ai_chat"}}</span>
+          <span class="r-label mb-1.5">{{T $.Lang "client.ai_chat"}}</span>
           <select name="ai_chat_enabled" disabled class="r-select w-full cursor-pointer">
-            <option value="1">{{T .Lang "common.enabled"}}</option>
-            <option value="0">{{T .Lang "common.disabled"}}</option>
+            <option value="1">{{T $.Lang "common.enabled"}}</option>
+            <option value="0">{{T $.Lang "common.disabled"}}</option>
           </select>
         </label>
         <!-- Create-only: password is set on creation, never touched on edit. -->
@@ -340,7 +340,7 @@
       var action = bulkSel ? bulkSel.value : "";
       var ids = Array.from(document.querySelectorAll("tbody input.cli-row-chk:checked")).map(function (c) { return c.value; });
       if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || "Select at least one row.", "warn"); return; }
-      var msg = action === "suspend" ? {{T .Lang "list.suspend_clients"}} : {{T .Lang "list.enable_clients"}};
+      var msg = action === "suspend" ? {{T $.Lang "list.suspend_clients"}} : {{T $.Lang "list.enable_clients"}};
       window.hpgConfirm(msg.replace("{n}", ids.length)).then(function (ok) {
         if (!ok) return;
         document.getElementById("cli-bulk-action").value = action;

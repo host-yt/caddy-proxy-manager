@@ -458,7 +458,7 @@
 {{end}}{{end}}
 
 {{define "host_zone_pills"}}
-<span class="hpg-group-meta">{{T .Lang "hosts.zone_hosts"}} {{.Zone.Total}}</span>
-{{if .Zone.Failed}}<span class="r-pill r-pill-dot r-pill-danger">{{T .Lang "hosts.zone_failed"}} {{.Zone.Failed}}</span>{{end}}
-{{if .Zone.Pending}}<span class="r-pill r-pill-dot r-pill-warning">{{T .Lang "hosts.zone_pending"}} {{.Zone.Pending}}</span>{{end}}
+<span class="hpg-group-meta">{{T $.Lang "hosts.zone_hosts"}} {{.Zone.Total}}</span>
+{{if .Zone.Failed}}<span class="r-pill r-pill-dot r-pill-danger">{{T $.Lang "hosts.zone_failed"}} {{.Zone.Failed}}</span>{{end}}
+{{if .Zone.Pending}}<span class="r-pill r-pill-dot r-pill-warning">{{T $.Lang "hosts.zone_pending"}} {{.Zone.Pending}}</span>{{end}}
 {{end}}

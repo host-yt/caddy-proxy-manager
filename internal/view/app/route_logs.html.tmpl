@@ -1,12 +1,12 @@
 {{define "client_route_logs"}}
 <div class="r-page-head">
   <div class="min-w-0">
-    <h1 class="t-h1">{{T .Lang "clientui.logs.title"}}</h1>
+    <h1 class="t-h1">{{T $.Lang "clientui.logs.title"}}</h1>
     {{if .Domain}}<p class="font-mono break-all">{{.Domain}}</p>{{end}}
   </div>
   <div class="r-page-actions">
-    <a href="/app/routes" class="r-btn-ghost">{{icon "chevron-left"}}{{T .Lang "clientui.logs.back_routes"}}</a>
-    {{if .RouteID}}<a href="/app/routes/{{.RouteID}}/logs/export.csv" class="r-btn-secondary">{{icon "download"}}{{T .Lang "clientui.logs.download_csv"}}</a>{{end}}
+    <a href="/app/routes" class="r-btn-ghost">{{icon "chevron-left"}}{{T $.Lang "clientui.logs.back_routes"}}</a>
+    {{if .RouteID}}<a href="/app/routes/{{.RouteID}}/logs/export.csv" class="r-btn-secondary">{{icon "download"}}{{T $.Lang "clientui.logs.download_csv"}}</a>{{end}}
   </div>
 </div>
 
@@ -19,10 +19,10 @@
   <section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
     <!-- Requests / status buckets -->
     <div class="r-card">
-      <p class="r-stat-label">{{T .Lang "clientui.logs.requests_24h"}}</p>
+      <p class="r-stat-label">{{T $.Lang "clientui.logs.requests_24h"}}</p>
       <div class="mt-2 flex items-baseline gap-2">
         <span class="r-stat-value">{{.AnalyticsTotal}}</span>
-        <span class="t-caption">{{T .Lang "clientui.logs.total"}}</span>
+        <span class="t-caption">{{T $.Lang "clientui.logs.total"}}</span>
       </div>
       <div class="mt-3 flex flex-wrap gap-1.5">
         {{range .StatusBuckets}}
@@ -30,14 +30,14 @@
           {{.Bucket}} {{.Count}}
         </span>
         {{else}}
-        <span class="r-pill r-pill-neutral">{{T .Lang "clientui.logs.no_traffic"}}</span>
+        <span class="r-pill r-pill-neutral">{{T $.Lang "clientui.logs.no_traffic"}}</span>
         {{end}}
       </div>
     </div>
 
     <!-- Transfer -->
     <div class="r-card">
-      <p class="r-stat-label">{{T .Lang "clientui.logs.transfer_24h"}}</p>
+      <p class="r-stat-label">{{T $.Lang "clientui.logs.transfer_24h"}}</p>
       <div class="mt-2 flex items-baseline gap-2">
         {{$tb := .BytesSummary.TotalBytes}}
         {{if ge $tb 1073741824}}
@@ -55,30 +55,30 @@
         {{end}}
       </div>
       {{if gt .BytesSummary.AvgBytes 0}}
-      <p class="mt-1 text-xs" style="color:rgb(var(--muted))">{{printf (T .Lang "clientui.logs.avg_req") (formatBytes .BytesSummary.AvgBytes)}}</p>
+      <p class="mt-1 text-xs" style="color:rgb(var(--muted))">{{printf (T $.Lang "clientui.logs.avg_req") (formatBytes .BytesSummary.AvgBytes)}}</p>
       {{end}}
       {{if gt .BytesSummary.TotalBytesReq 0}}
-      <p class="mt-0.5 text-xs" style="color:rgb(var(--muted))">&#8593; {{printf (T .Lang "clientui.logs.upload") (formatBytes .BytesSummary.TotalBytesReq)}}</p>
+      <p class="mt-0.5 text-xs" style="color:rgb(var(--muted))">&#8593; {{printf (T $.Lang "clientui.logs.upload") (formatBytes .BytesSummary.TotalBytesReq)}}</p>
       {{end}}
     </div>
 
     <!-- Protocol -->
     <div class="r-card">
-      <p class="r-stat-label">{{T .Lang "clientui.logs.protocol_24h"}}</p>
+      <p class="r-stat-label">{{T $.Lang "clientui.logs.protocol_24h"}}</p>
       <div class="mt-3 flex flex-wrap gap-1.5">
         {{range .ProtoBreakdown}}
         <span class="r-pill {{if eq .Proto "h2"}}r-pill-info{{else if eq .Proto "h3"}}r-pill-info{{else}}r-pill-neutral{{end}}">
           {{.Proto}} {{.Count}}
         </span>
         {{else}}
-        <span class="r-pill r-pill-neutral">{{T .Lang "clientui.logs.no_data"}}</span>
+        <span class="r-pill r-pill-neutral">{{T $.Lang "clientui.logs.no_data"}}</span>
         {{end}}
       </div>
     </div>
 
     <!-- Top paths -->
     <div class="r-card">
-      <p class="r-stat-label">{{T .Lang "clientui.logs.top_paths"}}</p>
+      <p class="r-stat-label">{{T $.Lang "clientui.logs.top_paths"}}</p>
       <div class="mt-3 space-y-2">
         {{range .TopPaths}}
         <div class="flex items-center justify-between gap-3">
@@ -86,7 +86,7 @@
           <span class="r-pill r-pill-neutral tabular-nums flex-shrink-0">{{.Count}}</span>
         </div>
         {{else}}
-        <p class="text-xs" style="color:rgb(var(--muted))">{{T .Lang "clientui.logs.no_paths"}}</p>
+        <p class="text-xs" style="color:rgb(var(--muted))">{{T $.Lang "clientui.logs.no_paths"}}</p>
         {{end}}
       </div>
     </div>
@@ -94,7 +94,7 @@
     <!-- Top IPs -->
     {{if .TopRemoteIPs}}
     <div class="r-card">
-      <p class="r-stat-label">{{T .Lang "clientui.logs.top_ips"}}</p>
+      <p class="r-stat-label">{{T $.Lang "clientui.logs.top_ips"}}</p>
       <ul class="mt-3 divide-y" style="border-color:rgb(var(--border))">
         {{range .TopRemoteIPs}}
         <li class="flex items-center justify-between gap-2 py-1.5">
@@ -109,7 +109,7 @@
     <!-- Top ASNs -->
     {{if .TopASNOrgs}}
     <div class="r-card">
-      <p class="r-stat-label">{{T .Lang "clientui.logs.top_asns"}}</p>
+      <p class="r-stat-label">{{T $.Lang "clientui.logs.top_asns"}}</p>
       <ul class="mt-3 divide-y" style="border-color:rgb(var(--border))">
         {{range .TopASNOrgs}}
         <li class="flex items-center justify-between gap-2 py-1.5">
@@ -125,7 +125,7 @@
   {{if .BandwidthDays}}
   <section class="r-card">
     <div class="flex items-baseline justify-between mb-3">
-      <h2 class="r-stat-label">{{T .Lang "clientui.logs.bw_7d"}}</h2>
+      <h2 class="r-stat-label">{{T $.Lang "clientui.logs.bw_7d"}}</h2>
       <span class="text-sm font-semibold" style="color:rgb(var(--text))">{{formatBytes .BandwidthTotal7d}}</span>
     </div>
     <div class="flex items-end gap-1.5" style="height:48px">
@@ -144,7 +144,7 @@
   {{if gt .Bandwidth30dTotal 0}}
   <section class="r-card">
     <div class="flex items-baseline justify-between mb-3">
-      <h2 class="r-stat-label">{{T .Lang "clientui.logs.bw_30d"}}</h2>
+      <h2 class="r-stat-label">{{T $.Lang "clientui.logs.bw_30d"}}</h2>
       <span class="text-sm font-semibold" style="color:rgb(var(--text))">{{formatBytes .Bandwidth30dTotal}}</span>
     </div>
     <div class="flex items-end gap-0.5" style="height:48px">
@@ -164,22 +164,22 @@
     {{if not .Entries}}
     <div class="r-empty">
       <span class="r-empty-icon">{{icon "file"}}</span>
-      <p class="t-small">{{T .Lang "clientui.logs.empty"}}</p>
+      <p class="t-small">{{T $.Lang "clientui.logs.empty"}}</p>
     </div>
     {{else}}
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "clientui.logs.col_time"}}</th>
-            <th>{{T .Lang "clientui.logs.col_method"}}</th>
-            <th>{{T .Lang "clientui.logs.col_proto"}}</th>
-            <th>{{T .Lang "clientui.logs.col_path"}}</th>
-            <th>{{T .Lang "clientui.logs.col_status"}}</th>
-            <th class="num">{{T .Lang "clientui.logs.col_latency"}}</th>
-            <th class="num">{{T .Lang "clientui.logs.col_resp"}}</th>
-            <th>{{T .Lang "clientui.logs.col_remote_ip"}}</th>
-            <th>{{T .Lang "clientui.logs.col_country"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_time"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_method"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_proto"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_path"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_status"}}</th>
+            <th class="num">{{T $.Lang "clientui.logs.col_latency"}}</th>
+            <th class="num">{{T $.Lang "clientui.logs.col_resp"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_remote_ip"}}</th>
+            <th>{{T $.Lang "clientui.logs.col_country"}}</th>
           </tr>
         </thead>
         <tbody>
@@ -202,8 +202,8 @@
       </table>
     </div>
     <div class="r-table-foot">
-      {{printf (T .Lang "clientui.logs.showing") (len .Entries)}}
-      <a href="?" class="ml-1 underline">{{T .Lang "clientui.logs.refresh"}}</a>
+      {{printf (T $.Lang "clientui.logs.showing") (len .Entries)}}
+      <a href="?" class="ml-1 underline">{{T $.Lang "clientui.logs.refresh"}}</a>
     </div>
     {{end}}
   </section>

@@ -1,7 +1,7 @@
 {{define "legacy_aliases"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.legacy_aliases"}}</h1>
+    <h1 class="t-h1">{{T $.Lang "nav.legacy_aliases"}}</h1>
     <p><span class="tnum"><strong>{{.PendingCnt}}</strong> pending &middot; <strong>{{.ResolvedCnt}}</strong> resolved</span></p>
   </div>
   <div class="r-page-actions">
@@ -19,7 +19,7 @@
 
   <div class="r-callout r-callout-info block">
     <p>Aliases listed as <strong>not serving</strong> are not in the Caddy host matcher and are not certificate-eligible. Recovery is automatic: once the owner publishes <code>_hpg-verify.&lt;alias&gt;</code> with the route's verify token, the background re-check proves it again within ~10 minutes. Approve here only when you already know the tenant owns the hostname.</p>
-    <details class="mt-2"><summary class="cursor-pointer font-medium">{{T .Lang "ui.p7.legacy_why"}}</summary>
+    <details class="mt-2"><summary class="cursor-pointer font-medium">{{T $.Lang "ui.p7.legacy_why"}}</summary>
       <p class="mt-1">Before per-alias ownership proof existed, any admin could add an alias to their own route without proving they controlled that hostname. Migration <code>00136</code> marked all of those as proven; migration <code>00138</code> took that back.</p>
     </details>
   </div>

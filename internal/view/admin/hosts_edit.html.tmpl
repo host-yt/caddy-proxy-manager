@@ -4,8 +4,8 @@
     <h1 class="t-h1">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</h1>
     <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span><span>{{T $.Lang "hedit.node"}} {{.NodeName}} ({{.NodeHost}})</span></p>
     {{if .CFProxied}}
-    <p class="t-caption mt-1"><span class="r-pill r-pill-info">{{T .Lang "cf.badge"}}</span> {{T .Lang "cf.ssl"}}</p>
-    {{if and (not .CFTrusted) (.Can "/admin/settings")}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">{{T .Lang "cf.trust_off"}} <a href="/admin/settings?tab=cloudflare" class="underline">{{T .Lang "cf.trust_link"}}</a></p>{{end}}
+    <p class="t-caption mt-1"><span class="r-pill r-pill-info">{{T $.Lang "cf.badge"}}</span> {{T $.Lang "cf.ssl"}}</p>
+    {{if and (not .CFTrusted) (.Can "/admin/settings")}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">{{T $.Lang "cf.trust_off"}} <a href="/admin/settings?tab=cloudflare" class="underline">{{T $.Lang "cf.trust_link"}}</a></p>{{end}}
     {{end}}
   </div>
   <div class="r-page-actions">
@@ -982,19 +982,19 @@ X-Authentik-Meta-Version</pre>
         <span class="block mt-1 t-caption text-muted">{{T $.Lang "hedit.geoip_not_configured"}}</span>
         {{end}}
       </div>
-      <div data-geo-multi="country" data-none="{{T .Lang "countries.none_countries"}}" data-remove="{{T .Lang "countries.remove"}}">
+      <div data-geo-multi="country" data-none="{{T $.Lang "countries.none_countries"}}" data-remove="{{T $.Lang "countries.remove"}}">
         <div class="flex items-center justify-between gap-2 mb-1">
-          <label class="block t-caption font-medium text-[rgb(var(--text))]" for="geo-countries-toggle">{{T .Lang "countries.countries"}}</label>
-          <button type="button" data-geo-clear class="hidden t-caption text-muted hover:underline cursor-pointer">{{T .Lang "countries.clear"}}</button>
+          <label class="block t-caption font-medium text-[rgb(var(--text))]" for="geo-countries-toggle">{{T $.Lang "countries.countries"}}</label>
+          <button type="button" data-geo-clear class="hidden t-caption text-muted hover:underline cursor-pointer">{{T $.Lang "countries.clear"}}</button>
         </div>
         <div class="relative">
           <button type="button" id="geo-countries-toggle" data-geo-toggle aria-haspopup="listbox" aria-expanded="false" aria-controls="geo-countries-panel" aria-describedby="geo-countries-summary" class="r-input w-full text-left flex items-center justify-between gap-2 cursor-pointer">
-            <span id="geo-countries-summary" data-geo-summary class="truncate text-xs text-muted">{{T .Lang "countries.none_countries"}}</span>
+            <span id="geo-countries-summary" data-geo-summary class="truncate text-xs text-muted">{{T $.Lang "countries.none_countries"}}</span>
             <svg class="w-4 h-4 shrink-0 text-muted" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/></svg>
           </button>
           <div id="geo-countries-panel" data-geo-panel hidden class="hpg-popover" style="position:absolute;z-index:30;top:calc(100% + 4px);left:0;width:100%;max-height:20rem">
-          <input type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="true" aria-controls="geo-countries-list" aria-label="{{T .Lang "countries.search"}}" placeholder="{{T .Lang "countries.search"}}" data-geo-search class="hpg-popover-search">
-            <div id="geo-countries-list" role="listbox" aria-multiselectable="true" aria-label="{{T .Lang "countries.countries"}}" tabindex="-1" data-geo-options class="hpg-popover-list"></div>
+          <input type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="true" aria-controls="geo-countries-list" aria-label="{{T $.Lang "countries.search"}}" placeholder="{{T $.Lang "countries.search"}}" data-geo-search class="hpg-popover-search">
+            <div id="geo-countries-list" role="listbox" aria-multiselectable="true" aria-label="{{T $.Lang "countries.countries"}}" tabindex="-1" data-geo-options class="hpg-popover-list"></div>
           </div>
         </div>
         <div data-geo-chips class="mt-2 flex flex-wrap gap-1.5"></div>
@@ -1022,18 +1022,18 @@ X-Authentik-Meta-Version</pre>
         <textarea id="f-geo_allow_cidrs" aria-describedby="f-geo_allow_cidrs-help" name="geo_allow_cidrs" rows="3" placeholder="1.2.3.4, 10.0.0.0/8, 2001:db8::/32" class="r-input w-full font-mono text-xs">{{.GeoAllowCIDRs}}</textarea>
         <span id="f-geo_allow_cidrs-help" class="t-caption text-muted">{{T $.Lang "hedit.comma_separated_ips_or_cidr_ranges_t"}}</span>
       </div>
-      <div data-geo-multi="continent" data-none="{{T .Lang "countries.none_continents"}}" data-remove="{{T .Lang "countries.remove"}}">
+      <div data-geo-multi="continent" data-none="{{T $.Lang "countries.none_continents"}}" data-remove="{{T $.Lang "countries.remove"}}">
         <div class="flex items-center justify-between gap-2 mb-1">
-          <label class="block t-caption font-medium text-[rgb(var(--text))]" for="geo-continents-toggle">{{T .Lang "countries.continents"}}</label>
-          <button type="button" data-geo-clear class="hidden t-caption text-muted hover:underline cursor-pointer">{{T .Lang "countries.clear"}}</button>
+          <label class="block t-caption font-medium text-[rgb(var(--text))]" for="geo-continents-toggle">{{T $.Lang "countries.continents"}}</label>
+          <button type="button" data-geo-clear class="hidden t-caption text-muted hover:underline cursor-pointer">{{T $.Lang "countries.clear"}}</button>
         </div>
         <div class="relative">
           <button type="button" id="geo-continents-toggle" data-geo-toggle aria-haspopup="listbox" aria-expanded="false" aria-controls="geo-continents-panel" aria-describedby="geo-continents-summary" class="r-input w-full text-left flex items-center justify-between gap-2 cursor-pointer">
-            <span id="geo-continents-summary" data-geo-summary class="truncate text-xs text-muted">{{T .Lang "countries.none_continents"}}</span>
+            <span id="geo-continents-summary" data-geo-summary class="truncate text-xs text-muted">{{T $.Lang "countries.none_continents"}}</span>
             <svg class="w-4 h-4 shrink-0 text-muted" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/></svg>
           </button>
           <div id="geo-continents-panel" data-geo-panel hidden class="hpg-popover" style="position:absolute;z-index:30;top:calc(100% + 4px);left:0;width:100%;max-height:20rem">
-            <div id="geo-continents-list" role="listbox" aria-multiselectable="true" aria-label="{{T .Lang "countries.continents"}}" tabindex="-1" data-geo-options class="hpg-popover-list"></div>
+            <div id="geo-continents-list" role="listbox" aria-multiselectable="true" aria-label="{{T $.Lang "countries.continents"}}" tabindex="-1" data-geo-options class="hpg-popover-list"></div>
           </div>
         </div>
         <div data-geo-chips class="mt-2 flex flex-wrap gap-1.5"></div>
@@ -1050,7 +1050,7 @@ X-Authentik-Meta-Version</pre>
     <script nonce="{{.CSPNonce}}">
     (function(){
       var CC = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" ");
-      var CONTS = [["AF",{{T .Lang "countries.continent_af"}}],["AS",{{T .Lang "countries.continent_as"}}],["EU",{{T .Lang "countries.continent_eu"}}],["NA",{{T .Lang "countries.continent_na"}}],["SA",{{T .Lang "countries.continent_sa"}}],["OC",{{T .Lang "countries.continent_oc"}}],["AN",{{T .Lang "countries.continent_an"}}]];
+      var CONTS = [["AF",{{T $.Lang "countries.continent_af"}}],["AS",{{T $.Lang "countries.continent_as"}}],["EU",{{T $.Lang "countries.continent_eu"}}],["NA",{{T $.Lang "countries.continent_na"}}],["SA",{{T $.Lang "countries.continent_sa"}}],["OC",{{T $.Lang "countries.continent_oc"}}],["AN",{{T $.Lang "countries.continent_an"}}]];
       var lang = document.documentElement.lang || 'en', regionNames = null;
       try { regionNames = new Intl.DisplayNames([lang], {type:'region'}); } catch(e){}
       function rname(code){

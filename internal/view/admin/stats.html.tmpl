@@ -1,7 +1,7 @@
 {{define "stats"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.stats"}}</h1>
+    <h1 class="t-h1">{{T $.Lang "nav.stats"}}</h1>
   </div>
   <div class="r-page-actions">
     <a href="/admin/worldmap" class="r-btn-secondary">{{icon "globe"}}Traffic by country</a>
@@ -9,11 +9,11 @@
 </div>
 <div class="mb-6">
   <nav class="r-chips" role="tablist" data-stats-tabs{{if .HostsTab}} data-default="hosts"{{end}}>
-    <button type="button" class="r-chip hpg-stats-tab" data-tab="overview" aria-selected="true">{{T .Lang "stats.tab_overview"}}</button>
-    <button type="button" class="r-chip hpg-stats-tab" data-tab="traffic" aria-selected="false">{{T .Lang "stats.tab_traffic"}}</button>
-    <button type="button" class="r-chip hpg-stats-tab" data-tab="hosts" aria-selected="false">{{T .Lang "stats.tab_hosts"}}</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="overview" aria-selected="true">{{T $.Lang "stats.tab_overview"}}</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="traffic" aria-selected="false">{{T $.Lang "stats.tab_traffic"}}</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="hosts" aria-selected="false">{{T $.Lang "stats.tab_hosts"}}</button>
     <button type="button" class="r-chip hpg-stats-tab" data-tab="cache" aria-selected="false">Cache</button>
-    <button type="button" class="r-chip hpg-stats-tab" data-tab="security" aria-selected="false">{{T .Lang "stats.tab_security"}}</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="security" aria-selected="false">{{T $.Lang "stats.tab_security"}}</button>
   </nav>
 </div>
 
@@ -21,39 +21,39 @@
 <div data-pane="overview">
 <div class="r-card r-hero mb-6"><div class="r-stats">
   <div class="r-stat">
-    <div class="r-stat-label">{{T .Lang "stats.nodes"}}</div>
+    <div class="r-stat-label">{{T $.Lang "stats.nodes"}}</div>
     <div class="r-stat-value">{{.NodeCount}}</div>
-    <div class="r-stat-note"><span style="color:rgb(var(--success))">{{.NodeHealthy}}</span> {{T .Lang "stats.healthy"}} · <span style="color:rgb(var(--danger))">{{.NodeDown}}</span> {{T .Lang "stats.down"}}</div>
+    <div class="r-stat-note"><span style="color:rgb(var(--success))">{{.NodeHealthy}}</span> {{T $.Lang "stats.healthy"}} · <span style="color:rgb(var(--danger))">{{.NodeDown}}</span> {{T $.Lang "stats.down"}}</div>
   </div>
   <div class="r-stat">
-    <div class="r-stat-label">{{T .Lang "stats.routes_active"}}</div>
+    <div class="r-stat-label">{{T $.Lang "stats.routes_active"}}</div>
     <div class="r-stat-value">{{.RouteActive}}</div>
     <div class="r-stat-note tnum">{{.RoutePending}} pending · {{.RouteFailed}} failed</div>
   </div>
   <div class="r-stat">
-    <div class="r-stat-label">{{T .Lang "stats.clients"}}</div>
+    <div class="r-stat-label">{{T $.Lang "stats.clients"}}</div>
     <div class="r-stat-value">{{.ClientCount}}</div>
     <div class="r-stat-note tnum">{{.ServiceCount}} services</div>
   </div>
   <div class="r-stat">
-    <div class="r-stat-label">{{T .Lang "stats.requests_24h"}}</div>
+    <div class="r-stat-label">{{T $.Lang "stats.requests_24h"}}</div>
     <div class="r-stat-value">{{.Requests24h}}</div>
     <div class="r-stat-note tnum">{{.Errors24h}} errors</div>
   </div>
 </div></div>
 
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.route_status"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.route_status"}}</h2>
   <div class="max-w-sm mx-auto"><canvas id="routeStatusChart" height="180"></canvas></div>
 </section>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
   <section class="r-card">
-    <h2 class="t-h3 mb-3">{{T .Lang "stats.top_clients"}}</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "stats.top_clients"}}</h2>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
-          <tr><th>{{T .Lang "stats.col_client"}}</th><th class="num">{{T .Lang "stats.col_services"}}</th><th class="num">{{T .Lang "stats.col_routes"}}</th><th class="num">{{T .Lang "stats.col_active"}}</th><th class="num">{{T .Lang "stats.bw_7d"}}</th></tr>
+          <tr><th>{{T $.Lang "stats.col_client"}}</th><th class="num">{{T $.Lang "stats.col_services"}}</th><th class="num">{{T $.Lang "stats.col_routes"}}</th><th class="num">{{T $.Lang "stats.col_active"}}</th><th class="num">{{T $.Lang "stats.bw_7d"}}</th></tr>
         </thead>
         <tbody>
           {{range .TopClients}}
@@ -65,7 +65,7 @@
             <td class="num font-mono" data-label="Bandwidth 7d">{{.Bandwidth7dHuman}}</td>
           </tr>
           {{else}}
-          <tr><td colspan="5" class="t-muted !text-center !py-8">{{T .Lang "stats.no_clients"}}</td></tr>
+          <tr><td colspan="5" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_clients"}}</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -73,7 +73,7 @@
   </section>
 
   <section class="r-card">
-    <h2 class="t-h3 mb-3">{{T .Lang "stats.recent_routes"}}</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "stats.recent_routes"}}</h2>
     <ul class="divide-y" style="border-color:rgb(var(--border))">
       {{range .RecentRoutes}}
       <li class="py-2 flex items-center justify-between">
@@ -84,7 +84,7 @@
         <span class="ml-3 flex-shrink-0 {{if eq .Status "active"}}r-pill r-pill-success{{else if eq .Status "failed"}}r-pill r-pill-danger{{else}}r-pill r-pill-warning{{end}}">{{.Status}}</span>
       </li>
       {{else}}
-      <li class="py-6 text-center t-muted">{{T .Lang "stats.no_routes"}}</li>
+      <li class="py-6 text-center t-muted">{{T $.Lang "stats.no_routes"}}</li>
       {{end}}
     </ul>
   </section>
@@ -92,14 +92,14 @@
 
 {{if .RecentSignups}}
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.recent_signups"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.recent_signups"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "stats.col_email"}}</th>
-          <th>{{T .Lang "stats.col_role"}}</th>
-          <th class="num">{{T .Lang "stats.col_joined"}}</th>
+          <th>{{T $.Lang "stats.col_email"}}</th>
+          <th>{{T $.Lang "stats.col_role"}}</th>
+          <th class="num">{{T $.Lang "stats.col_joined"}}</th>
         </tr>
       </thead>
       <tbody>
@@ -123,11 +123,11 @@
 {{end}}
 
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.plan_dist"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.plan_dist"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
-        <tr><th>{{T .Lang "stats.col_plan"}}</th><th class="num">{{T .Lang "stats.col_clients"}}</th><th class="num">{{T .Lang "stats.col_services"}}</th><th class="num">{{T .Lang "stats.col_routes"}}</th><th class="num">{{T .Lang "stats.col_active"}}</th></tr>
+        <tr><th>{{T $.Lang "stats.col_plan"}}</th><th class="num">{{T $.Lang "stats.col_clients"}}</th><th class="num">{{T $.Lang "stats.col_services"}}</th><th class="num">{{T $.Lang "stats.col_routes"}}</th><th class="num">{{T $.Lang "stats.col_active"}}</th></tr>
       </thead>
       <tbody>
         {{range .PlanUsage}}
@@ -139,7 +139,7 @@
           <td class="num" style="color:rgb(var(--success))" data-label="Active">{{.ActiveRoutes}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="5" class="t-muted !text-center !py-8">{{T .Lang "stats.no_plans"}}</td></tr>
+        <tr><td colspan="5" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_plans"}}</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -148,11 +148,11 @@
 
 {{if .NodeTraffic}}
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.node_traffic"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.node_traffic"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
-        <tr><th>{{T .Lang "stats.col_node"}}</th><th class="num">{{T .Lang "stats.bw_7d"}}</th><th class="num">{{T .Lang "stats.req_7d"}}</th><th class="num">{{T .Lang "stats.col_routes"}}</th></tr>
+        <tr><th>{{T $.Lang "stats.col_node"}}</th><th class="num">{{T $.Lang "stats.bw_7d"}}</th><th class="num">{{T $.Lang "stats.req_7d"}}</th><th class="num">{{T $.Lang "stats.col_routes"}}</th></tr>
       </thead>
       <tbody>
         {{range .NodeTraffic}}
@@ -171,14 +171,14 @@
 
 {{if .PlanViolations}}
 <section class="r-card mb-6" style="border-color:rgb(var(--danger) / .4)">
-  <h2 class="t-h3 mb-3" style="color:rgb(var(--danger))">{{T .Lang "stats.plan_violations"}}</h2>
+  <h2 class="t-h3 mb-3" style="color:rgb(var(--danger))">{{T $.Lang "stats.plan_violations"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "stats.col_client"}}</th>
-          <th>{{T .Lang "stats.col_plan"}}</th>
-          <th>{{T .Lang "stats.col_issue"}}</th>
+          <th>{{T $.Lang "stats.col_client"}}</th>
+          <th>{{T $.Lang "stats.col_plan"}}</th>
+          <th>{{T $.Lang "stats.col_issue"}}</th>
         </tr>
       </thead>
       <tbody>
@@ -199,14 +199,14 @@
 
 {{if .ModuleMismatches}}
 <section class="r-card mb-6" style="border-color:rgb(var(--warning) / .4)">
-  <h2 class="t-h3 mb-3" style="color:rgb(var(--warning))">{{T .Lang "stats.module_mismatch"}}</h2>
+  <h2 class="t-h3 mb-3" style="color:rgb(var(--warning))">{{T $.Lang "stats.module_mismatch"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "stats.col_domain"}}</th>
-          <th>{{T .Lang "stats.col_node"}}</th>
-          <th>{{T .Lang "stats.col_missing"}}</th>
+          <th>{{T $.Lang "stats.col_domain"}}</th>
+          <th>{{T $.Lang "stats.col_node"}}</th>
+          <th>{{T $.Lang "stats.col_missing"}}</th>
         </tr>
       </thead>
       <tbody>
@@ -227,14 +227,14 @@
 
 {{if .WAFTopRoutes}}
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.top_waf"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.top_waf"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "stats.col_domain"}}</th>
-          <th class="num">{{T .Lang "stats.col_total"}}</th>
-          <th class="num">{{T .Lang "stats.col_blocked"}}</th>
+          <th>{{T $.Lang "stats.col_domain"}}</th>
+          <th class="num">{{T $.Lang "stats.col_total"}}</th>
+          <th class="num">{{T $.Lang "stats.col_blocked"}}</th>
         </tr>
       </thead>
       <tbody>
@@ -261,23 +261,23 @@
 <!-- Traffic -->
 <div data-pane="traffic" hidden>
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.req_hour"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.req_hour"}}</h2>
   <canvas id="trafficChart" height="120"></canvas>
 </section>
 
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.per_node"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.per_node"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "stats.col_node"}}</th>
-          <th>{{T .Lang "stats.col_health"}}</th>
-          <th class="num">{{T .Lang "stats.col_routes"}}</th>
-          <th class="num">{{T .Lang "stats.col_req_hour"}}</th>
-          <th class="num">{{T .Lang "stats.col_err_hour"}}</th>
-          <th class="num">{{T .Lang "stats.col_bytes_hour"}}</th>
-          <th class="num">{{T .Lang "stats.col_conns"}}</th>
+          <th>{{T $.Lang "stats.col_node"}}</th>
+          <th>{{T $.Lang "stats.col_health"}}</th>
+          <th class="num">{{T $.Lang "stats.col_routes"}}</th>
+          <th class="num">{{T $.Lang "stats.col_req_hour"}}</th>
+          <th class="num">{{T $.Lang "stats.col_err_hour"}}</th>
+          <th class="num">{{T $.Lang "stats.col_bytes_hour"}}</th>
+          <th class="num">{{T $.Lang "stats.col_conns"}}</th>
         </tr>
       </thead>
       <tbody>
@@ -297,7 +297,7 @@
           <td class="num font-mono" data-label="Active conns">{{.ActiveConns}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="7" class="t-muted !text-center !py-8">{{T .Lang "stats.no_scrape"}}</td></tr>
+        <tr><td colspan="7" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_scrape"}}</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -306,7 +306,7 @@
 
 {{if .HourlyMax}}
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.traffic_24h"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.traffic_24h"}}</h2>
   <div class="flex items-end gap-0.5 h-14 overflow-x-auto pb-1">
     {{range .HourlyTraffic}}
     {{$reqH := mulf (divf .Requests $.HourlyMax) 48.0}}
@@ -320,25 +320,25 @@
     {{end}}
   </div>
   <div class="flex gap-3 mt-2 t-small">
-    <span class="flex items-center gap-1"><span class="inline-block w-3 h-2 rounded-sm" style="background:rgb(var(--accent))"></span>{{T .Lang "stats.legend_requests"}}</span>
-    <span class="flex items-center gap-1"><span class="inline-block w-3 h-2 rounded-sm" style="background:rgb(var(--danger))"></span>{{T .Lang "stats.legend_errors"}}</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-3 h-2 rounded-sm" style="background:rgb(var(--accent))"></span>{{T $.Lang "stats.legend_requests"}}</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-3 h-2 rounded-sm" style="background:rgb(var(--danger))"></span>{{T $.Lang "stats.legend_errors"}}</span>
   </div>
 </section>
 {{end}}
 
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.activity"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.activity"}}</h2>
   <canvas id="activityChart" height="100"></canvas>
 </section>
 
 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
   <div class="r-card">
-    <div class="r-stat-label">{{T .Lang "stats.transfer"}}</div>
+    <div class="r-stat-label">{{T $.Lang "stats.transfer"}}</div>
     <div class="r-stat-value">{{if .BytesTotalHuman}}{{.BytesTotalHuman}}{{else}}-{{end}}</div>
-    <div class="t-small mt-1">{{T .Lang "stats.resp_bytes"}}</div>
+    <div class="t-small mt-1">{{T $.Lang "stats.resp_bytes"}}</div>
   </div>
   <div class="r-card">
-    <p class="r-stat-label mb-2">{{T .Lang "stats.protocol"}}</p>
+    <p class="r-stat-label mb-2">{{T $.Lang "stats.protocol"}}</p>
     <div class="flex flex-wrap gap-1.5">
       {{range .ProtoBreakdown}}
       {{if eq .Proto "h2"}}<span class="r-pill r-pill-info">{{.Proto}} <span class="tabular-nums font-bold ml-1">{{.Count}}</span></span>
@@ -346,7 +346,7 @@
       {{else}}<span class="r-pill r-pill-neutral">{{.Proto}} <span class="tabular-nums font-bold ml-1">{{.Count}}</span></span>
       {{end}}
       {{else}}
-      <span class="t-small">{{T .Lang "stats.no_traffic"}}</span>
+      <span class="t-small">{{T $.Lang "stats.no_traffic"}}</span>
       {{end}}
     </div>
   </div>
@@ -354,11 +354,11 @@
 
 {{if .TopASNs}}
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.top_asn"}}</h2>
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.top_asn"}}</h2>
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
-        <tr><th>{{T .Lang "stats.col_org"}}</th><th class="num">Requests</th></tr>
+        <tr><th>{{T $.Lang "stats.col_org"}}</th><th class="num">Requests</th></tr>
       </thead>
       <tbody>
         {{range .TopASNs}}
@@ -382,15 +382,15 @@
     <input type="hidden" name="sort" value="{{.Sort}}">
     <input type="hidden" name="dir" value="{{.Dir}}">
     <label class="r-field">
-      <span class="r-label">{{T .Lang "stats.period"}}</span>
+      <span class="r-label">{{T $.Lang "stats.period"}}</span>
       <select name="range" class="r-select">
-        <option value="today"{{if eq .Range "today"}} selected{{end}}>{{T .Lang "stats.today"}}</option>
-        <option value="month"{{if eq .Range "month"}} selected{{end}}>{{T .Lang "stats.this_month"}}</option>
-        <option value="custom"{{if eq .Range "custom"}} selected{{end}}>{{T .Lang "stats.custom"}}</option>
+        <option value="today"{{if eq .Range "today"}} selected{{end}}>{{T $.Lang "stats.today"}}</option>
+        <option value="month"{{if eq .Range "month"}} selected{{end}}>{{T $.Lang "stats.this_month"}}</option>
+        <option value="custom"{{if eq .Range "custom"}} selected{{end}}>{{T $.Lang "stats.custom"}}</option>
       </select>
     </label>
     <label class="r-field">
-      <span class="r-label">{{T .Lang "stats.from"}}</span>
+      <span class="r-label">{{T $.Lang "stats.from"}}</span>
       <input type="date" name="from" value="{{.From}}" class="r-input">
     </label>
     <label class="r-field">
@@ -399,18 +399,18 @@
     </label>
     {{if .MultiNode}}
     <label class="r-field">
-      <span class="r-label">{{T .Lang "stats.node_label"}}</span>
+      <span class="r-label">{{T $.Lang "stats.node_label"}}</span>
       <select name="node" class="r-select">
-        <option value="">{{T .Lang "stats.all_nodes"}}</option>
+        <option value="">{{T $.Lang "stats.all_nodes"}}</option>
         {{$sel := .Node}}{{range .Nodes}}<option value="{{.ID}}"{{if eq .ID $sel}} selected{{end}}>{{.Name}}</option>{{end}}
       </select>
     </label>
     {{end}}
     <label class="r-field">
-      <span class="r-label">{{T .Lang "stats.domain_label"}}</span>
-      <input type="search" name="q" value="{{.Q}}" maxlength="100" placeholder="{{T .Lang "stats.search_domain"}}" class="r-input">
+      <span class="r-label">{{T $.Lang "stats.domain_label"}}</span>
+      <input type="search" name="q" value="{{.Q}}" maxlength="100" placeholder="{{T $.Lang "stats.search_domain"}}" class="r-input">
     </label>
-    <button type="submit" class="r-btn-primary">{{T .Lang "stats.apply"}}</button>
+    <button type="submit" class="r-btn-primary">{{T $.Lang "stats.apply"}}</button>
   </form>
   <p id="stats-hosts-period" class="t-caption mt-3">
     {{.From}}{{if ne .From .To}} &ndash; {{.To}}{{end}} ({{.TZ}}), from hourly rollups{{if .TZHalfHr}}; this zone is not on a whole-hour UTC offset, so day edges snap to the UTC hour{{end}}.
@@ -422,23 +422,23 @@
 <!-- The totals follow the filter, so they are swapped together with the table. -->
 <div id="stats-hosts-results">
 <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-  <div class="r-card r-stat"><div class="r-stat-label">{{T .Lang "stats.hosts"}}</div><div class="r-stat-value">{{.Matching}}</div></div>
-  <div class="r-card r-stat"><div class="r-stat-label">{{T .Lang "stats.requests"}}</div><div class="r-stat-value">{{.Requests}}</div></div>
-  <div class="r-card r-stat"><div class="r-stat-label">{{T .Lang "stats.sent"}}</div><div class="r-stat-value">{{.BytesResp}}</div></div>
-  <div class="r-card r-stat"><div class="r-stat-label">{{T .Lang "stats.received"}}</div><div class="r-stat-value">{{.BytesReq}}</div><div class="t-small mt-1 tabular-nums">{{.BytesTot}} {{T .Lang "stats.total"}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">{{T $.Lang "stats.hosts"}}</div><div class="r-stat-value">{{.Matching}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">{{T $.Lang "stats.requests"}}</div><div class="r-stat-value">{{.Requests}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">{{T $.Lang "stats.sent"}}</div><div class="r-stat-value">{{.BytesResp}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">{{T $.Lang "stats.received"}}</div><div class="r-stat-value">{{.BytesReq}}</div><div class="t-small mt-1 tabular-nums">{{.BytesTot}} {{T $.Lang "stats.total"}}</div></div>
 </div>
 
 <section class="r-card mb-6">
-  <h2 class="t-h3 mb-3">{{T .Lang "stats.per_host"}}</h2>
-  {{if .Err}}<p class="t-small mb-3" style="color:rgb(var(--danger))">{{T .Lang "stats.per_host_err"}}</p>{{end}}
+  <h2 class="t-h3 mb-3">{{T $.Lang "stats.per_host"}}</h2>
+  {{if .Err}}<p class="t-small mb-3" style="color:rgb(var(--danger))">{{T $.Lang "stats.per_host_err"}}</p>{{end}}
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th><a href="{{.SortDom}}" class="hover:text-[rgb(var(--accent))]">Domain{{if eq .Sort "domain"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
           <th class="num"><a href="{{.SortReq}}" class="hover:text-[rgb(var(--accent))]">Requests{{if eq .Sort "requests"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
-          <th class="num">{{T .Lang "stats.col_sent"}}</th>
-          <th class="num">{{T .Lang "stats.col_received"}}</th>
+          <th class="num">{{T $.Lang "stats.col_sent"}}</th>
+          <th class="num">{{T $.Lang "stats.col_received"}}</th>
           <th class="num"><a href="{{.SortBw}}" class="hover:text-[rgb(var(--accent))]">Bandwidth{{if eq .Sort "bandwidth"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
         </tr>
       </thead>
@@ -452,13 +452,13 @@
           <td class="num font-mono" data-label="Bandwidth">{{.BytesTotalH}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="5" class="t-muted !text-center !py-8">{{T .Lang "stats.no_hosts"}}</td></tr>
+        <tr><td colspan="5" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_hosts"}}</td></tr>
         {{end}}
       </tbody>
     </table>
   </div>
   {{template "pagination" (dict "Total" .Matching "TotalPgs" .Pages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" 50)}}
-  <p class="t-caption mt-3">{{T .Lang "stats.per_host_note"}}</p>
+  <p class="t-caption mt-3">{{T $.Lang "stats.per_host_note"}}</p>
 </section>
 </div>
 {{end}}
@@ -468,23 +468,23 @@
 <div data-pane="cache" hidden>
 <section class="r-card mb-6">
   <div class="flex items-center justify-between mb-3">
-    <h2 class="t-h3">{{T .Lang "stats.origin_cache"}}</h2>
-    {{if .Cache.ModuleEnabled}}<span class="r-pill r-pill-success">{{T .Lang "stats.souin_ok"}}</span>
-    {{else}}<span class="r-pill r-pill-neutral">{{T .Lang "stats.souin_off"}}</span>
+    <h2 class="t-h3">{{T $.Lang "stats.origin_cache"}}</h2>
+    {{if .Cache.ModuleEnabled}}<span class="r-pill r-pill-success">{{T $.Lang "stats.souin_ok"}}</span>
+    {{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "stats.souin_off"}}</span>
     {{end}}
   </div>
   <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
     <div>
-      <div class="r-stat-label">{{T .Lang "stats.cached_routes"}}</div>
+      <div class="r-stat-label">{{T $.Lang "stats.cached_routes"}}</div>
       <div class="t-h2 mt-0.5 tabular-nums">{{.Cache.RoutesWithCache}}</div>
     </div>
     <div>
-      <div class="r-stat-label">{{T .Lang "stats.with_vary"}}</div>
+      <div class="r-stat-label">{{T $.Lang "stats.with_vary"}}</div>
       <div class="t-h2 mt-0.5 tabular-nums">{{.Cache.RoutesWithVary}}</div>
     </div>
     <div>
-      <div class="r-stat-label">{{T .Lang "stats.purge"}}</div>
-      <div class="t-small mt-1">{{T .Lang "stats.purge_1"}} <em>{{T .Lang "stats.edit_host"}}</em>{{T .Lang "stats.purge_2"}} <em>{{T .Lang "stats.purge_cache"}}</em>{{T .Lang "stats.purge_3"}}</div>
+      <div class="r-stat-label">{{T $.Lang "stats.purge"}}</div>
+      <div class="t-small mt-1">{{T $.Lang "stats.purge_1"}} <em>{{T $.Lang "stats.edit_host"}}</em>{{T $.Lang "stats.purge_2"}} <em>{{T $.Lang "stats.purge_cache"}}</em>{{T $.Lang "stats.purge_3"}}</div>
     </div>
   </div>
   {{if .Cache.TopCachedHosts}}
@@ -492,8 +492,8 @@
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>{{T .Lang "stats.col_host"}}</th>
-          <th>{{T .Lang "stats.col_node"}}</th>
+          <th>{{T $.Lang "stats.col_host"}}</th>
+          <th>{{T $.Lang "stats.col_node"}}</th>
           <th class="num">TTL</th>
           <th>Vary</th>
         </tr>
@@ -511,7 +511,7 @@
     </table>
   </div>
   {{end}}
-  <p class="t-caption mt-3">{{T .Lang "stats.cache_note"}}</p>
+  <p class="t-caption mt-3">{{T $.Lang "stats.cache_note"}}</p>
 </section>
 </div><!-- /Cache -->
 
@@ -519,37 +519,37 @@
 <div data-pane="security" hidden>
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
   <section class="r-card">
-    <h2 class="t-h3 mb-3">{{T .Lang "stats.auth_title"}}</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "stats.auth_title"}}</h2>
     <div class="grid grid-cols-2 gap-3">
       <div class="rounded-xl p-3" style="background:rgb(var(--success) / .1)">
-        <div class="r-stat-label" style="color:rgb(var(--success))">{{T .Lang "stats.logins_ok"}}</div>
+        <div class="r-stat-label" style="color:rgb(var(--success))">{{T $.Lang "stats.logins_ok"}}</div>
         <div class="r-stat-value" style="color:rgb(var(--success))">{{.Security.LoginSuccess}}</div>
       </div>
       <div class="rounded-xl p-3" style="background:rgb(var(--danger) / .1)">
-        <div class="r-stat-label" style="color:rgb(var(--danger))">{{T .Lang "stats.logins_fail"}}</div>
+        <div class="r-stat-label" style="color:rgb(var(--danger))">{{T $.Lang "stats.logins_fail"}}</div>
         <div class="r-stat-value" style="color:rgb(var(--danger))">{{.Security.LoginFail}}</div>
       </div>
     </div>
     <div class="mt-4">
-      <div class="r-stat-label mb-2">{{T .Lang "stats.login_path"}}</div>
+      <div class="r-stat-label mb-2">{{T $.Lang "stats.login_path"}}</div>
       <div class="overflow-x-auto"><table class="r-table">
         <tbody class="divide-y" style="border-color:rgb(var(--border))">
-          <tr><td>{{T .Lang "stats.lp_password"}}</td><td class="num font-mono">{{.Security.LoginViaPass}}</td></tr>
+          <tr><td>{{T $.Lang "stats.lp_password"}}</td><td class="num font-mono">{{.Security.LoginViaPass}}</td></tr>
           <tr><td>OIDC / SSO</td><td class="num font-mono">{{.Security.LoginViaOIDC}}</td></tr>
-          <tr><td>{{T .Lang "stats.passkey"}}</td><td class="num font-mono">{{.Security.LoginViaPassk}}</td></tr>
-          <tr><td>{{T .Lang "stats.sso_jump"}}</td><td class="num font-mono">{{.Security.LoginViaSSOJ}}</td></tr>
+          <tr><td>{{T $.Lang "stats.passkey"}}</td><td class="num font-mono">{{.Security.LoginViaPassk}}</td></tr>
+          <tr><td>{{T $.Lang "stats.sso_jump"}}</td><td class="num font-mono">{{.Security.LoginViaSSOJ}}</td></tr>
         </tbody>
       </table></div>
     </div>
     <div class="mt-4">
-      <div class="r-stat-label mb-2">{{T .Lang "stats.factor"}}</div>
+      <div class="r-stat-label mb-2">{{T $.Lang "stats.factor"}}</div>
       <div class="overflow-x-auto"><table class="r-table">
         <tbody class="divide-y" style="border-color:rgb(var(--border))">
           <tr><td>TOTP</td><td class="num font-mono">{{.Security.MFATOTP}}</td></tr>
           <tr><td>SMS</td><td class="num font-mono">{{.Security.MFASMS}}</td></tr>
-          <tr><td>{{T .Lang "stats.email"}}</td><td class="num font-mono">{{.Security.MFAEmail}}</td></tr>
-          <tr><td>{{T .Lang "stats.passkey"}}</td><td class="num font-mono">{{.Security.MFAPasskey}}</td></tr>
-          <tr><td class="t-muted">{{T .Lang "stats.none_pw"}}</td><td class="num font-mono">{{.Security.MFANone}}</td></tr>
+          <tr><td>{{T $.Lang "stats.email"}}</td><td class="num font-mono">{{.Security.MFAEmail}}</td></tr>
+          <tr><td>{{T $.Lang "stats.passkey"}}</td><td class="num font-mono">{{.Security.MFAPasskey}}</td></tr>
+          <tr><td class="t-muted">{{T $.Lang "stats.none_pw"}}</td><td class="num font-mono">{{.Security.MFANone}}</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -561,48 +561,48 @@
   </section>
 
   <section class="r-card">
-    <h2 class="t-h3 mb-3">{{T .Lang "stats.enrollment"}}</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "stats.enrollment"}}</h2>
     <div class="overflow-x-auto"><table class="r-table">
       <tbody class="divide-y" style="border-color:rgb(var(--border))">
-        <tr><td>{{T .Lang "stats.active_admins"}}</td><td class="num font-mono">{{.Security.ActiveAdmins}}</td></tr>
-        <tr><td>{{T .Lang "stats.active_clients"}}</td><td class="num font-mono">{{.Security.ActiveClient}}</td></tr>
-        <tr><td>{{T .Lang "stats.users_totp"}}</td><td class="num font-mono">{{.Security.UsersWithTOTP}}</td></tr>
-        <tr><td>{{T .Lang "stats.users_sms"}}</td><td class="num font-mono">{{.Security.UsersWithSMS}}</td></tr>
-        <tr><td>{{T .Lang "stats.users_email"}}</td><td class="num font-mono">{{.Security.UsersWithMail}}</td></tr>
-        <tr><td>{{T .Lang "stats.users_passkey"}}</td><td class="num font-mono">{{.Security.UsersWithPK}}</td></tr>
+        <tr><td>{{T $.Lang "stats.active_admins"}}</td><td class="num font-mono">{{.Security.ActiveAdmins}}</td></tr>
+        <tr><td>{{T $.Lang "stats.active_clients"}}</td><td class="num font-mono">{{.Security.ActiveClient}}</td></tr>
+        <tr><td>{{T $.Lang "stats.users_totp"}}</td><td class="num font-mono">{{.Security.UsersWithTOTP}}</td></tr>
+        <tr><td>{{T $.Lang "stats.users_sms"}}</td><td class="num font-mono">{{.Security.UsersWithSMS}}</td></tr>
+        <tr><td>{{T $.Lang "stats.users_email"}}</td><td class="num font-mono">{{.Security.UsersWithMail}}</td></tr>
+        <tr><td>{{T $.Lang "stats.users_passkey"}}</td><td class="num font-mono">{{.Security.UsersWithPK}}</td></tr>
       </tbody>
     </table></div>
-    <p class="t-caption mt-3">{{T .Lang "stats.enroll_1"}} <code>users</code>{{T .Lang "stats.enroll_2"}}</p>
+    <p class="t-caption mt-3">{{T $.Lang "stats.enroll_1"}} <code>users</code>{{T $.Lang "stats.enroll_2"}}</p>
   </section>
 
   <section class="r-card">
-    <h2 class="t-h3 mb-3">{{T .Lang "stats.caddy_title"}}</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "stats.caddy_title"}}</h2>
     <div class="overflow-x-auto"><table class="r-table">
       <tbody class="divide-y" style="border-color:rgb(var(--border))">
-        <tr><td>{{T .Lang "stats.pushes_ok"}}</td><td class="num font-mono" style="color:rgb(var(--success))">{{.Ops.CaddyPushes}}</td></tr>
-        <tr><td>{{T .Lang "stats.pushes_fail"}}</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.CaddyPushFails}}</td></tr>
-        <tr><td>{{T .Lang "stats.cache_flush"}}</td><td class="num font-mono">{{.Ops.CacheFlushes}}</td></tr>
-        <tr><td>{{T .Lang "stats.routes_created"}}</td><td class="num font-mono">{{.Ops.RoutesCreated}}</td></tr>
-        <tr><td>{{T .Lang "stats.routes_deleted"}}</td><td class="num font-mono">{{.Ops.RoutesDeleted}}</td></tr>
-        <tr><td>{{T .Lang "stats.sso_logins"}}</td><td class="num font-mono">{{.Ops.SSOJumpSuccess}}</td></tr>
-        <tr><td>{{T .Lang "stats.sso_denied"}}</td><td class="num font-mono">{{.Ops.SSOJumpDenied}}</td></tr>
+        <tr><td>{{T $.Lang "stats.pushes_ok"}}</td><td class="num font-mono" style="color:rgb(var(--success))">{{.Ops.CaddyPushes}}</td></tr>
+        <tr><td>{{T $.Lang "stats.pushes_fail"}}</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.CaddyPushFails}}</td></tr>
+        <tr><td>{{T $.Lang "stats.cache_flush"}}</td><td class="num font-mono">{{.Ops.CacheFlushes}}</td></tr>
+        <tr><td>{{T $.Lang "stats.routes_created"}}</td><td class="num font-mono">{{.Ops.RoutesCreated}}</td></tr>
+        <tr><td>{{T $.Lang "stats.routes_deleted"}}</td><td class="num font-mono">{{.Ops.RoutesDeleted}}</td></tr>
+        <tr><td>{{T $.Lang "stats.sso_logins"}}</td><td class="num font-mono">{{.Ops.SSOJumpSuccess}}</td></tr>
+        <tr><td>{{T $.Lang "stats.sso_denied"}}</td><td class="num font-mono">{{.Ops.SSOJumpDenied}}</td></tr>
       </tbody>
     </table></div>
   </section>
 
   <section class="r-card">
-    <h2 class="t-h3 mb-3">{{T .Lang "stats.int_title"}}</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "stats.int_title"}}</h2>
     <div class="overflow-x-auto"><table class="r-table">
       <tbody class="divide-y" style="border-color:rgb(var(--border))">
-        <tr><td>{{T .Lang "stats.backups_run"}}</td><td class="num font-mono" style="color:rgb(var(--success))">{{.Ops.BackupsRun}}</td></tr>
-        <tr><td>{{T .Lang "stats.backups_fail"}}</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.BackupsFailed}}</td></tr>
-        <tr><td>{{T .Lang "stats.wh_sent"}}</td><td class="num font-mono">{{.Ops.WebhookSent}}</td></tr>
-        <tr><td>{{T .Lang "stats.wh_fail"}}</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.WebhookFailed}}</td></tr>
-        <tr><td>{{T .Lang "stats.api_created"}}</td><td class="num font-mono">{{.Ops.APIKeysCreated}}</td></tr>
-        <tr><td>{{T .Lang "stats.api_revoked"}}</td><td class="num font-mono">{{.Ops.APIKeysRevoked}}</td></tr>
+        <tr><td>{{T $.Lang "stats.backups_run"}}</td><td class="num font-mono" style="color:rgb(var(--success))">{{.Ops.BackupsRun}}</td></tr>
+        <tr><td>{{T $.Lang "stats.backups_fail"}}</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.BackupsFailed}}</td></tr>
+        <tr><td>{{T $.Lang "stats.wh_sent"}}</td><td class="num font-mono">{{.Ops.WebhookSent}}</td></tr>
+        <tr><td>{{T $.Lang "stats.wh_fail"}}</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.WebhookFailed}}</td></tr>
+        <tr><td>{{T $.Lang "stats.api_created"}}</td><td class="num font-mono">{{.Ops.APIKeysCreated}}</td></tr>
+        <tr><td>{{T $.Lang "stats.api_revoked"}}</td><td class="num font-mono">{{.Ops.APIKeysRevoked}}</td></tr>
       </tbody>
     </table></div>
-    <p class="t-caption mt-3">{{T .Lang "stats.metrics_pre"}} <a class="hover:underline" style="color:rgb(var(--accent))" href="/metrics" target="_blank" rel="noopener">/metrics</a> (IP-gated by <code>APP_METRICS_ALLOW</code>).</p>
+    <p class="t-caption mt-3">{{T $.Lang "stats.metrics_pre"}} <a class="hover:underline" style="color:rgb(var(--accent))" href="/metrics" target="_blank" rel="noopener">/metrics</a> (IP-gated by <code>APP_METRICS_ALLOW</code>).</p>
   </section>
 </div>
 </div><!-- /Security & Ops -->

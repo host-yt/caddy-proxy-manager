@@ -1,27 +1,27 @@
 {{define "done"}}
 <div class="text-center">
   <div class="icon-chip mx-auto mb-4" style="background:rgb(var(--success-weak));color:rgb(var(--success));">{{icon "check"}}</div>
-  <h2 class="r-auth-title mb-2">{{T .Lang "install.done_title"}}</h2>
+  <h2 class="r-auth-title mb-2">{{T $.Lang "install.done_title"}}</h2>
   <p class="r-auth-sub mb-6">
-    {{T .Lang "install.done_body"}}
+    {{T $.Lang "install.done_body"}}
   </p>
 
   {{if .Form.AppURL}}
   <div class="r-callout block t-caption text-left mb-6 space-y-2">
-    <div><strong>{{T .Lang "install.public_url"}}</strong> <a href="{{.Form.AppURL}}" style="color:rgb(var(--accent));text-decoration:underline;word-break:break-all;">{{.Form.AppURL}}</a></div>
-    <div><strong>{{T .Lang "install.done_before"}}</strong> {{T .Lang "install.done_dns"}}</div>
-    <div style="color:rgb(var(--muted));">{{T .Lang "install.done_forgot"}}</div>
+    <div><strong>{{T $.Lang "install.public_url"}}</strong> <a href="{{.Form.AppURL}}" style="color:rgb(var(--accent));text-decoration:underline;word-break:break-all;">{{.Form.AppURL}}</a></div>
+    <div><strong>{{T $.Lang "install.done_before"}}</strong> {{T $.Lang "install.done_dns"}}</div>
+    <div style="color:rgb(var(--muted));">{{T $.Lang "install.done_forgot"}}</div>
   </div>
   {{end}}
 
   <div class="grid gap-2">
     {{if .Form.AppURL}}
     <a href="{{.Form.AppURL}}/auth/login" class="r-btn-primary r-auth-btn">
-      {{T .Lang "install.sign_in_panel"}}
+      {{T $.Lang "install.sign_in_panel"}}
     </a>
     {{end}}
     <a href="/auth/login" class="r-btn-secondary r-auth-btn">
-      {{T .Lang "install.sign_in_local"}}
+      {{T $.Lang "install.sign_in_local"}}
     </a>
   </div>
 </div>

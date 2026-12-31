@@ -1,7 +1,7 @@
 {{define "external_allowlist"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.external_allowlist"}}</h1>
+    <h1 class="t-h1">{{T $.Lang "nav.external_allowlist"}}</h1>
     <p>FQDNs an <strong>External HTTPS upstream</strong> route is permitted to proxy to. Open-relay defense: a node never reaches a host not on this list. Effective allowlist is the <strong>union</strong> of these DB entries and the <code>EXTERNAL_UPSTREAM_ALLOWLIST</code> env CSV.</p>
   </div>
 </div>

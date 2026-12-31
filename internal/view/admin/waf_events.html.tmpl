@@ -3,8 +3,8 @@
 <div class="r-stack">
   <div class="r-page-head !mb-0">
     <div>
-      <h1 class="t-h1">{{T .Lang "waf.title"}}</h1>
-      <p>{{T .Lang "waf.desc"}}</p>
+      <h1 class="t-h1">{{T $.Lang "waf.title"}}</h1>
+      <p>{{T $.Lang "waf.desc"}}</p>
     </div>
     <div class="r-page-actions">
       <!-- Follows the route filter: a stale copy would delete events of every route. -->
@@ -25,8 +25,8 @@
           {{icon "download"}}Export
           {{icon "chevron-down"}}</button>
         <div id="waf-export-menu" class="hidden absolute right-0 mt-1 w-40 r-card z-30 !p-1">
-          <a id="waf-export-csv" href="#" class="r-menu-item">{{T .Lang "waf.export_csv"}}</a>
-          <a id="waf-export-json" href="#" class="r-menu-item">{{T .Lang "waf.export_json"}}</a>
+          <a id="waf-export-csv" href="#" class="r-menu-item">{{T $.Lang "waf.export_csv"}}</a>
+          <a id="waf-export-json" href="#" class="r-menu-item">{{T $.Lang "waf.export_json"}}</a>
         </div>
       </div>
     </div>
@@ -39,36 +39,36 @@
   <!-- Only the rule ID is a "contains" match; exact fields apply on change. -->
   <section class="r-table-card !overflow-visible">
   <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-toolbar" role="search" data-live="#waf-clear,#waf-list">
-    <label class="r-search">{{icon "search"}}<input type="search" name="rule_id" placeholder="{{T .Lang "list.rule_id_contains"}}" aria-label="{{T .Lang "list.rule_id_contains"}}" value="{{.Filter.RuleID}}" class="r-input"></label>
+    <label class="r-search">{{icon "search"}}<input type="search" name="rule_id" placeholder="{{T $.Lang "list.rule_id_contains"}}" aria-label="{{T $.Lang "list.rule_id_contains"}}" value="{{.Filter.RuleID}}" class="r-input"></label>
     <div class="r-toolbar-end">
       <details class="r-filters" data-menu>
-        <summary class="r-btn-ghost">{{icon "filter"}}{{T .Lang "hosts.filters"}}{{if or .Filter.Severity .Filter.Action .Filter.Host .Filter.RemoteIP (gt .Filter.RouteID 0) (not .Filter.From.IsZero) (not .Filter.To.IsZero)}} <span class="r-pill-dot"></span>{{end}}</summary>
+        <summary class="r-btn-ghost">{{icon "filter"}}{{T $.Lang "hosts.filters"}}{{if or .Filter.Severity .Filter.Action .Filter.Host .Filter.RemoteIP (gt .Filter.RouteID 0) (not .Filter.From.IsZero) (not .Filter.To.IsZero)}} <span class="r-pill-dot"></span>{{end}}</summary>
         <div class="r-filters-panel max-h-[70vh] overflow-y-auto">
-    <select name="severity" aria-label="{{T .Lang "list.severity"}}" class="r-select cursor-pointer">
-      <option value="">{{T .Lang "list.all_severities"}}</option>
+    <select name="severity" aria-label="{{T $.Lang "list.severity"}}" class="r-select cursor-pointer">
+      <option value="">{{T $.Lang "list.all_severities"}}</option>
       {{range $s := (slice "low" "medium" "high" "critical")}}
       <option value="{{$s}}" {{if eq $.Filter.Severity $s}}selected{{end}}>{{$s}}</option>
       {{end}}
     </select>
-    <select name="action" aria-label="{{T .Lang "list.action"}}" class="r-select cursor-pointer">
-      <option value="">{{T .Lang "list.all_actions"}}</option>
+    <select name="action" aria-label="{{T $.Lang "list.action"}}" class="r-select cursor-pointer">
+      <option value="">{{T $.Lang "list.all_actions"}}</option>
       {{range $a := (slice "blocked" "detected")}}
       <option value="{{$a}}" {{if eq $.Filter.Action $a}}selected{{end}}>{{$a}}</option>
       {{end}}
     </select>
-    <input type="text" name="host" placeholder="{{T .Lang "list.host_exact"}}" aria-label="{{T .Lang "list.host_exact"}}" value="{{.Filter.Host}}" class="r-input" data-live-change>
-    <input type="text" name="remote_ip" placeholder="{{T .Lang "list.ip_exact"}}" aria-label="{{T .Lang "list.ip_exact"}}" value="{{.Filter.RemoteIP}}" class="r-input" data-live-change>
-    <input type="number" name="route_id" placeholder="{{T .Lang "list.route_id"}}" aria-label="{{T .Lang "list.route_id"}}" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input" data-live-change>
-    <label class="r-field">{{T .Lang "list.from"}} <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
-    <label class="r-field">{{T .Lang "list.to"}} <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
-    <select name="limit" aria-label="{{T .Lang "list.per_page_label"}}" class="r-select cursor-pointer">
+    <input type="text" name="host" placeholder="{{T $.Lang "list.host_exact"}}" aria-label="{{T $.Lang "list.host_exact"}}" value="{{.Filter.Host}}" class="r-input" data-live-change>
+    <input type="text" name="remote_ip" placeholder="{{T $.Lang "list.ip_exact"}}" aria-label="{{T $.Lang "list.ip_exact"}}" value="{{.Filter.RemoteIP}}" class="r-input" data-live-change>
+    <input type="number" name="route_id" placeholder="{{T $.Lang "list.route_id"}}" aria-label="{{T $.Lang "list.route_id"}}" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input" data-live-change>
+    <label class="r-field">{{T $.Lang "list.from"}} <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <label class="r-field">{{T $.Lang "list.to"}} <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <select name="limit" aria-label="{{T $.Lang "list.per_page_label"}}" class="r-select cursor-pointer">
       {{range $n := (slice 25 50 100 200 500)}}
       <option value="{{$n}}" {{if eq $.Filter.Limit $n}}selected{{end}}>{{$n}} {{T $.Lang "list.per_page"}}</option>
       {{end}}
     </select>
           <div class="flex justify-end gap-2">
-            <a href="/admin/waf" class="r-btn-ghost r-btn-sm">{{T .Lang "list.clear"}}</a>
-            <button type="submit" class="r-btn-primary r-btn-sm">{{T .Lang "list.filter"}}</button>
+            <a href="/admin/waf" class="r-btn-ghost r-btn-sm">{{T $.Lang "list.clear"}}</a>
+            <button type="submit" class="r-btn-primary r-btn-sm">{{T $.Lang "list.filter"}}</button>
           </div>
         </div>
       </details>
@@ -91,7 +91,7 @@
     <span class="r-pill r-pill-info font-mono">
       {{icon "filter"}}Filtered to: {{.RouteDomain}}
     </span>
-    <a href="/admin/waf" class="t-muted hover:text-[rgb(var(--danger))] transition-colors">{{T .Lang "waf.clear"}} ×</a>
+    <a href="/admin/waf" class="t-muted hover:text-[rgb(var(--danger))] transition-colors">{{T $.Lang "waf.clear"}} ×</a>
   </div>
   {{end}}
 
@@ -100,11 +100,11 @@
     <div class="r-empty-icon">
       {{icon "shield"}}</div>
     {{if $filtered}}
-    <h2 class="t-h3">{{T .Lang "list.no_match"}}</h2>
-    <p class="t-small">{{T .Lang "list.no_match_hint"}}</p>
+    <h2 class="t-h3">{{T $.Lang "list.no_match"}}</h2>
+    <p class="t-small">{{T $.Lang "list.no_match_hint"}}</p>
     {{else}}
-    <h2 class="t-h3">{{T .Lang "waf.empty_title"}}</h2>
-    <p class="t-small">{{T .Lang "waf.empty_body"}}</p>
+    <h2 class="t-h3">{{T $.Lang "waf.empty_title"}}</h2>
+    <p class="t-small">{{T $.Lang "waf.empty_body"}}</p>
     {{end}}
   </div>
   {{else}}
@@ -114,15 +114,15 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "waf.col_time"}}</th>
-            <th>{{T .Lang "waf.col_severity"}}</th>
-            <th>{{T .Lang "waf.col_action"}}</th>
-            <th>{{T .Lang "waf.col_rule"}}</th>
-            <th>{{T .Lang "waf.col_ip"}}</th>
-            <th>{{T .Lang "waf.col_host"}}</th>
+            <th>{{T $.Lang "waf.col_time"}}</th>
+            <th>{{T $.Lang "waf.col_severity"}}</th>
+            <th>{{T $.Lang "waf.col_action"}}</th>
+            <th>{{T $.Lang "waf.col_rule"}}</th>
+            <th>{{T $.Lang "waf.col_ip"}}</th>
+            <th>{{T $.Lang "waf.col_host"}}</th>
             <th>URI</th>
-            <th>{{T .Lang "waf.col_message"}}</th>
-            <th>{{T .Lang "waf.col_status"}}</th>
+            <th>{{T $.Lang "waf.col_message"}}</th>
+            <th>{{T $.Lang "waf.col_status"}}</th>
             <th class="w-px"></th>
           </tr>
         </thead>
@@ -151,19 +151,19 @@
             <td class="font-mono max-w-xs truncate" data-label="URI" title="{{.URI}}">{{.URI}}</td>
             <td class="max-w-xs truncate" data-label="Message" title="{{.Message}}">{{.Message}}</td>
             <td class="whitespace-nowrap" data-label="Status"><span>
-              {{if .Suppressed}}<span class="r-pill r-pill-neutral">{{T .Lang "waf.suppressed"}}</span>
-              {{else if .AcknowledgedAt.Valid}}<span class="r-pill r-pill-neutral">{{T .Lang "waf.acked"}}</span>
+              {{if .Suppressed}}<span class="r-pill r-pill-neutral">{{T $.Lang "waf.suppressed"}}</span>
+              {{else if .AcknowledgedAt.Valid}}<span class="r-pill r-pill-neutral">{{T $.Lang "waf.acked"}}</span>
               {{end}}
             </span></td>
             <td class="r-cell-end text-right whitespace-nowrap">
-              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T .Lang "waf.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="waf-act-{{.ID}}">
+              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T $.Lang "waf.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="waf-act-{{.ID}}">
                 {{icon "more"}}
               </button>
               <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">{{if $.ReadOnly}}<span class="hpg-act-item t-muted">Read-only access</span>{{else if not (or .RouteID.Valid (eq $.Role "super_admin"))}}<span class="hpg-act-item t-muted">Super admin only: no host</span>{{else}}
                 {{if not .AcknowledgedAt.Valid}}
                 <form method="POST" action="/admin/waf/events/{{.ID}}/ack" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "waf.act_ack"}}</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "waf.act_ack"}}</button>
                 </form>
                 {{end}}
                 {{if not .Suppressed}}
@@ -171,13 +171,13 @@
                   data-action="waf-show-suppress"
                   data-rule-id="{{.RuleID}}"
                   data-route-id="{{if .RouteID.Valid}}{{.RouteID.Int64}}{{else}}0{{end}}"
-                  class="hpg-act-item" role="menuitem">{{T .Lang "waf.act_suppress"}}</button>
+                  class="hpg-act-item" role="menuitem">{{T $.Lang "waf.act_suppress"}}</button>
                 {{else}}{{$r := index $.Restore .ID}}{{if $r.ID}}{{with $r}}
                 <form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="contents"
                   data-confirm="Restore rule {{.RuleID}}{{if .RouteID.Valid}} on route {{.RouteID.Int64}}{{else}} globally{{end}}? The WAF will apply it again.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   {{if .RouteID.Valid}}<input type="hidden" name="route_id" value="{{.RouteID.Int64}}">{{end}}
-                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "waf.act_restore"}}</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "waf.act_restore"}}</button>
                 </form>
                 {{end}}{{end}}{{end}}{{end}}
               </div>
@@ -194,16 +194,16 @@
   <!-- Active suppressions -->
   {{if .Suppressions}}
   <section class="r-table-card">
-    <div class="r-toolbar"><h2 class="t-h3">{{T .Lang "waf.supp_title"}}</h2></div>
+    <div class="r-toolbar"><h2 class="t-h3">{{T $.Lang "waf.supp_title"}}</h2></div>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>{{T .Lang "waf.col_rule"}}</th>
-            <th>{{T .Lang "waf.col_scope"}}</th>
-            <th>{{T .Lang "waf.col_reason"}}</th>
-            <th>{{T .Lang "waf.col_expires"}}</th>
-            <th>{{T .Lang "waf.col_created"}}</th>
+            <th>{{T $.Lang "waf.col_rule"}}</th>
+            <th>{{T $.Lang "waf.col_scope"}}</th>
+            <th>{{T $.Lang "waf.col_reason"}}</th>
+            <th>{{T $.Lang "waf.col_expires"}}</th>
+            <th>{{T $.Lang "waf.col_created"}}</th>
             <th></th>
           </tr>
         </thead>
@@ -212,10 +212,10 @@
           <tr>
             <td class="r-cell-main font-mono max-w-[12rem] truncate" title="{{.RuleID}}">{{.RuleID}}</td>
             <td data-label="Scope">
-              {{if .RouteID.Valid}}{{T .Lang "waf.route"}} {{.RouteID.Int64}}{{else}}<span class="r-pill r-pill-neutral">{{T .Lang "waf.global"}}</span>{{end}}
+              {{if .RouteID.Valid}}{{T $.Lang "waf.route"}} {{.RouteID.Int64}}{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "waf.global"}}</span>{{end}}
             </td>
             <td class="max-w-xs truncate" data-label="Reason" title="{{.Reason}}">{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
-            <td class="whitespace-nowrap tnum" data-label="Expires">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}{{T .Lang "waf.permanent"}}{{end}}</td>
+            <td class="whitespace-nowrap tnum" data-label="Expires">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}{{T $.Lang "waf.permanent"}}{{end}}</td>
             <td class="font-mono tnum whitespace-nowrap" data-label="Created">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
             <td class="r-cell-end">
               {{if not $.ReadOnly}}<form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="inline" data-confirm="Delete this suppression?">
@@ -239,28 +239,28 @@
   <!-- Suppress rule modal -->
   <div id="waf-suppress-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 r-scrim">
     <div class="r-dialog space-y-4" role="dialog" aria-modal="true">
-      <h2 class="t-h2">{{T .Lang "waf.supp_form_title"}}</h2>
+      <h2 class="t-h2">{{T $.Lang "waf.supp_form_title"}}</h2>
       <form method="POST" action="/admin/waf/suppress" class="space-y-3">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div class="r-field">
-          <label class="r-label">{{T .Lang "waf.col_rule"}}</label>
+          <label class="r-label">{{T $.Lang "waf.col_rule"}}</label>
           <input type="text" name="rule_id" id="waf-suppress-rule-id" required class="r-input font-mono">
         </div>
         <div class="r-field">
-          <label class="r-label">{{T .Lang "waf.route_id"}}</label>
+          <label class="r-label">{{T $.Lang "waf.route_id"}}</label>
           <input type="number" name="route_id" id="waf-suppress-route-id" min="0" class="r-input font-mono">
         </div>
         <div class="r-field">
-          <label class="r-label">{{T .Lang "waf.col_reason"}}</label>
-          <input type="text" name="reason" maxlength="255" placeholder="{{T .Lang "waf.reason_ph"}}" class="r-input">
+          <label class="r-label">{{T $.Lang "waf.col_reason"}}</label>
+          <input type="text" name="reason" maxlength="255" placeholder="{{T $.Lang "waf.reason_ph"}}" class="r-input">
         </div>
         <div class="r-field">
-          <label class="r-label">{{T .Lang "waf.expires_label"}}</label>
+          <label class="r-label">{{T $.Lang "waf.expires_label"}}</label>
           <input type="date" name="expires_at" class="r-input">
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" data-action="waf-hide-suppress" class="r-btn-secondary cursor-pointer">{{T .Lang "common.cancel"}}</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">{{T .Lang "waf.supp_submit"}}</button>
+          <button type="button" data-action="waf-hide-suppress" class="r-btn-secondary cursor-pointer">{{T $.Lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "waf.supp_submit"}}</button>
         </div>
       </form>
     </div>

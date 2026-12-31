@@ -1,6 +1,6 @@
 {{define "branding"}}
 <div class="max-w-2xl space-y-4">
-  <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.branding"}}</h1><p>{{T $.Lang "brand.intro_a"}} <code class="text-xs">http://</code> {{T $.Lang "brand.intro_b"}} <code class="text-xs">https://</code> {{T $.Lang "brand.intro_c"}} <code class="text-xs">&lt;img src&gt;</code>/<code class="text-xs">&lt;link href&gt;</code> {{T $.Lang "brand.intro_d"}}</p></div></div>
+  <div class="r-page-head"><div><h1 class="t-h1">{{T $.Lang "nav.branding"}}</h1><p>{{T $.Lang "brand.intro_a"}} <code class="text-xs">http://</code> {{T $.Lang "brand.intro_b"}} <code class="text-xs">https://</code> {{T $.Lang "brand.intro_c"}} <code class="text-xs">&lt;img src&gt;</code>/<code class="text-xs">&lt;link href&gt;</code> {{T $.Lang "brand.intro_d"}}</p></div></div>
 
   <form method="POST" action="/admin/branding" class="r-card space-y-4 text-sm">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">

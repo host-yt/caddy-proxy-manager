@@ -18,9 +18,9 @@
     <!-- Filter bar -->
     {{if .Certs}}
     <div class="r-toolbar">
-      <label class="r-search">{{icon "search"}}<input type="search" id="cert-search" autocomplete="off" placeholder="{{T .Lang "locallist.manual_certs"}}"
-             aria-label="{{T .Lang "locallist.manual_certs"}}" class="r-input"></label>
-      <select id="cert-status" aria-label="{{T .Lang "locallist.status"}}" class="r-select">
+      <label class="r-search">{{icon "search"}}<input type="search" id="cert-search" autocomplete="off" placeholder="{{T $.Lang "locallist.manual_certs"}}"
+             aria-label="{{T $.Lang "locallist.manual_certs"}}" class="r-input"></label>
+      <select id="cert-status" aria-label="{{T $.Lang "locallist.status"}}" class="r-select">
         <option value="">All</option>
         <option value="valid">Valid</option>
         <option value="expiring">Expiring Soon</option>

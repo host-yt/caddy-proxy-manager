@@ -1,15 +1,15 @@
 {{define "map"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.map"}}</h1>
-    <p>{{T .Lang "ui.p7.map_sub"}}</p>
+    <h1 class="t-h1">{{T $.Lang "nav.map"}}</h1>
+    <p>{{T $.Lang "ui.p7.map_sub"}}</p>
   </div>
 </div>
 
 <div class="r-stack">
   {{if .DBUnavailable}}
   <section class="r-card t-small t-muted">
-    {{T .Lang "map.no_db"}}
+    {{T $.Lang "map.no_db"}}
   </section>
   {{else}}
 
@@ -17,74 +17,74 @@
     <div class="r-stat">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <p class="r-stat-label">{{T .Lang "map.clients"}}</p>
+          <p class="r-stat-label">{{T $.Lang "map.clients"}}</p>
           <p class="r-stat-value">{{.Counts.Clients}}</p>
         </div>
-        {{if .ScopeLimited}}<span class="r-pill r-pill-neutral shrink-0">{{T .Lang "map.scoped"}}</span>{{end}}
+        {{if .ScopeLimited}}<span class="r-pill r-pill-neutral shrink-0">{{T $.Lang "map.scoped"}}</span>{{end}}
       </div>
-      <p class="r-stat-note">{{T .Lang "map.clients_note"}}</p>
+      <p class="r-stat-note">{{T $.Lang "map.clients_note"}}</p>
     </div>
     <div class="r-stat">
-      <p class="r-stat-label">{{T .Lang "map.services"}}</p>
+      <p class="r-stat-label">{{T $.Lang "map.services"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
         <p class="r-stat-value">{{.Counts.Services}}</p>
-        <span class="r-pill r-pill-neutral shrink-0">{{T .Lang "map.backends"}}</span>
+        <span class="r-pill r-pill-neutral shrink-0">{{T $.Lang "map.backends"}}</span>
       </div>
-      <p class="r-stat-note">{{T .Lang "map.services_note"}}</p>
+      <p class="r-stat-note">{{T $.Lang "map.services_note"}}</p>
     </div>
     <div class="r-stat">
-      <p class="r-stat-label">{{T .Lang "map.routes_hosts"}}</p>
+      <p class="r-stat-label">{{T $.Lang "map.routes_hosts"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
         <p class="r-stat-value">{{.Counts.Routes}}</p>
         <span class="r-pill r-pill-success shrink-0">{{.Counts.ActiveRoutes}} active</span>
       </div>
-      <p class="r-stat-note">{{T .Lang "map.routes_note"}}</p>
+      <p class="r-stat-note">{{T $.Lang "map.routes_note"}}</p>
     </div>
     <div class="r-stat">
       {{if .ScopeLimited}}
-      <p class="r-stat-label">{{T .Lang "map.tunnels"}}</p>
+      <p class="r-stat-label">{{T $.Lang "map.tunnels"}}</p>
       <p class="r-stat-value">{{.Counts.ActiveTunnels}}/{{.Counts.Tunnels}}</p>
-      <p class="r-stat-note">{{T .Lang "map.tunnels_note"}}</p>
+      <p class="r-stat-note">{{T $.Lang "map.tunnels_note"}}</p>
       {{else}}
-      <p class="r-stat-label">{{T .Lang "map.fleet_tunnels"}}</p>
+      <p class="r-stat-label">{{T $.Lang "map.fleet_tunnels"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
         <p class="r-stat-value">{{.Counts.HealthyNodes}}/{{.Counts.Nodes}}</p>
         <span class="r-pill {{if eq .Counts.ActiveTunnels .Counts.Tunnels}}r-pill-success{{else}}r-pill-warning{{end}} shrink-0">{{.Counts.ActiveTunnels}} WG</span>
       </div>
-      <p class="r-stat-note">{{T .Lang "map.fleet_note"}}</p>
+      <p class="r-stat-note">{{T $.Lang "map.fleet_note"}}</p>
       {{end}}
     </div>
   </div></section>
 
   {{if .ScopeLimited}}
   <div class="r-callout r-callout-info">
-    <p>{{T .Lang "map.scope_note"}}</p>
+    <p>{{T $.Lang "map.scope_note"}}</p>
   </div>
   {{end}}
 
   <section class="hpg-topology-shell">
     <div class="hpg-topology-head">
       <div class="min-w-0">
-        <p class="t-eyebrow">{{T .Lang "map.live"}}</p>
-        <h2>{{T .Lang "map.path_title"}}</h2>
-        <p>{{T .Lang "map.path_note"}}</p>
+        <p class="t-eyebrow">{{T $.Lang "map.live"}}</p>
+        <h2>{{T $.Lang "map.path_title"}}</h2>
+        <p>{{T $.Lang "map.path_note"}}</p>
       </div>
       <div class="hpg-topology-tools">
         <form method="GET" action="/admin/map" class="contents" role="search" data-live="#hpg-map-lanes,#hpg-map-details">
         <!-- Set by the page script so a new search keeps the status filter in the URL. -->
         <input type="hidden" name="filter" id="hpg-topology-status" value="">
         <label class="hpg-topology-search">
-          <span class="sr-only">{{T .Lang "map.search_sr"}}</span>
+          <span class="sr-only">{{T $.Lang "map.search_sr"}}</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/></svg>
-          <input id="hpg-topology-search" name="q" value="{{.Query}}" type="search" class="r-input" placeholder="{{T .Lang "list.search_map"}}">
+          <input id="hpg-topology-search" name="q" value="{{.Query}}" type="search" class="r-input" placeholder="{{T $.Lang "list.search_map"}}">
         </label>
-        <noscript><button type="submit" class="r-btn-secondary">{{T .Lang "map.search"}}</button></noscript>
+        <noscript><button type="submit" class="r-btn-secondary">{{T $.Lang "map.search"}}</button></noscript>
         </form>
-        <div class="r-chips" aria-label="{{T .Lang "map.filters_aria"}}">
-          <button type="button" data-topology-filter="all" class="r-chip is-active cursor-pointer"><i class="hpg-dot"></i>{{T .Lang "map.f_all"}}</button>
-          <button type="button" data-topology-filter="ok" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-ok"></i>{{T .Lang "map.f_active"}}</button>
-          <button type="button" data-topology-filter="warn" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-warn"></i>{{T .Lang "map.f_pending"}}</button>
-          <button type="button" data-topology-filter="err" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-err"></i>{{T .Lang "map.f_failed"}}</button>
+        <div class="r-chips" aria-label="{{T $.Lang "map.filters_aria"}}">
+          <button type="button" data-topology-filter="all" class="r-chip is-active cursor-pointer"><i class="hpg-dot"></i>{{T $.Lang "map.f_all"}}</button>
+          <button type="button" data-topology-filter="ok" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-ok"></i>{{T $.Lang "map.f_active"}}</button>
+          <button type="button" data-topology-filter="warn" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-warn"></i>{{T $.Lang "map.f_pending"}}</button>
+          <button type="button" data-topology-filter="err" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-err"></i>{{T $.Lang "map.f_failed"}}</button>
         </div>
       </div>
     </div>
@@ -93,10 +93,10 @@
     {{if .Clients}}
     <div class="hpg-topology-scroll">
       <div class="hpg-topology-grid hpg-topology-labels" aria-hidden="true">
-        <span>{{T .Lang "map.col_client"}}</span>
-        <span>{{T .Lang "map.col_services"}}</span>
-        <span>{{T .Lang "map.col_routes"}}</span>
-        <span>{{T .Lang "map.col_edge"}}</span>
+        <span>{{T $.Lang "map.col_client"}}</span>
+        <span>{{T $.Lang "map.col_services"}}</span>
+        <span>{{T $.Lang "map.col_routes"}}</span>
+        <span>{{T $.Lang "map.col_edge"}}</span>
       </div>
       <div class="hpg-topology-lanes">
         {{range .Clients}}
@@ -126,7 +126,7 @@
               </div>
             </div>
             {{else}}
-            <div class="hpg-map-empty">{{T .Lang "map.no_services"}}</div>
+            <div class="hpg-map-empty">{{T $.Lang "map.no_services"}}</div>
             {{end}}
           </div>
 
@@ -165,7 +165,7 @@
                 {{if .WGPeerID}}
                 <p>via WG <span class="font-mono">{{.WGPeerIP}}</span></p>
                 {{else}}
-                <p>{{T .Lang "map.direct_upstream"}}</p>
+                <p>{{T $.Lang "map.direct_upstream"}}</p>
                 {{end}}
               </a>
               {{end}}
@@ -182,27 +182,27 @@
     {{end}}
     <div class="hpg-topology-inspector" id="hpg-topology-inspector">
       <div>
-        <p class="t-eyebrow">{{T .Lang "map.inspector"}}</p>
-        <strong id="hpg-inspector-title">{{T .Lang "map.inspector_title"}}</strong>
-        <span id="hpg-inspector-meta">{{T .Lang "map.inspector_meta"}}</span>
+        <p class="t-eyebrow">{{T $.Lang "map.inspector"}}</p>
+        <strong id="hpg-inspector-title">{{T $.Lang "map.inspector_title"}}</strong>
+        <span id="hpg-inspector-meta">{{T $.Lang "map.inspector_meta"}}</span>
       </div>
       <div class="hpg-inspector-actions">
         <span id="hpg-visible-count">{{len .Clients}} clients visible</span>
-        {{if .Query}}<a href="/admin/map" class="t-small hover:underline">{{T .Lang "map.clear_search"}}</a>{{end}}
-        <a id="hpg-inspector-link" href="#" class="hidden">{{T .Lang "map.open"}}</a>
+        {{if .Query}}<a href="/admin/map" class="t-small hover:underline">{{T $.Lang "map.clear_search"}}</a>{{end}}
+        <a id="hpg-inspector-link" href="#" class="hidden">{{T $.Lang "map.open"}}</a>
       </div>
     </div>
     {{else}}
     <div class="hpg-topology-empty">
       {{if .ListError}}
-      <p>{{T .Lang "map.load_err"}}{{if .Query}} {{T .Lang "map.for_q"}} "{{.Query}}"{{end}}.</p>
-      <span>{{T .Lang "map.query_failed"}} <a href="/admin/map" class="hover:underline">{{T .Lang "map.clear_it"}}</a>. {{T .Lang "map.details_log"}}</span>
+      <p>{{T $.Lang "map.load_err"}}{{if .Query}} {{T $.Lang "map.for_q"}} "{{.Query}}"{{end}}.</p>
+      <span>{{T $.Lang "map.query_failed"}} <a href="/admin/map" class="hover:underline">{{T $.Lang "map.clear_it"}}</a>. {{T $.Lang "map.details_log"}}</span>
       {{else if .Query}}
-      <p>{{T .Lang "map.no_match"}} "{{.Query}}".</p>
-      <span><a href="/admin/map" class="hover:underline">{{T .Lang "map.clear_search_link"}}</a> {{T .Lang "map.see_all"}}</span>
+      <p>{{T $.Lang "map.no_match"}} "{{.Query}}".</p>
+      <span><a href="/admin/map" class="hover:underline">{{T $.Lang "map.clear_search_link"}}</a> {{T $.Lang "map.see_all"}}</span>
       {{else}}
-      <p>{{T .Lang "map.no_topology"}}</p>
-      <span>{{T .Lang "map.no_topology_hint"}}</span>
+      <p>{{T $.Lang "map.no_topology"}}</p>
+      <span>{{T $.Lang "map.no_topology_hint"}}</span>
       {{end}}
     </div>
     {{end}}
@@ -214,17 +214,17 @@
       <div class="px-5 py-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
-            <h2 class="t-h3">{{T .Lang "map.legend_title"}}</h2>
+            <h2 class="t-h3">{{T $.Lang "map.legend_title"}}</h2>
           </div>
           <div class="flex flex-wrap gap-2">
             <span class="r-pill r-pill-neutral">{{if gt .TotalPages 1}}page {{.Page}} of {{.TotalPages}} &middot; {{end}}{{.Matching}} {{if .Query}}matching {{end}}clients</span>
           </div>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
-          <span class="r-pill r-pill-success">{{T .Lang "map.leg_ok"}}</span>
-          <span class="r-pill r-pill-warning">{{T .Lang "map.leg_warn"}}</span>
-          <span class="r-pill r-pill-danger">{{T .Lang "map.leg_err"}}</span>
-          <span class="r-pill r-pill-neutral">{{T .Lang "map.leg_off"}}</span>
+          <span class="r-pill r-pill-success">{{T $.Lang "map.leg_ok"}}</span>
+          <span class="r-pill r-pill-warning">{{T $.Lang "map.leg_warn"}}</span>
+          <span class="r-pill r-pill-danger">{{T $.Lang "map.leg_err"}}</span>
+          <span class="r-pill r-pill-neutral">{{T $.Lang "map.leg_off"}}</span>
         </div>
       </div>
 
@@ -242,11 +242,11 @@
             <div class="grid w-full grid-cols-3 gap-2 text-center sm:w-auto sm:min-w-[17rem]">
               <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2))">
                 <p class="font-mono tabular-nums" style="color:rgb(var(--text))">{{.ServiceCount}}</p>
-                <p class="t-caption">{{T .Lang "map.cap_services"}}</p>
+                <p class="t-caption">{{T $.Lang "map.cap_services"}}</p>
               </div>
               <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2))">
                 <p class="font-mono tabular-nums" style="color:rgb(var(--text))">{{.RouteCount}}</p>
-                <p class="t-caption">{{T .Lang "map.cap_routes"}}</p>
+                <p class="t-caption">{{T $.Lang "map.cap_routes"}}</p>
               </div>
               <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2))">
                 <p class="font-mono tabular-nums" style="color:rgb(var(--text))">{{.TunnelCount}}</p>
@@ -294,13 +294,13 @@
                       {{if .WGPeerID}}
                       <p class="mt-1 min-w-0 break-words t-caption">via WG <span class="font-medium">{{.WGPeerName}}</span> <span class="font-mono">{{.WGPeerIP}}</span></p>
                       {{else}}
-                      <p class="mt-1 t-caption">{{T .Lang "map.direct_node"}}</p>
+                      <p class="mt-1 t-caption">{{T $.Lang "map.direct_node"}}</p>
                       {{end}}
                     </div>
                   </div>
                   <!-- Mobile overflow menu for row actions -->
                   <div class="mt-2 flex items-center justify-end sm:hidden">
-                    <button type="button" class="hpg-act-toggle" aria-label="{{T .Lang "map.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="map-act-{{.ID}}">{{icon "more"}}</button>
+                    <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "map.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="map-act-{{.ID}}">{{icon "more"}}</button>
                     <div id="map-act-{{.ID}}" class="hpg-act-menu" role="menu">
                       <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" role="menuitem" class="hpg-act-item">{{if $.ReadOnly}}{{T $.Lang "map.access_logs"}}{{else}}{{T $.Lang "map.edit_host"}}{{end}}</a>
                       {{if $.Can "/admin/nodes"}}<a href="/admin/nodes/{{.NodeID}}" role="menuitem" class="hpg-act-item">{{T $.Lang "map.view_node"}}</a>{{end}}
@@ -310,23 +310,23 @@
                 </div>
                 {{else}}
                 <div class="px-3 py-6 text-center">
-                  <p class="t-small font-medium">{{T .Lang "map.no_routes"}}</p>
-                  <p class="mt-1 t-caption">{{T .Lang "map.add_host_hint"}}</p>
+                  <p class="t-small font-medium">{{T $.Lang "map.no_routes"}}</p>
+                  <p class="mt-1 t-caption">{{T $.Lang "map.add_host_hint"}}</p>
                 </div>
                 {{end}}
               </div>
             </div>
             {{else}}
             <div class="rounded-xl border border-dashed px-4 py-8 text-center" style="border-color:rgb(var(--border))">
-              <p class="t-small font-medium">{{T .Lang "map.no_services_client"}}</p>
-              <p class="mt-1 t-caption">{{T .Lang "map.services_soon"}}</p>
+              <p class="t-small font-medium">{{T $.Lang "map.no_services_client"}}</p>
+              <p class="mt-1 t-caption">{{T $.Lang "map.services_soon"}}</p>
             </div>
             {{end}}
           </div>
 
           {{if .Tunnels}}
           <div class="mt-4">
-            <p class="r-label mb-2">{{T .Lang "map.visible_peers"}}</p>
+            <p class="r-label mb-2">{{T $.Lang "map.visible_peers"}}</p>
             <div class="flex flex-wrap gap-2">
               {{range .Tunnels}}
               <span class="group inline-flex max-w-full cursor-default flex-col gap-0.5 rounded-xl px-3 py-1.5 t-small transition-shadow" style="background:rgb(var(--success)/.10);color:rgb(var(--success));border:1px solid rgb(var(--success)/.25)">
@@ -337,8 +337,8 @@
                 </span>
                 <span class="flex flex-wrap items-center gap-2 pl-3 t-caption opacity-75">
                   <span class="min-w-0 truncate">{{.NodeName}}</span>
-                  {{if .LastHandshakeAt}}<span title="{{T .Lang "map.last_handshake"}}">{{.LastHandshakeAt}}</span>{{end}}
-                  {{if .KeyAgeHuman}}<span title="{{T .Lang "map.key_age"}}" class="font-mono">key {{.KeyAgeHuman}}</span>{{end}}
+                  {{if .LastHandshakeAt}}<span title="{{T $.Lang "map.last_handshake"}}">{{.LastHandshakeAt}}</span>{{end}}
+                  {{if .KeyAgeHuman}}<span title="{{T $.Lang "map.key_age"}}" class="font-mono">key {{.KeyAgeHuman}}</span>{{end}}
                 </span>
               </span>
               {{end}}
@@ -348,8 +348,8 @@
         </article>
         {{else}}
         <div class="px-5 py-16 text-center">
-          <p class="t-body font-medium">{{T .Lang "map.no_data"}}</p>
-          <p class="mx-auto mt-1 max-w-md t-small">{{if .Query}}{{T .Lang "list.no_match_hint"}}{{else if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
+          <p class="t-body font-medium">{{T $.Lang "map.no_data"}}</p>
+          <p class="mx-auto mt-1 max-w-md t-small">{{if .Query}}{{T $.Lang "list.no_match_hint"}}{{else if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
         </div>
         {{end}}
       </div>
@@ -360,9 +360,9 @@
         <div class="px-5 py-4">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <h2 class="t-h3">{{T .Lang "map.fleet_edge"}}</h2>
+              <h2 class="t-h3">{{T $.Lang "map.fleet_edge"}}</h2>
             </div>
-            {{if and (not .ScopeLimited) (gt .Counts.Nodes .Limits.Nodes)}}<span class="r-pill r-pill-warning shrink-0">{{T .Lang "map.clipped"}}</span>{{end}}
+            {{if and (not .ScopeLimited) (gt .Counts.Nodes .Limits.Nodes)}}<span class="r-pill r-pill-warning shrink-0">{{T $.Lang "map.clipped"}}</span>{{end}}
           </div>
         </div>
         <div>
@@ -378,12 +378,12 @@
             <div class="mt-3 grid grid-cols-2 gap-2">
               {{if not $.ScopeLimited}}
               <div class="rounded-lg px-2.5 py-2" style="background:rgb(var(--surface-2))">
-                <p class="t-caption">{{T .Lang "map.route_load"}}</p>
+                <p class="t-caption">{{T $.Lang "map.route_load"}}</p>
                 <p class="font-mono tabular-nums t-small" style="color:rgb(var(--text))">{{.CurrentRoutes}}/{{.MaxRoutes}}</p>
               </div>
               {{end}}
               <div class="rounded-lg px-2.5 py-2" style="background:rgb(var(--surface-2))">
-                <p class="t-caption">{{T .Lang "map.visible_here"}}</p>
+                <p class="t-caption">{{T $.Lang "map.visible_here"}}</p>
                 <p class="font-mono tabular-nums t-small" style="color:rgb(var(--text))">{{.RoutesShown}}R / {{.TunnelsShown}}WG</p>
               </div>
             </div>
@@ -391,14 +391,14 @@
             {{if .TunnelEnabled}}
             <div class="mt-3 rounded-lg px-3 py-2 t-small" style="background:rgb(var(--success)/.10);color:rgb(var(--success));border:1px solid rgb(var(--success)/.25)">
               <div class="flex min-w-0 items-center justify-between gap-2">
-                <span class="font-medium">{{T .Lang "map.wg_enabled"}}</span>
+                <span class="font-medium">{{T $.Lang "map.wg_enabled"}}</span>
                 {{if .WGIP}}<span class="shrink-0 font-mono tabular-nums">{{.WGIP}}</span>{{end}}
               </div>
               {{if .TunnelSubnet}}<p class="mt-1 break-all font-mono opacity-80">{{.TunnelSubnet}}</p>{{end}}
               {{if .TunnelMTU.Valid}}<p class="mt-1 t-caption opacity-70">MTU {{.TunnelMTU.Int32}}</p>{{end}}
             </div>
             {{else}}
-            <div class="mt-3 rounded-lg px-3 py-2 t-caption" style="background:rgb(var(--surface-2))">{{T .Lang "map.wg_disabled"}}</div>
+            <div class="mt-3 rounded-lg px-3 py-2 t-caption" style="background:rgb(var(--surface-2))">{{T $.Lang "map.wg_disabled"}}</div>
             {{end}}
             {{end}}
             {{if .Tunnels}}
@@ -421,22 +421,22 @@
               {{end}}
             </div>
             {{else if .TunnelEnabled}}
-            <div class="mt-3 rounded-lg border border-dashed px-3 py-4 text-center t-caption" style="border-color:rgb(var(--border))">{{T .Lang "map.no_wg_node"}}</div>
+            <div class="mt-3 rounded-lg border border-dashed px-3 py-4 text-center t-caption" style="border-color:rgb(var(--border))">{{T $.Lang "map.no_wg_node"}}</div>
             {{end}}
           </div>
           {{else}}
           <div class="px-5 py-10 text-center">
-            <p class="t-small font-medium">{{T .Lang "map.no_nodes"}}</p>
-            <p class="mt-1 t-caption">{{T .Lang "map.nodes_hint"}}</p>
+            <p class="t-small font-medium">{{T $.Lang "map.no_nodes"}}</p>
+            <p class="mt-1 t-caption">{{T $.Lang "map.nodes_hint"}}</p>
           </div>
           {{end}}
         </div>
       </section>
 
       <section class="r-card t-caption">
-        <p class="r-stat-label mb-2">{{T .Lang "map.limits"}}</p>
-        <p>{{T .Lang "map.showing"}} {{.Limits.Clients}} {{T .Lang "map.clients_w"}} {{.Limits.Services}} {{T .Lang "map.services_w"}} {{.Limits.Routes}} {{T .Lang "map.routes_w"}} {{.Limits.Nodes}} {{T .Lang "map.nodes_w"}} {{.Limits.Tunnels}} {{T .Lang "map.tunnels_w"}}</p>
-        <p class="mt-2">{{T .Lang "map.summary_pre"}}{{if .ScopeLimited}} {{T .Lang "map.after_scoping"}}{{end}}.</p>
+        <p class="r-stat-label mb-2">{{T $.Lang "map.limits"}}</p>
+        <p>{{T $.Lang "map.showing"}} {{.Limits.Clients}} {{T $.Lang "map.clients_w"}} {{.Limits.Services}} {{T $.Lang "map.services_w"}} {{.Limits.Routes}} {{T $.Lang "map.routes_w"}} {{.Limits.Nodes}} {{T $.Lang "map.nodes_w"}} {{.Limits.Tunnels}} {{T $.Lang "map.tunnels_w"}}</p>
+        <p class="mt-2">{{T $.Lang "map.summary_pre"}}{{if .ScopeLimited}} {{T $.Lang "map.after_scoping"}}{{end}}.</p>
       </section>
     </aside>
   </div>
