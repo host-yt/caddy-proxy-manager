@@ -78,6 +78,8 @@ const (
 	ReasonExpired       = "certificate expired"
 	ReasonNotYetValid   = "certificate not yet valid"
 	ReasonManualExpired = "manual certificate expired"
+	// ReasonRenewalOverdue goes with status issued: still served, not renewed.
+	ReasonRenewalOverdue = "certificate renewal overdue"
 )
 
 // CertFingerprint is the certificate id used everywhere: hex SHA-256 of the
@@ -197,6 +199,14 @@ func certStatus(obs certObservation, pendingSince, now time.Time) (string, time.
 		return CertFailed, pendingSince
 	}
 	return CertPending, pendingSince
+}
+
+// renewalOverdue reports a served cert with under 1/6 of its lifetime left.
+// Caddy renews at 1/3, so by then renewal has been failing for a while.
+// Lifetimes under a week are skipped: the 6h recheck is too coarse for them.
+func renewalOverdue(notBefore, notAfter, now time.Time) bool {
+	life := notAfter.Sub(notBefore)
+	return life >= 7*24*time.Hour && notAfter.Sub(now) < life/6
 }
 
 // certNextCheck is when a route is probed again: issued every 6h, otherwise
@@ -342,6 +352,9 @@ func (s *Service) probeAndStore(ctx context.Context, t certProbeTarget) certObse
 	var lastErr, reason, psArg any
 	if obs.err != nil {
 		lastErr, reason = truncErr(obs.err), obs.reason
+	} else if obs.leaf != nil && renewalOverdue(obs.leaf.NotBefore, obs.leaf.NotAfter, now) {
+		reason = ReasonRenewalOverdue
+		lastErr = ReasonRenewalOverdue + ": expires " + obs.leaf.NotAfter.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	if !ps.IsZero() {
 		psArg = ps.UTC()

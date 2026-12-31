@@ -12,7 +12,6 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
-	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // Branding (panel logo / brand name / favicon / tagline) is stored in
@@ -258,26 +257,26 @@ func (h *AdminHandlers) BrandingSave(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	for _, kv := range []struct{ k, v string }{
-		{"branding.brand_name", name},
-		{"branding.tagline", tagline},
-		{"branding.logo_url_light", logoLight},
-		{"branding.logo_url_dark", logoDark},
-		{"branding.logo_url", logoLight}, // keep legacy key in sync for old readers
-		{"branding.favicon_url", favURL},
-		{"branding.error_logo_url", errLogo},
-		{"branding.error_logo_link", errLogoLink},
-		{"branding.error_bg_color", errBg},
-		{"geoblock.action", gbAction},
-		{"geoblock.redirect_url", gbRedirect},
-		{"geoblock.title", gbTitle},
-		{"geoblock.message", gbMessage},
-		{"geoblock.logo_url", gbLogo},
-		{"geoblock.bg_color", gbBg},
-	} {
-		if _, err := db.ExecContext(ctx, store.UpsertSettingSQL(), kv.k, kv.v, 0); err != nil {
-			h.Logger.Warn("branding save", "key", kv.k, "err", err)
-		}
+	if err := h.saveSettings(ctx, db, map[string]string{
+		"branding.brand_name":      name,
+		"branding.tagline":         tagline,
+		"branding.logo_url_light":  logoLight,
+		"branding.logo_url_dark":   logoDark,
+		"branding.logo_url":        logoLight, // keep legacy key in sync for old readers
+		"branding.favicon_url":     favURL,
+		"branding.error_logo_url":  errLogo,
+		"branding.error_logo_link": errLogoLink,
+		"branding.error_bg_color":  errBg,
+		"geoblock.action":          gbAction,
+		"geoblock.redirect_url":    gbRedirect,
+		"geoblock.title":           gbTitle,
+		"geoblock.message":         gbMessage,
+		"geoblock.logo_url":        gbLogo,
+		"geoblock.bg_color":        gbBg,
+	}, false); err != nil {
+		h.Logger.Warn("branding save", "err", err)
+		redirectWithFlash(w, r, "/admin/settings", "", "Could not save branding.")
+		return
 	}
 	invalidateBranding()
 	// Error-page branding and the geo-block default are baked into generated

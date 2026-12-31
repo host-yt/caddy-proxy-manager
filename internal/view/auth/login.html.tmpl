@@ -3,118 +3,111 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in - {{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</title>
+<title>{{T $.Lang "login.title"}} - {{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
 {{if .Brand.FaviconURL}}<link rel="icon" href="{{.Brand.FaviconURL}}">{{end}}
 {{template "captchaScripts" .}}
 </head>
-<body style="background:rgb(var(--bg));color:rgb(var(--text))" class="min-h-screen flex items-center justify-center p-4">
-<div class="w-full max-w-sm mx-auto">
+<body class="r-auth">
+<main class="r-auth-col">
 
-  <header class="text-center mb-6">
-    {{if .Brand.LogoURLLight}}<img src="{{.Brand.LogoURLLight}}" alt="" class="h-12 mx-auto mb-3 dark:hidden">{{end}}
-    {{if .Brand.LogoURLDark}}<img src="{{.Brand.LogoURLDark}}" alt="" class="h-12 mx-auto mb-3 hidden dark:inline-block">{{end}}
-    <h1 class="t-h2">{{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</h1>
-    {{if .Brand.Tagline}}<p class="t-caption mt-1" style="color:rgb(var(--muted))">{{.Brand.Tagline}}</p>{{end}}
-    <p class="t-small mt-1" style="color:rgb(var(--muted))">Sign in to your account</p>
-  </header>
+  {{template "authBrand" .}}
 
-  <div class="r-card">
+  <div class="r-card r-auth-card">
+    <div class="r-auth-head">
+      <h1 class="r-auth-title">{{T $.Lang "auth.login.heading"}}</h1>
+    </div>
     {{if .Flash}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--success)/.12);border:1px solid rgb(var(--success)/.3);color:rgb(var(--success))">{{.Flash}}</div>
+    <div class="r-callout r-callout-success block" role="status">{{.Flash}}</div>
     {{end}}
     {{if .Error}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
+    <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
     {{end}}
     {{if .PasskeyRecovery}}
-    <p class="t-small mb-4"><a href="/auth/forgot" class="underline">Reset your password to recover access</a>.
-      This removes passkeys and linked sign-ins and revokes sessions and API keys. Sign in again and enroll a new factor.</p>
+    <p class="r-callout r-callout-warning block"><a href="/auth/forgot" class="underline">{{T $.Lang "auth.login.reset_link"}}</a>.
+      {{T $.Lang "auth.login.passkey_note"}}</p>
     {{end}}
 
     {{if .PasswordLoginDisabled}}
-    <p class="t-small mb-4" style="color:rgb(var(--muted))">Use SSO to sign in. Password sign-in is available only to admins.</p>
+    <p class="r-callout r-callout-info block">{{T $.Lang "auth.login.sso_only"}}</p>
     <details class="mb-4"{{if .Error}} open{{end}}>
-      <summary class="t-small cursor-pointer mb-3">Admin password sign-in</summary>
+      <summary class="t-small cursor-pointer mb-3">{{T $.Lang "auth.login.admin_password"}}</summary>
     {{end}}
-    <form method="POST" action="/auth/login" id="login-form" class="space-y-4">
+    <form method="POST" action="/auth/login" id="login-form" class="r-auth-form">
       <input type="hidden" name="csrf_token" value="{{.LoginCSRF}}">
       <div id="stage-email">
-        <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Email</label>
+        <label class="r-label mb-1.5">{{T $.Lang "login.email"}}</label>
         <input name="email" id="login-email" value="{{.Email}}" type="email" required{{if not .PasswordLoginDisabled}} autofocus{{end}} autocomplete="username"
                class="r-input w-full">
-        <button type="button" id="stage-email-next" class="r-btn-primary w-full mt-3 cursor-pointer">
-          Next
+        <button type="button" id="stage-email-next" class="r-btn-primary r-auth-btn mt-4">
+          {{T $.Lang "auth.login.next"}}
         </button>
       </div>
 
-      <div id="stage-password" class="hidden space-y-3">
-        <div class="flex items-center justify-between t-caption" style="color:rgb(var(--muted))">
+      <div id="stage-password" class="hidden space-y-4">
+        <div class="flex items-center justify-between gap-3 t-small" style="color:rgb(var(--muted))">
           <span id="login-email-display" class="truncate"></span>
-          <button type="button" id="stage-email-back" class="cursor-pointer hover:underline" style="color:rgb(var(--accent))">change</button>
+          <button type="button" id="stage-email-back" class="r-auth-link cursor-pointer">{{T $.Lang "auth.login.change"}}</button>
         </div>
         <div>
-          <label class="flex items-center justify-between t-caption font-medium mb-1" style="color:rgb(var(--text))">
-            <span>Password</span>
-            <a href="/auth/forgot" class="t-caption hover:underline" style="color:rgb(var(--accent))">Forgot?</a>
+          <label class="r-label mb-1.5 !flex items-center justify-between">
+            <span>{{T $.Lang "login.password"}}</span>
+            <a href="/auth/forgot" class="r-auth-link">{{T $.Lang "auth.login.forgot_short"}}</a>
           </label>
           <input name="password" id="login-password" type="password" required autocomplete="current-password"
                  class="r-input w-full">
         </div>
         {{template "captchaWidget" .}}
-        <button class="r-btn-primary w-full cursor-pointer">Sign in</button>
+        <button class="r-btn-primary r-auth-btn">{{T $.Lang "login.submit"}}</button>
       </div>
     </form>
     {{if .PasswordLoginDisabled}}</details>{{end}}
 
     {{if or .OIDCEnabled .PasskeyEnabled .GitHubEnabled .GoogleEnabled}}
     {{if not .PasswordLoginDisabled}}
-    <div class="my-4 flex items-center gap-2 t-caption" style="color:rgb(var(--muted))">
-      <span class="flex-1 border-t" style="border-color:rgb(var(--border))"></span>
-      <span>or</span>
-      <span class="flex-1 border-t" style="border-color:rgb(var(--border))"></span>
-    </div>
+    <div class="r-auth-or">{{T $.Lang "auth.login.or"}}</div>
     {{end}}
     {{end}}
 
+    <div class="r-auth-providers">
     {{if .PasskeyEnabled}}
-    <button type="button" id="passkey-login-btn" class="r-btn-secondary w-full mb-3 cursor-pointer">
-      <span class="inline-flex items-center justify-center gap-2">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a3 3 0 11-6 0 3 3 0 016 0zM12 14c-3 0-5 1.5-5 3.5V20h10v-2.5C17 15.5 15 14 12 14z"/></svg>
-        {{if .PasskeyRequest}}Continue with your passkey or security key{{else}}Sign in with a passkey{{end}}
-      </span>
+    <button type="button" id="passkey-login-btn" class="r-btn-secondary r-auth-btn">
+      {{icon "key"}}
+      <span>{{if .PasskeyRequest}}{{T $.Lang "auth.login.passkey_continue"}}{{else}}{{T $.Lang "auth.login.passkey_signin"}}{{end}}</span>
     </button>
-    <p id="passkey-err" role="alert" class="t-caption mb-3 hidden" style="color:rgb(var(--danger))"></p>
+    <p id="passkey-err" role="alert" class="t-small hidden" style="color:rgb(var(--danger))"></p>
     {{if .PasskeyRequest}}
-    <a id="passkey-restart" href="/auth/login" class="t-small underline" hidden>Restart sign-in</a>
+    <a id="passkey-restart" href="/auth/login" class="t-small underline" hidden>{{T $.Lang "auth.login.restart"}}</a>
     {{end}}
     {{end}}
 
     {{if .OIDCEnabled}}
-    <a href="/auth/oidc/start" class="r-btn-secondary w-full flex items-center justify-center gap-2 mb-3">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-      Sign in with {{.OIDCProviderName}}
+    <a href="/auth/oidc/start" class="r-btn-secondary r-auth-btn">
+      {{icon "shield"}}
+      {{T $.Lang "auth.login.sign_in_with"}} {{.OIDCProviderName}}
     </a>
     {{end}}
 
     {{if .GitHubEnabled}}
-    <a href="/auth/github/start" class="r-btn-secondary w-full flex items-center justify-center gap-2 mb-3">
+    <a href="/auth/github/start" class="r-btn-secondary r-auth-btn">
       <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
-      Sign in with GitHub
+      {{T $.Lang "auth.login.github"}}
     </a>
     {{end}}
 
     {{if .GoogleEnabled}}
-    <a href="/auth/google/start" class="r-btn-secondary w-full flex items-center justify-center gap-2 mb-3">
+    <a href="/auth/google/start" class="r-btn-secondary r-auth-btn">
       <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-      Sign in with Google
+      {{T $.Lang "auth.login.google"}}
     </a>
     {{end}}
-    <p class="t-small text-center mt-3"><a href="/auth/forgot?verify=1" class="hover:underline" style="color:rgb(var(--accent))">Request a new verification link</a></p>
+    </div>
+    <p class="r-auth-foot"><a href="/auth/forgot?verify=1" class="r-auth-link">{{T $.Lang "auth.login.new_verify"}}</a></p>
   </div>
 
-</div>
+</main>
 
 <script nonce="{{.CSPNonce}}">
 (function(){
@@ -216,7 +209,7 @@
     Promise.resolve({{.PasskeyRequest}})
     {{else}}
     postPasskey('/auth/passkey/login/begin')
-      .then(function(r){ if (!r.ok) throw new Error('begin failed'); return r.json(); })
+      .then(function(r){ if (!r.ok) throw new Error('{{T $.Lang "auth.login.begin_failed"}}'); return r.json(); })
     {{end}}
       .then(function(opts){
         return navigator.credentials.get({ publicKey: reviveOpts(opts) });
@@ -227,12 +220,12 @@
         return postPasskey('/auth/passkey/login/finish', body);
       })
       .then(function(r){
-        if (!r.ok) return r.text().then(function(t){ throw new Error(t || 'verification failed'); });
+        if (!r.ok) return r.text().then(function(t){ throw new Error(t || '{{T $.Lang "auth.login.verify_failed"}}'); });
         return r.json();
       })
       .then(function(j){ window.location.href = j.redirect || '/'; })
       .catch(function(e){
-        showErr('Passkey login failed: ' + (e.message || e));
+        showErr('{{T $.Lang "auth.login.passkey_failed"}}' + (e.message || e));
         // A submitted challenge is single-use, even if the response was lost.
         if (restart && submitted) {
           restart.hidden = false;
@@ -259,3 +252,12 @@
   {{if eq .CaptchaProvider "hcaptcha"}}<div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div>{{end}}
   {{if eq .CaptchaProvider "recaptcha"}}<div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div>{{end}}
 {{end}}{{end}}
+
+{{define "authBrand"}}<header class="r-auth-brand">
+    {{if .Brand.LogoURLLight}}<img src="{{.Brand.LogoURLLight}}" alt="" class="h-12 dark:hidden">{{end}}
+    {{if .Brand.LogoURLDark}}<img src="{{.Brand.LogoURLDark}}" alt="" class="h-12 hidden dark:inline-block">{{end}}
+    {{if not (or .Brand.LogoURLLight .Brand.LogoURLDark)}}{{template "authMark" "layers"}}{{end}}
+    <p class="t-h3">{{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</p>
+    {{if .Brand.Tagline}}<p class="t-caption" style="color:rgb(var(--muted))">{{.Brand.Tagline}}</p>{{end}}
+  </header>{{end}}
+{{define "authMark"}}<span class="icon-chip">{{icon .}}</span>{{end}}

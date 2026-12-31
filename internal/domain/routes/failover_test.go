@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -93,6 +94,141 @@ func TestHealthProbeRestoresMissingFailoverStandby(t *testing.T) {
 	}
 	if built, _, err := svc.buildRoutesForNode(t.Context(), secondary); err != nil || len(built) != 1 || built[0].TargetRejected {
 		t.Fatalf("standby routes=%d err=%v", len(built), err)
+	}
+}
+
+func TestAutoFailover_ActiveActiveKeepsTheDownMember(t *testing.T) {
+	db := newPushTestDB(t)
+	anchor := seedCapacityFixture(t, db, 5)
+	if _, err := db.Exec("UPDATE node_groups SET mode='active_active'"); err != nil {
+		t.Fatal(err)
+	}
+	dead, live := newRecordingNode(t), newRecordingNode(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", dead.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, is_enabled, health_status, approved_at)
+		VALUES ('peer', ?, 1, 5, 1, 'healthy', CURRENT_TIMESTAMP)`, live.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := res.LastInsertId()
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx(), AutoFailoverEnabled: true}
+	if _, err := svc.Create(t.Context(), 0, CreateInput{
+		ServiceID: 1, Domain: "app.example", UpstreamPort: 10001, Disabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"UPDATE routes SET domain_verified=1, status='active'",
+		fmt.Sprintf("INSERT OR IGNORE INTO route_node_assignments (route_id, node_id) SELECT id, %d FROM routes", anchor),
+		fmt.Sprintf("INSERT OR IGNORE INTO route_node_assignments (route_id, node_id) SELECT id, %d FROM routes", peer),
+		"UPDATE caddy_nodes SET current_routes=1",
+		fmt.Sprintf("UPDATE caddy_nodes SET health_status='down', last_seen_at=datetime('now','-1 hour') WHERE id=%d", anchor),
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.AutoFailover(t.Context())
+	var home int64
+	var copies, slots int
+	if err := db.QueryRow(`SELECT (SELECT caddy_node_id FROM routes LIMIT 1),
+		(SELECT COUNT(*) FROM route_node_assignments), (SELECT SUM(current_routes) FROM caddy_nodes)`).Scan(&home, &copies, &slots); err != nil {
+		t.Fatal(err)
+	}
+	if home != peer || copies != 2 || slots != 2 {
+		t.Fatalf("home=%d copies=%d slots=%d, want home=%d copies=2 slots=2", home, copies, slots, peer)
+	}
+	if built, _, err := svc.buildRoutesForNode(t.Context(), anchor); err != nil || len(built) != 1 {
+		t.Fatalf("returning member routes=%d err=%v", len(built), err)
+	}
+}
+
+// A node restarted between two probes is never seen down, only empty.
+func TestHealthProbeResyncsAQuicklyRestartedNode(t *testing.T) {
+	db := newPushTestDB(t)
+	node := seedCapacityFixture(t, db, 2)
+	var live atomic.Value
+	live.Store(`{"@id":"route_1"}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, live.Load().(string))
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	svc.HealthProbe(t.Context())
+	if _, pending := readPending(t, db, node); pending {
+		t.Fatal("push queued for an untouched node")
+	}
+	live.Store(`{}`)
+	svc.HealthProbe(t.Context())
+	// The background context is cancelled, so the queued push stays visible.
+	for range 100 {
+		if _, pending := readPending(t, db, node); pending {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no resync after the config was lost")
+}
+
+func TestHealthProbeFillsANewActiveActivePeer(t *testing.T) {
+	db := newPushTestDB(t)
+	anchor := seedCapacityFixture(t, db, 2)
+	first, joined := newRecordingNode(t), newRecordingNode(t)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", first.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	if _, err := svc.Create(t.Context(), 0, CreateInput{
+		ServiceID: 1, Domain: "app.example", UpstreamPort: 10001, Disabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO caddy_nodes (name, api_url, node_group_id, max_routes, is_enabled, health_status, approved_at)
+		VALUES ('joined', ?, 1, 2, 1, 'healthy', CURRENT_TIMESTAMP)`, joined.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := res.LastInsertId()
+	for _, q := range []string{
+		"UPDATE node_groups SET mode='active_active'",
+		"UPDATE routes SET domain_verified=1, status='active'",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		svc.HealthProbe(t.Context())
+		var copies, slots int
+		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM route_node_assignments WHERE node_id IN (?, ?)),
+			current_routes FROM caddy_nodes WHERE id=?`, anchor, peer, peer).Scan(&copies, &slots); err != nil || copies != 2 || slots != 1 {
+			t.Fatalf("copies=%d peer slots=%d err=%v", copies, slots, err)
+		}
+	}
+	if built, _, err := svc.buildRoutesForNode(t.Context(), peer); err != nil || len(built) != 1 || built[0].TargetRejected {
+		t.Fatalf("peer routes=%d err=%v", len(built), err)
+	}
+}
+
+func TestHealthProbeResyncsAnEmptyNodeOnFirstSight(t *testing.T) {
+	db := newPushTestDB(t)
+	node := seedCapacityFixture(t, db, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?, current_routes=1", srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	svc.HealthProbe(t.Context())
+	if _, pending := readPending(t, db, node); !pending {
+		t.Fatal("no resync for an empty node that should hold routes")
 	}
 }
 

@@ -1,134 +1,134 @@
 {{define "client_tunnels"}}
-<div class="space-y-5">
-  <section class="r-card overflow-hidden relative">
-    <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-sky-500 to-emerald-500"></div>
-    <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-2">
-      <div class="min-w-0">
-        <p class="t-eyebrow">WireGuard</p>
-        <h2 class="text-xl font-semibold tracking-tight" style="color:rgb(var(--text))">Private network tunnels</h2>
-        <p class="mt-2 text-sm leading-6 max-w-2xl" style="color:rgb(var(--muted))">Give Caddy a private path to a backend when public inbound ports are closed or the service should stay internal.</p>
-      </div>
-      {{if .Nodes}}
-      <button type="button" data-open-client-tunnel class="r-btn-primary inline-flex items-center justify-center px-4 py-2.5 rounded-lg text-sm font-medium shadow-sm">New tunnel</button>
-      {{end}}
-    </div>
-  </section>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "clientui.tunnels.title"}}</h1>
+    <p>{{T $.Lang "clientui.tunnels.intro"}}</p>
+  </div>
+  {{if .Nodes}}
+  <div class="r-page-actions">
+    <button type="button" data-open-client-tunnel class="r-btn-primary">{{icon "plus"}}{{T $.Lang "clientui.tunnels.new_btn"}}</button>
+  </div>
+  {{end}}
+</div>
 
+<div class="r-stack">
   {{if .NewTunnel}}
-  <section class="r-card space-y-3" style="border-color:rgb(var(--success)/.5)">
-    <div class="flex items-center gap-3">
-      <span class="icon-chip">
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
-      </span>
-      <div class="min-w-0">
-        <h3 class="font-semibold" style="color:rgb(var(--text))">Tunnel ready</h3>
-        <p class="text-xs" style="color:rgb(var(--muted))">Single-use installer, expires in 24h.</p>
-      </div>
+  <section class="r-card space-y-3">
+    <div class="r-callout r-callout-success">
+      {{icon "check-circle"}}
+      <span><strong>{{T $.Lang "clientui.tunnels.ready"}}</strong><br>{{T $.Lang "clientui.tunnels.ready_help"}}</span>
     </div>
-    <div class="flex flex-col sm:flex-row gap-2 items-stretch">
-      <code id="hpg-cln-cmd" class="flex-1 block bg-slate-950 text-emerald-200 font-mono text-xs p-3 rounded-lg break-all">{{.NewTunnel.InstallCommand}}</code>
-      <button type="button" data-copy-target="hpg-cln-cmd" class="r-btn-secondary px-3 rounded-lg text-xs font-medium">Copy</button>
+    <div class="flex flex-col items-stretch gap-2 sm:flex-row">
+      <code id="hpg-cln-cmd" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewTunnel.InstallCommand}}</code>
+      <button type="button" data-copy-target="hpg-cln-cmd" class="r-btn-secondary">{{T $.Lang "clientui.common.copy"}}</button>
     </div>
-    <p class="text-xs" style="color:rgb(var(--muted))">Paste this bootstrap token when the installer asks for it:</p>
-    <div class="flex flex-col sm:flex-row gap-2 items-stretch">
-      <code id="hpg-cln-token" class="flex-1 block bg-slate-950 text-emerald-200 font-mono text-xs p-3 rounded-lg break-all">{{.NewTunnel.Token}}</code>
-      <button type="button" data-copy-target="hpg-cln-token" class="r-btn-secondary px-3 rounded-lg text-xs font-medium">Copy</button>
+    <p class="t-small">{{T $.Lang "clientui.tunnels.token_help"}}</p>
+    <div class="flex flex-col items-stretch gap-2 sm:flex-row">
+      <code id="hpg-cln-token" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewTunnel.Token}}</code>
+      <button type="button" data-copy-target="hpg-cln-token" class="r-btn-secondary">{{T $.Lang "clientui.common.copy"}}</button>
     </div>
     <form method="POST" action="{{.NewTunnel.ConfURL}}">
       <input type="hidden" name="token" value="{{.NewTunnel.Token}}">
-      <button type="submit" class="text-xs underline cursor-pointer" style="color:rgb(var(--accent))">Or download the WireGuard .conf (uses up the token)</button>
+      <button type="submit" class="r-btn-ghost r-btn-sm">{{icon "download"}}{{T $.Lang "clientui.tunnels.download_conf"}}</button>
     </form>
   </section>
   {{end}}
 
-  <section class="r-card !p-0 overflow-hidden">
+  <section class="r-table-card">
+  {{if gt (len .Tunnels) 1}}
+  <div class="r-toolbar">
+    <label class="r-search">
+      <span class="sr-only">{{T $.Lang "portal.tunnels.filter"}}</span>
+      {{icon "search"}}
+      <input type="search" id="ctun-filter" data-filter-rows="#ctun-rows" data-filter-count="#ctun-filter-count" placeholder="{{T $.Lang "portal.tunnels.filter"}}" autocomplete="off" class="r-input">
+    </label>
+    <span class="r-toolbar-end t-caption tnum">{{T $.Lang "portal.shown"}} <span id="ctun-filter-count">{{len .Tunnels}}/{{len .Tunnels}}</span>
+    {{/* The handler lists at most 200 rows. */}}
+    {{if ge (len .Tunnels) 200}}<span>{{T $.Lang "portal.tunnels.cap"}}</span>{{end}}</span>
+  </div>
+  {{end}}
     <div class="overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead class="text-left t-eyebrow" style="background:rgb(var(--surface-2))">
+      <table class="r-table r-table-stack">
+        <thead>
           <tr>
-            <th class="px-4 py-3">Tunnel</th>
-            <th class="px-4 py-3">Node</th>
-            <th class="px-4 py-3">Private IP</th>
-            <th class="px-4 py-3">State</th>
-            <th class="px-4 py-3">Handshake</th>
-            <th class="px-4 py-3">Traffic</th>
-            <th class="px-4 py-3 text-right">Actions</th>
+            <th>{{T $.Lang "clientui.tunnels.col_tunnel"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_node"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_ip"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_state"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_handshake"}}</th>
+            <th>{{T $.Lang "clientui.tunnels.col_traffic"}}</th>
+            <th><span class="sr-only">{{T $.Lang "clientui.common.actions"}}</span></th>
           </tr>
         </thead>
-        <tbody class="divide-y" style="border-color:rgb(var(--border))">
+        <tbody id="ctun-rows">
         {{range .Tunnels}}
-          <tr class="hover:opacity-90 transition-colors">
-            <td class="px-4 py-3">
-              <div class="font-medium break-all" style="color:rgb(var(--text))">{{.Name}}</div>
-              {{if .PeerGroupID}}<span class="mt-1 r-pill r-pill-info font-mono">HA</span>{{end}}
+          <tr id="ctun-row-{{.ID}}" data-filter-text="{{.Name}} {{.NodeName}} {{.AssignedIP}} {{.Status}}{{if .Healthy}} connected{{else if eq .Status "active"}} stale{{end}}{{if .PeerGroupID}} HA{{end}}">
+            <td class="r-cell-main">
+              <span class="break-all font-medium">{{.Name}}</span>
+              {{if .PeerGroupID}}<span class="r-tag">HA</span>{{end}}
             </td>
-            <td class="px-4 py-3" style="color:rgb(var(--muted))"><span class="block max-w-[12rem] truncate" title="{{.NodeName}}">{{.NodeName}}</span></td>
-            <td class="px-4 py-3"><span class="r-pill r-pill-neutral font-mono">{{.AssignedIP}}</span></td>
-            <td class="px-4 py-3">
-              <div class="flex flex-wrap gap-1.5">
-                {{if eq .Status "active"}}<span class="r-pill r-pill-success">active</span>{{end}}
-                {{if eq .Status "pending"}}<span class="r-pill r-pill-warning">pending install</span>{{end}}
-                {{if eq .Status "revoked"}}<span class="r-pill r-pill-neutral">revoked</span>{{end}}
-                {{if .Healthy}}<span class="r-pill r-pill-success">connected</span>{{else if eq .Status "active"}}<span class="r-pill r-pill-warning">stale</span>{{end}}
-              </div>
-            </td>
-            <td class="px-4 py-3 text-xs font-mono" style="color:rgb(var(--muted))">{{.LastHandshake}}</td>
-            <td class="px-4 py-3 text-xs font-mono" style="color:rgb(var(--muted))">
-              <span class="flex flex-col gap-0.5 tabular-nums">
-                <span><span class="text-emerald-500">↓</span> {{.RxHuman}}</span>
-                <span><span class="text-sky-500">↑</span> {{.TxHuman}}</span>
+            <td data-label="Node"><span class="block max-w-[12rem] truncate" title="{{.NodeName}}">{{.NodeName}}</span></td>
+            <td data-label="Private IP"><span class="font-mono">{{.AssignedIP}}</span></td>
+            <td data-label="State">
+              <span class="flex flex-wrap gap-1.5">
+                {{if eq .Status "active"}}{{if .Healthy}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "connected"}}</span>{{else}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "stale"}}</span>{{end}}{{end}}
+                {{if eq .Status "pending"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "pending_install"}}</span>{{end}}
+                {{if eq .Status "revoked"}}<span class="r-pill r-pill-dot r-pill-neutral">{{state $.Lang "revoked"}}</span>{{end}}
+                {{if and .Healthy (ne .Status "active")}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "connected"}}</span>{{end}}
               </span>
             </td>
-            <td class="text-right whitespace-nowrap">
-              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01"/></svg>
-              </button>
+            <td class="font-mono t-caption" data-label="Handshake">{{.LastHandshake}}</td>
+            <td class="t-caption tnum" data-label="Traffic"><span>↓ {{.RxHuman}}<br>↑ {{.TxHuman}}</span></td>
+            <td class="r-cell-end">
+              <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "clientui.tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">{{icon "more"}}</button>
               <div id="ctun-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if ne .Status "revoked"}}
-                <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">Charts</button>
+                <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.charts"}}</button>
                 <form method="POST" action="/app/tunnels/{{.ID}}/reissue" class="contents" data-confirm="Get a new install link for {{.Name}}? Your keys stay the same.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">New install link</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.reissue"}}</button>
                 </form>
                 <form method="POST" action="/app/tunnels/{{.ID}}/revoke" class="contents" data-confirm="Revoke {{.Name}}? Your tunnel will stop within about 30 seconds.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Revoke</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "clientui.tunnels.revoke"}}</button>
                 </form>
                 {{end}}
               </div>
             </td>
           </tr>
-          <tr id="hpg-cln-bw-row-{{.ID}}" class="hidden">
-            <td colspan="7" class="px-4 py-4" style="background:rgb(var(--surface-2))">
-              <div class="flex items-center justify-between mb-3 gap-3">
-                <span class="text-xs font-medium" style="color:rgb(var(--text))">Bandwidth &middot; <span class="font-mono">{{.Name}}</span></span>
-                <div class="flex gap-1" data-cln-bw-periods="{{.ID}}">
-                  <button type="button" data-period="24h" class="hpg-cln-bw-btn px-2.5 py-1 rounded-md text-xs bg-[rgb(var(--accent))] text-white cursor-pointer transition">24h</button>
-                  <button type="button" data-period="7d"  class="hpg-cln-bw-btn px-2.5 py-1 rounded-md text-xs bg-white dark:bg-zinc-800 ring-1 ring-slate-200 dark:ring-zinc-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-zinc-700 cursor-pointer transition">7d</button>
-                  <button type="button" data-period="30d" class="hpg-cln-bw-btn px-2.5 py-1 rounded-md text-xs bg-white dark:bg-zinc-800 ring-1 ring-slate-200 dark:ring-zinc-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-zinc-700 cursor-pointer transition">30d</button>
+          <tr id="hpg-cln-bw-row-{{.ID}}" class="hidden" data-filter-with="ctun-row-{{.ID}}">
+            <td colspan="7" class="r-cell-full" style="background:rgb(var(--surface-2))">
+              <div class="p-4">
+              <div class="mb-3 flex items-center justify-between gap-3">
+                <span class="text-xs font-medium">{{T $.Lang "clientui.tunnels.bandwidth"}} &middot; <span class="font-mono">{{.Name}}</span></span>
+                <div class="r-segment" data-cln-bw-periods="{{.ID}}">
+                  <button type="button" data-period="24h" class="hpg-cln-bw-btn r-segment-item is-active">24h</button>
+                  <button type="button" data-period="7d" class="hpg-cln-bw-btn r-segment-item">7d</button>
+                  <button type="button" data-period="30d" class="hpg-cln-bw-btn r-segment-item">30d</button>
                 </div>
               </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <div class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mb-1">RX (received)</div>
+                  <div class="t-caption mb-1">{{T $.Lang "clientui.tunnels.rx"}}</div>
                   <canvas id="hpg-cln-bw-rx-{{.ID}}" height="100"></canvas>
                 </div>
                 <div>
-                  <div class="text-[11px] text-sky-600 dark:text-sky-400 font-medium mb-1">TX (transmitted)</div>
+                  <div class="t-caption mb-1">{{T $.Lang "clientui.tunnels.tx"}}</div>
                   <canvas id="hpg-cln-bw-tx-{{.ID}}" height="100"></canvas>
                 </div>
+              </div>
               </div>
             </td>
           </tr>
         {{else}}
           <tr>
-            <td colspan="7" class="px-4 py-14 text-center">
-              <div class="mx-auto h-12 w-12 rounded-2xl grid place-items-center" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">
-                <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <td colspan="7" class="r-cell-full">
+              <div class="r-empty">
+                <span class="r-empty-icon">{{icon "shield"}}</span>
+                <h2 class="t-h3">{{T $.Lang "clientui.tunnels.empty_title"}}</h2>
+                <p class="t-small">{{T $.Lang "clientui.tunnels.empty_text"}}</p>
+                {{if $.Nodes}}<button type="button" data-open-client-tunnel class="r-btn-primary">{{T $.Lang "clientui.tunnels.create_btn"}}</button>{{end}}
               </div>
-              <h3 class="mt-4 font-semibold" style="color:rgb(var(--text))">No private tunnels</h3>
-              <p class="mx-auto mt-1 max-w-md text-sm leading-6" style="color:rgb(var(--muted))">Create a tunnel for a backend that should stay private, then use the installer command on the server that needs to connect.</p>
-              {{if $.Nodes}}<button type="button" data-open-client-tunnel class="r-btn-primary mt-4 inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm">Create tunnel</button>{{end}}
             </td>
           </tr>
         {{end}}
@@ -138,27 +138,24 @@
   </section>
 </div>
 
-<div id="hpg-cln-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-  <form method="POST" action="/app/tunnels" class="r-card max-w-md w-full space-y-4">
+<div id="hpg-cln-modal" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
+  <form method="POST" action="/app/tunnels" class="r-dialog space-y-4" role="dialog" aria-modal="true" aria-labelledby="ctun-modal-title">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <div>
-      <p class="t-eyebrow">WireGuard</p>
-      <h3 class="font-semibold text-lg" style="color:rgb(var(--text))">New private tunnel</h3>
+    <h2 id="ctun-modal-title" class="t-h2">{{T $.Lang "clientui.tunnels.modal_title"}}</h2>
+    <div class="r-field">
+      <label for="ctun-name">{{T $.Lang "clientui.common.name"}}</label>
+      <input id="ctun-name" name="name" placeholder="prod-backend" required class="r-input">
     </div>
-    <div>
-      <label class="t-eyebrow block mb-1.5">Name</label>
-      <input name="name" placeholder="prod-backend" required class="w-full px-3 py-2 rounded-lg border-0 ring-1 focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none" style="background:rgb(var(--surface-2));border-color:rgb(var(--border))">
-    </div>
-    <div>
-      <label class="t-eyebrow block mb-1.5">Region / node</label>
-      <select name="node_id" required class="w-full px-3 py-2 rounded-lg border-0 ring-1 focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none" style="background:rgb(var(--surface-2));border-color:rgb(var(--border))">
-        <option value="">Select node</option>
+    <div class="r-field">
+      <label for="ctun-node">{{T $.Lang "clientui.tunnels.node_label"}}</label>
+      <select id="ctun-node" name="node_id" required class="r-select">
+        <option value="">{{T $.Lang "clientui.tunnels.select_node"}}</option>
         {{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
     </div>
     <div class="flex justify-end gap-2 pt-2">
-      <button type="button" data-close-client-tunnel class="r-btn-secondary px-3.5 py-2 rounded-lg text-sm font-medium">Cancel</button>
-      <button class="r-btn-primary px-4 py-2 rounded-lg text-sm font-medium">Create</button>
+      <button type="button" data-close-client-tunnel class="r-btn-ghost">{{T $.Lang "common.cancel"}}</button>
+      <button class="r-btn-primary">{{T $.Lang "clientui.common.create"}}</button>
     </div>
   </form>
 </div>
@@ -232,15 +229,7 @@
         var period = b.getAttribute('data-period');
         bar.querySelectorAll('.hpg-cln-bw-btn').forEach(function(x){
           var active = x === b;
-          x.classList.toggle('bg-[rgb(var(--accent))]', active);
-          x.classList.toggle('text-white', active);
-          x.classList.toggle('bg-white', !active);
-          x.classList.toggle('dark:bg-zinc-800', !active);
-          x.classList.toggle('ring-1', !active);
-          x.classList.toggle('ring-slate-200', !active);
-          x.classList.toggle('dark:ring-zinc-700', !active);
-          x.classList.toggle('text-slate-600', !active);
-          x.classList.toggle('dark:text-slate-300', !active);
+          x.classList.toggle('is-active', active);
         });
         loadBW(id, period);
       });
@@ -258,7 +247,7 @@
     b.addEventListener('click', function(){
       var t = document.getElementById(b.dataset.copyTarget);
       navigator.clipboard.writeText(t.textContent.trim()).then(function(){
-        b.textContent = 'Copied'; setTimeout(function(){ b.textContent = 'Copy'; }, 1500);
+        b.textContent = {{T $.Lang "clientui.common.copied"}}; setTimeout(function(){ b.textContent = {{T $.Lang "clientui.common.copy"}}; }, 1500);
       });
     });
   });

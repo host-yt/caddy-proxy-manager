@@ -3,46 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .VerifyMailbox}}Verify email{{else}}Forgot password{{end}} - Hostyt Proxy</title>
+<title>{{if .VerifyMailbox}}{{T $.Lang "auth.reset.verify_email"}}{{else}}{{T $.Lang "login.forgot"}}{{end}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
 {{template "captchaScripts" .}}
 </head>
-<body style="background:rgb(var(--bg));color:rgb(var(--text))" class="min-h-screen flex items-center justify-center p-4">
-<div class="w-full max-w-sm mx-auto">
+<body class="r-auth">
+<main class="r-auth-col">
 
-  <header class="text-center mb-6">
-    <h1 class="t-h2">{{if .VerifyMailbox}}Verify your email{{else}}Reset password{{end}}</h1>
-    <p class="t-small mt-1" style="color:rgb(var(--muted))">Enter your account email.</p>
-  </header>
+  <header class="r-auth-brand">{{template "authMark" "key"}}</header>
 
-  <div class="r-card">
+  <div class="r-card r-auth-card">
+    <div class="r-auth-head">
+      <h1 class="r-auth-title">{{if .VerifyMailbox}}{{T $.Lang "auth.forgot.verify_heading"}}{{else}}{{T $.Lang "auth.forgot.reset_heading"}}{{end}}</h1>
+      <p class="r-auth-sub">{{T $.Lang "auth.forgot.sub"}}</p>
+    </div>
     {{if .Flash}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--success)/.12);border:1px solid rgb(var(--success)/.3);color:rgb(var(--success))">{{.Flash}}</div>
+    <div class="r-callout r-callout-success block" role="status">{{.Flash}}</div>
     {{end}}
     {{if .Error}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
+    <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
     {{end}}
 
-    <form method="POST" action="/auth/forgot{{if .VerifyMailbox}}?verify=1{{end}}" class="space-y-4">
+    <form method="POST" action="/auth/forgot{{if .VerifyMailbox}}?verify=1{{end}}" class="r-auth-form">
       <div>
-        <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Email</label>
+        <label class="r-label mb-1.5">{{T $.Lang "login.email"}}</label>
         <input name="email" type="email" required autofocus value="{{.Email}}" class="r-input w-full">
       </div>
       {{template "captchaWidget" .}}
-      <button class="r-btn-primary w-full cursor-pointer">{{if .VerifyMailbox}}Send verification link{{else}}Send reset link{{end}}</button>
+      <button class="r-btn-primary r-auth-btn">{{if .VerifyMailbox}}{{T $.Lang "auth.forgot.send_verify"}}{{else}}{{T $.Lang "auth.forgot.send_reset"}}{{end}}</button>
     </form>
 
-    <p class="text-center t-small mt-4">
-      <a href="/auth/login" class="hover:underline" style="color:rgb(var(--accent))">
-        <svg xmlns="http://www.w3.org/2000/svg" class="inline h-3 w-3 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+    <p class="r-auth-foot">
+      <a href="/auth/login" class="r-auth-link">
+        <span class="inline-block align-middle">{{icon "chevron-left"}}</span>
         Back to sign in
       </a>
     </p>
   </div>
 
-</div>
+</main>
 </body>
 </html>
 {{end}}

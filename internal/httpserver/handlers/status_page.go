@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
@@ -44,6 +45,7 @@ type statusTunnelRow struct {
 }
 
 type statusPageData struct {
+	Lang        string
 	ClientName  string
 	GeneratedAt time.Time
 	AllUp       bool
@@ -93,6 +95,7 @@ func (h *StatusPageHandlers) Page(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := statusPageData{
+		Lang:        i18n.LangFromRequest(r),
 		ClientName:  clientName,
 		GeneratedAt: time.Now().UTC(),
 		ShowTraffic: showTraffic,

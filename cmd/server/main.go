@@ -357,13 +357,13 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// confinement and auth epochs; this side can only shout about it.
 	sessions.StartLegacyWatch(context.Background(), logger)
 
-	// Seed ACME CA settings from DB so they survive restarts without env vars.
+	// Settings saved in the panel win over CADDY_ACME_*, also after a restart.
 	bindDBWhenReady(func(db *sql.DB) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		rows := map[string]string{}
 		if r, err := db.QueryContext(ctx,
-			"SELECT `key`, value, is_encrypted FROM settings WHERE `key` IN ('acme.ca_url','acme.eab_kid','acme.eab_hmac')"); err == nil {
+			"SELECT `key`, value, is_encrypted FROM settings WHERE `key` IN ('acme.email','acme.staging','acme.ca_url','acme.eab_kid','acme.eab_hmac')"); err == nil {
 			defer r.Close()
 			for r.Next() {
 				var k, v string
@@ -379,6 +379,12 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 					rows[k] = v
 				}
 			}
+		}
+		if v := rows["acme.email"]; v != "" {
+			routesSvc.ACMEEmail = v
+		}
+		if v := rows["acme.staging"]; v != "" {
+			routesSvc.ACMEStaging = v == "1"
 		}
 		if v := rows["acme.ca_url"]; v != "" {
 			routesSvc.ACMECaURL = v
@@ -532,7 +538,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	adminH := &handlers.AdminHandlers{
 		DB: wizard.DB, Sessions: sessions, Templates: adminTpls, Logger: logger,
 		AppURL: authH.AppURL,
-		State: state, Mailer: mailer, OIDC: oidcSvc, Cloudflare: cfSvc, Captcha: captchaV,
+		State:  state, Mailer: mailer, OIDC: oidcSvc, Cloudflare: cfSvc, Captcha: captchaV,
 		Joiner: joinSvc, WG: wgSvc, Backups: backupSvc, Webhooks: whSvc, SMS: smsSvc,
 		RDB: rdb, Metrics: mtr,
 		SIEMForwarder: siemFwd,
@@ -860,26 +866,36 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		go runTicker(rootCtx, envDurationOr("DNS_STEERING_INTERVAL", 60*time.Second), leaderElec, guard(logger, "dns-steering", dnsSteerSvc.Reconcile))
 	}
 
-	// Audit + webhook retention prune — leader-only, hourly.
-	go runTicker(rootCtx, time.Hour, leaderElec, guard(logger, "audit-prune", func(ctx context.Context) {
+	pruneRetention := guard(logger, "audit-prune", func(ctx context.Context) {
 		db := wizard.DB()
 		if db == nil {
 			return
 		}
-		if n, err := audit.Prune(ctx, db); err == nil && n > 0 {
+		if n, err := audit.Prune(ctx, db); err != nil {
+			logger.Warn("audit retention prune", "err", err)
+		} else if n > 0 {
 			logger.Info("audit retention prune", "rows", n)
 		}
-		if n, err := accesslog.PruneRollups(ctx, db); err == nil && n > 0 {
+		if n, err := accesslog.PruneRollups(ctx, db); err != nil {
+			logger.Warn("rollup retention prune", "err", err)
+		} else if n > 0 {
 			logger.Info("rollup retention prune", "rows", n)
 		}
-		if n, err := accesslog.PruneAccessLog(ctx, db); err == nil && n > 0 {
+		if n, err := accesslog.PruneAccessLog(ctx, db); err != nil {
+			logger.Warn("access-log retention prune", "rows", n, "err", err)
+		} else if n > 0 {
 			logger.Info("access-log retention prune", "rows", n)
 		}
 		// AI-04: bound AI chat transcript retention (ai.chat_retention_days).
-		if n, err := chatstore.New(db).PruneChats(ctx); err == nil && n > 0 {
+		if n, err := chatstore.New(db).PruneChats(ctx); err != nil {
+			logger.Warn("ai chat retention prune", "err", err)
+		} else if n > 0 {
 			logger.Info("ai chat retention prune", "rows", n)
 		}
-	}))
+	})
+	go runLeaderOnly(rootCtx, leaderElec, func(ctx context.Context) {
+		runRetention(ctx, pruneRetention)
+	})
 
 	// Idempotency key purge — leader-only, daily; run once 30s after boot to
 	// clear any keys that expired while the app was down.
@@ -1113,6 +1129,19 @@ func runTicker(ctx context.Context, interval time.Duration, le *leader.Election,
 			if le.IsLeader() {
 				fn(ctx)
 			}
+		}
+	}
+}
+
+// Sweep on leadership acquisition so frequent restarts cannot postpone cleanup
+// forever. Start the next interval only after the previous sweep completes.
+func runRetention(ctx context.Context, prune func(context.Context)) {
+	for ctx.Err() == nil {
+		prune(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
 		}
 	}
 }

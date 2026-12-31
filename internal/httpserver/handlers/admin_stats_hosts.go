@@ -157,7 +157,10 @@ func hostStatsWhere(p hostStatsParams, sc dashScope) (string, []any) {
 	from := p.start.UTC().Truncate(time.Hour)
 	to := p.end.UTC().Truncate(time.Hour)
 	q := ` FROM routes r
-	 LEFT JOIN log_rollups lr ON lr.route_id = r.id AND lr.bucket_start >= ? AND lr.bucket_start < ?
+	 LEFT JOIN (SELECT route_id, SUM(requests) AS requests, SUM(bytes_resp) AS bytes_resp,
+	                   SUM(COALESCE(bytes_req,0)) AS bytes_req
+	              FROM log_rollups WHERE bucket_start >= ? AND bucket_start < ?
+	             GROUP BY route_id) lr ON lr.route_id = r.id
 	 WHERE 1=1`
 	args := []any{from, to}
 	if p.Q != "" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -269,7 +270,7 @@ func (rc *Reconciler) cleanupRecords(ctx context.Context, db *sql.DB, provider P
 		rec, found := matchOwned(o, live)
 		if found {
 			// A provider may have updated the value under the same ID.
-			if keep[rec.Value] {
+			if keep[canonIP(rec.Value)] {
 				continue
 			}
 			if _, err := provider.DeleteRecords(ctx, zone, []Record{rec}); err != nil {
@@ -297,7 +298,7 @@ func matchOwned(o ownedRecord, live []Record) (Record, bool) {
 			}
 			continue
 		}
-		if rec.Name == o.name && rec.Value == o.value {
+		if rec.Name == o.name && canonIP(rec.Value) == canonIP(o.value) {
 			return rec, true
 		}
 	}
@@ -344,9 +345,10 @@ func (rc *Reconciler) loadCandidates(ctx context.Context, db *sql.DB, sr steered
 		if err := rows.Scan(&c.id, &c.ip, &c.enabled, &health); err != nil {
 			continue
 		}
-		if c.ip == "" || net.ParseIP(c.ip) == nil {
+		if net.ParseIP(c.ip) == nil {
 			continue // can't publish DNS for a node without a valid public IP
 		}
+		c.ip = canonIP(c.ip)
 		c.healthy = health == "healthy"
 		out = append(out, c)
 	}
@@ -404,10 +406,28 @@ func recordType(ip string) string {
 	return "AAAA"
 }
 
+// canonIP gives one spelling per address: providers return IPv6 in canonical
+// form whatever was typed for the node.
+func canonIP(s string) string {
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	return s
+}
+
+func canonRecords(in []Record) []Record {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].Value = canonIP(out[i].Value)
+	}
+	return out
+}
+
 // diffAndApply computes the plan and executes each action against provider,
 // persisting the per-node outcome to dns_steering_state and auditing changes.
 func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Provider, zone string, sr steeredRoute, candidates []nodeCandidate, existing []Record) {
 	ttl := time.Duration(sr.ttlSeconds) * time.Second
+	existing = canonRecords(existing)
 	// A retired address cannot cover removal of the last current candidate.
 	current := make(map[string]bool, len(candidates))
 	for _, c := range candidates {
@@ -490,7 +510,7 @@ func (rc *Reconciler) diffAndApply(ctx context.Context, db *sql.DB, provider Pro
 			continue
 		}
 		// An address can move between nodes without changing the DNS record.
-		if !current[o.value] {
+		if !current[canonIP(o.value)] {
 			stale = append(stale, o)
 		}
 	}

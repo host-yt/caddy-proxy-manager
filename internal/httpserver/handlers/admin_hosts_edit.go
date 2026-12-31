@@ -50,6 +50,8 @@ type basicAuthUserRow struct {
 type hostEditData struct {
 	baseAdminData
 	RouteID               int64
+	CFProxied             bool
+	CFTrusted             bool
 	Domain                string
 	Aliases               string // comma-separated additional hostnames
 	PathPrefix            string
@@ -333,6 +335,8 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	_ = db.QueryRowContext(ctx, "SELECT dns_proxied * domain_verified FROM routes WHERE id = ?", id).Scan(&d.CFProxied)
+	d.CFTrusted = h.cloudflareTrusted(ctx)
 	var (
 		headersJSON  sql.NullString
 		redirectURL  sql.NullString

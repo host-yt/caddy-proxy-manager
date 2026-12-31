@@ -17,7 +17,7 @@ func LangSwitch(w http.ResponseWriter, r *http.Request) {
 	// Only honour a same-origin Referer to avoid open-redirect (mirror ThemeSwitch).
 	dest := "/"
 	if ref := r.Header.Get("Referer"); ref != "" {
-		if u, err := url.Parse(ref); err == nil && u.Host == r.Host {
+		if u, err := url.Parse(ref); err == nil && u.Host == r.Host && !strings.HasPrefix(u.RequestURI(), "//") {
 			dest = u.RequestURI()
 		}
 	}

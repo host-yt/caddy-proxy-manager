@@ -101,6 +101,35 @@ func TestPartialErrorRateSQLite(t *testing.T) {
 	}
 }
 
+func TestPoolAlertCountsOnlyCheckedOutConnections(t *testing.T) {
+	db := openAlertDB(t)
+	ctx := context.Background()
+	cfg := Config{DBPoolSaturationPct: 0.9}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := dbPoolSaturated(ctx, db, cfg)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(busy) != 1 || db.Stats().Idle != 1 || len(dbPoolSaturated(ctx, db, cfg)) != 0 {
+		t.Fatalf("busy alerts = %v, released pool = %+v", busy, db.Stats())
+	}
+}
+
+func TestManualAlertCanRepeatDuringCooldown(t *testing.T) {
+	db := openAlertDB(t)
+	e := &Evaluator{Cfg: Config{CooldownSeconds: 1800}}
+	a := Alert{RuleID: "test_fire", Severity: SeverityWarning, Title: "Test"}
+	for range 2 {
+		e.dispatch(context.Background(), db, e.Cfg, a)
+	}
+	if got := countAlertLog(t, db, a.RuleID); got != 2 {
+		t.Fatalf("recorded %d manual alerts, want 2", got)
+	}
+}
+
 // The DB cooldown override must drive dispatch dedupe, not the boot-time env value.
 func TestDispatchUsesRuntimeCooldown(t *testing.T) {
 	ctx := context.Background()

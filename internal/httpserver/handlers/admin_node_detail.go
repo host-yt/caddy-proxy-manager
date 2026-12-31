@@ -233,19 +233,18 @@ func (h *AdminHandlers) NodeDetail(w http.ResponseWriter, r *http.Request) {
 	// 24h total bandwidth + request count for all routes on this node (from rollups).
 	_ = db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(lr.bytes_resp),0), COALESCE(SUM(lr.requests),0)
-		 FROM log_rollups lr
+		 FROM `+rollupsSince(24, "HOUR")+` lr
 		 JOIN routes r ON r.id = lr.route_id
-		 WHERE r.caddy_node_id = ? AND lr.bucket_start >= `+store.DateSub(24, "HOUR")+``, id,
+		 WHERE r.caddy_node_id = ?`, id,
 	).Scan(&d.NodeBandwidth24h, &d.NodeRequests24h)
 
 	// Top 5 routes by 24h bandwidth on this node (from rollups).
 	bwrows, err := db.QueryContext(ctx,
-		`SELECT lr.route_id, r.domain, COALESCE(SUM(lr.bytes_resp),0), COALESCE(SUM(lr.requests),0)
-		 FROM log_rollups lr
+		`SELECT lr.route_id, r.domain, lr.bytes_resp, lr.requests
+		 FROM `+rollupsSince(24, "HOUR")+` lr
 		 JOIN routes r ON r.id = lr.route_id
-		 WHERE r.caddy_node_id = ? AND lr.bucket_start >= `+store.DateSub(24, "HOUR")+`
-		 GROUP BY lr.route_id, r.domain
-		 ORDER BY SUM(lr.bytes_resp) DESC LIMIT 5`, id)
+		 WHERE r.caddy_node_id = ?
+		 ORDER BY lr.bytes_resp DESC LIMIT 5`, id)
 	if err == nil {
 		defer bwrows.Close()
 		for bwrows.Next() {

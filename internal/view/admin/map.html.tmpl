@@ -1,91 +1,102 @@
 {{define "map"}}
-<div class="space-y-6">
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "nav.map"}}</h1>
+    <p>{{T $.Lang "ui.p7.map_sub"}}</p>
+  </div>
+</div>
+
+<div class="r-stack">
   {{if .DBUnavailable}}
-  <section class="r-card text-sm" style="color:rgb(var(--muted))">
-    Database is not available, so the infrastructure map cannot be built right now.
+  <section class="r-card t-small t-muted">
+    {{T $.Lang "map.no_db"}}
   </section>
   {{else}}
 
-  <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-    <div class="r-card">
+  <section class="r-card r-hero"><div class="r-stats">
+    <div class="r-stat">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <p class="t-eyebrow">Clients</p>
-          <p class="mt-2 t-display">{{.Counts.Clients}}</p>
+          <p class="r-stat-label">{{T $.Lang "map.clients"}}</p>
+          <p class="r-stat-value">{{.Counts.Clients}}</p>
         </div>
-        {{if .ScopeLimited}}<span class="r-pill r-pill-neutral shrink-0">scoped</span>{{end}}
+        {{if .ScopeLimited}}<span class="r-pill r-pill-neutral shrink-0">{{T $.Lang "map.scoped"}}</span>{{end}}
       </div>
-      <p class="mt-2 t-caption">Customer owners in the visible topology.</p>
+      <p class="r-stat-note">{{T $.Lang "map.clients_note"}}</p>
     </div>
-    <div class="r-card">
-      <p class="t-eyebrow">Services</p>
+    <div class="r-stat">
+      <p class="r-stat-label">{{T $.Lang "map.services"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
-        <p class="t-display">{{.Counts.Services}}</p>
-        <span class="r-pill r-pill-neutral shrink-0">backends</span>
+        <p class="r-stat-value">{{.Counts.Services}}</p>
+        <span class="r-pill r-pill-neutral shrink-0">{{T $.Lang "map.backends"}}</span>
       </div>
-      <p class="mt-2 t-caption">Managed service targets grouped under clients.</p>
+      <p class="r-stat-note">{{T $.Lang "map.services_note"}}</p>
     </div>
-    <div class="r-card">
-      <p class="t-eyebrow">Routes / hosts</p>
+    <div class="r-stat">
+      <p class="r-stat-label">{{T $.Lang "map.routes_hosts"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
-        <p class="t-display">{{.Counts.Routes}}</p>
+        <p class="r-stat-value">{{.Counts.Routes}}</p>
         <span class="r-pill r-pill-success shrink-0">{{.Counts.ActiveRoutes}} active</span>
       </div>
-      <p class="mt-2 t-caption">Public host mappings and upstream ports.</p>
+      <p class="r-stat-note">{{T $.Lang "map.routes_note"}}</p>
     </div>
-    <div class="r-card">
+    <div class="r-stat">
       {{if .ScopeLimited}}
-      <p class="t-eyebrow">Tunnels</p>
-      <p class="mt-2 t-display tabular-nums">{{.Counts.ActiveTunnels}}/{{.Counts.Tunnels}}</p>
-      <p class="mt-2 t-caption">Active WireGuard peers in your scope.</p>
+      <p class="r-stat-label">{{T $.Lang "map.tunnels"}}</p>
+      <p class="r-stat-value">{{.Counts.ActiveTunnels}}/{{.Counts.Tunnels}}</p>
+      <p class="r-stat-note">{{T $.Lang "map.tunnels_note"}}</p>
       {{else}}
-      <p class="t-eyebrow">Fleet / tunnels</p>
+      <p class="r-stat-label">{{T $.Lang "map.fleet_tunnels"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
-        <p class="t-display tabular-nums">{{.Counts.HealthyNodes}}/{{.Counts.Nodes}}</p>
+        <p class="r-stat-value">{{.Counts.HealthyNodes}}/{{.Counts.Nodes}}</p>
         <span class="r-pill {{if eq .Counts.ActiveTunnels .Counts.Tunnels}}r-pill-success{{else}}r-pill-warning{{end}} shrink-0">{{.Counts.ActiveTunnels}} WG</span>
       </div>
-      <p class="mt-2 t-caption">Healthy edge nodes and active WireGuard peers.</p>
+      <p class="r-stat-note">{{T $.Lang "map.fleet_note"}}</p>
       {{end}}
     </div>
-  </section>
+  </div></section>
 
   {{if .ScopeLimited}}
-  <div class="r-card" style="background:rgb(var(--accent)/.08);border-color:rgb(var(--accent)/.25)">
-    <p class="t-small" style="color:rgb(var(--accent))">This map is limited to clients assigned to your admin scope. Fleet nodes are shown only when connected to visible routes or tunnels.</p>
+  <div class="r-callout r-callout-info">
+    <p>{{T $.Lang "map.scope_note"}}</p>
   </div>
   {{end}}
 
   <section class="hpg-topology-shell">
     <div class="hpg-topology-head">
       <div class="min-w-0">
-        <p class="t-eyebrow">Live topology</p>
-        <h2>Traffic path from customer to edge</h2>
-        <p>Each lane shows how a client reaches services, public hosts, edge nodes, and private WG peers.</p>
+        <p class="t-eyebrow">{{T $.Lang "map.live"}}</p>
+        <h2>{{T $.Lang "map.path_title"}}</h2>
+        <p>{{T $.Lang "map.path_note"}}</p>
       </div>
       <div class="hpg-topology-tools">
-        <form method="GET" action="/admin/map" class="contents" role="search">
+        <form method="GET" action="/admin/map" class="contents" role="search" data-live="#hpg-map-lanes,#hpg-map-details">
+        <!-- Set by the page script so a new search keeps the status filter in the URL. -->
+        <input type="hidden" name="filter" id="hpg-topology-status" value="">
         <label class="hpg-topology-search">
-          <span class="sr-only">Search topology</span>
+          <span class="sr-only">{{T $.Lang "map.search_sr"}}</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/></svg>
-          <input id="hpg-topology-search" name="q" value="{{.Query}}" type="search" class="r-input" placeholder="Search clients, hosts, nodes, WG IPs (Enter: all pages)">
+          <input id="hpg-topology-search" name="q" value="{{.Query}}" type="search" class="r-input" placeholder="{{T $.Lang "list.search_map"}}">
         </label>
+        <noscript><button type="submit" class="r-btn-secondary">{{T $.Lang "map.search"}}</button></noscript>
         </form>
-        <div class="r-segment" aria-label="Topology filters">
-          <button type="button" data-topology-filter="all" class="r-segment-item is-active cursor-pointer"><i class="hpg-dot"></i>all</button>
-          <button type="button" data-topology-filter="ok" class="r-segment-item cursor-pointer"><i class="hpg-dot hpg-dot-ok"></i>active</button>
-          <button type="button" data-topology-filter="warn" class="r-segment-item cursor-pointer"><i class="hpg-dot hpg-dot-warn"></i>pending</button>
-          <button type="button" data-topology-filter="err" class="r-segment-item cursor-pointer"><i class="hpg-dot hpg-dot-err"></i>failed</button>
+        <div class="r-chips" aria-label="{{T $.Lang "map.filters_aria"}}">
+          <button type="button" data-topology-filter="all" class="r-chip is-active cursor-pointer"><i class="hpg-dot"></i>{{T $.Lang "map.f_all"}}</button>
+          <button type="button" data-topology-filter="ok" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-ok"></i>{{T $.Lang "map.f_active"}}</button>
+          <button type="button" data-topology-filter="warn" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-warn"></i>{{T $.Lang "map.f_pending"}}</button>
+          <button type="button" data-topology-filter="err" class="r-chip cursor-pointer"><i class="hpg-dot hpg-dot-err"></i>{{T $.Lang "map.f_failed"}}</button>
         </div>
       </div>
     </div>
 
+    <div id="hpg-map-lanes">
     {{if .Clients}}
     <div class="hpg-topology-scroll">
       <div class="hpg-topology-grid hpg-topology-labels" aria-hidden="true">
-        <span>Client</span>
-        <span>Services</span>
-        <span>Routes</span>
-        <span>Edge / tunnel</span>
+        <span>{{T $.Lang "map.col_client"}}</span>
+        <span>{{T $.Lang "map.col_services"}}</span>
+        <span>{{T $.Lang "map.col_routes"}}</span>
+        <span>{{T $.Lang "map.col_edge"}}</span>
       </div>
       <div class="hpg-topology-lanes">
         {{range .Clients}}
@@ -105,27 +116,27 @@
 
           <div class="hpg-map-stack">
             {{range .Services}}
-            <div class="hpg-map-node hpg-map-node-service" data-service-id="{{.ID}}" tabindex="0" data-map-card data-map-type="Service" data-map-title="{{.Name}}" data-map-status="{{.Status}}" data-map-meta="{{.BackendIP}} · ports {{.PortStart}}-{{.PortEnd}}">
+            <div class="hpg-map-node hpg-map-node-service" data-service-id="{{.ID}}" tabindex="0" data-map-card data-map-type="Service" data-map-title="{{.Name}}" data-map-status="{{state $.Lang .Status}}" data-map-meta="{{.BackendIP}} · ports {{.PortStart}}-{{.PortEnd}}">
               <div class="min-w-0">
                 <div class="hpg-map-row">
                   <strong>{{.Name}}</strong>
-                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if eq .Status "suspended"}}is-warn{{else}}is-err{{end}}">{{.Status}}</span>
+                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if eq .Status "suspended"}}is-warn{{else}}is-err{{end}}">{{state $.Lang .Status}}</span>
                 </div>
                 <p><span class="font-mono">{{.BackendIP}}</span> ports {{.PortStart}}-{{.PortEnd}}</p>
               </div>
             </div>
             {{else}}
-            <div class="hpg-map-empty">No services</div>
+            <div class="hpg-map-empty">{{T $.Lang "map.no_services"}}</div>
             {{end}}
           </div>
 
           <div class="hpg-map-stack">
             {{range .Services}}
               {{range .Routes}}
-              <a href="/admin/hosts/{{.ID}}/edit" class="hpg-map-node hpg-map-node-route" data-service-id="{{.ServiceID}}" data-map-card data-map-type="Route" data-map-title="{{.Domain}}" data-map-status="{{.Status}}" data-map-meta="{{if .PathPrefix}}{{.PathPrefix}}{{else}}root path{{end}} -> :{{.UpstreamPort}}" data-map-href="/admin/hosts/{{.ID}}/edit">
+              <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" class="hpg-map-node hpg-map-node-route" data-service-id="{{.ServiceID}}" data-map-card data-map-type="Route" data-map-title="{{.Domain}}" data-map-status="{{state $.Lang .Status}}" data-map-meta="{{if .PathPrefix}}{{.PathPrefix}}{{else}}root path{{end}} -> :{{.UpstreamPort}}" data-map-href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}">
                 <div class="hpg-map-row">
                   <strong>{{.Domain}}</strong>
-                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}is-warn{{else}}is-err{{end}}">{{.Status}}</span>
+                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}is-warn{{else}}is-err{{end}}">{{state $.Lang .Status}}</span>
                 </div>
                 <p>{{if .PathPrefix}}<span class="font-mono">{{.PathPrefix}}</span>{{else}}root path{{end}} -> :{{.UpstreamPort}}</p>
               </a>
@@ -134,7 +145,7 @@
             {{if .Tunnels}}
             <div class="hpg-map-tunnel-strip">
               {{range .Tunnels}}
-              <span class="hpg-map-tunnel {{if eq .Status "active"}}is-ok{{else if eq .Status "pending"}}is-warn{{else}}is-err{{end}}" tabindex="0" data-map-card data-map-type="WG peer" data-map-title="{{.Name}}" data-map-status="{{.Status}}" data-map-meta="{{.AssignedIP}} on {{.NodeName}}">
+              <span class="hpg-map-tunnel {{if eq .Status "active"}}is-ok{{else if eq .Status "pending"}}is-warn{{else}}is-err{{end}}" tabindex="0" data-map-card data-map-type="WG peer" data-map-title="{{.Name}}" data-map-status="{{state $.Lang .Status}}" data-map-meta="{{.AssignedIP}} on {{.NodeName}}">
                 <span>{{.Name}}</span>
                 <code>{{.AssignedIP}}</code>
               </span>
@@ -146,15 +157,15 @@
           <div class="hpg-map-stack">
             {{range .Services}}
               {{range .Routes}}
-              <a href="/admin/nodes/{{.NodeID}}" class="hpg-map-node hpg-map-node-edge" data-map-card data-map-type="Edge node" data-map-title="{{.NodeName}}" data-map-status="{{.NodeHealth}}" data-map-meta="{{if .WGPeerID}}via WG {{.WGPeerIP}}{{else}}direct upstream{{end}}" data-map-href="/admin/nodes/{{.NodeID}}">
+              <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.NodeID}}"{{end}} class="hpg-map-node hpg-map-node-edge" data-map-card data-map-type="Edge node" data-map-title="{{.NodeName}}" data-map-status="{{.NodeHealth}}" data-map-meta="{{if .WGPeerID}}via WG {{.WGPeerIP}}{{else}}direct upstream{{end}}" data-map-href="{{if $.Can "/admin/nodes"}}/admin/nodes/{{.NodeID}}{{end}}">
                 <div class="hpg-map-row">
                   <strong>{{.NodeName}}</strong>
-                  <span class="hpg-state {{if and .NodeEnabled (eq .NodeHealth "healthy")}}is-ok{{else if eq .NodeHealth "down"}}is-err{{else}}is-warn{{end}}">{{.NodeHealth}}</span>
+                  <span class="hpg-state {{if and .NodeEnabled (eq .NodeHealth "healthy")}}is-ok{{else if eq .NodeHealth "down"}}is-err{{else}}is-warn{{end}}">{{state $.Lang .NodeHealth}}</span>
                 </div>
                 {{if .WGPeerID}}
                 <p>via WG <span class="font-mono">{{.WGPeerIP}}</span></p>
                 {{else}}
-                <p>direct upstream</p>
+                <p>{{T $.Lang "map.direct_upstream"}}</p>
                 {{end}}
               </a>
               {{end}}
@@ -171,53 +182,53 @@
     {{end}}
     <div class="hpg-topology-inspector" id="hpg-topology-inspector">
       <div>
-        <p class="t-eyebrow">Inspector</p>
-        <strong id="hpg-inspector-title">Hover or focus an object</strong>
-        <span id="hpg-inspector-meta">Use search and status filters to isolate a client path.</span>
+        <p class="t-eyebrow">{{T $.Lang "map.inspector"}}</p>
+        <strong id="hpg-inspector-title">{{T $.Lang "map.inspector_title"}}</strong>
+        <span id="hpg-inspector-meta">{{T $.Lang "map.inspector_meta"}}</span>
       </div>
       <div class="hpg-inspector-actions">
         <span id="hpg-visible-count">{{len .Clients}} clients visible</span>
-        {{if .Query}}<a href="/admin/map" class="t-small hover:underline">clear search</a>{{end}}
-        <a id="hpg-inspector-link" href="#" class="hidden">Open</a>
+        {{if .Query}}<a href="/admin/map" class="t-small hover:underline">{{T $.Lang "map.clear_search"}}</a>{{end}}
+        <a id="hpg-inspector-link" href="#" class="hidden">{{T $.Lang "map.open"}}</a>
       </div>
     </div>
     {{else}}
     <div class="hpg-topology-empty">
       {{if .ListError}}
-      <p>The client list could not be loaded{{if .Query}} for "{{.Query}}"{{end}}.</p>
-      <span>The query failed or timed out; try a more specific search, or <a href="/admin/map" class="hover:underline">clear it</a>. Details are in the server log.</span>
+      <p>{{T $.Lang "map.load_err"}}{{if .Query}} {{T $.Lang "map.for_q"}} "{{.Query}}"{{end}}.</p>
+      <span>{{T $.Lang "map.query_failed"}} <a href="/admin/map" class="hover:underline">{{T $.Lang "map.clear_it"}}</a>. {{T $.Lang "map.details_log"}}</span>
       {{else if .Query}}
-      <p>No client matches "{{.Query}}".</p>
-      <span><a href="/admin/map" class="hover:underline">Clear the search</a> to see every client.</span>
+      <p>{{T $.Lang "map.no_match"}} "{{.Query}}".</p>
+      <span><a href="/admin/map" class="hover:underline">{{T $.Lang "map.clear_search_link"}}</a> {{T $.Lang "map.see_all"}}</span>
       {{else}}
-      <p>No visible topology yet.</p>
-      <span>Create clients, services, hosts, or WG tunnels to populate this map.</span>
+      <p>{{T $.Lang "map.no_topology"}}</p>
+      <span>{{T $.Lang "map.no_topology_hint"}}</span>
       {{end}}
     </div>
     {{end}}
+    </div>
   </section>
 
-  <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_23rem]">
-    <section class="r-card !p-0 overflow-hidden">
-      <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
+  <div id="hpg-map-details" class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_23rem]">
+    <section class="r-table-card">
+      <div class="px-5 py-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
-            <p class="t-eyebrow">Detailed inventory</p>
-            <h2 class="mt-1 t-h3">Clients, services, routes, nodes, and WG peers</h2>
+            <h2 class="t-h3">{{T $.Lang "map.legend_title"}}</h2>
           </div>
           <div class="flex flex-wrap gap-2">
             <span class="r-pill r-pill-neutral">{{if gt .TotalPages 1}}page {{.Page}} of {{.TotalPages}} &middot; {{end}}{{.Matching}} {{if .Query}}matching {{end}}clients</span>
           </div>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
-          <span class="r-pill r-pill-success">healthy / active</span>
-          <span class="r-pill r-pill-warning">pending / degraded</span>
-          <span class="r-pill r-pill-danger">down / failed</span>
-          <span class="r-pill r-pill-neutral">not shown / disabled</span>
+          <span class="r-pill r-pill-success">{{T $.Lang "map.leg_ok"}}</span>
+          <span class="r-pill r-pill-warning">{{T $.Lang "map.leg_warn"}}</span>
+          <span class="r-pill r-pill-danger">{{T $.Lang "map.leg_err"}}</span>
+          <span class="r-pill r-pill-neutral">{{T $.Lang "map.leg_off"}}</span>
         </div>
       </div>
 
-      <div style="divide-y:1px solid rgb(var(--border))">
+      <div style="border-top:1px solid rgb(var(--border))">
         {{range .Clients}}
         <article class="p-4 sm:p-5 hpg-map-inventory-row" style="border-bottom:1px solid rgb(var(--border))">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -229,115 +240,105 @@
               </div>
             </div>
             <div class="grid w-full grid-cols-3 gap-2 text-center sm:w-auto sm:min-w-[17rem]">
-              <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+              <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2))">
                 <p class="font-mono tabular-nums" style="color:rgb(var(--text))">{{.ServiceCount}}</p>
-                <p class="t-caption uppercase tracking-wider">services</p>
+                <p class="t-caption">{{T $.Lang "map.cap_services"}}</p>
               </div>
-              <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+              <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2))">
                 <p class="font-mono tabular-nums" style="color:rgb(var(--text))">{{.RouteCount}}</p>
-                <p class="t-caption uppercase tracking-wider">routes</p>
+                <p class="t-caption">{{T $.Lang "map.cap_routes"}}</p>
               </div>
-              <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+              <div class="rounded-lg px-2 py-1.5" style="background:rgb(var(--surface-2))">
                 <p class="font-mono tabular-nums" style="color:rgb(var(--text))">{{.TunnelCount}}</p>
-                <p class="t-caption uppercase tracking-wider">WG</p>
+                <p class="t-caption">WG</p>
               </div>
             </div>
           </div>
 
           <div class="mt-4 space-y-3 pl-3 sm:pl-4" style="border-left:2px solid rgb(var(--border))">
             {{range .Services}}
-            <div class="relative rounded-xl p-3" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+            <div class="relative rounded-xl p-3" style="background:rgb(var(--surface-2))">
               <div class="absolute -left-[1.1rem] top-5 h-2 w-2 rounded-full" style="background:rgb(var(--border))"></div>
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
-                    <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
+                    <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
                     <p class="min-w-0 break-words t-h3">{{.Name}}</p>
                   </div>
                   <div class="mt-2 flex flex-wrap items-center gap-2">
-                    <code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface));border:1px solid rgb(var(--border));color:rgb(var(--text))">{{.BackendIP}}</code>
+                    <code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface))">{{.BackendIP}}</code>
                     <span class="font-mono t-small">ports {{.PortStart}}-{{.PortEnd}}</span>
                   </div>
                 </div>
                 <span class="r-pill r-pill-neutral shrink-0 font-mono">svc #{{.ID}}</span>
               </div>
 
-              <div class="mt-3 overflow-hidden rounded-lg" style="background:rgb(var(--surface));border:1px solid rgb(var(--border))">
+              <div class="mt-3 overflow-hidden rounded-lg" style="background:rgb(var(--surface))">
                 {{range .Routes}}
                 <div class="p-3" style="border-bottom:1px solid rgb(var(--border))">
                   <div class="last:border-b-0">
                   <div class="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(12rem,0.8fr)]">
                     <div class="min-w-0">
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
-                        <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
-                        <a href="/admin/hosts/{{.ID}}/edit" class="min-w-0 break-all t-small font-medium" style="color:rgb(var(--accent))">{{.Domain}}</a>
+                        <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
+                        <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" class="min-w-0 break-all t-small font-medium" style="color:rgb(var(--accent))">{{.Domain}}</a>
                         {{if .PathPrefix}}<code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">{{.PathPrefix}}</code>{{end}}
                       </div>
                       <p class="mt-1 t-caption">upstream <span class="font-mono">:{{.UpstreamPort}}</span></p>
                     </div>
                     <div class="min-w-0 pt-2 lg:pl-3 lg:pt-0" style="border-top:1px solid rgb(var(--border));border-left:none">
                       <div class="flex min-w-0 items-center justify-between gap-2">
-                        <a href="/admin/nodes/{{.NodeID}}" class="min-w-0 truncate t-small font-medium" style="color:rgb(var(--text))">{{.NodeName}}</a>
-                        <span class="r-pill {{if and .NodeEnabled (eq .NodeHealth "healthy")}}r-pill-success{{else if eq .NodeHealth "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.NodeHealth}}</span>
+                        <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.NodeID}}"{{end}} class="min-w-0 truncate t-small font-medium" style="color:rgb(var(--text))">{{.NodeName}}</a>
+                        <span class="r-pill {{if and .NodeEnabled (eq .NodeHealth "healthy")}}r-pill-success{{else if eq .NodeHealth "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{state $.Lang .NodeHealth}}</span>
                       </div>
                       {{if .WGPeerID}}
                       <p class="mt-1 min-w-0 break-words t-caption">via WG <span class="font-medium">{{.WGPeerName}}</span> <span class="font-mono">{{.WGPeerIP}}</span></p>
                       {{else}}
-                      <p class="mt-1 t-caption">direct node upstream</p>
+                      <p class="mt-1 t-caption">{{T $.Lang "map.direct_node"}}</p>
                       {{end}}
                     </div>
                   </div>
                   <!-- Mobile overflow menu for row actions -->
-                  <div class="mt-2 flex items-center justify-end gap-2 sm:hidden">
-                    <div class="hpg-row-actions" data-row-actions>
-                      <button type="button" class="hpg-row-actions-toggle cursor-pointer rounded-md p-1 transition-colors" style="color:rgb(var(--muted))" aria-label="Row actions" aria-expanded="false" aria-haspopup="menu">
-                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
-                      </button>
-                      <div class="hpg-row-actions-menu hidden" role="menu">
-                        <a href="/admin/hosts/{{.ID}}/edit" role="menuitem" class="flex cursor-pointer items-center gap-2 px-3 py-2 t-small transition-colors">
-                          <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                          Edit host
-                        </a>
-                        <a href="/admin/nodes/{{.NodeID}}" role="menuitem" class="flex cursor-pointer items-center gap-2 px-3 py-2 t-small transition-colors">
-                          <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/></svg>
-                          View node
-                        </a>
-                      </div>
+                  <div class="mt-2 flex items-center justify-end sm:hidden">
+                    <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "map.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="map-act-{{.ID}}">{{icon "more"}}</button>
+                    <div id="map-act-{{.ID}}" class="hpg-act-menu" role="menu">
+                      <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" role="menuitem" class="hpg-act-item">{{if $.ReadOnly}}{{T $.Lang "map.access_logs"}}{{else}}{{T $.Lang "map.edit_host"}}{{end}}</a>
+                      {{if $.Can "/admin/nodes"}}<a href="/admin/nodes/{{.NodeID}}" role="menuitem" class="hpg-act-item">{{T $.Lang "map.view_node"}}</a>{{end}}
                     </div>
                   </div>
                   </div>
                 </div>
                 {{else}}
                 <div class="px-3 py-6 text-center">
-                  <p class="t-small font-medium">No routes on this service.</p>
-                  <p class="mt-1 t-caption">Add a host mapping to connect this backend to an edge node.</p>
+                  <p class="t-small font-medium">{{T $.Lang "map.no_routes"}}</p>
+                  <p class="mt-1 t-caption">{{T $.Lang "map.add_host_hint"}}</p>
                 </div>
                 {{end}}
               </div>
             </div>
             {{else}}
             <div class="rounded-xl border border-dashed px-4 py-8 text-center" style="border-color:rgb(var(--border))">
-              <p class="t-small font-medium">No services for this client.</p>
-              <p class="mt-1 t-caption">Services will appear here before their host routes and node targets.</p>
+              <p class="t-small font-medium">{{T $.Lang "map.no_services_client"}}</p>
+              <p class="mt-1 t-caption">{{T $.Lang "map.services_soon"}}</p>
             </div>
             {{end}}
           </div>
 
           {{if .Tunnels}}
           <div class="mt-4">
-            <p class="t-eyebrow mb-2">Visible WG peers</p>
+            <p class="r-label mb-2">{{T $.Lang "map.visible_peers"}}</p>
             <div class="flex flex-wrap gap-2">
               {{range .Tunnels}}
               <span class="group inline-flex max-w-full cursor-default flex-col gap-0.5 rounded-xl px-3 py-1.5 t-small transition-shadow" style="background:rgb(var(--success)/.10);color:rgb(var(--success));border:1px solid rgb(var(--success)/.25)">
                 <span class="flex items-center gap-1.5">
-                  <span class="h-1.5 w-1.5 shrink-0 rounded-full {{if .Healthy}}bg-emerald-500{{else}}bg-amber-400{{end}}" title="{{if .Healthy}}handshake fresh{{else}}stale or no handshake{{end}}"></span>
+                  <span class="h-1.5 w-1.5 shrink-0 rounded-full {{if .Healthy}}bg-[rgb(var(--success))]{{else}}bg-[rgb(var(--warning))]{{end}}" title="{{if .Healthy}}handshake fresh{{else}}stale or no handshake{{end}}"></span>
                   <span class="min-w-0 truncate font-medium">{{.Name}}</span>
                   <span class="shrink-0 font-mono tabular-nums">{{.AssignedIP}}</span>
                 </span>
                 <span class="flex flex-wrap items-center gap-2 pl-3 t-caption opacity-75">
                   <span class="min-w-0 truncate">{{.NodeName}}</span>
-                  {{if .LastHandshakeAt}}<span title="last handshake">{{.LastHandshakeAt}}</span>{{end}}
-                  {{if .KeyAgeHuman}}<span title="key age" class="font-mono">key {{.KeyAgeHuman}}</span>{{end}}
+                  {{if .LastHandshakeAt}}<span title="{{T $.Lang "map.last_handshake"}}">{{.LastHandshakeAt}}</span>{{end}}
+                  {{if .KeyAgeHuman}}<span title="{{T $.Lang "map.key_age"}}" class="font-mono">key {{.KeyAgeHuman}}</span>{{end}}
                 </span>
               </span>
               {{end}}
@@ -347,22 +348,21 @@
         </article>
         {{else}}
         <div class="px-5 py-16 text-center">
-          <p class="t-body font-medium">No topology data to show.</p>
-          <p class="mx-auto mt-1 max-w-md t-small">{{if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
+          <p class="t-body font-medium">{{T $.Lang "map.no_data"}}</p>
+          <p class="mx-auto mt-1 max-w-md t-small">{{if .Query}}{{T $.Lang "list.no_match_hint"}}{{else if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
         </div>
         {{end}}
       </div>
     </section>
 
     <aside class="space-y-4">
-      <section class="r-card !p-0 overflow-hidden">
-        <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
+      <section class="r-table-card">
+        <div class="px-5 py-4">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <p class="t-eyebrow">Nodes</p>
-              <h2 class="mt-1 t-h3 font-semibold">Fleet edge</h2>
+              <h2 class="t-h3">{{T $.Lang "map.fleet_edge"}}</h2>
             </div>
-            {{if and (not .ScopeLimited) (gt .Counts.Nodes .Limits.Nodes)}}<span class="r-pill r-pill-warning shrink-0">clipped</span>{{end}}
+            {{if and (not .ScopeLimited) (gt .Counts.Nodes .Limits.Nodes)}}<span class="r-pill r-pill-warning shrink-0">{{T $.Lang "map.clipped"}}</span>{{end}}
           </div>
         </div>
         <div>
@@ -370,20 +370,20 @@
           <div class="p-4" style="border-bottom:1px solid rgb(var(--border))">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
-                <a href="/admin/nodes/{{.ID}}" class="block truncate t-body font-medium" style="color:rgb(var(--text))">{{.Name}}</a>
+                <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.ID}}"{{end}} class="block truncate t-body font-medium" style="color:rgb(var(--text))">{{.Name}}</a>
                 <p class="mt-1 break-all t-caption">{{if .PublicHostname}}{{.PublicHostname}}{{else if .PublicIP}}{{.PublicIP}}{{else}}no public endpoint{{end}}</p>
               </div>
-              <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.HealthStatus}}</span>
+              <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{state $.Lang .HealthStatus}}</span>
             </div>
             <div class="mt-3 grid grid-cols-2 gap-2">
               {{if not $.ScopeLimited}}
               <div class="rounded-lg px-2.5 py-2" style="background:rgb(var(--surface-2))">
-                <p class="t-caption">route load</p>
+                <p class="t-caption">{{T $.Lang "map.route_load"}}</p>
                 <p class="font-mono tabular-nums t-small" style="color:rgb(var(--text))">{{.CurrentRoutes}}/{{.MaxRoutes}}</p>
               </div>
               {{end}}
               <div class="rounded-lg px-2.5 py-2" style="background:rgb(var(--surface-2))">
-                <p class="t-caption">visible here</p>
+                <p class="t-caption">{{T $.Lang "map.visible_here"}}</p>
                 <p class="font-mono tabular-nums t-small" style="color:rgb(var(--text))">{{.RoutesShown}}R / {{.TunnelsShown}}WG</p>
               </div>
             </div>
@@ -391,23 +391,23 @@
             {{if .TunnelEnabled}}
             <div class="mt-3 rounded-lg px-3 py-2 t-small" style="background:rgb(var(--success)/.10);color:rgb(var(--success));border:1px solid rgb(var(--success)/.25)">
               <div class="flex min-w-0 items-center justify-between gap-2">
-                <span class="font-medium">WG enabled</span>
+                <span class="font-medium">{{T $.Lang "map.wg_enabled"}}</span>
                 {{if .WGIP}}<span class="shrink-0 font-mono tabular-nums">{{.WGIP}}</span>{{end}}
               </div>
               {{if .TunnelSubnet}}<p class="mt-1 break-all font-mono opacity-80">{{.TunnelSubnet}}</p>{{end}}
               {{if .TunnelMTU.Valid}}<p class="mt-1 t-caption opacity-70">MTU {{.TunnelMTU.Int32}}</p>{{end}}
             </div>
             {{else}}
-            <div class="mt-3 rounded-lg px-3 py-2 t-caption" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">WG disabled on this node.</div>
+            <div class="mt-3 rounded-lg px-3 py-2 t-caption" style="background:rgb(var(--surface-2))">{{T $.Lang "map.wg_disabled"}}</div>
             {{end}}
             {{end}}
             {{if .Tunnels}}
             <div class="mt-3 space-y-1.5">
               {{range .Tunnels}}
-              <div class="flex items-start justify-between gap-2 rounded-lg px-2.5 py-2" style="background:rgb(var(--surface));border:1px solid rgb(var(--border))">
+              <div class="flex items-start justify-between gap-2 rounded-lg px-2.5 py-2" style="background:rgb(var(--surface))">
                 <div class="min-w-0 flex-1">
                   <div class="flex min-w-0 items-center gap-1.5">
-                    <span class="h-1.5 w-1.5 shrink-0 rounded-full {{if .Healthy}}bg-emerald-500{{else}}bg-amber-400{{end}}"></span>
+                    <span class="h-1.5 w-1.5 shrink-0 rounded-full {{if .Healthy}}bg-[rgb(var(--success))]{{else}}bg-[rgb(var(--warning))]{{end}}"></span>
                     <span class="min-w-0 truncate t-small">{{.Name}}</span>
                   </div>
                   <div class="mt-0.5 flex flex-wrap gap-x-2 pl-3 t-caption">
@@ -416,61 +416,40 @@
                     {{if .KeyAgeHuman}}<span>key {{.KeyAgeHuman}}</span>{{end}}
                   </div>
                 </div>
-                <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
+                <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
               </div>
               {{end}}
             </div>
             {{else if .TunnelEnabled}}
-            <div class="mt-3 rounded-lg border border-dashed px-3 py-4 text-center t-caption" style="border-color:rgb(var(--border))">No visible WG peers on this node.</div>
+            <div class="mt-3 rounded-lg border border-dashed px-3 py-4 text-center t-caption" style="border-color:rgb(var(--border))">{{T $.Lang "map.no_wg_node"}}</div>
             {{end}}
           </div>
           {{else}}
           <div class="px-5 py-10 text-center">
-            <p class="t-small font-medium">No nodes are connected to the visible topology.</p>
-            <p class="mt-1 t-caption">Nodes appear once routes or tunnels in scope point at them.</p>
+            <p class="t-small font-medium">{{T $.Lang "map.no_nodes"}}</p>
+            <p class="mt-1 t-caption">{{T $.Lang "map.nodes_hint"}}</p>
           </div>
           {{end}}
         </div>
       </section>
 
       <section class="r-card t-caption">
-        <p class="t-eyebrow mb-2">Display limits</p>
-        <p>Showing up to {{.Limits.Clients}} clients, {{.Limits.Services}} services, {{.Limits.Routes}} routes, {{.Limits.Nodes}} nodes, and {{.Limits.Tunnels}} tunnels.</p>
-        <p class="mt-2">Summary counts use the full visible scope{{if .ScopeLimited}} after admin scoping{{end}}.</p>
+        <p class="r-stat-label mb-2">{{T $.Lang "map.limits"}}</p>
+        <p>{{T $.Lang "map.showing"}} {{.Limits.Clients}} {{T $.Lang "map.clients_w"}} {{.Limits.Services}} {{T $.Lang "map.services_w"}} {{.Limits.Routes}} {{T $.Lang "map.routes_w"}} {{.Limits.Nodes}} {{T $.Lang "map.nodes_w"}} {{.Limits.Tunnels}} {{T $.Lang "map.tunnels_w"}}</p>
+        <p class="mt-2">{{T $.Lang "map.summary_pre"}}{{if .ScopeLimited}} {{T $.Lang "map.after_scoping"}}{{end}}.</p>
       </section>
     </aside>
   </div>
   {{end}}
 </div>
-<style nonce="{{.CSPNonce}}">
-.hpg-row-actions { position: relative; }
-.hpg-row-actions-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 4px);
-  z-index: 20;
-  min-width: 10rem;
-  border-radius: 0.5rem;
-  background: rgb(var(--surface));
-  box-shadow: 0 4px 16px rgba(0,0,0,.12);
-  border: 1px solid rgb(var(--border));
-  overflow: hidden;
-}
-.hpg-row-actions-menu:not(.hidden) { display: block; }
-</style>
 <script nonce="{{.CSPNonce}}">
 (function(){
   var LS_KEY = 'hpg_map_filters';
   var shell = document.querySelector('.hpg-topology-shell');
   if (!shell) return;
-  var lanes = Array.prototype.slice.call(shell.querySelectorAll('[data-topology-lane]'));
-  var cards = Array.prototype.slice.call(shell.querySelectorAll('[data-map-card]'));
-  var search = document.getElementById('hpg-topology-search');
+  var lanes = [], title, meta, count, link;
+  var statusField = document.getElementById('hpg-topology-status');
   var filterButtons = Array.prototype.slice.call(shell.querySelectorAll('[data-topology-filter]'));
-  var title = document.getElementById('hpg-inspector-title');
-  var meta = document.getElementById('hpg-inspector-meta');
-  var count = document.getElementById('hpg-visible-count');
-  var link = document.getElementById('hpg-inspector-link');
   var activeFilter = 'all';
 
   // --- URL + localStorage persistence ---
@@ -485,7 +464,7 @@
     return { filter: f || 'all' };
   }
 
-  function persistState(q, filter) {
+  function persistState(filter) {
     // Write to both URL and localStorage so bookmarks and reloads both work.
     var params = new URLSearchParams(window.location.search);
     if (filter && filter !== 'all') { params.set('filter', filter); } else { params.delete('filter'); }
@@ -531,23 +510,18 @@
     }
   }
 
-  // The server already applied its ?q= search (on fields a lane may not show,
-  // e.g. a contact's full name), so the box only narrows the page further
-  // once its text differs from that term.
-  var serverQ = search ? search.value.trim().toLowerCase() : '';
+  // The text search runs on the server, across all pages; this only applies the
+  // status filter to the lanes of the current page.
   function applyFilters() {
-    var q = search ? search.value.trim().toLowerCase() : '';
-    if (q === serverQ) q = '';
     var visible = 0;
     lanes.forEach(function(lane) {
-      var textMatch = !q || lane.textContent.toLowerCase().indexOf(q) !== -1;
-      var toneMatch = activeFilter === 'all' || laneTone(lane) === activeFilter;
-      var show = textMatch && toneMatch;
+      var show = activeFilter === 'all' || laneTone(lane) === activeFilter;
       lane.classList.toggle('is-filtered-out', !show);
       if (show) visible++;
     });
     if (count) count.textContent = visible + (visible === 1 ? ' client visible' : ' clients visible');
-    persistState(q, activeFilter);
+    if (statusField) statusField.value = activeFilter === 'all' ? '' : activeFilter;
+    persistState(activeFilter);
   }
 
   // Restore saved state.
@@ -559,12 +533,22 @@
     });
   }
 
-  cards.forEach(function(card) {
-    card.dataset.mapTone = cardTone(card);
-    card.addEventListener('mouseenter', function(){ selectCard(card); });
-    card.addEventListener('focus', function(){ selectCard(card); });
-    card.addEventListener('click', function(){ selectCard(card); });
-  });
+  // Runs again after every live search, which replaces the lanes and inspector.
+  function init() {
+    lanes = Array.prototype.slice.call(shell.querySelectorAll('[data-topology-lane]'));
+    title = document.getElementById('hpg-inspector-title');
+    meta = document.getElementById('hpg-inspector-meta');
+    count = document.getElementById('hpg-visible-count');
+    link = document.getElementById('hpg-inspector-link');
+    selectedCard = selectedLane = null;
+    shell.querySelectorAll('[data-map-card]').forEach(function(card) {
+      card.dataset.mapTone = cardTone(card);
+      card.addEventListener('mouseenter', function(){ selectCard(card); });
+      card.addEventListener('focus', function(){ selectCard(card); });
+      card.addEventListener('click', function(){ selectCard(card); });
+    });
+    applyFilters();
+  }
   filterButtons.forEach(function(btn) {
     btn.addEventListener('click', function() {
       activeFilter = btn.dataset.topologyFilter || 'all';
@@ -572,31 +556,11 @@
       applyFilters();
     });
   });
-  if (search) search.addEventListener('input', applyFilters);
-  applyFilters();
+  init();
+  document.addEventListener('hpg:swapped', function(e) {
+    if (e.detail.region.id === 'hpg-map-lanes') init();
+  });
 
-  // --- Mobile overflow menus ---
-  document.querySelectorAll('[data-row-actions]').forEach(function(wrap) {
-    var btn = wrap.querySelector('.hpg-row-actions-toggle');
-    var menu = wrap.querySelector('.hpg-row-actions-menu');
-    if (!btn || !menu) return;
-    btn.addEventListener('click', function(e) {
-      e.stopPropagation();
-      var open = !menu.classList.contains('hidden');
-      // Close all other menus first.
-      document.querySelectorAll('.hpg-row-actions-menu').forEach(function(m) { m.classList.add('hidden'); });
-      document.querySelectorAll('.hpg-row-actions-toggle').forEach(function(b) { b.setAttribute('aria-expanded','false'); });
-      if (!open) {
-        menu.classList.remove('hidden');
-        btn.setAttribute('aria-expanded','true');
-      }
-    });
-  });
-  // Click outside closes all menus.
-  document.addEventListener('click', function() {
-    document.querySelectorAll('.hpg-row-actions-menu').forEach(function(m) { m.classList.add('hidden'); });
-    document.querySelectorAll('.hpg-row-actions-toggle').forEach(function(b) { b.setAttribute('aria-expanded','false'); });
-  });
 })();
 </script>
 <script nonce="{{.CSPNonce}}">
@@ -605,22 +569,16 @@
   var shell = document.querySelector('.hpg-topology-shell');
   if (!shell) return;
 
-  /* Color palette matching the design system accent colours. */
-  var EDGE_COLOR = {
-    'client-service': 'rgba(56,189,248,0.45)',   /* sky-400 */
-    'service-route':  'rgba(99,102,241,0.38)',    /* violet-500 */
-    'route-edge':     'rgba(16,185,129,0.40)',    /* emerald-500 */
+  var EDGE_TOKEN = {
+    'client-service': '--chart-1',
+    'service-route':  '--chart-2',
+    'route-edge':     '--chart-3',
   };
-  var EDGE_COLOR_DARK = {
-    'client-service': 'rgba(125,211,252,0.35)',
-    'service-route':  'rgba(165,180,252,0.32)',
-    'route-edge':     'rgba(52,211,153,0.32)',
-  };
-  var STROKE_W = 1.5;
-
-  function isDark() {
-    return document.documentElement.classList.contains('dark');
+  function edgeColor(kind) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(EDGE_TOKEN[kind]).trim().split(/\s+/).join(',');
+    return 'rgba(' + v + ',0.45)';
   }
+  var STROKE_W = 1.5;
 
   /* Get bounding rect relative to a positioned ancestor (the lane). */
   function relRect(el, ancestor) {
@@ -650,7 +608,8 @@
   }
 
   function buildEdgesForLane(lane) {
-    var colors = isDark() ? EDGE_COLOR_DARK : EDGE_COLOR;
+    var colors = {};
+    Object.keys(EDGE_TOKEN).forEach(function(k){ colors[k] = edgeColor(k); });
     var paths = [];
 
     /* Client card (first column). */
@@ -756,7 +715,7 @@
     resizeTimer = setTimeout(renderEdges, 80);
   }
 
-  /* Re-render on filter/search changes (lanes may appear/disappear). */
+  /* Re-render on filter changes (lanes may appear/disappear). */
   var filterTimer;
   function onFilterChange() {
     clearTimeout(filterTimer);
@@ -775,20 +734,25 @@
   }
   window.addEventListener('resize', onResize);
 
-  /* Observe topology filter/search mutations to redraw after lanes hide/show. */
+  /* Redraw after the status filter hides or shows lanes. */
   var filterBtns = shell.querySelectorAll('[data-topology-filter]');
   filterBtns.forEach(function(btn) {
     btn.addEventListener('click', onFilterChange);
   });
-  var searchInput = document.getElementById('hpg-topology-search');
-  if (searchInput) searchInput.addEventListener('input', onFilterChange);
+  /* A live search replaced the lanes: watch the new ones. */
+  document.addEventListener('hpg:swapped', function(e) {
+    if (e.detail.region.id !== 'hpg-map-lanes') return;
+    if (io) io.disconnect();
+    lanesInView.clear();
+    start();
+  });
 
   /* Redraw when colour scheme toggles (dark/light). */
   var mq = window.matchMedia('(prefers-color-scheme: dark)');
   if (mq && mq.addEventListener) mq.addEventListener('change', renderEdges);
   /* Also watch the html.dark class toggle used by the theme switcher. */
   if (window.MutationObserver) {
-    new MutationObserver(renderEdges).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(renderEdges).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
   }
 })();
 </script>

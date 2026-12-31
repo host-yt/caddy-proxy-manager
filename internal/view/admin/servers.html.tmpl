@@ -1,25 +1,18 @@
 {{define "servers"}}
-<section class="r-card !p-0 overflow-hidden">
-  <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-[rgb(var(--border))]">
-    <div class="flex items-center gap-3">
-      <div class="icon-chip">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2"/>
-        </svg>
-      </div>
-      <div>
-        <p class="t-eyebrow">Infrastructure</p>
-        <h2 class="t-h3">Backend servers</h2>
-      </div>
-      <span class="r-pill r-pill-neutral">{{len .Servers}}</span>
-    </div>
-    {{if .CanManage}}<button type="button" id="srv-new-btn" class="r-btn-primary cursor-pointer">
-      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
-      New server
-    </button>{{end}}
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "nav.servers"}} <span class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{len .Servers}})</span></h1>
+    <p>{{T $.Lang "servers.sub"}}</p>
   </div>
+  {{if .CanManage}}<div class="r-page-actions"><button type="button" id="srv-new-btn" class="r-btn-primary">{{icon "plus"}}New server</button></div>{{end}}
+</div>
+
+<section class="r-table-card">
+  {{if .Servers}}
+  <div class="r-toolbar"><div class="r-search">{{icon "search"}}{{template "local_filter" (dict "Lang" $.Lang "ID" "servers" "Label" "locallist.servers")}}</div></div>
+  {{end}}
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Name</th>
@@ -27,22 +20,20 @@
           <th>External ref</th>
           <th>Owner</th>
           <th>Notes</th>
-          <th class="text-right">Actions</th>
+          <th class="w-px"><span class="sr-only">{{T $.Lang "hosts.col_actions"}}</span></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="servers-rows">
         {{range .Servers}}
-        <tr>
-          <td class="font-medium whitespace-nowrap">{{.Name}}</td>
-          <td><code class="font-mono text-xs bg-[rgb(var(--surface-2))] rounded px-1.5 py-0.5">{{.IP}}</code></td>
-          <td class="whitespace-nowrap">{{if .ExternalRef}}{{.ExternalRef}}{{else}}<span class="text-[rgb(var(--muted))]">-</span>{{end}}</td>
-          <td class="whitespace-nowrap">{{if .ResellerID}}{{.ResellerName}}{{else}}<span class="r-pill r-pill-neutral">global</span>{{end}}</td>
-          <td class="max-w-xs truncate" title="{{.Notes}}">{{.Notes}}</td>
-          <td class="text-right whitespace-nowrap">
+        <tr data-filter-text="{{.Name}} {{.IP}} {{.ExternalRef}} {{if .ResellerID}}{{.ResellerName}}{{else}}global{{end}} {{.Notes}}">
+          <td class="r-cell-main"><span class="font-medium">{{.Name}}</span></td>
+          <td data-label="IP"><code class="text-[13px]">{{.IP}}</code></td>
+          <td data-label="External ref">{{if .ExternalRef}}<code class="text-[13px]">{{.ExternalRef}}</code>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
+          <td data-label="Owner">{{if .ResellerID}}<span>{{.ResellerName}}</span>{{else}}<span class="r-tag">global</span>{{end}}</td>
+          <td class="max-w-xs truncate" data-label="Notes" title="{{.Notes}}"><span class="min-w-0 truncate">{{.Notes}}</span></td>
+          <td class="r-cell-end">
             {{if not .Owned}}<span class="r-pill r-pill-neutral">read-only</span>{{else}}
-            <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="srv-act-{{.ID}}">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01"/></svg>
-            </button>
+            <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "hosts.col_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="srv-act-{{.ID}}">{{icon "more"}}</button>
             <div id="srv-act-{{.ID}}" class="hpg-act-menu" role="menu">
               <button type="button"
                 class="srv-edit-btn hpg-act-item" role="menuitem"
@@ -60,7 +51,7 @@
           </td>
         </tr>
         {{else}}
-        <tr><td colspan="6" class="px-5 py-12 text-center text-[rgb(var(--muted))]">No backend servers yet.</td></tr>
+        <tr><td colspan="6"><div class="r-empty"><span class="r-empty-icon">{{icon "server"}}</span><div><p class="t-h3">No backend servers yet.</p></div></div></td></tr>
         {{end}}
       </tbody>
     </table>
@@ -69,36 +60,32 @@
 
 <!-- Create/Edit modal -->
 <div id="srv-modal" class="fixed inset-0 z-50 hidden">
-  <div id="srv-modal-overlay" class="absolute inset-0 bg-black/50 backdrop-blur-sm"></div>
+  <div id="srv-modal-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
-    <div class="r-card w-full max-w-lg max-h-[90vh] overflow-y-auto relative" role="dialog" aria-modal="true">
+    <div class="r-dialog relative max-h-[90vh] max-w-lg overflow-y-auto" role="dialog" aria-modal="true">
       <div class="flex items-start justify-between mb-5">
-        <div>
-          <p class="t-eyebrow">Infrastructure</p>
-          <h2 id="srv-modal-title" class="t-h3">New server</h2>
-        </div>
+        <h2 id="srv-modal-title" class="t-h2">New server</h2>
         <button type="button" id="srv-modal-close"
-          class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] transition-colors cursor-pointer" aria-label="Close">
-          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
+          class="r-btn-ghost r-btn-icon -mr-2" aria-label="Close">{{icon "x"}}
         </button>
       </div>
 
       <form id="srv-form" method="POST" action="/admin/servers" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="t-eyebrow block mb-1.5">Name</label>
+          <label class="r-label mb-1.5">Name</label>
           <input name="name" required placeholder="vps-fra-01" class="r-input w-full">
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">IP</label>
+          <label class="r-label mb-1.5">IP</label>
           <input name="ip" required placeholder="10.0.0.5" class="r-input w-full font-mono">
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">External reference</label>
+          <label class="r-label mb-1.5">External reference</label>
           <input name="external_ref" placeholder="hosting panel server id" class="r-input w-full">
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">Notes</label>
+          <label class="r-label mb-1.5">Notes</label>
           <textarea name="notes" rows="3" class="r-input w-full resize-y"></textarea>
         </div>
         <div class="flex items-center justify-end gap-2 pt-1">

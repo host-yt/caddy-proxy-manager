@@ -23,12 +23,42 @@ type AdminTemplates struct {
 // CommonFuncs returns template helper funcs shared by every template set:
 //
 //	T(lang, key)   → i18n.T (returns key when not translated)
+//	flag(cc)       → <img> of a country flag, or "" for anything but a
+//	                 two-letter code.
+//	icon(name)     → decorative inline SVG from icons.go.
+//	tint(v)        → 0-4 for data-tint on .r-avatar.
 //	nonceAttr      → emits ` nonce="<n>"` or "" - useful for conditional
 //	                 third-party script tags that we don't want to mark
 //	                 when the nonce is missing.
 func CommonFuncs() template.FuncMap {
 	return template.FuncMap{
-		"T": i18n.T,
+		// lang is "any" so data without a Lang field falls back to English.
+		"T": func(lang any, key string) string {
+			l, _ := lang.(string)
+			return i18n.T(l, key)
+		},
+		"flag": flag,
+		// state turns a stored status value into a label; unknown values pass through.
+		"state": func(lang, value any) string {
+			l, _ := lang.(string)
+			if value == nil {
+				return ""
+			}
+			v := fmt.Sprint(value) // named string types too
+			if label := i18n.T(l, "state."+v); label != "state."+v {
+				return label
+			}
+			return v
+		},
+		"icon": icon,
+		// tint picks one of the five avatar tints, stable per id or name.
+		"tint": func(v any) int {
+			n := 0
+			for _, r := range fmt.Sprint(v) {
+				n = (n*31 + int(r)) % 9973
+			}
+			return n % 5
+		},
 		"nonceAttr": func(n string) template.HTMLAttr {
 			if n == "" {
 				return ""
@@ -96,6 +126,16 @@ func CommonFuncs() template.FuncMap {
 			return fmt.Sprintf("%.2f GB", float64(n)/1024/1024/1024)
 		},
 	}
+}
+
+// flag mirrors window.hpgFlag in flags.js; keep the markup in sync. The strict
+// A-Z check is what makes returning template.HTML safe.
+func flag(cc string) template.HTML {
+	cc = strings.ToUpper(strings.TrimSpace(cc))
+	if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
+		return ""
+	}
+	return template.HTML(`<img class="hpg-flag" src="/static/img/flags/` + cc + `.svg" alt="" loading="lazy" width="18" height="12">`)
 }
 
 func LoadAdminTemplates() (*AdminTemplates, error) {

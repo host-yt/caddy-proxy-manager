@@ -1,77 +1,91 @@
 {{define "client_detail"}}
-<div class="max-w-xl space-y-6">
+<div class="r-page-head">
+  <div class="r-person">
+    <span class="r-avatar" data-tint="{{tint .Email}}" aria-hidden="true">{{firstRune .DisplayName}}</span>
+    <div class="min-w-0">
+      <h1 class="t-h1 break-words">{{.DisplayName}}</h1>
+      <p class="break-all">{{.Email}} · ID: {{.ID}}</p>
+    </div>
+  </div>
+  {{if and .UserID (eq .Role "super_admin")}}
+  <div class="r-page-actions">
+    <form method="POST" action="/admin/users/{{.UserID}}/impersonate">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="r-btn-secondary" title="{{T $.Lang "cd.login_as_title"}}">{{icon "user"}}{{T $.Lang "cd.login_as"}}</button>
+    </form>
+  </div>
+  {{end}}
+</div>
+
+<div class="r-stack">
 
   {{if .Error}}
-  <div class="r-card px-4 py-2 ring-[rgb(var(--danger)/.4)] t-small" style="background:rgb(var(--danger)/.1);color:rgb(var(--danger))">{{.Error}}</div>
+  <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
   {{end}}
 
-  <!-- Stats row -->
-  <div class="grid grid-cols-3 gap-3">
-    <div class="r-card text-center">
-      <p class="t-display">{{.TotalRoutes}}</p>
-      <p class="t-caption mt-0.5">Total routes</p>
-    </div>
-    <div class="r-card text-center">
-      <p class="t-display" style="color:rgb(var(--success))">{{.ActiveRoutes}}</p>
-      <p class="t-caption mt-0.5">Active</p>
-    </div>
-    <div class="r-card text-center">
-      <p class="t-display" style="color:rgb(56 189 248)">{{formatBytes .BandwidthBytes7d}}</p>
-      <p class="t-caption mt-0.5">7-day traffic</p>
-    </div>
+  <div class="r-card r-hero">
+    <div class="r-stat"><p class="r-stat-label">{{T $.Lang "cd.total_routes"}}</p><p class="r-stat-value tnum">{{.TotalRoutes}}</p></div>
+    <div class="r-stat"><p class="r-stat-label">{{T $.Lang "hosts.zone_active"}}</p><p class="r-stat-value tnum">{{.ActiveRoutes}}</p></div>
+    <div class="r-stat"><p class="r-stat-label">{{T $.Lang "cd.traffic_7d"}}</p><p class="r-stat-value tnum">{{formatBytes .BandwidthBytes7d}}</p></div>
+  </div>
+
+  <div class="r-tabs" role="tablist" id="cd-tabs">
+    <button type="button" class="r-tab" role="tab" data-cd-tab="overview" aria-selected="true">{{T $.Lang "client_detail.tab_overview"}}</button>
+    {{if .Routes}}<button type="button" class="r-tab" role="tab" data-cd-tab="hosts" aria-selected="false">{{T $.Lang "nav.hosts"}} <span class="r-count">{{len .Routes}}</span></button>{{end}}
+    <button type="button" class="r-tab" role="tab" data-cd-tab="status" aria-selected="false">{{T $.Lang "client_detail.tab_status"}}</button>
+    <button type="button" class="r-tab" role="tab" data-cd-tab="notes" aria-selected="false">{{T $.Lang "client_detail.tab_notes"}}</button>
+    {{if .ClientAudit}}<button type="button" class="r-tab" role="tab" data-cd-tab="activity" aria-selected="false">{{T $.Lang "client_detail.tab_activity"}}</button>{{end}}
   </div>
 
   <!-- Services table -->
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="px-4 py-3 border-b border-[rgb(var(--border))]">
-      <h3 class="t-h3">Services</h3>
-    </div>
-    <table class="r-table">
+  <section class="r-table-card" data-cd-panel="overview">
+    <div class="r-toolbar"><h2 class="t-h3">{{T $.Lang "home.services"}}</h2></div>
+    <div class="overflow-x-auto">
+    <table class="r-table r-table-stack">
       <thead>
-        <tr><th class="px-4 py-2">Name</th><th>Plan</th><th>Status</th><th>Routes</th></tr>
+        <tr><th>{{T $.Lang "clients.c_display_name"}}</th><th>{{T $.Lang "cd.h_plan"}}</th><th>{{T $.Lang "list.status"}}</th><th class="num">{{T $.Lang "nodes.col.routes"}}</th></tr>
       </thead>
       <tbody>
         {{range .Services}}
         <tr>
-          <td class="px-4 py-2.5 font-medium">{{.Name}}</td>
-          <td class="px-4 py-2.5 text-xs">{{.PlanName}}</td>
-          <td class="px-4 py-2.5"><span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-neutral{{end}}">{{.Status}}</span></td>
-          <td class="px-4 py-2.5">{{.ActiveRoutes}}/{{.RouteCount}}</td>
+          <td class="r-cell-main"><span class="font-medium">{{.Name}}</span></td>
+          <td data-label="{{T $.Lang "cd.h_plan"}}">{{.PlanName}}</td>
+          <td data-label="{{T $.Lang "list.status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
+          <td class="num" data-label="{{T $.Lang "nodes.col.routes"}}">{{.ActiveRoutes}}/{{.RouteCount}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="4" class="px-4 py-4 text-center t-small">No services.</td></tr>
+        <tr><td colspan="4"><div class="r-empty"><span class="r-empty-icon">{{icon "layers"}}</span><div><p class="t-h3">{{T $.Lang "cd.no_services"}}</p></div></div></td></tr>
         {{end}}
       </tbody>
     </table>
+    </div>
   </section>
 
   <!-- Routes table -->
   {{if .Routes}}
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="px-4 py-3 border-b border-[rgb(var(--border))]">
-      <h3 class="t-h3">Routes ({{len .Routes}})</h3>
-    </div>
+  <section class="r-table-card" data-cd-panel="hosts">
+    <div class="r-toolbar"><h2 class="t-h3">{{T $.Lang "nodes.col.routes"}} ({{len .Routes}})</h2></div>
     <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th class="px-4 py-2">Domain</th>
-          <th class="px-4 py-2">Status</th>
-          <th class="px-4 py-2">SSL</th>
-          <th class="px-4 py-2">Node</th>
-          <th class="px-4 py-2">Tag</th>
-          <th class="px-4 py-2"></th>
+          <th>{{T $.Lang "hosts.domain"}}</th>
+          <th>{{T $.Lang "list.status"}}</th>
+          <th>SSL</th>
+          <th>{{T $.Lang "hosts.node"}}</th>
+          <th>{{T $.Lang "cd.h_tag"}}</th>
+          <th class="w-px"></th>
         </tr>
       </thead>
       <tbody>
       {{range .Routes}}
       <tr>
-        <td class="px-4 py-2.5 font-mono text-xs">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</td>
-        <td class="px-4 py-2.5"><span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{.Status}}</span></td>
-        <td class="px-4 py-2.5">{{if .SSL}}<span style="color:rgb(var(--success))">&#10003;</span>{{else}}<span style="color:rgb(var(--muted))">-</span>{{end}}</td>
-        <td class="px-4 py-2.5 text-xs">{{.NodeName}}</td>
-        <td class="px-4 py-2.5">{{if .Tag}}<span class="r-pill r-pill-info">{{.Tag}}</span>{{end}}</td>
-        <td class="px-4 py-2.5"><a href="/admin/hosts/{{.RouteID}}/edit" class="t-caption cursor-pointer hover:underline" style="color:rgb(var(--accent))">edit</a></td>
+        <td class="r-cell-main"><code class="text-[13px] break-all">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</code></td>
+        <td data-label="{{T $.Lang "list.status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
+        <td data-label="SSL">{{if .SSL}}<span aria-label="{{T $.Lang "cd.yes"}}">{{icon "check"}}</span>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
+        <td data-label="{{T $.Lang "hosts.node"}}">{{.NodeName}}</td>
+        <td data-label="{{T $.Lang "cd.h_tag"}}">{{if .Tag}}<span class="r-tag">{{.Tag}}</span>{{end}}</td>
+        <td class="r-cell-end"><a href="/admin/hosts/{{.RouteID}}/edit" class="r-btn-ghost r-btn-sm">{{T $.Lang "cd.edit"}}</a></td>
       </tr>
       {{end}}
       </tbody>
@@ -80,47 +94,23 @@
   </section>
   {{end}}
 
-  <!-- Client summary -->
-  <section class="r-card space-y-1">
-    <div class="flex items-start justify-between gap-3">
-      <div class="space-y-1">
-        <h2 class="t-h3">{{.DisplayName}}</h2>
-        <p class="t-small">{{.Email}}</p>
-        <p class="t-caption">ID: {{.ID}}</p>
-      </div>
-      {{if .UserID}}
-      <form method="POST" action="/admin/users/{{.UserID}}/impersonate">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button type="submit"
-          class="r-btn-secondary inline-flex items-center gap-1.5 text-xs cursor-pointer"
-          title="Opens client portal as this user">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M17.982 18.725A7.488 7.488 0 0012 15.75a7.488 7.488 0 00-5.982 2.975m11.963 0a9 9 0 10-11.963 0m11.963 0A8.966 8.966 0 0112 21a8.966 8.966 0 01-5.982-2.275M15 9.75a3 3 0 11-6 0 3 3 0 016 0z"/>
-          </svg>
-          Log in as client
-        </button>
-      </form>
-      {{end}}
-    </div>
-  </section>
-
   <!-- Custom fields (admin-defined) -->
   {{if .CustomFields}}
-  <section class="r-card space-y-3">
-    <p class="t-eyebrow">Custom fields</p>
+  <section class="r-card space-y-3" data-cd-panel="overview">
+    <h2 class="t-h3">{{T $.Lang "cd.custom_fields"}}</h2>
+    <dl class="r-dl">
     {{range .CustomFields}}
-    <div class="flex items-start gap-3">
-      <span class="t-caption w-36 shrink-0 pt-0.5">{{.Def.Label}}</span>
-      <span class="t-small break-words">{{if .Value}}{{.Value}}{{else}}-{{end}}</span>
-    </div>
+      <dt style="color:rgb(var(--muted))">{{.Def.Label}}</dt>
+      <dd class="break-words">{{if .Value}}{{.Value}}{{else}}-{{end}}</dd>
     {{end}}
+    </dl>
   </section>
   {{end}}
 
   <!-- Change plan -->
   {{if .AllPlans}}
-  <section class="r-card">
-    <p class="t-eyebrow mb-3">Change plan</p>
+  <section class="r-card" data-cd-panel="overview">
+    <h2 class="t-h3 mb-3">{{T $.Lang "cd.change_plan"}}</h2>
     <form method="POST" action="/admin/clients/{{.ID}}/change-plan" class="flex items-center gap-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <select name="plan_id" class="r-select flex-1 cursor-pointer">
@@ -128,104 +118,99 @@
         <option value="{{.ID}}"{{if eq .ID $.CurrentPlanID}} selected{{end}}>{{.Name}}</option>
         {{end}}
       </select>
-      <button type="submit" class="r-btn-primary cursor-pointer">Apply</button>
+      <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "hosts.apply"}}</button>
     </form>
   </section>
   {{end}}
 
   <!-- Status page controls -->
-  <section class="r-card">
-    <p class="t-eyebrow mb-3">Public status page</p>
+  <section class="r-card" data-cd-panel="status">
+    <h2 class="t-h3 mb-3">{{T $.Lang "cd.status_page"}}</h2>
     {{if .StatusSlug}}
     <div class="mb-3 t-small space-y-2">
-      <p>Status page is <span class="r-pill r-pill-success">enabled</span></p>
+      <p>{{T $.Lang "cd.status_is"}} <span class="r-pill r-pill-success">{{T $.Lang "cd.enabled"}}</span></p>
       <p class="font-mono text-xs break-all" style="color:rgb(var(--muted))">{{.StatusURL}}</p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <a href="{{.StatusURL}}" target="_blank" class="r-btn-secondary">Preview</a>
+      <a href="{{.StatusURL}}" target="_blank" class="r-btn-secondary">{{T $.Lang "cd.preview"}}</a>
       <form method="POST" action="/admin/clients/{{.ID}}/status-slug/generate">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary cursor-pointer">Regenerate slug</button>
+        <button class="r-btn-secondary cursor-pointer">{{T $.Lang "cd.regen"}}</button>
       </form>
       <form method="POST" action="/admin/clients/{{.ID}}/status-slug/revoke"
-            data-confirm="Disable status page for {{.DisplayName}}?">
+            data-confirm="{{T $.Lang "cd.disable_confirm"}} {{.DisplayName}}?">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-danger cursor-pointer">Disable</button>
+        <button class="r-btn-danger cursor-pointer">{{T $.Lang "hosts.disable"}}</button>
       </form>
     </div>
     <div class="mt-3 flex items-center gap-3">
       <form method="POST" action="/admin/clients/{{.ID}}/status-slug/toggle-traffic">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="r-btn-secondary t-small cursor-pointer">
-          {{if .ShowTraffic}}Hide traffic bytes{{else}}Show traffic bytes{{end}}
+          {{if .ShowTraffic}}{{T $.Lang "cd.hide_traffic"}}{{else}}{{T $.Lang "cd.show_traffic"}}{{end}}
         </button>
       </form>
       <span class="t-caption">
-        Traffic visible to visitors:
-        {{if .ShowTraffic}}<span class="r-pill r-pill-success">yes</span>{{else}}<span class="r-pill r-pill-neutral">no</span>{{end}}
+        {{T $.Lang "cd.traffic_visible"}}
+        {{if .ShowTraffic}}<span class="r-pill r-pill-success">{{T $.Lang "cd.yes"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "cd.no"}}</span>{{end}}
       </span>
     </div>
     {{else}}
-    <p class="t-small mb-3">Status page is <span class="r-pill r-pill-neutral">disabled</span> for this client.</p>
+    <p class="t-small mb-3">{{T $.Lang "cd.status_is"}} <span class="r-pill r-pill-neutral">{{T $.Lang "cd.disabled"}}</span> {{T $.Lang "cd.for_client"}}</p>
     <form method="POST" action="/admin/clients/{{.ID}}/status-slug/generate">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-primary cursor-pointer">Enable status page</button>
+      <button class="r-btn-primary cursor-pointer">{{T $.Lang "cd.enable_status"}}</button>
     </form>
     {{end}}
   </section>
 
   <!-- Internal admin notes -->
-  <section class="r-card">
-    <p class="t-eyebrow mb-2">Internal notes</p>
+  <section class="r-card" data-cd-panel="notes">
+    <h2 class="t-h3 mb-2">{{T $.Lang "cd.internal_notes"}}</h2>
     <form method="POST" action="/admin/clients/{{.ID}}/notes">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <textarea name="notes" rows="4" placeholder="Internal notes (visible to admins only)..."
+      <textarea name="notes" rows="4" placeholder="{{T $.Lang "cd.notes_ph"}}"
                 class="r-input w-full resize-y">{{.Notes}}</textarea>
       <div class="mt-2 flex justify-end">
-        <button type="submit" class="r-btn-primary cursor-pointer">Save notes</button>
+        <button type="submit" class="r-btn-primary cursor-pointer">{{T $.Lang "cd.save_notes"}}</button>
       </div>
     </form>
   </section>
 
   {{if .ClientAudit}}
   <!-- Recent activity audit section -->
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="px-4 py-3 border-b border-[rgb(var(--border))] flex items-center gap-2">
-      <svg class="w-4 h-4 flex-shrink-0" style="color:rgb(var(--muted))" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-        <circle cx="10" cy="10" r="8"/><path stroke-linecap="round" d="M10 6v4l2.5 2.5"/>
-      </svg>
-      <h3 class="t-h3">Recent activity</h3>
-    </div>
+  <section class="r-table-card" data-cd-panel="activity">
+    <div class="r-toolbar"><h2 class="t-h3">{{T $.Lang "cd.recent"}}</h2></div>
     <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th class="px-4 py-2">Time</th>
-          <th class="px-4 py-2">Action</th>
-          <th class="px-4 py-2">Entity</th>
-          <th class="px-4 py-2">Actor</th>
+          <th>{{T $.Lang "cd.h_time"}}</th>
+          <th>{{T $.Lang "list.action"}}</th>
+          <th>{{T $.Lang "cd.h_entity"}}</th>
+          <th>{{T $.Lang "cd.h_actor"}}</th>
         </tr>
       </thead>
       <tbody>
       {{range .ClientAudit}}
       <tr>
-        <td class="px-4 py-2 font-mono text-[11px] whitespace-nowrap">{{.FiredAt}}</td>
-        <td class="px-4 py-2">
+        <td class="tnum whitespace-nowrap" data-label="{{T $.Lang "cd.h_time"}}">{{.FiredAt}}</td>
+        <td data-label="{{T $.Lang "list.action"}}">
           {{$a := .Action}}
           {{if hasPrefix $a "admin.host."}}
             <span class="r-pill r-pill-warning">{{$a}}</span>
           {{else if hasPrefix $a "admin.service."}}
             <span class="r-pill r-pill-info">{{$a}}</span>
           {{else if hasPrefix $a "admin.client."}}
-            <span class="r-pill" style="background:rgb(139 92 246/.12);color:rgb(139 92 246)">{{$a}}</span>
+            <span class="r-pill r-pill-neutral">{{$a}}</span>
           {{else if hasPrefix $a "client."}}
             <span class="r-pill r-pill-success">{{$a}}</span>
           {{else}}
             <span class="r-pill r-pill-neutral">{{$a}}</span>
           {{end}}
         </td>
-        <td class="px-4 py-2 text-xs">{{.Entity}}</td>
-        <td class="px-4 py-2 text-xs">{{.Email}}</td>
+        <td data-label="{{T $.Lang "cd.h_entity"}}">{{.Entity}}</td>
+        <td data-label="{{T $.Lang "cd.h_actor"}}">{{.Email}}</td>
       </tr>
       {{end}}
       </tbody>
@@ -234,6 +219,22 @@
   </section>
   {{end}}
 
-  <a href="/admin/clients" class="t-small cursor-pointer hover:underline" style="color:rgb(var(--accent))">&larr; Back to clients</a>
 </div>
+<script nonce="{{.CSPNonce}}">
+(function () {
+  var tabs = Array.from(document.querySelectorAll("[data-cd-tab]"));
+  var panels = document.querySelectorAll("[data-cd-panel]");
+  function show(name) {
+    if (!tabs.some(function (t) { return t.dataset.cdTab === name; })) name = "overview";
+    tabs.forEach(function (t) { t.setAttribute("aria-selected", t.dataset.cdTab === name ? "true" : "false"); });
+    panels.forEach(function (p) { p.classList.toggle("hidden", p.dataset.cdPanel !== name); });
+  }
+  // Forms post back without a hash, so the last tab is kept per client.
+  var key = "hpg-client-tab:" + location.pathname;
+  tabs.forEach(function (t) {
+    t.addEventListener("click", function () { sessionStorage.setItem(key, t.dataset.cdTab); show(t.dataset.cdTab); });
+  });
+  show(sessionStorage.getItem(key) || "overview");
+})();
+</script>
 {{end}}

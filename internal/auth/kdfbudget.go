@@ -88,8 +88,10 @@ type PasswordPool struct {
 	slots chan struct{}
 }
 
+// newPasswordPool lets one login surface hash on at most half the processors,
+// so pages and node traffic keep getting CPU time during a login flood.
 func newPasswordPool(procs int) *PasswordPool {
-	return &PasswordPool{slots: make(chan struct{}, min(4, max(2, procs/argonThreads)))}
+	return &PasswordPool{slots: make(chan struct{}, min(4, max(1, procs/(2*argonThreads))))}
 }
 
 var (

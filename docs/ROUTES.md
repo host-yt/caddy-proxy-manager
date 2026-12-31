@@ -72,6 +72,15 @@ SELECT l.route_id, r.domain, r.path_prefix, r.service_id, l.prior_status,
  ORDER BY l.review_required DESC, l.route_id;
 ```
 
+A route with `review_required = 1` that is not already active does not go live behind the
+Cloudflare proxy, because DNS cannot show who owns it there. After confirming
+ownership, set `review_required = 0` for that `route_id` and re-check. To ask
+for TXT proof instead, set `domain_verified = 0` on the route.
+
+The "Behind Cloudflare" badge and its advice are updated only when the DNS
+check runs again. An active route keeps the old value after the proxy is
+switched on or off, or after a platform administrator renames it.
+
 For `proof_reset = 1`, publish the TXT value from the client routes list or
 admin host editor. Choose **Re-check** in the client portal or **Retry** on
 the admin hosts list. If an unverified route has no token, the first check

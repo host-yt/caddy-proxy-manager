@@ -9,11 +9,20 @@
 #      HPG_WG_LISTEN_PORT. Copy them into this env section.
 #   2. Open UDP <HPG_WG_LISTEN_PORT> on the node's public firewall.
 
-version: "3.9"
+# Docker keeps container logs without a size limit by default, which fills the
+# disk of a busy host sooner or later.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   hpg-node-agent:
     image: ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.2
     restart: unless-stopped
+    mem_limit: ${NODE_AGENT_MEM_LIMIT:-0}
+    logging: *logging
     network_mode: host                                # needed for wg-tun0 + nftables + UDP listen
     cap_add:
       - NET_ADMIN
@@ -31,7 +40,9 @@ services:
       # Only override when equivalent isolation is enforced outside the agent.
       HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: "udp"             # udp|wss|auto — wss/auto starts wstunnel
-      HPG_WSTUNNEL_PORT: ""                    # loopback port for wstunnel server (e.g. 51823)
+      HPG_WSTUNNEL_PORT: ""                    # port for wstunnel server (e.g. 51823)
+      # Required for wss/auto: the address Caddy reaches as host.docker.internal.
+      HPG_WSTUNNEL_BIND_ADDR: "172.18.0.1"
       # Access-log forwarding: tail Caddy's access log and POST to the panel's
       # authenticated /internal/access-log. Requires the same host path mounted
       # into the caddy service at /var/log/caddy (see remote-node compose).

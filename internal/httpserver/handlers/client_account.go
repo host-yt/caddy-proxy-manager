@@ -10,6 +10,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 )
 
@@ -35,7 +36,7 @@ type clientAccountData struct {
 
 // AccountPage renders /app/account - user-editable profile fields.
 func (h *ClientHandlers) AccountPage(w http.ResponseWriter, r *http.Request) {
-	d := clientAccountData{baseAppData: h.base(r, "Account")}
+	d := clientAccountData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.account"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -102,6 +103,10 @@ func (h *ClientHandlers) AccountUpdate(w http.ResponseWriter, r *http.Request) {
 	} else {
 		arg = phone
 	}
+	if smsNumberLocked(ctx, db, sess.UserID, phone) {
+		clientRedirectFlash(w, r, "/app/account", "", "turn off SMS 2FA before changing the number")
+		return
+	}
 	if _, err := db.ExecContext(ctx,
 		`UPDATE users SET trust_generation = trust_generation +
 		 CASE WHEN sms_otp_enabled = 1 AND COALESCE(phone_e164, '') <> ? THEN 1 ELSE 0 END,
@@ -115,6 +120,17 @@ func (h *ClientHandlers) AccountUpdate(w http.ResponseWriter, r *http.Request) {
 		Meta:     map[string]any{"set": phone != ""},
 	})
 	clientRedirectFlash(w, r, "/app/account", "Account updated", "")
+}
+
+// smsNumberLocked stops a bare session from moving login codes to another phone;
+// turning SMS 2FA off asks for the password, so the number changes after that.
+// A read error locks too.
+func smsNumberLocked(ctx context.Context, db *sql.DB, userID int64, phone string) bool {
+	var locked bool
+	err := db.QueryRowContext(ctx,
+		`SELECT sms_otp_enabled = 1 AND COALESCE(phone_e164, '') <> ? FROM users WHERE id = ?`,
+		phone, userID).Scan(&locked)
+	return err != nil || locked
 }
 
 // adminPhoneCollectionEnabled reads the panel-wide flag set by admin.

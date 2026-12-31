@@ -1,52 +1,31 @@
 {{define "host_logs"}}
 <div class="space-y-4">
-  <div class="flex items-center justify-between gap-4">
+  <div class="r-page-head !mb-0">
     <div>
-      <a href="/admin/hosts/{{.RouteID}}/edit" class="t-caption" style="color:rgb(var(--muted))">
-        <svg class="inline h-3 w-3 mr-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
-        edit host
-      </a>
-      <h2 class="t-h2 mt-0.5">
-        Access logs
-        {{if .Domain}}<span class="t-small font-normal font-mono ml-1" style="color:rgb(var(--muted))">{{.Domain}}</span>{{end}}
-      </h2>
+      <h1 class="t-h1">Access logs</h1>
+      {{if .Domain}}<p>{{if .ReadOnly}}{{.Domain}}{{else}}<a href="/admin/hosts/{{.RouteID}}/edit" class="hover:underline">{{.Domain}}</a>{{end}}</p>{{end}}
     </div>
-    <div class="flex items-center gap-2">
+    <div class="r-page-actions">
       <!-- Live tail toggle -->
-      <button id="btn-tail" type="button"
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg t-caption font-medium cursor-pointer transition-colors"
-        style="border:1px solid rgb(var(--success)/.40);color:rgb(var(--success))">
+      <button id="btn-tail" type="button" class="r-btn-secondary">
         <span id="tail-dot" class="w-2 h-2 rounded-full" style="background:rgb(var(--muted))"></span>
         <span id="tail-label">Start live tail</span>
       </button>
-      <a href="/admin/hosts/{{.RouteID}}/logs.json" target="_blank" class="r-btn-ghost px-3 py-1.5 t-caption">
-        <svg class="inline h-3.5 w-3.5 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+      <a href="/admin/hosts/{{.RouteID}}/logs.json" target="_blank" class="r-btn-ghost">
         JSON
       </a>
-      <a href="/admin/hosts/{{.RouteID}}/rollups.csv?window=30d" class="r-btn-ghost px-3 py-1.5 t-caption cursor-pointer">
-        <svg class="inline h-3.5 w-3.5 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+      <a href="/admin/hosts/{{.RouteID}}/rollups.csv?window=30d" class="r-btn-ghost">
         Rollup CSV
       </a>
       <!-- Export dropdown -->
       <div class="relative" id="export-wrap">
-        <button type="button" id="btn-export"
-          class="r-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 t-caption cursor-pointer">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-            <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd"/>
-          </svg>
-          Export
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
-            <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/>
-          </svg>
+        <button type="button" id="btn-export" class="r-btn-secondary">{{icon "download"}}Export{{icon "chevron-down"}}
         </button>
-        <div id="export-menu" class="hidden absolute right-0 mt-1 w-36 rounded-xl z-20 py-1 overflow-hidden"
-          style="background:rgb(var(--surface));border:1px solid rgb(var(--border));box-shadow:0 4px 16px rgba(0,0,0,.12)">
-          <a id="export-csv" href="#"
-            class="block px-3 py-1.5 t-small transition-colors cursor-pointer hover:opacity-80">
+        <div id="export-menu" class="r-menu-panel hidden !min-w-[160px]">
+          <a id="export-csv" href="#" class="r-menu-item">
             Export CSV
           </a>
-          <a id="export-json" href="#"
-            class="block px-3 py-1.5 t-small transition-colors cursor-pointer hover:opacity-80">
+          <a id="export-json" href="#" class="r-menu-item">
             Export JSON
           </a>
         </div>
@@ -55,14 +34,14 @@
   </div>
 
   {{if .Error}}
-  <div class="r-card t-small" style="background:rgb(var(--danger)/.10);border-color:rgb(var(--danger)/.30);color:rgb(var(--danger))">{{.Error}}</div>
+  <div class="r-callout r-callout-danger" role="alert">{{icon "alert-circle"}}<span>{{.Error}}</span></div>
   {{end}}
 
-  <section class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+  <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
     <div class="r-card">
       <p class="t-eyebrow">Requests, 24h</p>
       <div class="mt-2 flex items-baseline gap-2">
-        <span class="t-display tabular-nums">{{.AnalyticsTotal}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{.AnalyticsTotal}}</span>
         <span class="t-caption">total</span>
       </div>
       <div class="mt-3 flex flex-wrap gap-1.5">
@@ -106,36 +85,36 @@
 
     <div class="r-card">
       <p class="t-eyebrow">Traffic trend</p>
-      <div class="mt-3 grid grid-cols-6 gap-1.5">
+      <div class="mt-3 grid grid-cols-4 gap-1.5">
         {{range .TrafficPoints}}
-        <div class="rounded-lg px-1.5 py-2 text-center" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+        <div class="rounded-lg px-1.5 py-2 text-center" style="background:rgb(var(--surface-2) / .5)">
           <div class="font-mono t-caption">{{.Start.Format "15:04"}}</div>
           <div class="mt-1 t-small font-semibold tabular-nums">{{.Count}}</div>
         </div>
         {{else}}
-        <p class="col-span-6 t-caption">No recent samples.</p>
+        <p class="col-span-full t-caption">No recent samples.</p>
         {{end}}
       </div>
     </div>
   </section>
 
-  <section class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+  <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
     <!-- Transfer summary -->
     <div class="r-card">
       <p class="t-eyebrow">Transfer, 24h</p>
       <div class="mt-2 flex items-baseline gap-2">
         {{$tb := .BytesSummary.TotalBytes}}
         {{if ge $tb 1073741824}}
-        <span class="t-display tabular-nums">{{printf "%.1f" (divf $tb 1073741824)}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{printf "%.1f" (divf $tb 1073741824)}}</span>
         <span class="t-caption">GB</span>
         {{else if ge $tb 1048576}}
-        <span class="t-display tabular-nums">{{printf "%.1f" (divf $tb 1048576)}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{printf "%.1f" (divf $tb 1048576)}}</span>
         <span class="t-caption">MB</span>
         {{else if ge $tb 1024}}
-        <span class="t-display tabular-nums">{{printf "%.1f" (divf $tb 1024)}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{printf "%.1f" (divf $tb 1024)}}</span>
         <span class="t-caption">KB</span>
         {{else}}
-        <span class="t-display tabular-nums">{{$tb}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{$tb}}</span>
         <span class="t-caption">B</span>
         {{end}}
       </div>
@@ -153,16 +132,16 @@
       <div class="mt-2 flex items-baseline gap-2">
         {{$bw := .TotalBandwidth7d}}
         {{if ge $bw 1073741824}}
-        <span class="t-display tabular-nums">{{printf "%.1f" (divf $bw 1073741824)}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{printf "%.1f" (divf $bw 1073741824)}}</span>
         <span class="t-caption">GB</span>
         {{else if ge $bw 1048576}}
-        <span class="t-display tabular-nums">{{printf "%.1f" (divf $bw 1048576)}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{printf "%.1f" (divf $bw 1048576)}}</span>
         <span class="t-caption">MB</span>
         {{else if ge $bw 1024}}
-        <span class="t-display tabular-nums">{{printf "%.1f" (divf $bw 1024)}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{printf "%.1f" (divf $bw 1024)}}</span>
         <span class="t-caption">KB</span>
         {{else}}
-        <span class="t-display tabular-nums">{{$bw}}</span>
+        <span class="text-[26px] font-semibold leading-8 tracking-tight tabular-nums">{{$bw}}</span>
         <span class="t-caption">B</span>
         {{end}}
       </div>
@@ -220,7 +199,7 @@
         {{range .TopCountries}}
         <li class="flex items-center justify-between gap-2 py-1.5">
           <span class="t-small font-medium {{if not .Country}}opacity-50{{end}}">
-            {{if .Country}}{{.Country}}{{else}}Unknown{{end}}
+            {{if .Country}}{{flag .Country}} {{.Country}}{{else}}Unknown{{end}}
           </span>
           <span class="t-caption tabular-nums">{{.Count}}</span>
         </li>
@@ -273,12 +252,12 @@
     </div>
 
     <!-- Error rate series -->
-    <div class="r-card">
+    <div class="r-card md:col-span-2 xl:col-span-4">
       <p class="t-eyebrow">Error rate, 24h</p>
-      <div class="mt-3 grid grid-cols-6 gap-1.5">
+      <div class="mt-3 grid grid-cols-4 gap-1.5 md:grid-cols-6 xl:grid-cols-12">
         {{range .ErrorRateSeries}}
         <div class="rounded-lg px-1.5 py-2 text-center {{if and (gt .TotalCount 0) (gt .ErrorCount 0)}}ring-1{{end}}"
-          style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border));{{if and (gt .TotalCount 0) (gt .ErrorCount 0)}}border-color:rgb(var(--danger)/.35){{end}}">
+          style="background:rgb(var(--surface-2) / .5);border:1px solid transparent;{{if and (gt .TotalCount 0) (gt .ErrorCount 0)}}border-color:rgb(var(--danger)/.35){{end}}">
           <div class="font-mono t-caption">{{.Start.Format "15:04"}}</div>
           <div class="mt-1 t-caption font-semibold tabular-nums {{if and (gt .TotalCount 0) (gt .ErrorCount 0)}}text-danger{{end}}"
             style="{{if and (gt .TotalCount 0) (gt .ErrorCount 0)}}color:rgb(var(--danger)){{end}}">
@@ -286,7 +265,7 @@
           </div>
         </div>
         {{else}}
-        <p class="col-span-6 t-caption">No recent samples.</p>
+        <p class="col-span-full t-caption">No recent samples.</p>
         {{end}}
       </div>
     </div>
@@ -305,21 +284,21 @@
 
     <!-- Summary stat cards populated by JS -->
     <div id="chart-summary" class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2) / .5)">
         <p class="t-eyebrow">Requests</p>
-        <p id="cs-requests" class="mt-1 t-display tabular-nums">-</p>
+        <p id="cs-requests" class="mt-1 text-[26px] font-semibold leading-8 tracking-tight tabular-nums">-</p>
       </div>
-      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2) / .5)">
         <p class="t-eyebrow">4xx errors</p>
-        <p id="cs-4xx" class="mt-1 t-display tabular-nums" style="color:rgb(var(--warning))">-</p>
+        <p id="cs-4xx" class="mt-1 text-[26px] font-semibold leading-8 tracking-tight tabular-nums" style="color:rgb(var(--warning))">-</p>
       </div>
-      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2) / .5)">
         <p class="t-eyebrow">5xx errors</p>
-        <p id="cs-5xx" class="mt-1 t-display tabular-nums" style="color:rgb(var(--danger))">-</p>
+        <p id="cs-5xx" class="mt-1 text-[26px] font-semibold leading-8 tracking-tight tabular-nums" style="color:rgb(var(--danger))">-</p>
       </div>
-      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))">
+      <div class="rounded-xl px-4 py-3" style="background:rgb(var(--surface-2) / .5)">
         <p class="t-eyebrow">Avg / Max latency</p>
-        <p id="cs-latency" class="mt-1 t-display tabular-nums">-</p>
+        <p id="cs-latency" class="mt-1 text-[26px] font-semibold leading-8 tracking-tight tabular-nums">-</p>
       </div>
     </div>
 
@@ -333,24 +312,24 @@
 
   <!-- Filter form -->
   <form method="GET" action="/admin/hosts/{{.RouteID}}/logs"
-        id="log-filter-form"
+        id="log-filter-form" data-live="#log-results"
         class="r-card flex flex-wrap gap-3 items-end">
     <!-- Status range -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Status min</label>
-      <input type="number" name="status_min" min="100" max="599" placeholder="e.g. 400"
+      <label class="r-label">Status min</label>
+      <input type="number" name="status_min" data-live-change min="100" max="599" placeholder="e.g. 400"
         value="{{if .Filter.StatusMin}}{{.Filter.StatusMin}}{{end}}"
         class="r-input w-24 font-mono tabular-nums">
     </div>
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Status max</label>
-      <input type="number" name="status_max" min="100" max="599" placeholder="e.g. 499"
+      <label class="r-label">Status max</label>
+      <input type="number" name="status_max" data-live-change min="100" max="599" placeholder="e.g. 499"
         value="{{if .Filter.StatusMax}}{{.Filter.StatusMax}}{{end}}"
         class="r-input w-24 font-mono tabular-nums">
     </div>
     <!-- Method -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Method</label>
+      <label class="r-label">Method</label>
       <select name="method" class="r-select cursor-pointer">
         <option value="">All</option>
         {{range $m := (slice "GET" "POST" "PUT" "PATCH" "DELETE" "HEAD" "OPTIONS")}}
@@ -360,49 +339,52 @@
     </div>
     <!-- Remote IP -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Remote IP</label>
-      <input type="text" name="remote_ip" placeholder="1.2.3.4"
+      <label class="r-label">Remote IP</label>
+      <input type="text" name="remote_ip" data-live-change placeholder="1.2.3.4"
         value="{{.Filter.RemoteIP}}"
         class="r-input w-32 font-mono">
     </div>
     <!-- URI pattern -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">URI contains</label>
+      <label class="r-label">URI contains</label>
       <input type="text" name="uri" placeholder="/api/"
         value="{{.Filter.URIPattern}}"
         class="r-input w-36 font-mono">
     </div>
     <!-- Country -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Country (ISO2)</label>
-      <input type="text" name="country" maxlength="2" placeholder="e.g. US"
-        value="{{.Filter.Country}}"
-        class="r-input w-20 uppercase font-mono">
+      <label class="r-label" for="log-country">{{T $.Lang "countries.label"}}</label>
+      <select id="log-country" name="country" data-flags class="r-select cursor-pointer" style="max-width:13rem">
+        <option value="">{{T $.Lang "countries.any"}}</option>
+        {{range .CountryOptions}}
+        <option value="{{.Code}}" {{if eq $.Filter.Country .Code}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
     </div>
     <!-- ASN org -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">ASN org</label>
+      <label class="r-label">ASN org</label>
       <input type="text" name="asn_org" maxlength="128" placeholder="e.g. Google"
         value="{{.Filter.ASNOrg}}"
         class="r-input w-32">
     </div>
     <!-- Date from -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">From</label>
+      <label class="r-label">From</label>
       <input type="date" name="from"
         value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}"
         class="r-input">
     </div>
     <!-- Date to -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">To</label>
+      <label class="r-label">To</label>
       <input type="date" name="to"
         value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}"
         class="r-input">
     </div>
     <!-- Sort -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Sort</label>
+      <label class="r-label">Sort</label>
       <select name="sort" class="r-select cursor-pointer">
         <option value=""            {{if eq .Sort ""}}selected{{end}}>Newest first</option>
         <option value="status_desc" {{if eq .Sort "status_desc"}}selected{{end}}>Errors first (status &#8595;)</option>
@@ -411,23 +393,25 @@
     </div>
     <!-- Actions -->
     <div class="flex items-center gap-2 ml-auto">
-      <button type="submit" class="r-btn-primary px-3 py-1.5 t-caption cursor-pointer">
+      <button type="submit" class="r-btn-primary">
         <svg class="inline h-3.5 w-3.5 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
         Filter
       </button>
-      <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-ghost px-3 py-1.5 t-caption">
+      <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-ghost">
         Clear
       </a>
     </div>
+    <p id="tail-filter-hint" class="hidden w-full t-caption text-muted" role="status">{{T $.Lang "countries.tail_filter"}}</p>
   </form>
 
+  <div id="log-results" class="space-y-4">
   {{if not .Entries}}
   <div class="r-card text-center py-12">
     <p class="t-small" style="color:rgb(var(--muted))">No log entries yet. Entries appear here once Caddy starts forwarding requests.</p>
   </div>
   {{end}}
 
-  <section class="r-card !p-0 overflow-hidden">
+  <section class="r-table-card">
     <div class="overflow-x-auto">
       <table class="r-table w-full" id="log-table">
         <thead>
@@ -464,7 +448,7 @@
             <td class="font-mono t-caption tabular-nums">{{if .BytesResp}}{{formatBytes .BytesResp}}{{else}}-{{end}}</td>
             <td class="font-mono t-caption tabular-nums">{{if .BytesReq}}{{formatBytes .BytesReq}}{{else}}-{{end}}</td>
             <td class="font-mono t-caption">{{.RemoteIP}}</td>
-            <td class="font-mono t-caption">{{if .Country}}{{.Country}}{{else}}-{{end}}</td>
+            <td class="font-mono t-caption whitespace-nowrap">{{if .Country}}{{flag .Country}} {{.Country}}{{else}}-{{end}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -474,6 +458,7 @@
       {{template "pagination" (dict "Total" .TotalRows "TotalPgs" .TotalPages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .PageSize)}}
     </div>
   </section>
+  </div>
 </div>
 
 <script nonce="{{.CSPNonce}}">
@@ -482,7 +467,8 @@
   var btn = document.getElementById('btn-tail');
   var dot = document.getElementById('tail-dot');
   var label = document.getElementById('tail-label');
-  var tbody = document.getElementById('log-body');
+  var form = document.getElementById('log-filter-form');
+  var hint = document.getElementById('tail-filter-hint');
   var es = null;
   var maxRows = 200;
 
@@ -510,9 +496,18 @@
     return (n/1024/1024/1024).toFixed(2) + ' GB';
   }
 
+  function countryCell(cc){
+    var td = cell('font-mono t-caption whitespace-nowrap', cc || '-');
+    var flag = cc && window.hpgFlag && window.hpgFlag(cc);
+    if(flag) td.prepend(flag, ' ');
+    return td;
+  }
+
   // Must emit exactly one cell per <th> in #log-table, in the same order as
   // the server-rendered rows, or live rows shift under the wrong headers.
   function prependRow(e){
+    // Looked up each time: a live filter swap replaces the table body.
+    var tbody = document.getElementById('log-body');
     var ts = e.ts_local || '';
     var tr = document.createElement('tr');
 
@@ -539,7 +534,7 @@
     tr.appendChild(cell('font-mono t-caption tabular-nums', e.bytes_resp ? formatBytes(e.bytes_resp) : '-'));
     tr.appendChild(cell('font-mono t-caption tabular-nums', e.bytes_req ? formatBytes(e.bytes_req) : '-'));
     tr.appendChild(cell('font-mono t-caption', e.remote_ip || ''));
-    tr.appendChild(cell('font-mono t-caption', e.country || '-'));
+    tr.appendChild(countryCell(e.country));
     tbody.insertBefore(tr, tbody.firstChild);
     // Trim to maxRows
     while(tbody.rows.length > maxRows) tbody.deleteRow(tbody.rows.length-1);
@@ -554,12 +549,32 @@
     es.onerror = function(){ stopTail(); };
     dot.style.background = 'rgb(var(--success))';
     label.textContent = 'Stop live tail';
+    hint.classList.remove('hidden');
   }
   function stopTail(){
     if(es){ es.close(); es=null; }
     dot.style.background = 'rgb(var(--muted))';
     label.textContent = 'Start live tail';
+    hint.classList.add('hidden');
   }
+
+  // A swap would drop the rows streamed so far, so while the tail runs the
+  // shared live filter never sees these events and Filter submits normally.
+  ['input','change','compositionend','submit'].forEach(function(type){
+    form.addEventListener(type, function(e){ if(es) e.stopPropagation(); });
+  });
+
+  // The server renders English country names; show them in the page language.
+  (function(){
+    var lang = document.documentElement.lang, sel = document.getElementById('log-country');
+    if(!lang || lang === 'en' || !window.Intl || !Intl.DisplayNames) return;
+    var names = new Intl.DisplayNames([lang], {type:'region'}), val = sel.value;
+    var opts = Array.from(sel.options).slice(1);
+    opts.forEach(function(o){ try{ o.textContent = names.of(o.value); }catch(e){} });
+    opts.sort(function(a,b){ return a.text.localeCompare(b.text, lang); });
+    sel.append.apply(sel, opts);
+    sel.value = val;
+  })();
 
   btn.addEventListener('click', function(){ es ? stopTail() : startTail(); });
 

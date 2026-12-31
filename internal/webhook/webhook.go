@@ -86,6 +86,7 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 	rows, err := db.QueryContext(ctx,
 		"SELECT id, events FROM webhook_endpoints WHERE is_enabled = 1")
 	if err != nil {
+		s.lost(eventType, err)
 		return
 	}
 	type ep struct {
@@ -95,9 +96,14 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 	var eps []ep
 	for rows.Next() {
 		var e ep
-		if err := rows.Scan(&e.id, &e.events); err == nil {
-			eps = append(eps, e)
+		if err := rows.Scan(&e.id, &e.events); err != nil {
+			s.lost(eventType, err)
+			continue
 		}
+		eps = append(eps, e)
+	}
+	if err := rows.Err(); err != nil {
+		s.lost(eventType, err)
 	}
 	rows.Close()
 	body, err := json.Marshal(map[string]any{
@@ -112,10 +118,20 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 		if !eventMatches(eventType, e.events) {
 			continue
 		}
-		_, _ = db.ExecContext(ctx,
+		if _, err := db.ExecContext(ctx,
 			`INSERT INTO webhook_deliveries (endpoint_id, event_type, payload, status, next_retry_at)
 			 VALUES (?, ?, ?, 'pending', NOW())`,
-			e.id, eventType, string(body))
+			e.id, eventType, string(body)); err != nil {
+			s.lost(eventType, err)
+		}
+	}
+}
+
+// lost logs an event that never reached the delivery queue, so it is not
+// silently missing from a billing or monitoring integration.
+func (s *Service) lost(eventType string, err error) {
+	if s.Logger != nil {
+		s.Logger.Warn("webhook event not queued", "event", eventType, "err", err)
 	}
 }
 
@@ -150,7 +166,7 @@ func (s *Service) Dispatch(ctx context.Context) {
 	}
 	rows.Close()
 	for _, j := range jobs {
-		if s.claim(ctx, db, j.id) {
+		if s.claim(ctx, db, j.id, j.attempts) {
 			s.attempt(ctx, j.id, j.epID, j.payload, j.attempts)
 		}
 	}
@@ -161,11 +177,12 @@ const claimLease = 2 * time.Minute
 
 // claim leases a due row by compare-and-set on next_retry_at, so overlapping
 // dispatchers never POST it twice; a crashed holder's lease just expires.
-func (s *Service) claim(ctx context.Context, db *sql.DB, id int64) bool {
+// A slow batch may still hold a snapshot from before another worker's retry.
+func (s *Service) claim(ctx context.Context, db *sql.DB, id int64, attempts int) bool {
 	res, err := db.ExecContext(ctx,
 		"UPDATE webhook_deliveries SET next_retry_at = "+store.DateAddSecondsParam()+
-			" WHERE id = ? AND status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())",
-		int(claimLease.Seconds()), id)
+			" WHERE id = ? AND attempts = ? AND status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())",
+		int(claimLease.Seconds()), id, attempts)
 	if err != nil {
 		return false
 	}
@@ -193,6 +210,11 @@ func (s *Service) attempt(ctx context.Context, deliveryID, epID int64, body stri
 		"SELECT url, COALESCE(secret_enc,'') FROM webhook_endpoints WHERE id = ? AND is_enabled = 1",
 		epID,
 	).Scan(&endpointURL, &secretEnc); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			// A temporary read failure says nothing about endpoint availability.
+			s.markFail(ctx, deliveryID, attempts, 0, "endpoint lookup failed")
+			return
+		}
 		s.update(ctx, db, deliveryID,
 			"UPDATE webhook_deliveries SET status='failed', last_error=? WHERE id = ?",
 			"endpoint missing or disabled", deliveryID)
@@ -266,23 +288,20 @@ func (s *Service) markFail(ctx context.Context, deliveryID int64, attempts, http
 		return
 	}
 	nextAttempts := attempts + 1
-	// Exponential backoff: 1m, 5m, 25m, 2h. After 4 attempts, give up.
-	if nextAttempts >= 4 {
+	// Three retries after the initial attempt.
+	delays := [...]int{60, 5 * 60, 25 * 60}
+	if attempts < 0 || attempts >= len(delays) {
 		s.update(ctx, db, deliveryID,
 			"UPDATE webhook_deliveries SET status='failed', attempts=?, http_code=?, last_error=? WHERE id = ?",
 			nextAttempts, httpCode, truncateErr(msg), deliveryID)
 		return
-	}
-	backoff := time.Duration(1<<uint(nextAttempts-1)) * time.Minute * 5
-	if backoff < time.Minute {
-		backoff = time.Minute
 	}
 	s.update(ctx, db, deliveryID,
 		"UPDATE webhook_deliveries"+
 			" SET status='pending', attempts=?, http_code=?, last_error=?,"+
 			"     next_retry_at = "+store.DateAddSecondsParam()+
 			" WHERE id = ?",
-		nextAttempts, httpCode, truncateErr(msg), int(backoff.Seconds()), deliveryID)
+		nextAttempts, httpCode, truncateErr(msg), delays[attempts], deliveryID)
 }
 
 // SaveEndpoint upserts an endpoint by name. The secret is encrypted at

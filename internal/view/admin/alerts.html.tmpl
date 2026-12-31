@@ -1,61 +1,57 @@
 {{define "alerts"}}
-<div class="space-y-6">
-
-  <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
-    <span></span>
-    <div class="flex items-center gap-2">
-      <a href="/admin/alerts/export.csv{{if .RuleFilter}}?rule_id={{.RuleFilter}}{{end}}" class="r-btn-secondary text-xs" download>Export CSV</a>
-      <form method="POST" action="/admin/alerts/test-fire" class="inline">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-ghost text-xs cursor-pointer transition-colors" style="color:rgb(var(--warning));border-color:rgb(var(--warning) / .4)">Send test alert</button>
-      </form>
-      {{if eq .Role "super_admin"}}
-      <form method="POST" action="/admin/alerts/clear" class="inline"
-            data-confirm-type="DELETE" data-confirm="Permanently delete ALL alert log entries? This cannot be undone.">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button type="submit" class="r-btn-danger text-xs inline-flex items-center gap-1 cursor-pointer">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-          </svg>
-          Clear log
-        </button>
-      </form>
-      {{end}}
-    </div>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "nav.alerts"}}</h1>
+    <p>{{T $.Lang "ui.p7.alerts_sub"}}</p>
   </div>
+  <div class="r-page-actions">
+    <a href="/admin/alerts/export.csv{{if .RuleFilter}}?rule_id={{.RuleFilter}}{{end}}" class="r-btn-secondary" download>{{icon "download"}}Export CSV</a>
+    {{if eq .Role "super_admin"}}
+    <form method="POST" action="/admin/alerts/clear" class="inline"
+          data-confirm-type="DELETE" data-confirm="Permanently delete ALL alert log entries? This cannot be undone.">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="r-btn-danger cursor-pointer">{{icon "trash"}}Clear log</button>
+    </form>
+    {{end}}
+    <form method="POST" action="/admin/alerts/test-fire" class="inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="r-btn-primary cursor-pointer">{{icon "bell"}}Send test alert</button>
+    </form>
+  </div>
+</div>
 
-  <!-- Rule filter tabs -->
-  <nav class="r-segment">
-    <a href="/admin/alerts" class="r-segment-item {{if eq .RuleFilter ""}}is-active{{end}}">All</a>
+<div class="r-stack">
+
+  <nav class="r-chips">
+    <a href="/admin/alerts" class="r-chip {{if eq .RuleFilter ""}}is-active{{end}}">{{T $.Lang "alerts.f_all"}}</a>
     {{range $r := .KnownRules}}
-    <a href="/admin/alerts?rule={{$r}}" class="r-segment-item {{if eq $.RuleFilter $r}}is-active{{end}}">{{$r}}</a>
+    <a href="/admin/alerts?rule={{$r}}" class="r-chip {{if eq $.RuleFilter $r}}is-active{{end}}">{{$r}}</a>
     {{end}}
   </nav>
 
   <!-- Rules summary 7d -->
   {{if .RulesStatus}}
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="px-5 py-4 border-b" style="border-color:rgb(var(--border))">
-      <p class="t-eyebrow">7-day summary</p>
-      <h2 class="t-h3">Alert rules</h2>
+  <section class="r-table-card">
+    <div class="r-toolbar">
+      <h2 class="t-h3">{{T $.Lang "alerts.rules_title"}} <span class="t-muted t-small">{{T $.Lang "alerts.summary_7d"}}</span></h2>
     </div>
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Rule</th>
-            <th>Last fired</th>
-            <th>7d count</th>
-            <th>Description</th>
+            <th>{{T $.Lang "alerts.col_rule"}}</th>
+            <th>{{T $.Lang "alerts.col_last"}}</th>
+            <th class="num">{{T $.Lang "alerts.col_count"}}</th>
+            <th>{{T $.Lang "alerts.col_desc"}}</th>
           </tr>
         </thead>
         <tbody>
         {{range .RulesStatus}}
           <tr>
-            <td class="font-mono text-xs">{{.RuleID}}</td>
-            <td class="text-xs tabular-nums">{{if .LastFired}}{{localTime .LastFired "2006-01-02 15:04"}}{{else}}<span class="t-muted">never</span>{{end}}</td>
-            <td class="tabular-nums text-xs {{if gt .FireCount 0}}font-medium{{end}}" style="{{if gt .FireCount 0}}color:rgb(var(--warning)){{end}}">{{.FireCount}}</td>
-            <td class="t-small">{{.Description}}</td>
+            <td class="r-cell-main font-mono">{{.RuleID}}</td>
+            <td class="tnum" data-label="Last fired">{{if .LastFired}}{{localTime .LastFired "2006-01-02 15:04"}}{{else}}<span class="t-muted">{{T $.Lang "alerts.never"}}</span>{{end}}</td>
+            <td class="num" data-label="7d count">{{if gt .FireCount 0}}<span class="r-pill r-pill-warning">{{.FireCount}}</span>{{else}}<span class="t-muted">{{.FireCount}}</span>{{end}}</td>
+            <td class="t-small" data-label="Description"><span>{{.Description}}</span></td>
           </tr>
         {{end}}
         </tbody>
@@ -66,43 +62,39 @@
 
   <!-- Alert thresholds -->
   <section class="r-card">
-    <p class="t-eyebrow mb-1">Configuration</p>
-    <h2 class="t-h3 mb-3">Alert thresholds</h2>
-    <dl class="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-2">
-      <div><dt class="t-eyebrow">Node offline after</dt><dd class="font-medium mt-0.5 tabular-nums">{{.AlertCfg.NodeOfflineMinutes}} min</dd></div>
-      <div><dt class="t-eyebrow">WG stale after</dt><dd class="font-medium mt-0.5 tabular-nums">{{.AlertCfg.WGStaleSeconds}} s</dd></div>
-      <div><dt class="t-eyebrow">Cert stuck after</dt><dd class="font-medium mt-0.5 tabular-nums">{{.AlertCfg.CertStuckMinutes}} min</dd></div>
-      <div><dt class="t-eyebrow">Error rate threshold</dt><dd class="font-medium mt-0.5 tabular-nums">{{.ErrorRatePct100}}%</dd></div>
-      <div><dt class="t-eyebrow">Error rate window</dt><dd class="font-medium mt-0.5 tabular-nums">{{.AlertCfg.ErrorRateWindowMinutes}} min</dd></div>
-      <div><dt class="t-eyebrow">Cooldown</dt><dd class="font-medium mt-0.5 tabular-nums">{{.AlertCfg.CooldownSeconds}} s</dd></div>
+    <div class="r-card-head"><h2 class="t-h3">{{T $.Lang "alerts.thresholds"}}</h2></div>
+    <dl class="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <div><dt class="r-stat-label">{{T $.Lang "alerts.node_offline"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.NodeOfflineMinutes}} min</dd></div>
+      <div><dt class="r-stat-label">{{T $.Lang "alerts.wg_stale"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.WGStaleSeconds}} s</dd></div>
+      <div><dt class="r-stat-label">{{T $.Lang "alerts.cert_stuck"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.CertStuckMinutes}} min</dd></div>
+      <div><dt class="r-stat-label">{{T $.Lang "alerts.err_threshold"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.ErrorRatePct100}}%</dd></div>
+      <div><dt class="r-stat-label">{{T $.Lang "alerts.err_window"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.ErrorRateWindowMinutes}} min</dd></div>
+      <div><dt class="r-stat-label">{{T $.Lang "alerts.cooldown"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.CooldownSeconds}} s</dd></div>
     </dl>
-    <dl class="mt-4 grid grid-cols-1 gap-y-2 border-t pt-4" style="border-color:rgb(var(--border))">
+    <dl class="mt-4">
       <div class="flex items-center gap-3">
-        <dt class="t-eyebrow w-24 shrink-0">Telegram</dt>
-        <dd>{{if .AlertCfg.TelegramChatID}}<span class="r-pill r-pill-success">{{.AlertCfg.TelegramChatID}}</span>{{else}}<span class="r-pill r-pill-neutral">not configured</span>{{end}}</dd>
+        <dt class="r-stat-label w-24 shrink-0">Telegram</dt>
+        <dd>{{if .AlertCfg.TelegramChatID}}<span class="r-pill r-pill-success">{{.AlertCfg.TelegramChatID}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "alerts.not_configured"}}</span>{{end}}</dd>
       </div>
     </dl>
-    <p class="t-caption mt-3">Configure via ALERT_* environment variables. See docs/DEPLOY.md.</p>
+    <p class="t-caption mt-3">{{T $.Lang "alerts.config_hint"}}</p>
   </section>
 
   {{if .Rows}}
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="flex items-center justify-between gap-3 px-5 py-4 border-b" style="border-color:rgb(var(--border))">
+  <section class="r-table-card">
+    <div class="r-toolbar">
       <div class="flex items-center gap-3">
-        <div>
-          <p class="t-eyebrow">Alert log</p>
-          <h2 class="t-h3">Fired alerts</h2>
-        </div>
-        <span class="icon-chip">{{.Total}} total</span>
+        <h2 class="t-h3">{{T $.Lang "alerts.fired"}}</h2>
+        <span class="r-count">{{.Total}}</span>
       </div>
     </div>
-    <ul class="divide-y" style="border-color:rgb(var(--border))">
+    <ul class="r-list">
       {{range .Rows}}
-      <li class="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-start sm:gap-4 hover:bg-[rgb(var(--surface-2)/0.5)] transition-colors">
+      <li class="r-list-row flex-col sm:flex-row !items-start">
         <div class="shrink-0 sm:w-24 pt-0.5">
-          {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">critical</span>
-          {{else if eq .Severity "warning"}}<span class="r-pill r-pill-warning">warning</span>
-          {{else}}<span class="r-pill r-pill-info">info</span>
+          {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">{{T $.Lang "alerts.sev_critical"}}</span>
+          {{else if eq .Severity "warning"}}<span class="r-pill r-pill-warning">{{T $.Lang "alerts.sev_warning"}}</span>
+          {{else}}<span class="r-pill r-pill-info">{{T $.Lang "alerts.sev_info"}}</span>
           {{end}}
         </div>
         <div class="min-w-0 flex-1">
@@ -122,20 +114,17 @@
   {{else}}
   <div class="r-empty">
     <div class="r-empty-icon">
-      <svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
-      </svg>
+      {{icon "check-circle"}}
     </div>
-    <h2 class="t-h3">All quiet - no alerts have fired</h2>
-    <p class="t-small max-w-md">Alerts fire automatically when a monitored condition trips - a node going offline, a certificate nearing expiry, or a sync failure. Nothing needs your attention right now.</p>
+    <h2 class="t-h3">{{T $.Lang "alerts.quiet_title"}}</h2>
+    <p class="t-small max-w-md">{{T $.Lang "alerts.quiet_body"}}</p>
   </div>
   {{end}}
 
   {{if .KnownRules}}
   <div class="r-card">
-    <p class="t-eyebrow">Reference</p>
-    <h2 class="t-h3 mt-0.5 mb-1">Monitored conditions</h2>
-    <p class="t-small mb-4">These conditions are watched and can raise an alert.</p>
+    <h2 class="t-h3 mb-1">{{T $.Lang "alerts.monitored"}}</h2>
+    <p class="t-small mb-4">{{T $.Lang "alerts.monitored_sub"}}</p>
     <ul class="flex flex-wrap gap-2">
       {{range $r := .KnownRules}}
       <li class="r-pill r-pill-neutral font-mono">{{$r}}</li>

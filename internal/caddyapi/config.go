@@ -212,12 +212,14 @@ func dnsZones(s NodeSettings) []string {
 // derives ForceHTTPS from; nil when no route requires a client certificate.
 func mtlsHTTPRedirectRoute(routes []Route) map[string]any {
 	var hosts []string
+	seen := make(map[string]bool)
 	for _, r := range routes {
 		if !r.RequireClientCert {
 			continue
 		}
 		for _, h := range r.Hosts {
-			if h != "" && !slices.Contains(hosts, h) {
+			if h != "" && !seen[h] {
+				seen[h] = true
 				hosts = append(hosts, h)
 			}
 		}
@@ -245,15 +247,18 @@ func portalPathRoutes(routes []Route) []any {
 	// The portal runs before the catch-all, so it must honor that route's
 	// HTTPS policy as well as those of all protected prefixes on the host.
 	httpsHosts := make(map[string]bool)
-	hasWildcard := false
+	httpsWildcards := make(map[string]bool)
 	for _, r := range routes {
 		if !r.ForceHTTPS || (!r.PortalProtect && pathSpecificity(r) != 0 && !OverlapsPortalPath(r.PathPrefix)) {
 			continue
 		}
 		for _, host := range r.Hosts {
 			if ValidHostMatcher(host) {
-				httpsHosts[NormalizeHost(host)] = true
-				hasWildcard = hasWildcard || strings.Contains(host, "*")
+				name := NormalizeHost(host)
+				httpsHosts[name] = true
+				if strings.Contains(name, "*") {
+					httpsWildcards[name] = true
+				}
 			}
 		}
 	}
@@ -277,7 +282,7 @@ func portalPathRoutes(routes []Route) []any {
 				}
 			}
 			if len(hosts) > 0 {
-				redirects := portalRedirectHosts(hosts, httpsHosts, hasWildcard)
+				redirects := portalRedirectHosts(hosts, httpsHosts, httpsWildcards)
 				out = append(out, portalPassthrough(r, hosts, redirects))
 			}
 		}
@@ -287,16 +292,21 @@ func portalPathRoutes(routes []Route) []any {
 
 // Keep the redirect matcher inside the portal matcher. A wildcard on either
 // side may cover only some of the other route's hosts.
-func portalRedirectHosts(hosts []string, httpsHosts map[string]bool, hasWildcard bool) []string {
+func portalRedirectHosts(hosts []string, httpsHosts, httpsWildcards map[string]bool) []string {
 	redirects := make(map[string]bool)
 	for _, host := range hosts {
 		if httpsHosts[host] {
 			redirects[host] = true
-		} else if hasWildcard || strings.Contains(host, "*") {
-			for h := range httpsHosts {
-				if hostPatternsIntersect(host, h) {
-					redirects[h] = true
-				}
+			continue
+		}
+		// Two different concrete names never intersect.
+		candidates := httpsWildcards
+		if strings.Contains(host, "*") {
+			candidates = httpsHosts
+		}
+		for h := range candidates {
+			if hostPatternsIntersect(host, h) {
+				redirects[h] = true
 			}
 		}
 	}
@@ -719,7 +729,7 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 						"output":         "file",
 						"filename":       AccessLogFilePath,
 						"roll":           true,
-						"roll_compress":  false,
+						"roll_gzip":      false,
 						"roll_size_mb":   20,
 						"roll_keep":      3,
 						"roll_keep_days": 7,

@@ -285,6 +285,12 @@ Docker comes from the distro repo (`docker.io`), not `get.docker.com | sh`.
 
 Fails fast with an error on non-apt distros.
 
+The `docker compose` v2 plugin is a separate package. The script installs it
+where the distro ships v2 (Ubuntu 22.04+, Debian 13). On Debian 12 install it
+from [Docker's repository](https://docs.docker.com/compose/install/linux/)
+first. The script also stops if the Docker daemon is not running or port 80 or
+443 is taken. None of these stops uses up the join token.
+
 ### Step 2 - Register with the manager
 
 POSTs to `$MANAGER/api/v1/nodes/join`:
@@ -381,6 +387,12 @@ wg-quick up wg0
 
 ### Step 4 - Write Caddy compose and Caddyfile
 
+The node runs the edge image, like the central stack (set `IMAGE_CADDY` in
+`/opt/hostyt-node/.env` to change it). A systemd drop-in,
+`/etc/systemd/system/docker.service.d/hpg-wg0.conf`, starts Docker after `wg0`:
+Caddy publishes a port on the WG address and would stay down after a reboot if
+that address did not exist yet.
+
 Creates `/opt/hostyt-node/docker-compose.yml` publishing Caddy's Admin API on
 the node's WG IP (the legacy direct path - the script prints the steps to close
 it, see Section 12):
@@ -388,6 +400,7 @@ it, see Section 12):
 ```
 - "10.66.0.3:2019:2019"   # WG IP only - never public
 - "80:80"
+- "80:80/udp"
 - "443:443"
 - "443:443/udp"
 ```
@@ -484,6 +497,7 @@ and let the node-agent front it (Section 12):
 ports:
   - "127.0.0.1:2019:2019"   # node-agent proxies it, authenticated, on :2021
   - "80:80"
+  - "80:80/udp"
   - "443:443"
   - "443:443/udp"
 ```
@@ -1021,7 +1035,7 @@ traffic node" and re-deployed split.
 |------|------|---------|---------|
 | 80 | `0.0.0.0` | `caddy` | HTTP, ACME HTTP-01 challenge, customer + panel traffic |
 | 443/tcp | `0.0.0.0` | `caddy` | HTTPS, customer + panel traffic |
-| 443/udp | `0.0.0.0` | `caddy` | HTTP/3 (QUIC) |
+| 80/udp, 443/udp | `0.0.0.0` | `caddy` | Free for one UDP stream each (e.g. WireGuard); HTTP/3 is off |
 | 2019 | `internal` bridge only (never published) | `caddy` | Admin API; panel reaches it at `http://caddy:2019` |
 | 8080 | `127.0.0.1` (loopback) | `app` | Panel UI; reached only through caddy's self-bootstrap route |
 | 3306 | `internal` bridge only | `mariadb` | Database |

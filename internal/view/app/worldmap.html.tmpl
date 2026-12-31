@@ -1,23 +1,27 @@
 {{define "worldmap_app"}}
-<div class="space-y-6">
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">Visitor traffic</h1>
+    <p>Requests to your hosts by country.</p>
+  </div>
+</div>
+<div class="r-stack">
 
 {{if .DBUnavailable}}
-<div class="r-card" style="background:rgb(var(--danger)/.10);border-color:rgb(var(--danger)/.30)">
-  <p class="t-small" style="color:rgb(var(--danger))">Database is not available - traffic by country cannot be built right now.</p>
-</div>
+<div class="r-callout r-callout-danger block">Database is not available - traffic by country cannot be built right now.</div>
 {{else}}
 
 {{if not .GeoIPAvailable}}
-<div class="r-card flex items-start gap-3" style="background:rgb(var(--warning)/.10);border-color:rgb(var(--warning)/.30)">
-  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0 mt-0.5" style="color:rgb(var(--warning))" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-  <span class="t-small" style="color:rgb(var(--warning))">GeoIP database is not configured - visitor countries are unavailable. All requests fall into the unknown bucket below.</span>
+<div class="r-callout r-callout-warning">
+  {{icon "alert"}}
+  <span>GeoIP database is not configured - visitor countries are unavailable. All requests fall into the unknown bucket below.</span>
 </div>
 {{end}}
 
 <!-- Filters -->
 <div class="r-card flex flex-wrap items-end gap-4">
   <div class="min-w-[220px] flex-1">
-    <label for="wm-host" class="block t-caption font-medium mb-1">Host</label>
+    <label for="wm-host" class="r-label mb-1.5">Host</label>
     <select id="wm-host" class="r-select w-full cursor-pointer">
       <option value="0" {{if eq .SelectedRoute 0}}selected{{end}}>All my hosts</option>
       {{range .Hosts}}
@@ -26,7 +30,7 @@
     </select>
   </div>
   <div>
-    <label class="block t-caption font-medium mb-1">Time range</label>
+    <label class="r-label mb-1.5">Time range</label>
     <div id="wm-range" class="r-segment" role="group">
       <button type="button" data-range="24h" class="r-segment-item cursor-pointer {{if eq .Range "24h"}}is-active{{end}}">24h</button>
       <button type="button" data-range="7d" class="r-segment-item cursor-pointer {{if eq .Range "7d"}}is-active{{end}}">7d</button>
@@ -36,10 +40,10 @@
 </div>
 
 <!-- Map heatmap -->
-<div class="r-card !p-0 overflow-hidden">
+<div class="r-card r-card-flush">
   <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3" style="border-bottom:1px solid rgb(var(--border))">
     <div>
-      <p class="t-eyebrow">Visitor traffic</p>
+      <h2 class="t-h3">Map</h2>
       <p class="t-small mt-0.5" style="color:rgb(var(--muted))">
         {{if .SelectedHost}}{{.SelectedHost}}{{else}}All my hosts{{end}}
         &middot; {{len .Countries}} countr{{if eq (len .Countries) 1}}y{{else}}ies{{end}}
@@ -71,7 +75,7 @@
     <p class="absolute bottom-2 left-0 right-0 text-center t-caption pointer-events-none select-none" style="color:rgb(var(--muted)/.60)">Scroll to zoom &middot; Drag to pan &middot; Double-click to reset</p>
     <div id="wm-tooltip"
          class="pointer-events-none absolute z-20 hidden rounded-xl px-3 py-2 t-small min-w-[140px]"
-         style="background:rgb(var(--surface));border:1px solid rgb(var(--border));box-shadow:0 4px 16px rgba(0,0,0,.12)">
+         style="background:rgb(var(--surface));border:1px solid rgb(var(--border));box-shadow:var(--shadow-overlay)">
       <p id="wm-tt-name" class="font-semibold t-body mb-0.5" style="color:rgb(var(--text))"></p>
       <p id="wm-tt-count" style="color:rgb(var(--muted))"></p>
       <p id="wm-tt-pct" class="mt-0.5 font-medium" style="color:rgb(var(--accent))"></p>
@@ -82,7 +86,7 @@
 <!-- Ranked country list -->
 <div class="r-card">
   <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-    <p class="t-eyebrow">Countries by request volume</p>
+    <h2 class="t-h3">Countries by request volume</h2>
     <p class="t-small" style="color:rgb(var(--muted))">
       <span class="font-semibold tabular-nums" style="color:rgb(var(--text))">{{.TotalRequests}}</span> total requests
     </p>
@@ -91,9 +95,10 @@
   {{if .Countries}}
   <div class="space-y-2">
     {{range .Countries}}
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-2 sm:gap-3">
+      <span class="shrink-0" style="width:18px">{{flag .Code}}</span>
       <span class="shrink-0 w-9 px-1 py-0.5 rounded-md t-caption font-mono font-bold text-center tabular-nums" style="background:rgb(var(--accent)/.15);color:rgb(var(--accent))">{{.Code}}</span>
-      <span class="shrink-0 w-36 truncate t-small font-medium" style="color:rgb(var(--text))">{{.Name}}</span>
+      <span class="shrink-0 w-24 sm:w-36 truncate t-small font-medium" style="color:rgb(var(--text))">{{.Name}}</span>
       <div class="flex-1 h-2 rounded-full overflow-hidden" style="background:rgb(var(--surface-2))">
         <div class="h-full rounded-full" style="width:{{printf "%.1f" .BarPercent}}%;background:rgb(var(--accent))"></div>
       </div>
@@ -105,9 +110,9 @@
   {{end}}
 
   {{if .UnknownCount}}
-  <div class="{{if .Countries}}mt-4 pt-4{{end}} flex items-center gap-3" style="{{if .Countries}}border-top:1px solid rgb(var(--border)){{end}}">
+  <div class="{{if .Countries}}mt-4 pt-4{{end}} flex items-center gap-2 sm:gap-3" style="{{if .Countries}}border-top:1px solid rgb(var(--border)){{end}}">
     <span class="shrink-0 w-9 px-1 py-0.5 rounded-md t-caption font-mono font-bold text-center" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">?</span>
-    <span class="shrink-0 w-36 truncate t-small font-medium" style="color:rgb(var(--muted))">Unknown location</span>
+    <span class="shrink-0 w-24 sm:w-36 truncate t-small font-medium" style="color:rgb(var(--muted))">Unknown location</span>
     <div class="flex-1"></div>
     <span class="shrink-0 w-20 text-right t-small tabular-nums" style="color:rgb(var(--muted))">{{.UnknownCount}}</span>
     <span class="shrink-0 w-14 text-right t-caption tabular-nums" style="color:rgb(var(--muted))">{{printf "%.1f" .UnknownPercent}}%</span>
@@ -145,18 +150,14 @@
 
   var countryNames = {"AE":"UAE","AF":"Afghanistan","AL":"Albania","AM":"Armenia","AO":"Angola","AR":"Argentina","AT":"Austria","AU":"Australia","AZ":"Azerbaijan","BA":"Bosnia","BD":"Bangladesh","BE":"Belgium","BF":"Burkina Faso","BG":"Bulgaria","BI":"Burundi","BJ":"Benin","BN":"Brunei","BO":"Bolivia","BR":"Brazil","BT":"Bhutan","BW":"Botswana","BY":"Belarus","BZ":"Belize","CA":"Canada","CD":"DR Congo","CF":"CAR","CG":"Congo","CH":"Switzerland","CI":"Ivory Coast","CL":"Chile","CM":"Cameroon","CN":"China","CO":"Colombia","CR":"Costa Rica","CU":"Cuba","CY":"Cyprus","CZ":"Czech Republic","DE":"Germany","DJ":"Djibouti","DK":"Denmark","DO":"Dominican Rep.","DZ":"Algeria","EC":"Ecuador","EE":"Estonia","EG":"Egypt","EH":"W. Sahara","ER":"Eritrea","ES":"Spain","ET":"Ethiopia","FI":"Finland","FJ":"Fiji","FR":"France","GA":"Gabon","GB":"United Kingdom","GE":"Georgia","GH":"Ghana","GL":"Greenland","GN":"Guinea","GQ":"Eq. Guinea","GR":"Greece","GT":"Guatemala","GW":"Guinea-Bissau","GY":"Guyana","HN":"Honduras","HR":"Croatia","HT":"Haiti","HU":"Hungary","ID":"Indonesia","IE":"Ireland","IL":"Israel","IN":"India","IQ":"Iraq","IR":"Iran","IS":"Iceland","IT":"Italy","JO":"Jordan","JP":"Japan","KE":"Kenya","KG":"Kyrgyzstan","KH":"Cambodia","KP":"North Korea","KR":"South Korea","KW":"Kuwait","KZ":"Kazakhstan","LA":"Laos","LB":"Lebanon","LK":"Sri Lanka","LR":"Liberia","LS":"Lesotho","LT":"Lithuania","LV":"Latvia","LY":"Libya","MA":"Morocco","MD":"Moldova","ME":"Montenegro","MG":"Madagascar","MK":"North Macedonia","ML":"Mali","MM":"Myanmar","MN":"Mongolia","MR":"Mauritania","MW":"Malawi","MX":"Mexico","MY":"Malaysia","MZ":"Mozambique","NA":"Namibia","NC":"New Caledonia","NE":"Niger","NG":"Nigeria","NI":"Nicaragua","NL":"Netherlands","NO":"Norway","NP":"Nepal","NZ":"New Zealand","OM":"Oman","PA":"Panama","PE":"Peru","PG":"Papua New Guinea","PH":"Philippines","PK":"Pakistan","PL":"Poland","PR":"Puerto Rico","PS":"Palestine","PT":"Portugal","PY":"Paraguay","QA":"Qatar","RO":"Romania","RS":"Serbia","RU":"Russia","RW":"Rwanda","SA":"Saudi Arabia","SD":"Sudan","SE":"Sweden","SI":"Slovenia","SK":"Slovakia","SL":"Sierra Leone","SN":"Senegal","SO":"Somalia","SR":"Suriname","SS":"South Sudan","SV":"El Salvador","SY":"Syria","SZ":"Eswatini","TD":"Chad","TF":"Fr. South Territories","TG":"Togo","TH":"Thailand","TJ":"Tajikistan","TL":"Timor-Leste","TM":"Turkmenistan","TN":"Tunisia","TR":"Turkey","TW":"Taiwan","TZ":"Tanzania","UA":"Ukraine","UG":"Uganda","US":"United States","UY":"Uruguay","UZ":"Uzbekistan","VE":"Venezuela","VN":"Vietnam","YE":"Yemen","ZA":"South Africa","ZM":"Zambia","ZW":"Zimbabwe","SG":"Singapore","HK":"Hong Kong","LU":"Luxembourg"};
 
-  var ramp = ['#e0e7ff','#a5b4fc','#6366f1','#4338ca','#312e81'];
+  var ramp = [.15, .4, .65, .85, 1];
   var max = 0;
   Object.keys(counts).forEach(function(k){ if (counts[k] > max) max = counts[k]; });
 
-  function isDark() { return document.documentElement.classList.contains('dark'); }
-  function getNeutral() { return isDark() ? '#3f3f46' : '#e2e8f0'; }
-  function getStroke()  { return isDark() ? '#18181b' : '#ffffff'; }
-
   function bucketColor(v) {
-    if (!v || max <= 0) return getNeutral();
+    if (!v || max <= 0) return 'rgb(var(--border-strong))';
     var idx = Math.ceil(v / max * ramp.length) - 1;
-    return ramp[Math.max(0, Math.min(idx, ramp.length - 1))];
+    return 'rgb(var(--accent) / ' + ramp[Math.max(0, Math.min(idx, ramp.length - 1))] + ')';
   }
 
   var wrap    = document.getElementById('worldmap-wrap');
@@ -175,12 +176,12 @@
     if (!path) return;
     var v = counts[path.getAttribute('id')] || 0;
     if (on) {
-      path.setAttribute('stroke', '#4338ca');
+      path.style.stroke = 'rgb(var(--text))';
       path.setAttribute('stroke-width', '1.5');
       path.style.filter = 'brightness(1.12)';
     } else {
-      path.setAttribute('fill', bucketColor(v));
-      path.setAttribute('stroke', getStroke());
+      path.style.fill = bucketColor(v);
+      path.style.stroke = 'rgb(var(--surface))';
       path.setAttribute('stroke-width', '0.4');
       path.style.filter = '';
     }
@@ -295,8 +296,8 @@
       var code = path.getAttribute('id');
       if (!code || code.length !== 2) return;
       var v = counts[code] || 0;
-      path.setAttribute('fill', bucketColor(v));
-      path.setAttribute('stroke', getStroke());
+      path.style.fill = bucketColor(v);
+      path.style.stroke = 'rgb(var(--surface))';
       path.setAttribute('stroke-width', '0.4');
       path.style.transition = 'filter .1s';
 
@@ -321,23 +322,11 @@
     });
   }
 
-  function recolorAll() {
-    var svgEl = wrap.querySelector('svg');
-    if (!svgEl) return;
-    svgEl.querySelectorAll('path[id]').forEach(function(path) {
-      var code = path.getAttribute('id');
-      if (!code || code.length !== 2 || path === activePath) return;
-      path.setAttribute('fill', bucketColor(counts[code] || 0));
-      path.setAttribute('stroke', getStroke());
-    });
-  }
-  if (window.MutationObserver) {
-    new MutationObserver(recolorAll).observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
-  }
-
   function onEnter(e, code, v) {
     var pct = total > 0 ? (v / total * 100) : 0;
     ttName.textContent  = countryNames[code] || code;
+    var flag = window.hpgFlag && window.hpgFlag(code);
+    if (flag) ttName.prepend(flag, ' ');
     ttCount.textContent = v.toLocaleString() + ' request' + (v !== 1 ? 's' : '');
     ttPct.textContent   = pct.toFixed(1) + '% of total';
     tooltip.classList.remove('hidden');

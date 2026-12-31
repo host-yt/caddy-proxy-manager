@@ -18,6 +18,7 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
+	"github.com/host-yt/caddy-proxy-manager/internal/cloudflare"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -177,6 +178,17 @@ func cloneRouteColumns(ctx context.Context, db *sql.DB) (cols []string, err erro
 	return rows.Columns()
 }
 
+// The access gates stored beside the route row. A clone without them would
+// serve with less protection than its source once enabled.
+var cloneAccessPolicySQL = []string{
+	`INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash)
+	 SELECT ?, username, bcrypt_hash FROM route_basic_auth_users WHERE route_id = ?`,
+	`INSERT INTO mtls_path_rules (route_id, path_pattern, required_role_id)
+	 SELECT ?, path_pattern, required_role_id FROM mtls_path_rules WHERE route_id = ?`,
+	`INSERT INTO route_location_rules (route_id, sort_order, path_glob, action)
+	 SELECT ?, sort_order, path_glob, action FROM route_location_rules WHERE route_id = ? AND action = 'block'`,
+}
+
 // HostsClone copies a route into a disabled draft.
 func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	if h.DB() == nil || h.Routes == nil {
@@ -321,6 +333,12 @@ func (h *AdminHandlers) HostsClone(w http.ResponseWriter, r *http.Request) {
 	if err := routes.DetachRetiredRouteID(ctx, tx, newID); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
 		return
+	}
+	for _, q := range cloneAccessPolicySQL {
+		if _, err := tx.ExecContext(ctx, q, newID, id); err != nil {
+			redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
+			return
+		}
 	}
 	if err := h.Routes.PlaceClone(ctx, tx, newID, answers); err != nil {
 		redirectWithFlash(w, r, "/admin/hosts", "", "clone failed: "+sanitizeErr(err))
@@ -571,6 +589,10 @@ func (h *AdminHandlers) HostsCheckDNS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp["match"] = match
+	if !match && cloudflare.AllEdge(addrs) {
+		resp["proxied"] = true
+		resp["cf_trusted"] = h.cloudflareTrusted(ctx)
+	}
 	apiJSON(w, http.StatusOK, resp)
 }
 

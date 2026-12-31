@@ -113,7 +113,22 @@ func dumpRowsSQLite(ctx context.Context, db queryer, table string, w io.Writer) 
 		return nil
 	}
 	cols, _, row, ptrs := dumpBuffers(table, cols, nil)
+	ptrs = ptrs[:len(cols)]
+	for i := range ptrs {
+		ptrs[i] = &row[i]
+	}
 	colList := "`" + strings.Join(cols, "`, `") + "`"
+
+	// Re-select as expressions: the driver turns DATETIME/TIMESTAMP columns
+	// into time.Time, and the dump must carry the stored text unchanged.
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	rows, err = db.QueryContext(ctx, fmt.Sprintf("SELECT +`%s` FROM `%s`", strings.Join(cols, "`, +`"), table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
 
 	wrote := false
 	for rows.Next() {

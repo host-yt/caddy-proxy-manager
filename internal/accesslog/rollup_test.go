@@ -12,6 +12,39 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
+func TestRetentionBatchesAndSettingsErrors(t *testing.T) {
+	db := openResolveTestDB(t)
+	ctx := context.Background()
+	for _, prune := range []func(context.Context, *sql.DB) (int64, error){PruneAccessLog, PruneRollups} {
+		if _, err := prune(ctx, db); err == nil {
+			t.Fatal("missing settings table treated as disabled retention")
+		}
+	}
+	for _, q := range []string{
+		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
+		`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 2001)
+		 INSERT INTO host_access_log(route_id, ts) SELECT 1, datetime('now', '-10 days') FROM seq`,
+		`INSERT INTO host_access_log(route_id, ts) VALUES (1, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := PruneAccessLog(ctx, db); err != nil || n != 0 {
+		t.Fatalf("unset retention deleted %d rows, err = %v", n, err)
+	}
+	if _, err := db.Exec(`INSERT INTO settings VALUES ('analytics.access_log_retention_days','7')`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := PruneAccessLog(ctx, db); err != nil || n != 2001 {
+		t.Fatalf("deleted %d rows, want 2001, err = %v", n, err)
+	}
+	var kept int
+	if err := db.QueryRow("SELECT COUNT(*) FROM host_access_log").Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("remaining = %d, want 1, err = %v", kept, err)
+	}
+}
+
 // openRollupTestDB opens a real DB using TEST_DB_DSN or skips.
 func openRollupTestDB(t *testing.T) *sql.DB {
 	t.Helper()

@@ -1,4 +1,5 @@
-{{define "clients"}}
+{{define "clients"}}{{$lang := .Lang}}
+{{$filtered := or .Q .TagFilter .CategoryFilter}}
 <!-- Hidden bulk form - submitted via JS to avoid nested form issues -->
 <form method="POST" action="/admin/clients/bulk" id="cli-bulk-form" class="hidden">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -6,127 +7,87 @@
   <div id="cli-bulk-ids"></div>
 </form>
 
-<div class="space-y-4">
-
-<!-- Search + tag filter bar -->
-<form method="GET" action="/admin/clients" class="flex flex-wrap items-end gap-2">
-  <div class="relative flex-1 min-w-[180px] max-w-xs">
-    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style="color:rgb(var(--muted))" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5"/><path d="M13.5 13.5l3 3"/></svg>
-    <input name="q" value="{{.Q}}" placeholder="Search name, email..." class="r-input pl-9">
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $lang "nav.clients"}} <span id="cli-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{.Total}})</span></h1>
+    <p>{{T $lang "clients.sub"}}</p>
   </div>
-  <div class="min-w-[140px]">
-    <label class="t-eyebrow mb-1 block">Tag</label>
-    <input name="tag" value="{{.TagFilter}}" placeholder="e.g. enterprise" class="r-input">
+  <div class="r-page-actions">
+    <a href="/admin/clients/export.csv" class="r-btn-secondary">{{icon "download"}}{{T $lang "hosts.export"}}</a>
+    <button type="button" id="cli-new-btn" class="r-btn-primary">{{icon "plus"}}{{T $lang "clients.new"}}</button>
   </div>
-  <div class="min-w-[140px]">
-    <label class="t-eyebrow mb-1 block">Category</label>
-    <input name="category" value="{{.CategoryFilter}}" placeholder="e.g. saas" class="r-input">
-  </div>
-  <button class="r-btn-primary cursor-pointer">Search</button>
-  {{if .Q}}<a href="/admin/clients" class="t-small hover:underline cursor-pointer">Clear</a>{{end}}
-</form>
-
-{{if .SavedFilters}}
-<div class="flex flex-wrap items-center gap-2 text-xs">
-  <span class="t-eyebrow">Saved:</span>
-  {{range .SavedFilters}}
-  <div class="flex items-center gap-1">
-    <a href="/admin/clients?saved_filter={{.ID}}" class="r-pill r-pill-info cursor-pointer">{{.Name}}</a>
-    <form method="POST" action="/admin/saved-filters/clients/{{.ID}}/delete" class="inline">
-      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-      <button type="submit" class="t-caption hover:text-[rgb(var(--danger))] cursor-pointer" title="Delete">&times;</button>
-    </form>
-  </div>
-  {{end}}
 </div>
-{{end}}
 
-<section class="r-card !p-0 overflow-hidden">
-  <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-[rgb(var(--border))]">
-    <div class="flex items-center gap-3">
-      <div>
-        <p class="t-eyebrow">Accounts</p>
-        <h2 class="t-h3">Clients</h2>
-      </div>
-      <span class="r-pill r-pill-neutral">{{.Total}}</span>
+<div>
+<section class="r-table-card">
+  <!-- Tag and category are exact matches, so they apply on change, not per letter. -->
+  <form method="GET" action="/admin/clients" class="r-toolbar" role="search" data-live="#cli-count,#cli-list,#cli-pages,#cli-query">
+    {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
+    <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T $lang "list.search_clients"}}" aria-label="{{T $lang "list.search_clients"}}" class="r-input"></label>
+    <div class="r-toolbar-end">
+      <button type="button" id="cli-save-filter-btn" class="r-btn-ghost">{{T $lang "clients.save_filter"}}</button>
+      <details class="r-filters" data-menu>
+        <summary class="r-btn-ghost">{{icon "filter"}}{{T $lang "hosts.filters"}}{{if or .TagFilter .CategoryFilter}} <span class="r-count">{{if and .TagFilter .CategoryFilter}}2{{else}}1{{end}}</span>{{end}}</summary>
+        <div class="r-filters-panel">
+          <div class="r-field"><label for="cf-tag">{{T $lang "list.tag_exact"}}</label><input id="cf-tag" name="tag" value="{{.TagFilter}}" class="r-input" data-live-change></div>
+          <div class="r-field"><label for="cf-cat">{{T $lang "list.category_exact"}}</label><input id="cf-cat" name="category" value="{{.CategoryFilter}}" class="r-input" data-live-change></div>
+          <div class="flex justify-end gap-2"><a href="/admin/clients" class="r-btn-ghost r-btn-sm">{{T $lang "hosts.reset"}}</a><button type="submit" class="r-btn-primary r-btn-sm">{{T $lang "hosts.apply"}}</button></div>
+        </div>
+      </details>
     </div>
-    <div class="flex items-center gap-2">
-      <a href="/admin/clients/export.csv"
-        class="r-btn-ghost inline-flex items-center gap-1 text-xs cursor-pointer">
-        <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 3v10M5 13l5 5 5-5"/><path d="M3 17h14"/></svg>
-        Download CSV
-      </a>
-      <button type="button" id="cli-save-filter-btn"
-        class="r-btn-secondary inline-flex items-center gap-1 text-xs cursor-pointer">
-        <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 3h10a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z"/><path d="M7 3v5h6V3"/></svg>
-        Save filter
-      </button>
-      <button type="button" id="cli-new-btn"
-        class="r-btn-primary inline-flex items-center gap-1.5 cursor-pointer">
-        <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
-        New client
-      </button>
-    </div>
-  </div>
-  <!-- Bulk action bar - hidden until a checkbox is selected -->
-  {{if .Clients}}
-  <div id="cli-bulk-bar" class="hidden px-5 py-3 border-b border-[rgb(var(--border))] flex items-center gap-2">
-    <span class="t-eyebrow">Bulk action</span>
-    <select id="cli-bulk-select" class="r-select text-xs">
-      <option value="suspend">Suspend selected</option>
-      <option value="activate">Activate selected</option>
-    </select>
-    <button type="button" id="cli-bulk-apply" class="r-btn-secondary text-xs cursor-pointer">Apply</button>
-    <span id="cli-bulk-count" class="t-caption"></span>
+  </form>
+  {{if .SavedFilters}}
+  <div class="flex flex-wrap items-center gap-2 px-4 pb-3">
+    {{range .SavedFilters}}
+    <span class="r-chip !pr-1"><a href="/admin/clients?saved_filter={{.ID}}">{{.Name}}</a>
+      <form method="POST" action="/admin/saved-filters/clients/{{.ID}}/delete" class="inline-flex">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+        <button type="submit" class="px-1.5 leading-none cursor-pointer hover:text-[rgb(var(--danger))]" title="{{T $lang "common.delete"}}" aria-label="{{T $lang "common.delete"}}: {{.Name}}">&times;</button>
+      </form></span>
+    {{end}}
   </div>
   {{end}}
-  <div class="overflow-x-auto">
-    <table class="r-table">
+  <!-- Shown once a row is selected. -->
+  <div id="cli-bulk-bar" class="r-bulk hidden">
+    <span id="cli-bulk-count" class="mr-2 font-medium" aria-live="polite"></span>
+    <select id="cli-bulk-select" class="r-select" aria-label="{{T $lang "clients.bulk"}}">
+      <option value="suspend">{{T $lang "clients.suspend"}}</option>
+      <option value="activate">{{T $lang "clients.activate"}}</option>
+    </select>
+    <button type="button" id="cli-bulk-apply" class="r-btn-primary r-btn-sm">{{T $lang "hosts.apply"}}</button>
+  </div>
+  <div id="cli-list" class="overflow-x-auto">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" id="cli-chk-all" class="rounded cursor-pointer"></th>
-          <th class="px-5 py-3">
-            <a href="/admin/clients?q={{.Q}}&sort=display_name&dir={{if and (eq .Sort "display_name") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
-              Name
-              {{if eq .Sort "display_name"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
-            </a>
-          </th>
-          <th class="px-5 py-3">
-            <a href="/admin/clients?q={{.Q}}&sort=email&dir={{if and (eq .Sort "email") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
-              Email
-              {{if eq .Sort "email"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
-            </a>
-          </th>
-          <th class="px-5 py-3">External ref</th>
-          <th class="px-5 py-3">Services</th>
-          <th class="px-5 py-3">Bandwidth 30d</th>
-          <th class="px-5 py-3">
-            <a href="/admin/clients?q={{.Q}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
-              Created
-              {{if eq .Sort "created_at"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
-            </a>
-          </th>
-          <th class="px-5 py-3 text-right">Actions</th>
+          <th class="w-12" data-label="{{T $lang "locallist.select_all"}}"><input type="checkbox" data-check-all="ids" aria-label="{{T $lang "locallist.select_all"}}"></th>
+          <th{{if eq .Sort "display_name"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=display_name&dir={{if and (eq .Sort "display_name") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="r-sort">{{T $lang "clients.c_display_name"}}</a></th>
+          <th{{if eq .Sort "email"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=email&dir={{if and (eq .Sort "email") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="r-sort">{{T $lang "clients.c_email"}}</a></th>
+          <th>{{T $lang "clients.c_ref"}}</th>
+          <th class="num">{{T $lang "nav.services"}}</th>
+          <th class="num">{{T $lang "clients.c_bw"}}</th>
+          <th{{if eq .Sort "created_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="r-sort">{{T $lang "clients.c_created_at"}}</a></th>
+          <th class="w-px"><span class="sr-only">{{T $lang "hosts.col_actions"}}</span></th>
         </tr>
       </thead>
       <tbody>
         {{range .Clients}}
-        <tr class="cursor-pointer">
-          <td class="pl-5 pr-2 py-3.5"><input type="checkbox" name="ids" value="{{.ID}}" class="rounded cursor-pointer cli-row-chk"></td>
-          <td class="px-5 py-3.5 font-medium whitespace-nowrap">
-            {{.DisplayName}}
-            {{if .Tag}}<a href="/admin/clients?tag={{.Tag}}" class="r-pill r-pill-neutral mt-1 hover:underline cursor-pointer">{{.Tag}}</a>{{end}}
-            {{if .Category}}<span class="r-pill r-pill-info mt-1">{{.Category}}</span>{{end}}
+        <tr>
+          <td class="r-cell-check"><input type="checkbox" name="ids" value="{{.ID}}" class="cli-row-chk" aria-label="{{.DisplayName}}"></td>
+          <td class="r-cell-main">
+            <div class="r-person">
+              <span class="r-avatar" data-tint="{{tint .Email}}" aria-hidden="true">{{firstRune .DisplayName}}</span>
+              <span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><a href="/admin/clients/{{.ID}}" class="font-medium hover:underline">{{.DisplayName}}</a>
+              {{if .Tag}}<a href="/admin/clients?tag={{.Tag}}" class="r-tag">{{.Tag}}</a>{{end}}{{if .Category}}<span class="r-tag">{{.Category}}</span>{{end}}</span>
+            </div>
           </td>
-          <td class="px-5 py-3.5 whitespace-nowrap">{{.Email}}</td>
-          <td class="px-5 py-3.5">{{.ExternalRef}}</td>
-          <td class="px-5 py-3.5"><span class="r-pill r-pill-neutral">{{.ServiceCount}}</span></td>
-          <td class="px-5 py-3.5 text-xs whitespace-nowrap">{{if .Bandwidth30d}}{{formatBytes .Bandwidth30d}}{{else}}-{{end}}</td>
-          <td class="px-5 py-3.5 text-xs whitespace-nowrap">{{.CreatedAt}}</td>
-          <td class="px-5 py-3.5 text-right whitespace-nowrap">
-            <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="cli-act-{{.ID}}">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01"/></svg>
-            </button>
+          <td data-label="{{T $lang "clients.c_email"}}"><span class="min-w-0 truncate">{{.Email}}</span></td>
+          <td data-label="{{T $lang "clients.c_ref"}}">{{if .ExternalRef}}<code class="text-[13px]">{{.ExternalRef}}</code>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
+          <td class="num" data-label="{{T $lang "nav.services"}}">{{.ServiceCount}}</td>
+          <td class="num whitespace-nowrap" data-label="{{T $lang "clients.c_bw"}}">{{if .Bandwidth30d}}{{formatBytes .Bandwidth30d}}{{else}}-{{end}}</td>
+          <td class="whitespace-nowrap" data-label="{{T $lang "clients.c_created_at"}}">{{.CreatedAt}}</td>
+          <td class="r-cell-end">
+            <button type="button" class="hpg-act-toggle" aria-label="{{T $lang "hosts.col_actions"}}: {{.DisplayName}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="cli-act-{{.ID}}">{{icon "more"}}</button>
             <div id="cli-act-{{.ID}}" class="hpg-act-menu" role="menu">
               <button type="button"
                 class="cli-edit-btn hpg-act-item" role="menuitem"
@@ -137,102 +98,91 @@
                 data-tag="{{.Tag}}"
                 data-category="{{.Category}}"
                 data-ai-chat="{{if .AIChatEnabled}}1{{else}}0{{end}}"
-                data-cf="{{.CustomFieldsJSON}}">Edit</button>
-              <form method="POST" action="/admin/clients/{{.ID}}/delete" class="contents" data-confirm="Delete client {{.DisplayName}} and their user account?">
+                data-cf="{{.CustomFieldsJSON}}">{{T $lang "hosts.edit"}}</button>
+              <form method="POST" action="/admin/clients/{{.ID}}/delete" class="contents" data-confirm="{{T $lang "clients.m_delete_confirm"}} {{.DisplayName}}{{T $lang "clients.m_delete_tail"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button type="submit" class="hpg-act-item is-danger" role="menuitem">Delete</button>
+                <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $lang "common.delete"}}</button>
               </form>
             </div>
           </td>
         </tr>
         {{else}}
-        <!-- centered empty state with icon and primary CTA -->
-        <tr><td colspan="8" class="px-5 py-16 text-center">
+        <tr><td colspan="8">
           <div class="r-empty">
-            <span class="r-empty-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            </span>
-            <p class="t-body font-medium">{{if .Q}}No clients match your search{{else}}No clients yet{{end}}</p>
-            <p class="t-caption max-w-xs">{{if .Q}}Try a different search term or clear the filter.{{else}}Create your first client account to get started.{{end}}</p>
-            {{if eq .Q ""}}
-            <button type="button" id="cli-empty-new-btn" class="r-btn-primary inline-flex items-center gap-1.5 mt-1 cursor-pointer">
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              New client
-            </button>
-            {{end}}
+            <span class="r-empty-icon">{{icon "users"}}</span>
+            <div><p class="t-h3">{{if $filtered}}{{T $lang "list.no_match"}}{{else}}{{T $lang "clients.empty"}}{{end}}</p>
+            <p class="t-small">{{if $filtered}}{{T $lang "list.no_match_hint"}}{{else}}{{T $lang "clients.empty_sub"}}{{end}}</p></div>
+            {{if not $filtered}}<button type="button" class="cli-new-btn r-btn-primary">{{icon "plus"}}{{T $lang "clients.new"}}</button>{{end}}
           </div>
         </td></tr>
         {{end}}
       </tbody>
     </table>
   </div>
+  <div id="cli-pages">{{if .Clients}}{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}{{end}}</div>
 </section>
 
-{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
-
 <!-- Create/Edit modal -->
-<div id="cli-modal" class="fixed inset-0 z-50 hidden">
-  <div id="cli-modal-overlay" class="absolute inset-0 bg-black/50 backdrop-blur-sm"></div>
+<div id="cli-modal" class="fixed inset-0 z-50 hidden"
+  data-t-new="{{T $lang "clients.new"}}" data-t-edit="{{T $lang "clients.m_edit_title"}}"
+  data-t-create="{{T $lang "clients.m_create"}}" data-t-save="{{T $lang "clients.m_save_changes"}}">
+  <div id="cli-modal-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
-    <div class="r-card rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto relative" role="dialog" aria-modal="true" aria-labelledby="cli-modal-title">
-      <div class="flex items-start justify-between mb-1">
-        <div>
-          <p class="t-eyebrow">Account</p>
-          <h2 id="cli-modal-title" class="t-h3">New client</h2>
-        </div>
-        <button type="button" id="cli-modal-close"
-          class="t-body leading-none cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[rgb(var(--accent))] rounded" aria-label="Close">&times;</button>
+    <div class="r-dialog relative max-h-[90vh] max-w-lg overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="cli-modal-title">
+      <div class="mb-1 flex items-center justify-between gap-3">
+        <h2 id="cli-modal-title" class="t-h2">{{T $lang "clients.new"}}</h2>
+        <button type="button" id="cli-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $lang "nodes.close"}}">{{icon "x"}}</button>
       </div>
-      <p class="t-caption mb-5">Clients are customer accounts that own services and hosts. Panel login accounts with roles live under Users.</p>
+      <p class="t-small mb-5">{{T $lang "clients.m_intro"}}</p>
 
       <form autocomplete="off" id="cli-form" method="POST" action="/admin/clients" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="t-eyebrow block mb-1.5">Display name</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_display_name"}}</label>
           <input name="display_name" required placeholder="Acme Corp" class="r-input w-full">
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">Email (login)</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_email"}}</label>
           <input name="email" type="email" required placeholder="ops@acme.com" class="r-input w-full">
         </div>
         <label id="cli-chat-field" class="hidden">
-          <span class="t-eyebrow block mb-1.5">{{T .Lang "client.ai_chat"}}</span>
+          <span class="r-label mb-1.5">{{T $.Lang "client.ai_chat"}}</span>
           <select name="ai_chat_enabled" disabled class="r-select w-full cursor-pointer">
-            <option value="1">{{T .Lang "common.enabled"}}</option>
-            <option value="0">{{T .Lang "common.disabled"}}</option>
+            <option value="1">{{T $.Lang "common.enabled"}}</option>
+            <option value="0">{{T $.Lang "common.disabled"}}</option>
           </select>
         </label>
         <!-- Create-only: password is set on creation, never touched on edit. -->
         <div id="cli-password-field">
-          <label class="t-eyebrow block mb-1.5">Initial password</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_password"}}</label>
           <input name="password" type="password" autocomplete="new-password" minlength="12"{{if not .SMTPConfigured}} required data-req{{end}} class="r-input w-full">
-          <p class="t-caption mt-1">{{if .SMTPConfigured}}Optional. Leave empty to email the customer a set-password link. Min 12 chars if given.{{else}}Required (SMTP is not configured, so no invite can be sent). Min 12 chars.{{end}}</p>
+          <p class="r-help mt-1.5">{{if .SMTPConfigured}}{{T $lang "clients.m_pw_help_smtp"}}{{else}}{{T $lang "clients.m_pw_help_nosmtp"}}{{end}}</p>
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">External reference (FOSSBilling order ID)</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_ext_ref"}}</label>
           <input name="external_ref" class="r-input w-full">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="t-eyebrow block mb-1.5">Tag</label>
-            <input name="tag" maxlength="64" placeholder="e.g. enterprise" class="r-input w-full">
+            <label class="r-label mb-1.5">{{T $lang "clients.m_tag"}}</label>
+            <input name="tag" maxlength="64" placeholder="{{T $lang "clients.m_tag_ph"}}" class="r-input w-full">
           </div>
           <div>
-            <label class="t-eyebrow block mb-1.5">Category</label>
-            <input name="category" maxlength="64" placeholder="e.g. saas" class="r-input w-full">
+            <label class="r-label mb-1.5">{{T $lang "clients.m_category"}}</label>
+            <input name="category" maxlength="64" placeholder="{{T $lang "clients.m_category_ph"}}" class="r-input w-full">
           </div>
         </div>
         {{range .CustomFieldDefs}}
         <div>
-          <label class="t-eyebrow block mb-1.5">{{.Label}}{{if .Required}} <span style="color:rgb(var(--danger))">*</span>{{end}}</label>
+          <label class="r-label mb-1.5">{{.Label}}{{if .Required}} <span style="color:rgb(var(--danger))">*</span>{{end}}</label>
           {{if eq .Type "bool"}}
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" name="cf_{{.Key}}" value="1" class="rounded cursor-pointer">
+          <label class="r-check">
+            <input type="checkbox" name="cf_{{.Key}}" value="1">
             <span class="t-small">{{.Label}}</span>
           </label>
           {{else if eq .Type "select"}}
           <select name="cf_{{.Key}}" class="r-select w-full cursor-pointer"{{if .Required}} required{{end}}>
-            <option value="">— select —</option>
+            <option value="">{{T $lang "clients.m_select"}}</option>
             {{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}
           </select>
           {{else if eq .Type "number"}}
@@ -243,8 +193,8 @@
         </div>
         {{end}}
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button type="button" id="cli-modal-cancel" class="r-btn-secondary cursor-pointer">Cancel</button>
-          <button type="submit" id="cli-modal-submit" class="r-btn-primary cursor-pointer">Create client</button>
+          <button type="button" id="cli-modal-cancel" class="r-btn-secondary cursor-pointer">{{T $lang "common.cancel"}}</button>
+          <button type="submit" id="cli-modal-submit" class="r-btn-primary cursor-pointer">{{T $lang "clients.m_create"}}</button>
         </div>
       </form>
     </div>
@@ -253,23 +203,23 @@
 
 <!-- Save filter modal -->
 <div id="cli-save-modal" class="fixed inset-0 z-50 hidden">
-  <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" id="cli-sf-overlay"></div>
+  <div class="absolute inset-0 r-scrim" id="cli-sf-overlay"></div>
   <div class="absolute inset-0 flex items-center justify-center p-4">
-    <div class="r-card rounded-2xl shadow-xl w-full max-w-sm" role="dialog" aria-modal="true">
+    <div class="r-dialog" role="dialog" aria-modal="true">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="t-h3">Save filter</h3>
-        <button type="button" id="cli-sf-close" class="t-body cursor-pointer">&times;</button>
+        <h2 class="t-h2">{{T $lang "clients.save_filter"}}</h2>
+        <button type="button" id="cli-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $lang "nodes.close"}}">{{icon "x"}}</button>
       </div>
       <form method="POST" action="/admin/saved-filters/clients" class="space-y-3 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="hidden" name="query_json" value="{{.QueryValues}}">
+        <div id="cli-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
-          <label class="t-eyebrow block mb-1">Filter name</label>
-          <input name="filter_name" required placeholder="e.g. Recent clients" class="r-input w-full">
+          <label class="r-label mb-1.5">{{T $lang "clients.m_filter_name"}}</label>
+          <input name="filter_name" required placeholder="{{T $lang "clients.m_filter_ph"}}" class="r-input w-full">
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" id="cli-sf-cancel" class="r-btn-secondary cursor-pointer">Cancel</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">Save</button>
+          <button type="button" id="cli-sf-cancel" class="r-btn-secondary cursor-pointer">{{T $lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $lang "common.save"}}</button>
         </div>
       </form>
     </div>
@@ -302,8 +252,8 @@
     form.action = "/admin/clients";
     chatField.classList.add("hidden");
     chatInput.disabled = true;
-    if (title) title.textContent = "New client";
-    if (submit) submit.textContent = "Create client";
+    if (title) title.textContent = modal.dataset.tNew;
+    if (submit) submit.textContent = modal.dataset.tCreate;
     if (pwField) pwField.classList.remove("hidden");
     if (pwInput) { pwInput.required = pwInput.hasAttribute("data-req"); pwInput.disabled = false; }
     open();
@@ -312,40 +262,37 @@
   var newBtn = document.getElementById("cli-new-btn");
   if (newBtn) newBtn.addEventListener("click", openNewModal);
 
-  // empty-state CTA triggers the same modal
-  var emptyNewBtn = document.getElementById("cli-empty-new-btn");
-  if (emptyNewBtn) emptyNewBtn.addEventListener("click", openNewModal);
-
-  var editBtns = document.querySelectorAll(".cli-edit-btn");
-  for (var i = 0; i < editBtns.length; i++) {
-    editBtns[i].addEventListener("click", function () {
-      var d = this.dataset;
-      form.reset();
-      form.action = "/admin/clients/" + d.id + "/edit";
-      chatField.classList.remove("hidden");
-      chatInput.disabled = false;
-      chatInput.value = d.aiChat;
-      if (title) title.textContent = "Edit client";
-      if (submit) submit.textContent = "Save changes";
-      if (pwField) pwField.classList.add("hidden");
-      if (pwInput) { pwInput.required = false; pwInput.disabled = true; }
-      setVal("display_name", d.name);
-      setVal("email", d.email);
-      setVal("external_ref", d.extref);
-      setVal("tag", d.tag);
-      setVal("category", d.category);
-      // Prefill custom fields from the stored JSON blob.
-      var cfVals = {};
-      try { cfVals = JSON.parse(d.cf || "{}"); } catch(_) {}
-      for (var key in cfVals) {
-        var el = form.elements["cf_" + key];
-        if (!el) continue;
-        if (el.type === "checkbox") { el.checked = cfVals[key] === "1"; }
-        else { el.value = cfVals[key]; }
-      }
-      open();
-    });
-  }
+  // Delegated: these buttons are replaced whenever the list refreshes.
+  document.addEventListener("click", function (e) {
+    if (e.target.closest(".cli-new-btn")) { openNewModal(); return; }
+    var btn = e.target.closest(".cli-edit-btn");
+    if (!btn) return;
+    var d = btn.dataset;
+    form.reset();
+    form.action = "/admin/clients/" + d.id + "/edit";
+    chatField.classList.remove("hidden");
+    chatInput.disabled = false;
+    chatInput.value = d.aiChat;
+    if (title) title.textContent = modal.dataset.tEdit;
+    if (submit) submit.textContent = modal.dataset.tSave;
+    if (pwField) pwField.classList.add("hidden");
+    if (pwInput) { pwInput.required = false; pwInput.disabled = true; }
+    setVal("display_name", d.name);
+    setVal("email", d.email);
+    setVal("external_ref", d.extref);
+    setVal("tag", d.tag);
+    setVal("category", d.category);
+    // Prefill custom fields from the stored JSON blob.
+    var cfVals = {};
+    try { cfVals = JSON.parse(d.cf || "{}"); } catch(_) {}
+    for (var key in cfVals) {
+      var el = form.elements["cf_" + key];
+      if (!el) continue;
+      if (el.type === "checkbox") { el.checked = cfVals[key] === "1"; }
+      else { el.value = cfVals[key]; }
+    }
+    open();
+  });
 
   var closeBtn = document.getElementById("cli-modal-close");
   var cancelBtn = document.getElementById("cli-modal-cancel");
@@ -375,43 +322,37 @@
   var bulkSel = document.getElementById("cli-bulk-select");
   var bulkApply = document.getElementById("cli-bulk-apply");
   var bulkCount = document.getElementById("cli-bulk-count");
-  var chkAll = document.getElementById("cli-chk-all");
 
   function updateBulkBar() {
     var checked = document.querySelectorAll("tbody input.cli-row-chk:checked");
     if (bar) bar.classList.toggle("hidden", checked.length === 0);
-    if (bulkCount) bulkCount.textContent = checked.length + " selected";
+    if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || "Selected: {n}").replace("{n}", checked.length);
   }
 
-  // Wire row checkboxes and select-all.
-  document.querySelectorAll("tbody input.cli-row-chk").forEach(function (chk) {
-    chk.addEventListener("change", updateBulkBar);
+  document.addEventListener("change", function (e) {
+    if (e.target.matches(".cli-row-chk, [data-check-all]")) updateBulkBar();
   });
-  if (chkAll) {
-    chkAll.addEventListener("change", function () {
-      document.querySelectorAll("tbody input.cli-row-chk").forEach(function (c) {
-        c.checked = chkAll.checked;
-      });
-      updateBulkBar();
-    });
-  }
+  document.addEventListener("hpg:swapped", updateBulkBar);
 
   // Apply bulk action.
   if (bulkApply) {
     bulkApply.addEventListener("click", function () {
       var action = bulkSel ? bulkSel.value : "";
       var ids = Array.from(document.querySelectorAll("tbody input.cli-row-chk:checked")).map(function (c) { return c.value; });
-      if (ids.length === 0) { window.hpgToast && window.hpgToast("Select at least one row.", "warn"); return; }
-      if (!confirm(action + " " + ids.length + " client(s)?")) return;
-      document.getElementById("cli-bulk-action").value = action;
-      var box = document.getElementById("cli-bulk-ids");
-      box.innerHTML = "";
-      ids.forEach(function (v) {
-        var inp = document.createElement("input");
-        inp.type = "hidden"; inp.name = "ids"; inp.value = v;
-        box.appendChild(inp);
+      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || "Select at least one row.", "warn"); return; }
+      var msg = action === "suspend" ? {{T $.Lang "list.suspend_clients"}} : {{T $.Lang "list.enable_clients"}};
+      window.hpgConfirm(msg.replace("{n}", ids.length)).then(function (ok) {
+        if (!ok) return;
+        document.getElementById("cli-bulk-action").value = action;
+        var box = document.getElementById("cli-bulk-ids");
+        box.innerHTML = "";
+        ids.forEach(function (v) {
+          var inp = document.createElement("input");
+          inp.type = "hidden"; inp.name = "ids"; inp.value = v;
+          box.appendChild(inp);
+        });
+        document.getElementById("cli-bulk-form").submit();
       });
-      document.getElementById("cli-bulk-form").submit();
     });
   }
 })();

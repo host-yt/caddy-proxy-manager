@@ -96,13 +96,14 @@ docker compose -f deploy/docker-compose.yml --env-file .env up -d caddy
 
 **Symptom:** Browser shows "Your connection is not private" with issuer `(STAGING) Let's Encrypt`.
 
-`CADDY_ACME_STAGING=true` was left in `.env`. Change it to `false`, then clear Caddy's certificate cache so it re-issues:
+Staging is on in **Admin -> Settings** (ACME) or, if those settings were never saved, through `CADDY_ACME_STAGING=true` in `.env`. Turn it off and recreate `app`, then clear Caddy's certificate cache so it re-issues:
 ```bash
 # Stop Caddy
 docker compose -f deploy/docker-compose.yml stop caddy
 
-# Remove cached staging certs from the caddy_data volume
-docker run --rm -v hostyt-proxy-gateway_caddy_data:/data alpine \
+# Remove cached staging certs. `deploy` is the Compose project name
+# (`docker volume ls`); in Portainer it is the stack name.
+docker run --rm -v deploy_caddy_data:/data alpine \
   find /data/caddy/certificates -type f -name '*.crt' -delete
 
 # Start Caddy again
@@ -672,7 +673,7 @@ docker compose -f deploy/docker-compose.yml logs -f mariadb --tail=50
 The app image is distroless; `docker exec ... sh` will fail. Use `curl` or `wget` from within the container via an ephemeral debug container on the same network:
 
 ```bash
-docker run --rm --network hostyt-proxy-gateway_internal \
+docker run --rm --network deploy_internal \
   curlimages/curl curl -sf http://app:8080/healthz
 ```
 

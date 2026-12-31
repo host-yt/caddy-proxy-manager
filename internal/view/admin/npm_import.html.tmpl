@@ -1,9 +1,9 @@
 {{define "npm_import"}}
 <div class="max-w-2xl space-y-6">
+  <div class="r-page-head"><div><h1 class="t-h1">{{T $.Lang "nav.npm_import"}}</h1></div></div>
 
   <div class="r-card">
-    <h2 class="t-eyebrow mb-1">Import from Nginx Proxy Manager</h2>
-    <p class="t-small mb-5" style="color:rgb(var(--muted))">
+    <p class="t-small mb-5">
       Upload your own NPM JSON backup (<code>Full Backup</code> export).
       Enabled <strong>proxy hosts</strong> and <strong>redirection hosts</strong> are imported.
       Proxy hosts behind an NPM access list are imported <strong>disabled</strong>:
@@ -18,23 +18,22 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
       <!-- Drag-drop upload zone -->
-      <div id="npm-drop-zone" class="r-card cursor-pointer transition-colors flex flex-col items-center justify-center gap-3 py-10"
-           style="border:2px dashed rgb(var(--border));background:rgb(var(--surface-2) / .5)">
+      <div id="npm-drop-zone" class="r-card cursor-pointer transition-colors flex flex-col items-center justify-center gap-3 py-10" style="border:2px dashed rgb(var(--border))">
         <span class="icon-chip">
           <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
           </svg>
         </span>
         <div class="text-center">
-          <p class="t-body font-medium" style="color:rgb(var(--text))">Drop NPM backup file here</p>
-          <p class="t-small mt-0.5" style="color:rgb(var(--muted))">or click to browse (.json)</p>
+          <p class="t-body font-medium">Drop NPM backup file here</p>
+          <p class="t-small mt-0.5">or click to browse (.json)</p>
         </div>
         <input id="npm-file" type="file" name="file" accept=".json" class="sr-only">
       </div>
-      <p id="npm-file-name" class="t-small hidden" style="color:rgb(var(--accent))"></p>
+      <p id="npm-file-name" class="t-small hidden text-[rgb(var(--accent))]"></p>
 
       <div class="flex gap-3">
-        <button type="button" id="npm-preview-btn" class="r-btn cursor-pointer transition-colors disabled:opacity-60">
+        <button type="button" id="npm-preview-btn" class="r-btn-secondary cursor-pointer transition-colors disabled:opacity-60">
           Preview (dry run)
         </button>
         <button type="submit" id="npm-import-btn" class="r-btn-primary cursor-pointer transition-colors disabled:opacity-60">
@@ -46,25 +45,25 @@
 
   <!-- result card - hidden until submission -->
   <div id="npm-result" class="r-card hidden">
-    <h3 id="npm-result-title" class="t-eyebrow mb-3">Import result</h3>
+    <h2 id="npm-result-title" class="t-h2 mb-3">Import result</h2>
     <div class="flex gap-6 mb-4">
       <div class="text-center">
-        <div id="npm-imported" class="t-display tabular-nums" style="color:rgb(var(--success))">0</div>
-        <div id="npm-imported-label" class="t-small mt-0.5" style="color:rgb(var(--muted))">imported</div>
+        <div id="npm-imported" class="t-display tabular-nums text-[rgb(var(--success))]">0</div>
+        <div id="npm-imported-label" class="t-small mt-0.5">imported</div>
       </div>
       <div class="text-center">
-        <div id="npm-skipped" class="t-display tabular-nums" style="color:rgb(var(--warning))">0</div>
-        <div class="t-small mt-0.5" style="color:rgb(var(--muted))">skipped</div>
+        <div id="npm-skipped" class="t-display tabular-nums text-[rgb(var(--warning))]">0</div>
+        <div class="t-small mt-0.5">skipped</div>
       </div>
       <div class="text-center">
-        <div id="npm-manual" class="t-display tabular-nums" style="color:rgb(var(--accent))">0</div>
-        <div class="t-small mt-0.5" style="color:rgb(var(--muted))">manual action</div>
+        <div id="npm-manual" class="t-display tabular-nums text-[rgb(var(--accent))]">0</div>
+        <div class="t-small mt-0.5">manual action</div>
       </div>
     </div>
     <div id="npm-items-wrap" class="hidden mb-4" style="max-height:22rem;overflow:auto">
       <table class="w-full t-small">
         <thead>
-          <tr style="color:rgb(var(--muted))">
+          <tr class="text-[rgb(var(--muted))]">
             <th class="text-left pb-1 pr-3">Kind</th>
             <th class="text-left pb-1 pr-3">Name</th>
             <th class="text-left pb-1 pr-3">Action</th>
@@ -75,10 +74,10 @@
       </table>
     </div>
     <div id="npm-errors-wrap" class="hidden">
-      <p class="t-small font-medium mb-1" style="color:rgb(var(--text))">Errors</p>
-      <ul id="npm-errors" class="t-small space-y-1 list-disc pl-4" style="color:rgb(var(--danger))"></ul>
+      <p class="t-small font-medium mb-1 text-[rgb(var(--text))]">Errors</p>
+      <ul id="npm-errors" class="t-small space-y-1 list-disc pl-4 text-[rgb(var(--danger))]"></ul>
     </div>
-    <a href="/admin/hosts" class="mt-4 inline-block t-small hover:underline cursor-pointer" style="color:rgb(var(--accent))">
+    <a href="/admin/hosts" class="mt-4 inline-block t-small hover:underline cursor-pointer text-[rgb(var(--accent))]">
       View hosts &rarr;
     </a>
   </div>

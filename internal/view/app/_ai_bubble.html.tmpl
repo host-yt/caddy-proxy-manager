@@ -6,8 +6,8 @@
 
 <!-- AI chat bubble: fixed bottom-right toggle button -->
 <button id="hpg-ai-btn" type="button" aria-label="AI assistant" title="AI assistant"
-  style="background:rgb(var(--accent));color:rgb(var(--accent-text-on));"
-  class="fixed bottom-6 right-6 z-[70] w-14 h-14 rounded-full shadow-lg flex items-center justify-center cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+  style="background:rgb(var(--ink));color:rgb(var(--on-ink));"
+  class="fixed bottom-6 right-6 z-[36] w-12 h-12 rounded-full shadow-lg flex items-center justify-center cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
   <svg id="hpg-ai-icon-chat" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
     <path d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z"/>
     <path d="M18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z"/>
@@ -19,8 +19,8 @@
 
 <!-- AI chat panel (slide-out card) -->
 <div id="hpg-ai-panel"
-  class="fixed bottom-24 right-6 z-[70] w-[440px] max-w-[calc(100vw-1.5rem)] hidden flex-col rounded-2xl shadow-2xl overflow-hidden"
-  style="height:78vh;max-height:78vh;background:rgb(var(--surface));border:1px solid rgb(var(--border));">
+  class="fixed bottom-24 right-6 z-[36] w-[440px] max-w-[calc(100vw-1.5rem)] hidden flex-col rounded-2xl shadow-2xl overflow-hidden"
+  style="height:78vh;max-height:78vh;background:rgb(var(--surface));box-shadow:var(--shadow-overlay);">
 
   <!-- Panel header -->
   <div class="flex items-center justify-between px-4 py-3 shrink-0" style="border-bottom:1px solid rgb(var(--border));">

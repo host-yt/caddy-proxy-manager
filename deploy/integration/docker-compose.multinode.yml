@@ -92,6 +92,8 @@ services:
       APP_INTERNAL_HOST: panel
       APP_INTERNAL_PORT: "8080"
       INSTALL_TOKEN: e2e-install-token
+      # The script reaches the wizard over plain HTTP from the docker gateway.
+      INSTALL_ALLOW_PLAINTEXT: "1"
       LOG_LEVEL: info
       DB_HOST: mariadb
       DB_PORT: "3306"

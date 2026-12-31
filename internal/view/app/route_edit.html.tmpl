@@ -1,58 +1,49 @@
 {{define "route_edit"}}
-<div class="grid gap-5 lg:grid-cols-[minmax(0,36rem)_minmax(18rem,1fr)] lg:items-start">
-  <form method="POST" action="/app/routes/{{.RouteID}}/edit" class="hpg-card space-y-5">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <div>
-      <p class="hpg-eyebrow">Edit route</p>
-      <h2 class="mt-1 text-lg font-semibold text-slate-950 dark:text-white">Update domain mapping</h2>
-      <p class="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">Change the public host, path prefix, or backend port. SSL and DNS state carries over.</p>
-    </div>
-    <div>
-      <label class="hpg-eyebrow block mb-1.5">Service</label>
-      <div class="w-full px-3 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm text-slate-600 dark:text-slate-300">{{.ServiceName}}</div>
-    </div>
-    <div class="grid grid-cols-1 sm:grid-cols-[1fr_10rem] gap-4">
-      <div>
-        <label class="hpg-eyebrow block mb-1.5">Domain</label>
-        <input name="domain" required value="{{.Domain}}" placeholder="app.your-domain.com"
-               class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
-      </div>
-      <div>
-        <label class="hpg-eyebrow block mb-1.5">Backend port</label>
-        <input name="upstream_port" type="number" min="1" max="65535" required
-               value="{{.UpstreamPort}}"
-               class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm font-mono focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
-      </div>
-    </div>
-    <div>
-      <label class="hpg-eyebrow block mb-1.5">Path prefix</label>
-      <input name="path_prefix" value="{{.PathPrefix}}" placeholder="/api"
-             class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
-      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Leave empty to route from the domain root.</p>
-    </div>
-    <div class="grid gap-2 text-sm">
-      <label class="flex items-center gap-2 rounded-lg bg-slate-50 dark:bg-zinc-800/50 px-3 py-2 ring-1 ring-slate-200/70 dark:ring-zinc-700 cursor-pointer">
-        <input type="checkbox" name="websocket" value="1" {{if .WebSocket}}checked{{end}}> <span>Allow WebSocket upgrades</span>
-      </label>
-      <label class="flex items-center gap-2 rounded-lg bg-slate-50 dark:bg-zinc-800/50 px-3 py-2 ring-1 ring-slate-200/70 dark:ring-zinc-700 cursor-pointer">
-        <input type="checkbox" name="force_https" value="1" {{if .ForceHTTPS}}checked{{end}}> <span>Force HTTPS</span>
-      </label>
-    </div>
-    <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
-      <a href="/app/routes" class="inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 ring-1 ring-slate-200 dark:ring-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800">Cancel</a>
-      <button class="r-btn-primary inline-flex items-center justify-center px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer">Save changes</button>
-    </div>
-  </form>
-
-  <div class="hpg-card space-y-4">
-    <div>
-      <p class="hpg-eyebrow">Note</p>
-      <h3 class="mt-1 font-semibold text-slate-950 dark:text-white">After saving</h3>
-      <p class="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">If you change the domain, update your DNS record and re-check DNS from the routes table.</p>
-    </div>
-    <div class="rounded-xl bg-amber-50 dark:bg-amber-500/10 p-3 ring-1 ring-amber-200/70 dark:ring-amber-500/30">
-      <p class="text-xs leading-5 text-amber-800 dark:text-amber-200">The backend port must stay inside your service's allowed range or the save will be rejected.</p>
-    </div>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "portal.route.edit_title"}}</h1>
+    <p>{{T $.Lang "clientui.route_edit.intro"}}</p>
   </div>
 </div>
+<form method="POST" action="/app/routes/{{.RouteID}}/edit" class="space-y-8">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <section class="r-section">
+    <div class="r-section-head"><h2>{{T $.Lang "clientui.route.target"}}</h2><p>{{T $.Lang "clientui.route_edit.target_help"}}</p></div>
+    <div class="r-card space-y-5">
+      <dl class="r-dl"><dt>{{T $.Lang "clientui.route.service"}}</dt><dd>{{.ServiceName}}</dd></dl>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+        <div class="r-field">
+          <label for="route-domain">{{T $.Lang "route.domain"}}</label>
+          <input id="route-domain" name="domain" required value="{{.Domain}}" placeholder="app.your-domain.com" class="r-input">
+          <p class="r-help">{{T $.Lang "clientui.route_edit.domain_help"}}</p>
+        </div>
+        <div class="r-field content-start">
+          <label for="route-port">{{T $.Lang "clientui.route.backend_port"}}</label>
+          <input id="route-port" name="upstream_port" type="number" min="1" max="65535" required value="{{.UpstreamPort}}" class="r-input font-mono">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="r-section">
+    <div class="r-section-head"></div>
+    <details class="r-more"{{if .PathPrefix}} open{{end}}>
+      <summary>{{T $.Lang "clientui.route.advanced"}} <small>{{T $.Lang "clientui.route.advanced_edit"}}</small></summary>
+      <div class="space-y-4">
+        <div class="r-field">
+          <label for="route-path">{{T $.Lang "clientui.route.path_prefix"}}</label>
+          <input id="route-path" name="path_prefix" value="{{.PathPrefix}}" placeholder="/api" class="r-input">
+          <p class="r-help">{{T $.Lang "clientui.route.path_help"}}</p>
+        </div>
+        <label class="r-check"><input type="checkbox" name="websocket" value="1" {{if .WebSocket}}checked{{end}}> <span>{{T $.Lang "clientui.route.websocket"}}</span></label>
+        <label class="r-check"><input type="checkbox" name="force_https" value="1" {{if .ForceHTTPS}}checked{{end}}> <span>{{T $.Lang "clientui.route.force_https"}}</span></label>
+      </div>
+    </details>
+  </section>
+
+  <div class="r-savebar justify-end">
+    <a href="/app/routes" class="r-btn-ghost">{{T $.Lang "common.cancel"}}</a>
+    <button class="r-btn-primary">{{T $.Lang "clientui.route_edit.save"}}</button>
+  </div>
+</form>
 {{end}}

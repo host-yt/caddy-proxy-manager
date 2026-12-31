@@ -294,6 +294,27 @@ type clientDetailData struct {
 	CustomFields     []customfields.View // decoded custom field values merged with defs
 }
 
+// clientPlanNames maps a client to its distinct plan names. Aggregated here
+// because SQLite has no GROUP_CONCAT(DISTINCT ... SEPARATOR).
+func clientPlanNames(ctx context.Context, db *sql.DB) (map[int64][]string, error) {
+	rows, err := db.QueryContext(ctx,
+		`SELECT DISTINCT s.client_id, p.name FROM services s JOIN plans p ON p.id = s.plan_id ORDER BY s.client_id, p.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], name)
+	}
+	return out, rows.Err()
+}
+
 // ClientsExport streams the full client list as a CSV download.
 func (h *AdminHandlers) ClientsExport(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
@@ -304,8 +325,13 @@ func (h *AdminHandlers) ClientsExport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
-	query := `SELECT COALESCE(c.display_name, u.full_name, u.email), u.email,
-	               COALESCE((SELECT GROUP_CONCAT(DISTINCT p2.name ORDER BY p2.name SEPARATOR '/') FROM services s2 JOIN plans p2 ON p2.id=s2.plan_id WHERE s2.client_id=c.id),''),
+	planNames, err := clientPlanNames(ctx, db)
+	if err != nil {
+		h.Logger.Error("clients export plans", "err", err)
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	query := `SELECT c.id, COALESCE(c.display_name, u.full_name, u.email), u.email,
 	               u.is_active, u.role,
 	               (SELECT COUNT(*) FROM services s WHERE s.client_id=c.id),
 	               (SELECT COUNT(*) FROM routes r JOIN services s ON s.id=r.service_id WHERE s.client_id=c.id AND r.status='active'),
@@ -332,6 +358,7 @@ func (h *AdminHandlers) ClientsExport(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
+		h.Logger.Error("clients export", "err", err)
 		http.Error(w, "query failed", http.StatusInternalServerError)
 		return
 	}
@@ -344,17 +371,18 @@ func (h *AdminHandlers) ClientsExport(w http.ResponseWriter, r *http.Request) {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"name", "email", "plan", "active", "role", "services", "active_routes", "created_at"})
 	for rows.Next() {
-		var name, email, plan, role, createdAt string
+		var id int64
+		var name, email, role, createdAt string
 		var isActive bool
 		var services, activeRoutes int
-		if err := rows.Scan(&name, &email, &plan, &isActive, &role, &services, &activeRoutes, &createdAt); err != nil {
+		if err := rows.Scan(&id, &name, &email, &isActive, &role, &services, &activeRoutes, &createdAt); err != nil {
 			continue
 		}
 		active := "0"
 		if isActive {
 			active = "1"
 		}
-		_ = cw.Write(csvSafeRow([]string{name, email, plan, active, role, strconv.Itoa(services), strconv.Itoa(activeRoutes), createdAt}))
+		_ = cw.Write(csvSafeRow([]string{name, email, strings.Join(planNames[id], "/"), active, role, strconv.Itoa(services), strconv.Itoa(activeRoutes), createdAt}))
 	}
 	cw.Flush()
 }
@@ -473,7 +501,11 @@ func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 		UserID: actorUserID(sess), Action: "admin.client.bulk", Entity: "client",
 		Meta: map[string]any{"action": action, "ok": ok, "fail": fail},
 	})
-	redirectWithFlash(w, r, "/admin/clients", strconv.Itoa(ok)+" client(s) "+action+"d", "")
+	var failure string
+	if fail > 0 {
+		failure = fmt.Sprintf("%d client action(s) failed", fail)
+	}
+	redirectWithFlash(w, r, "/admin/clients", fmt.Sprintf("%d client action(s) succeeded", ok), failure)
 }
 
 // ClientChangePlan updates plan_id for all services of a client.

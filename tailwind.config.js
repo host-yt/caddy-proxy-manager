@@ -24,7 +24,8 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+        sans: ['Geist', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+        mono: ['Geist Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },
       // Remap named ramps to theme vars so every existing utility picks up
       // the active palette with zero template edits. white/black stay
@@ -46,6 +47,10 @@ module.exports = {
         border:        'rgb(var(--border) / <alpha-value>)',
         text:          'rgb(var(--text) / <alpha-value>)',
         muted:         'rgb(var(--muted) / <alpha-value>)',
+        subtle:        'rgb(var(--subtle) / <alpha-value>)',
+        ink:           'rgb(var(--ink) / <alpha-value>)',
+        'on-ink':      'rgb(var(--on-ink) / <alpha-value>)',
+        field:         'rgb(var(--field) / <alpha-value>)',
         'muted-2':     'rgb(var(--muted-2) / <alpha-value>)',
         accent:        'rgb(var(--accent) / <alpha-value>)',
         'accent-strong': 'rgb(var(--accent-strong) / <alpha-value>)',

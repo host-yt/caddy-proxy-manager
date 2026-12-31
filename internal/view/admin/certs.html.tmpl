@@ -1,72 +1,82 @@
 {{define "certs"}}
-<div class="space-y-4">
-  <div>
-    <h2 class="t-h2">SSL certificates <span class="t-small font-normal" style="color:rgb(var(--muted))">({{.Total}})</span></h2>
-    <p class="t-small mt-1" style="color:rgb(var(--muted))">Per-domain certificate status. Caddy issues + renews via ACME on-demand. "Certificate" and "Expires" show what the node actually serves, checked by a TLS handshake from the panel; "renew" forces a DNS re-check + node re-push.</p>
+<div class="r-stack">
+  <div class="r-page-head">
+    <div>
+      <h1 class="t-h1">{{T $.Lang "certs.title"}} <span class="t-small tnum" style="color:rgb(var(--muted))">({{.Total}})</span></h1>
+      <p>{{T $.Lang "certs.desc"}}</p>
+    </div>
   </div>
 
-  <div class="r-card overflow-x-auto !p-0">
-    <table class="r-table">
+  <section class="r-table-card">
+    {{if .Certs}}
+    <div class="r-toolbar">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "certs" "Label" "locallist.certs")}}
+      {{if ge (len .Certs) 500}}<span class="t-caption">{{T $.Lang "locallist.first_500"}}</span>{{end}}
+    </div>
+    {{end}}
+    <div class="overflow-x-auto">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th>Domain</th>
+          <th>{{T $.Lang "certs.col_domain"}}</th>
           <th>SSL</th>
-          <th>Status</th>
-          <th>Certificate</th>
-          <th>Expires</th>
-          <th>Pushed at</th>
-          <th>Node</th>
-          <th>Client</th>
+          <th>{{T $.Lang "certs.col_status"}}</th>
+          <th>{{T $.Lang "certs.col_cert"}}</th>
+          <th>{{T $.Lang "certs.col_expires"}}</th>
+          <th>{{T $.Lang "certs.col_pushed"}}</th>
+          <th>{{T $.Lang "certs.col_node"}}</th>
+          <th>{{T $.Lang "certs.col_client"}}</th>
           <th class="text-right"></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="certs-rows">
       {{range .Certs}}
-        <tr>
-          <td class="font-mono t-small">{{.Domain}}</td>
-          <td>
-            {{if .SSLEnabled}}<span class="r-pill r-pill-success">on</span>{{else}}<span class="r-pill r-pill-neutral">off</span>{{end}}
+        <tr data-filter-text="{{.Domain}} {{.Status}} {{.CertStatus}} {{.NodeName}} {{.NodeHost}} {{.ClientEmail}}">
+          <td class="r-cell-main font-mono t-small">{{.Domain}}</td>
+          <td data-label="SSL">
+            {{if .SSLEnabled}}<span class="r-pill r-pill-success">{{T $.Lang "certs.on"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "certs.off"}}</span>{{end}}
           </td>
-          <td>
-            {{if eq .Status "active"}}<span class="r-pill r-pill-success">active</span>{{end}}
-            {{if eq .Status "pending_dns"}}<span class="r-pill r-pill-warning">pending DNS</span>{{end}}
-            {{if eq .Status "dns_ok"}}<span class="r-pill r-pill-info">DNS ok</span>{{end}}
-            {{if eq .Status "pending_ssl"}}<span class="r-pill r-pill-info">pending SSL</span>{{end}}
-            {{if eq .Status "failed"}}<span class="r-pill r-pill-danger" title="{{.LastError}}">failed</span>{{end}}
-            {{if eq .Status "disabled"}}<span class="r-pill r-pill-neutral">disabled</span>{{end}}
+          <td data-label="Status">
+            {{if eq .Status "active"}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "pending_dns"}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "dns_ok"}}<span class="r-pill r-pill-info">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "pending_ssl"}}<span class="r-pill r-pill-info">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "failed"}}<span class="r-pill r-pill-danger" title="{{.LastError}}">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "disabled"}}<span class="r-pill r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
           </td>
-          <td>
-            {{if eq .CertStatus "issued"}}<span class="r-pill r-pill-success">issued</span>
-            {{else if eq .CertStatus "manual"}}<span class="r-pill r-pill-success">manual</span>
-            {{else if eq .CertStatus "pending"}}<span class="r-pill r-pill-info" title="{{.CertError}}">pending</span>
-            {{else if eq .CertStatus "failed"}}<span class="r-pill r-pill-danger" title="{{.CertError}}">failed</span>
+          <td data-label="Certificate">
+            {{if eq .CertStatus "issued"}}<span class="r-pill r-pill-success">{{T $.Lang "certs.issued"}}</span>
+            {{else if eq .CertStatus "manual"}}<span class="r-pill r-pill-success">{{T $.Lang "certs.manual"}}</span>
+            {{else if eq .CertStatus "pending"}}<span class="r-pill r-pill-info" title="{{.CertError}}">{{T $.Lang "certs.pending"}}</span>
+            {{else if eq .CertStatus "failed"}}<span class="r-pill r-pill-danger" title="{{.CertError}}">{{T $.Lang "certs.failed"}}</span>
             {{else}}<span style="color:rgb(var(--muted))">-</span>{{end}}
           </td>
-          <td class="font-mono t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .CertExpiry}}{{.CertExpiry}}{{else}}-{{end}}</td>
-          <td class="font-mono t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .IssuedAt}}{{.IssuedAt}}{{else}}-{{end}}</td>
-          <td class="t-small" style="color:rgb(var(--muted))">{{.NodeName}} <span style="color:rgb(var(--muted)/.6)">{{.NodeHost}}</span></td>
-          <td class="t-small" style="color:rgb(var(--muted))">{{.ClientEmail}}</td>
-          <td class="text-right whitespace-nowrap">
+          <td data-label="Expires" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .CertExpiry}}{{.CertExpiry}}{{else}}-{{end}}</td>
+          <td data-label="Pushed at" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .IssuedAt}}{{.IssuedAt}}{{else}}-{{end}}</td>
+          <td data-label="Node" class="t-small"><span>{{.NodeName}}<span class="r-sub">{{.NodeHost}}</span></span></td>
+          <td data-label="Client" class="t-small" style="color:rgb(var(--muted))">{{.ClientEmail}}</td>
+          <td class="r-cell-end text-right whitespace-nowrap">
             <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" class="inline">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-              <button class="r-btn-ghost t-small cursor-pointer" style="color:rgb(var(--accent))">renew</button>
+              <button class="r-btn-ghost r-btn-sm">{{T $.Lang "certs.renew"}}</button>
             </form>
           </td>
         </tr>
       {{else}}
         <tr>
-          <td colspan="9" class="px-4 py-12 text-center">
+          <td colspan="9" class="r-cell-main text-center">
             <div class="r-empty">
               <span class="r-empty-icon">
-                <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/></svg>
+                {{icon "shield"}}
               </span>
-              <p class="t-body font-medium mt-2">No proxy hosts yet</p>
+              <p class="t-body font-medium mt-2">{{T $.Lang "certs.empty"}}</p>
             </div>
           </td>
         </tr>
       {{end}}
       </tbody>
     </table>
-  </div>
+    </div>
+  </section>
 </div>
 {{end}}

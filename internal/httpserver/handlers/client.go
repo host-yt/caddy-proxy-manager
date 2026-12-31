@@ -181,7 +181,7 @@ type clientDashboardData struct {
 }
 
 func (h *ClientHandlers) Dashboard(w http.ResponseWriter, r *http.Request) {
-	d := clientDashboardData{baseAppData: h.base(r, "Dashboard")}
+	d := clientDashboardData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.dashboard"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -288,7 +288,7 @@ type clientServicesData struct {
 }
 
 func (h *ClientHandlers) Services(w http.ResponseWriter, r *http.Request) {
-	d := clientServicesData{baseAppData: h.base(r, "My VPS")}
+	d := clientServicesData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.services"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -550,6 +550,7 @@ type clientRouteRow struct {
 	SvcStatus       string // parent service status
 	CertDaysLeft    int    // -1 = no manual cert, 0+ = days until expiry
 	DomainVerified  bool   // false => needs the _hpg-verify TXT proof before serving/cert
+	CFProxied       bool
 	VerifyToken     string // TXT value the owner must publish at _hpg-verify.<domain>
 }
 
@@ -560,8 +561,34 @@ type clientRoutesData struct {
 	Q                   string // current search query
 }
 
+// clientZone is one parent domain on the client's route list.
+type clientZone struct {
+	Name                   string
+	Total, Failed, Pending int
+	Routes                 []clientRouteRow
+}
+
+// Zones groups the already client-scoped rows the way the admin hosts list does.
+func (d clientRoutesData) Zones() []clientZone {
+	byID := make(map[int64]clientRouteRow, len(d.Routes))
+	lites := make([]hostLite, 0, len(d.Routes))
+	for _, r := range d.Routes {
+		byID[r.ID] = r
+		lites = append(lites, hostLite{ID: r.ID, Domain: r.Domain, Path: r.PathPrefix, Status: r.Status})
+	}
+	var out []clientZone
+	for _, z := range groupHostZones(lites) {
+		cz := clientZone{Name: z.Name, Total: z.Total, Failed: z.Failed, Pending: z.Pending}
+		for _, l := range z.members {
+			cz.Routes = append(cz.Routes, byID[l.ID])
+		}
+		out = append(out, cz)
+	}
+	return out
+}
+
 func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
-	d := clientRoutesData{baseAppData: h.base(r, "Domains")}
+	d := clientRoutesData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.routes"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -581,7 +608,7 @@ func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
 	// build WHERE clause dynamically to support optional search filter
 	query := `SELECT r.id, r.domain, COALESCE(r.path_prefix,''), r.upstream_port, s.name, r.status, COALESCE(r.last_error,''), COALESCE(r.maintenance_mode,0), s.status,
 		        COALESCE(DATEDIFF(mc.not_after, NOW()), -1),
-		        COALESCE(r.domain_verified,0), COALESCE(r.verify_token,'')
+		        COALESCE(r.domain_verified,0), COALESCE(r.verify_token,''), r.dns_proxied * r.domain_verified
 		 FROM routes r JOIN services s ON s.id = r.service_id
 		 LEFT JOIN manual_certs mc ON mc.route_id = r.id
 		 WHERE s.client_id = ?`
@@ -598,7 +625,7 @@ func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var rr clientRouteRow
-			if err := rows.Scan(&rr.ID, &rr.Domain, &rr.PathPrefix, &rr.UpstreamPort, &rr.ServiceName, &rr.Status, &rr.LastError, &rr.MaintenanceMode, &rr.SvcStatus, &rr.CertDaysLeft, &rr.DomainVerified, &rr.VerifyToken); err == nil {
+			if err := rows.Scan(&rr.ID, &rr.Domain, &rr.PathPrefix, &rr.UpstreamPort, &rr.ServiceName, &rr.Status, &rr.LastError, &rr.MaintenanceMode, &rr.SvcStatus, &rr.CertDaysLeft, &rr.DomainVerified, &rr.VerifyToken, &rr.CFProxied); err == nil {
 				// Older failed rows may still contain the raw node admin URL.
 				switch rr.Status {
 				case "failed":
@@ -639,7 +666,7 @@ type clientRouteNewData struct {
 }
 
 func (h *ClientHandlers) RouteNew(w http.ResponseWriter, r *http.Request) {
-	d := clientRouteNewData{baseAppData: h.base(r, "New domain mapping")}
+	d := clientRouteNewData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "portal.route.new_title"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -968,7 +995,7 @@ func (h *ClientHandlers) RouteEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no client record", http.StatusForbidden)
 		return
 	}
-	d := clientRouteEditData{baseAppData: h.base(r, "Edit route"), RouteID: id}
+	d := clientRouteEditData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "portal.route.edit_title")), RouteID: id}
 	var ownerClientID int64
 	if err := db.QueryRowContext(ctx,
 		`SELECT s.client_id, r.domain, COALESCE(r.path_prefix,''), r.upstream_port,
@@ -1563,7 +1590,7 @@ type clientAPIKeysData struct {
 }
 
 func (h *ClientHandlers) APIKeysPage(w http.ResponseWriter, r *http.Request) {
-	d := clientAPIKeysData{baseAppData: h.base(r, "API tokens")}
+	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys"))}
 	d.Keys = h.loadClientAPIKeys(r.Context())
 	h.render(w, "api_keys", d)
 }
@@ -1620,7 +1647,7 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		EntityID: strconv.FormatInt(id, 10),
 		Meta:     map[string]any{"name": name, "prefix": prefix},
 	})
-	d := clientAPIKeysData{baseAppData: h.base(r, "API tokens"), NewPlain: plain}
+	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys")), NewPlain: plain}
 	d.Keys = h.loadClientAPIKeys(r.Context())
 	h.render(w, "api_keys", d)
 }

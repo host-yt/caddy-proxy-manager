@@ -45,13 +45,13 @@ func TestHostsList_StatusCountsRespectClientScope(t *testing.T) {
 		want, absent []string
 	}{
 		{"restricted", auth.Session{UserID: 2, Role: "admin", Restricted: true},
-			[]string{`>1</span> all`, `>1</span> active`}, []string{`>1</span> failed`}},
+			[]string{`>All <small>1</small>`, `>Active <small>1</small>`}, []string{`>Failed <small>`}},
 		{"reseller", auth.Session{UserID: 3, Role: "admin", ResellerID: 7},
-			[]string{`>1</span> all`, `>1</span> active`}, []string{`>1</span> failed`}},
+			[]string{`>All <small>1</small>`, `>Active <small>1</small>`}, []string{`>Failed <small>`}},
 		{"unassigned", auth.Session{UserID: 4, Role: "admin", Restricted: true},
-			nil, []string{`</span> all`, `</span> active`, `</span> failed`}},
+			nil, []string{`>All <small>`, `>Active <small>`, `>Failed <small>`}},
 		{"platform", auth.Session{UserID: 6, Role: "super_admin"},
-			[]string{`>3</span> all`, `>2</span> active`, `>1</span> failed`}, nil},
+			[]string{`>All <small>3</small>`, `>Active <small>2</small>`, `>Failed <small>1</small>`}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/admin/hosts?q=no-match&status=disabled&page=9", nil)
@@ -74,5 +74,22 @@ func TestHostsList_StatusCountsRespectClientScope(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHostsListBreaksTimestampTiesByID(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	packageExec(t, db, `INSERT INTO routes (id, service_id, caddy_node_id, domain, upstream_port, status)
+		VALUES (8, 1, 1, 'newer.example', 10002, 'active')`)
+	packageExec(t, db, "UPDATE routes SET updated_at='2025-01-01 00:00:00'")
+	h := editFormHandlers(t, db)
+	req := httptest.NewRequest(http.MethodGet, "/admin/hosts?view=flat", nil)
+	ctx := middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"})
+	rec := httptest.NewRecorder()
+	h.HostsList(rec, req.WithContext(ctx))
+	body := rec.Body.String()
+	newer, older := strings.Index(body, "newer.example"), strings.Index(body, "locked.example")
+	if newer < 0 || older <= newer {
+		t.Fatalf("expected higher ID first for equal timestamps, positions %d and %d", newer, older)
 	}
 }

@@ -332,7 +332,7 @@ func parseLoginForm(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if len(r.FormValue("email")) > 254 {
-		http.Error(w, "Email too long.", http.StatusBadRequest)
+		http.Error(w, i18n.T(i18n.LangFromRequest(r), "login.long_email"), http.StatusBadRequest)
 		return false
 	}
 	return true
@@ -348,10 +348,10 @@ func (h *AuthHandlers) captchaOK(ctx context.Context, r *http.Request) bool {
 
 func (h *AuthHandlers) checkLoginPassword(ctx context.Context, r *http.Request, email, ip, hash, password string) (int, string) {
 	if h.locked(ctx, email, ip) {
-		return http.StatusTooManyRequests, "Too many failed attempts. Try again in a few minutes."
+		return http.StatusTooManyRequests, "err.too_many"
 	}
 	if !h.captchaOK(ctx, r) {
-		return http.StatusBadRequest, "Captcha verification failed."
+		return http.StatusBadRequest, "err.captcha"
 	}
 	slow := (h.Captcha == nil || !h.Captcha.Enabled()) && h.emailFailCount(ctx, email) >= loginFailMaxEmail
 	return h.verifyLoginPassword(ctx, auth.PanelPasswords, email, ip, hash, password, slow)
@@ -362,17 +362,17 @@ func (h *AuthHandlers) verifyLoginPassword(ctx context.Context, pool *auth.Passw
 	if slow {
 		select {
 		case <-ctx.Done():
-			return http.StatusServiceUnavailable, "Service unavailable."
+			return http.StatusServiceUnavailable, "err.unavailable"
 		case <-time.After(loginFailDelay):
 		}
 	}
 	err := pool.VerifyPasswordBounded(ctx, ip, hash, password)
 	if errors.Is(err, auth.ErrPasswordThrottled) {
-		return http.StatusTooManyRequests, "Sign-in is busy. Please try again."
+		return http.StatusTooManyRequests, "login.busy"
 	}
 	if err != nil {
 		h.recordFail(ctx, email, ip)
-		return http.StatusUnauthorized, "Invalid email or password."
+		return http.StatusUnauthorized, "err.bad_login"
 	}
 	return 0, ""
 }
@@ -398,11 +398,12 @@ func passwordLoginAllowed(ctx context.Context, db rowQuerier, role string) (bool
 }
 
 func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.LangFromRequest(r)
 	if !parseLoginForm(w, r) {
 		return
 	}
 	if !h.verifyLoginCSRF(r) {
-		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Error: "Your login form expired. Please try again."}))
+		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Error: i18n.T(lang, "login.expired")}))
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
@@ -411,15 +412,14 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	if email == "" || password == "" {
-		nonce, lang := authBase(r)
-		h.renderLogin(w, r, http.StatusBadRequest, h.stampLogin(r, loginViewData{Email: email, Error: "Email and password are required.", CSPNonce: nonce, Lang: lang}))
+		h.renderLogin(w, r, http.StatusBadRequest, h.stampLogin(r, loginViewData{Email: email, Error: i18n.T(lang, "login.required")}))
 		return
 	}
 
 	ip := security.ClientIP(r)
 	db := h.DB()
 	if db == nil {
-		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: "Database not configured."}))
+		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: i18n.T(lang, "err.db")}))
 		return
 	}
 
@@ -443,14 +443,14 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	unknown := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !unknown {
 		h.Logger.Error("login query", "err", err)
-		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: "Server error."}))
+		h.renderLogin(w, r, http.StatusInternalServerError, h.stampLogin(r, loginViewData{Email: email, Error: i18n.T(lang, "err.server")}))
 		return
 	}
 	// An accent-insensitive database match must behave like a missing row.
 	if strings.ToLower(identity) != email {
 		unknown, identity, hash = true, email, ""
 	}
-	if status, msg := h.checkLoginPassword(ctx, r, identity, ip, hash, password); status != 0 {
+	if status, msgKey := h.checkLoginPassword(ctx, r, identity, ip, hash, password); status != 0 {
 		if status == http.StatusUnauthorized {
 			uid, entity, reason := &userID, identity, "bad_password"
 			if unknown {
@@ -462,7 +462,7 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 			})
 			h.Metrics.LoginEvent("fail", "password", "none")
 		}
-		h.renderLogin(w, r, status, h.stampLogin(r, loginViewData{Email: email, Error: msg}))
+		h.renderLogin(w, r, status, h.stampLogin(r, loginViewData{Email: email, Error: i18n.T(lang, msgKey)}))
 		return
 	}
 	email = identity
@@ -473,12 +473,12 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 			Meta: map[string]any{"reason": "disabled"},
 		})
 		h.Metrics.LoginEvent("fail", "password", "none")
-		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Email: email, Error: "Account is disabled."}))
+		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{Email: email, Error: i18n.T(lang, "login.disabled")}))
 		return
 	}
 
 	if allowed, err := passwordLoginAllowed(ctx, db, role); err != nil {
-		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: "Service unavailable."}))
+		h.renderLogin(w, r, http.StatusServiceUnavailable, h.stampLogin(r, loginViewData{Email: email, Error: i18n.T(lang, "err.unavailable")}))
 		return
 	} else if !allowed {
 		audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -486,7 +486,7 @@ func (h *AuthHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 			Meta: map[string]any{"reason": "password_login_disabled"},
 		})
 		h.renderLogin(w, r, http.StatusForbidden, h.stampLogin(r, loginViewData{
-			Email: email, Error: "Password login disabled - use SSO.",
+			Email: email, Error: i18n.T(lang, "login.sso"),
 		}))
 		return
 	}
@@ -651,11 +651,14 @@ func (h *AuthHandlers) finalizeLoginClaims(ctx context.Context, w http.ResponseW
 	})
 	h.Metrics.LoginEvent("success", via, mfa)
 	h.Metrics.SessionEvent("create")
-	dest := "/admin"
-	if c.Role == "client" {
-		dest = "/app"
+	http.Redirect(w, r, loginHome(c.Role), http.StatusSeeOther)
+}
+
+func loginHome(role string) string {
+	if home := middleware.RoleHome(role); home != "" {
+		return home
 	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	return "/admin"
 }
 
 // Check the credentials themselves because older accounts can have a stale flag.
@@ -1129,8 +1132,8 @@ func (h *AuthHandlers) sendLoginOTP(ctx context.Context, r *http.Request, userID
 			return "", serverErr
 		}
 		if err := sendOTPEmail(ctx, h.Mailer, db, r, email, fullName.String, code,
-			"Sign-in verification code",
-			"Someone (hopefully you) is signing in to your account.",
+			"otp.login_title",
+			"otp.login_intro",
 			int(auth.EmailOTPTTLSeconds/60)); err != nil {
 			h.Logger.Warn("email send", "err", err)
 			return "", &otpSendError{status: http.StatusBadGateway, msg: "smtp send failed"}
@@ -1471,29 +1474,30 @@ func (h *AuthHandlers) ForgotPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.LangFromRequest(r)
 	if !middleware.ParseAuthForm(w, r) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 	if email == "" {
-		h.renderForgot(w, http.StatusBadRequest, h.stampForgot(r, forgotViewData{Error: "Email required."}))
+		h.renderForgot(w, http.StatusBadRequest, h.stampForgot(r, forgotViewData{Error: i18n.T(lang, "forgot.required")}))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	if !h.captchaOK(ctx, r) {
-		h.renderForgot(w, http.StatusBadRequest, h.stampForgot(r, forgotViewData{Email: email, Error: "Captcha verification failed."}))
+		h.renderForgot(w, http.StatusBadRequest, h.stampForgot(r, forgotViewData{Email: email, Error: i18n.T(lang, "err.captcha")}))
 		return
 	}
 	db := h.DB()
 	if db == nil {
-		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Email: email, Error: "Server unavailable."}))
+		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Email: email, Error: i18n.T(lang, "forgot.unavailable")}))
 		return
 	}
 	verify := r.URL.Query().Get("verify") == "1"
-	flash := "If that email exists, a reset link is on its way."
+	flash := i18n.T(lang, "forgot.sent")
 	if verify {
-		flash = "If your account needs verification, check your email for a link."
+		flash = i18n.T(lang, "forgot.verify")
 	}
 	// Keep all account-dependent work off the response path. Copy only
 	// the request metadata used for token issuance and auditing.
@@ -1510,17 +1514,17 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 				h.sendMailboxVerification(ctx, db, email)
 				return
 			}
-			h.sendPasswordReset(ctx, db, meta, email)
+			h.sendPasswordReset(ctx, db, meta, email, lang)
 		}()
 	default:
 		w.Header().Set("Retry-After", "30")
-		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Error: "Email delivery is busy. Please try again in 30 seconds."}))
+		h.renderForgot(w, http.StatusServiceUnavailable, h.stampForgot(r, forgotViewData{Error: i18n.T(lang, "forgot.busy")}))
 	}
 }
 
 var resetMailSlots = make(chan struct{}, 4)
 
-func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *http.Request, email string) {
+func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *http.Request, email, lang string) {
 	var (
 		userID      int64
 		storedEmail string
@@ -1540,7 +1544,7 @@ func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *htt
 			if fullName.Valid && fullName.String != "" {
 				name = fullName.String
 			}
-			if sendErr := h.Mailer.Send(ctx, storedEmail, "Reset your Hostyt Proxy password", "password_reset", map[string]any{
+			if sendErr := h.Mailer.Send(ctx, storedEmail, i18n.T(lang, "reset.subject"), "password_reset", map[string]any{
 				"Name": name, "AppName": "Hostyt Proxy", "ResetURL": resetURL, "ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			}); sendErr != nil {
 				h.Logger.Warn("password reset email send", "err", sendErr, "user_id", userID)
@@ -1583,6 +1587,7 @@ func (h *AuthHandlers) ResetPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.LangFromRequest(r)
 	if !middleware.ParseAuthForm(w, r) {
 		return
 	}
@@ -1590,15 +1595,15 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 	password := r.FormValue("password")
 	confirm := r.FormValue("password_confirm")
 	if token == "" || password == "" || confirm == "" {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "All fields required."}))
+		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.required")}))
 		return
 	}
 	if password != confirm {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "Passwords dont match."}))
+		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.mismatch")}))
 		return
 	}
 	if len(password) < 12 {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "Min 12 characters."}))
+		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.short")}))
 		return
 	}
 
@@ -1607,16 +1612,16 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 	db := h.DB()
 	userID, newEpoch, revokedKeys, err := h.resetPassword(ctx, db, token, password)
 	if errors.Is(err, auth.ErrResetTokenInvalid) {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: "Reset link invalid or expired."}))
+		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.invalid")}))
 		return
 	}
 	if errors.Is(err, errPasswordLoginDisabled) {
-		h.renderReset(w, http.StatusForbidden, h.stampReset(r, resetViewData{Token: token, Error: "Password login is disabled. Use SSO or a passkey, or contact your administrator."}))
+		h.renderReset(w, http.StatusForbidden, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.disabled")}))
 		return
 	}
 	if err != nil {
 		h.Logger.Error("password reset", "err", err)
-		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: "Server error."}))
+		h.renderReset(w, http.StatusInternalServerError, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "err.server")}))
 		return
 	}
 	middleware.InvalidateAdmin2FACache(ctx, h.RDB, userID)
@@ -1632,7 +1637,7 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 		UserID: &userID, Action: "password_reset.completed", Entity: "auth", EntityID: fmt.Sprintf("%d", userID),
 		Meta: map[string]any{"sessions_killed": killed, "api_keys_revoked": revokedKeys},
 	})
-	http.Redirect(w, r, "/auth/login?flash="+url.QueryEscape(passwordResetNotice+" Please sign in."), http.StatusSeeOther)
+	http.Redirect(w, r, "/auth/login?flash="+url.QueryEscape(i18n.T(lang, "reset.done")), http.StatusSeeOther)
 }
 
 // ---- Brute-force lockout (Redis-backed) --------------------------------
@@ -2514,11 +2519,7 @@ func (h *AuthHandlers) SSOJump(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"role": role, "ip": security.ClientIP(r)},
 	})
 
-	dest := "/admin"
-	if role == "client" {
-		dest = "/app"
-	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	http.Redirect(w, r, loginHome(role), http.StatusSeeOther)
 }
 
 // ssoJumpEmailRe and ssoJumpSigRe are pre-compiled for SSOJump validation.
@@ -2702,8 +2703,8 @@ func (h *AuthHandlers) startEmailOTPChallenge(ctx context.Context, w http.Respon
 		name = fullName.String
 	}
 	if err := sendOTPEmail(ctx, h.Mailer, db, r, email, name, code,
-		"Sign-in verification code",
-		"Someone (hopefully you) is signing in to your account.",
+		"otp.login_title",
+		"otp.login_intro",
 		int(auth.EmailOTPTTLSeconds/60)); err != nil {
 		return err
 	}

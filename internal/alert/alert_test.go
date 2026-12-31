@@ -3,12 +3,32 @@ package alert
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 )
+
+type telegramDeadlineTransport struct{ t *testing.T }
+
+func (tr telegramDeadlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	deadline, ok := req.Context().Deadline()
+	if !ok || time.Until(deadline) > 10*time.Second {
+		tr.t.Errorf("missing or excessive Telegram deadline: %v", deadline)
+	}
+	return nil, context.DeadlineExceeded
+}
+
+func TestTelegramBoundsBackgroundSend(t *testing.T) {
+	prev := http.DefaultClient
+	http.DefaultClient = &http.Client{Transport: telegramDeadlineTransport{t}}
+	t.Cleanup(func() { http.DefaultClient = prev })
+	if err := sendTelegram(context.Background(), "token", "1", "x"); err == nil {
+		t.Fatal("expected transport error")
+	}
+}
 
 // Transport errors must not carry the request URL, which embeds the bot token.
 func TestSendTelegramErrorHidesToken(t *testing.T) {

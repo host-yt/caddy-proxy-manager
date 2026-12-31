@@ -477,7 +477,7 @@ func stripLeadingComments(stmt string) string {
 // drillAllowed lists the only statement shapes the MySQL and SQLite dumpers
 // emit; a strict allowlist, so comments, qualified names or extra clauses can't slip by.
 var drillAllowed = []*regexp.Regexp{
-	regexp.MustCompile(`^SET (NAMES utf8mb4|FOREIGN_KEY_CHECKS = [01]|UNIQUE_CHECKS = [01]|SQL_MODE = '[A-Z_,]*')$`),
+	regexp.MustCompile(`^SET (NAMES utf8mb4|time_zone = '\+00:00'|FOREIGN_KEY_CHECKS = [01]|UNIQUE_CHECKS = [01]|SQL_MODE = '[A-Z_,]*')$`),
 	regexp.MustCompile(`^PRAGMA foreign_keys=(ON|OFF)$`),
 	regexp.MustCompile(`^DELETE FROM sqlite_sequence WHERE name='services'$`),
 	regexp.MustCompile("^DROP TABLE IF EXISTS `\\w+`$"),

@@ -243,8 +243,8 @@ func (h *AdminHandlers) AdminEmailOTPStart(w http.ResponseWriter, r *http.Reques
 		name = fullName.String
 	}
 	if err := sendOTPEmail(ctx, h.Mailer, db, r, email, name, code,
-		"Email 2FA setup code",
-		"To activate Email two-factor authentication on your account, enter this code in the panel.",
+		"otp.setup_title",
+		"otp.setup_intro",
 		10); err != nil {
 		redirectWithFlash(w, r, "/admin/2fa", "", "Failed to send email: "+sanitizeErr(err))
 		return

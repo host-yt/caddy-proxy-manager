@@ -358,12 +358,29 @@ func buildTrafficJSON(byCountry map[string]int64) string {
 }
 
 // iso2Name returns a human-readable country name for an ISO alpha-2 code.
-// Only the subset relevant to known hosting regions; falls back to the code.
+// Falls back to the code.
 func iso2Name(code string) string {
 	if name, ok := iso2Names[code]; ok {
 		return name
 	}
 	return code
+}
+
+// countryOption is one entry of a country dropdown.
+type countryOption struct{ Code, Name string }
+
+// countryOptions lists all known countries by name. A current filter value that
+// is not in the table is added, so the form still shows what is being filtered.
+func countryOptions(current string) []countryOption {
+	out := make([]countryOption, 0, len(iso2Names)+1)
+	for code, name := range iso2Names {
+		out = append(out, countryOption{code, name})
+	}
+	if _, ok := iso2Names[current]; current != "" && !ok {
+		out = append(out, countryOption{current, current})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // iso2Names is a static lookup table for display names.
@@ -416,4 +433,19 @@ var iso2Names = map[string]string{
 	"AG": "Antigua & Barbuda", "DM": "Dominica", "GD": "Grenada", "KN": "St Kitts",
 	"LC": "St Lucia", "VC": "St Vincent", "SC": "Seychelles", "KM": "Comoros",
 	"MU": "Mauritius", "CV": "Cape Verde", "ST": "Sao Tome", "MP": "N. Mariana Is.",
+	"AI": "Anguilla", "AQ": "Antarctica", "AS": "American Samoa", "AW": "Aruba",
+	"AX": "Aland Islands", "BH": "Bahrain", "BL": "St Barthelemy", "BM": "Bermuda",
+	"BQ": "Caribbean Netherlands", "BV": "Bouvet Island", "CC": "Cocos Islands", "CK": "Cook Islands",
+	"CW": "Curacao", "CX": "Christmas Island", "FK": "Falkland Islands", "FM": "Micronesia",
+	"FO": "Faroe Islands", "GF": "French Guiana", "GG": "Guernsey", "GI": "Gibraltar",
+	"GM": "Gambia", "GP": "Guadeloupe", "GS": "South Georgia", "GU": "Guam",
+	"HM": "Heard & McDonald Is.", "IM": "Isle of Man", "IO": "British Indian Ocean Terr.", "JE": "Jersey",
+	"KI": "Kiribati", "KY": "Cayman Islands", "MF": "St Martin", "MH": "Marshall Islands",
+	"MQ": "Martinique", "MS": "Montserrat", "NF": "Norfolk Island", "NR": "Nauru",
+	"NU": "Niue", "PF": "French Polynesia", "PM": "St Pierre & Miquelon", "PN": "Pitcairn",
+	"PW": "Palau", "RE": "Reunion", "SB": "Solomon Islands", "SH": "St Helena",
+	"SJ": "Svalbard & Jan Mayen", "SX": "Sint Maarten", "TC": "Turks & Caicos", "TK": "Tokelau",
+	"TO": "Tonga", "TV": "Tuvalu", "UM": "US Outlying Islands", "VG": "British Virgin Islands",
+	"VI": "US Virgin Islands", "VU": "Vanuatu", "WF": "Wallis & Futuna", "WS": "Samoa",
+	"XK": "Kosovo", "YT": "Mayotte",
 }

@@ -1,71 +1,76 @@
 {{define "external_allowlist"}}
-<div class="space-y-6">
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "nav.external_allowlist"}}</h1>
+    <p>FQDNs an <strong>External HTTPS upstream</strong> route is permitted to proxy to. Open-relay defense: a node never reaches a host not on this list. Effective allowlist is the <strong>union</strong> of these DB entries and the <code>EXTERNAL_UPSTREAM_ALLOWLIST</code> env CSV.</p>
+  </div>
+</div>
 
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="px-5 pt-5 pb-4 border-b" style="border-color:rgb(var(--border))">
-      <p class="t-eyebrow">Security</p>
-      <h2 class="t-h2">External upstream allowlist</h2>
-      <p class="t-small mt-1">FQDNs an <strong>External HTTPS upstream</strong> route is permitted to proxy to. Open-relay defense: a node never reaches a host not on this list. Effective allowlist is the <strong>union</strong> of these DB entries and the <code>EXTERNAL_UPSTREAM_ALLOWLIST</code> env CSV.</p>
-    </div>
+<div class="r-stack">
+
+  <section class="r-table-card">
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr>
             <th>Host</th>
             <th>Note</th>
             <th>Added</th>
-            <th class="text-right"></th>
+            <th class="w-px"></th>
           </tr>
         </thead>
         <tbody>
           {{range .Hosts}}
           <tr>
-            <td class="font-mono font-medium">{{.Host}}</td>
-            <td>{{.Note}}</td>
-            <td class="text-xs tabular-nums">{{.Created}}</td>
-            <td class="text-right">
+            <td class="r-cell-main font-mono font-medium">{{.Host}}</td>
+            <td data-label="Note">{{.Note}}</td>
+            <td class="tnum" data-label="Added">{{.Created}}</td>
+            <td class="r-cell-end text-right">
               <form method="POST" action="/admin/settings/external-allowlist/{{.ID}}/delete" class="inline" data-confirm="Remove {{.Host}} from the allowlist?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button class="r-btn-danger text-xs cursor-pointer">delete</button>
+                <button class="r-btn-danger r-btn-sm cursor-pointer">delete</button>
               </form>
             </td>
           </tr>
           {{else}}
           <tr>
-            <td colspan="4" class="px-5 py-8 text-center t-muted">
+            <td colspan="4"><div class="r-empty"><p>
               No DB allowlist hosts.
               {{if not .EnvHosts}}External routes will be rejected until a host is added here or via env.{{end}}
-            </td>
+            </p></div></td>
           </tr>
           {{end}}
         </tbody>
       </table>
     </div>
     {{if .EnvHosts}}
-    <div class="px-5 py-3 border-t t-small" style="border-color:rgb(var(--border))">
+    <div class="r-table-foot flex-wrap t-small !justify-start">
       <span class="font-medium t-body">From env (read-only):</span>
-      {{range .EnvHosts}}<code class="mx-0.5 px-1.5 py-0.5 rounded-lg" style="background:rgb(var(--surface-2))">{{.}}</code>{{end}}
+      {{range .EnvHosts}}<code class="r-tag">{{.}}</code>{{end}}
     </div>
     {{end}}
   </section>
 
-  <section class="r-card">
-    <p class="t-eyebrow mb-1">Add host</p>
-    <h2 class="t-h3 mb-3">Add to allowlist</h2>
-    <form method="POST" action="/admin/settings/external-allowlist" class="space-y-3 max-w-2xl">
-      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="t-caption block mb-1">Host (FQDN, or *.zone for any subdomain)</label>
-          <input name="host" required placeholder="adm.tools" class="r-input w-full font-mono text-xs">
+  <section class="r-section">
+    <div class="r-section-head">
+      <h2 class="t-h3">Add to allowlist</h2>
+    </div>
+    <div class="r-card">
+      <form method="POST" action="/admin/settings/external-allowlist" class="r-stack">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <div class="r-grid-2">
+          <div class="r-field">
+            <label class="r-label">Host (FQDN, or *.zone for any subdomain)</label>
+            <input name="host" required placeholder="adm.tools" class="r-input w-full font-mono">
+          </div>
+          <div class="r-field">
+            <label class="r-label">Note (optional)</label>
+            <input name="note" maxlength="255" placeholder="adm.tools gov API" class="r-input w-full">
+          </div>
         </div>
-        <div>
-          <label class="t-caption block mb-1">Note (optional)</label>
-          <input name="note" maxlength="255" placeholder="adm.tools gov API" class="r-input w-full text-xs">
-        </div>
-      </div>
-      <button class="r-btn-primary cursor-pointer">Add host</button>
-    </form>
+        <div class="flex justify-end"><button class="r-btn-primary cursor-pointer">{{icon "plus"}}Add host</button></div>
+      </form>
+    </div>
   </section>
 
 </div>

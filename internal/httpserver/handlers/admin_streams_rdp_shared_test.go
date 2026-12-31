@@ -29,6 +29,12 @@ func TestReservedListenPortMsg(t *testing.T) {
 		{443, "rdp", "both", "none", false},
 		{80, "rdp", "tcp", "v1", false},
 		{2019, "rdp", "tcp", "none", false},
+		{443, "any", "udp", "none", true},
+		{80, "any", "udp", "", true},
+		{443, "any", "udp", "v2", false},
+		{443, "sni", "udp", "none", false},
+		{443, "any", "both", "none", false},
+		{2019, "any", "udp", "none", false},
 		{3389, "any", "udp", "v2", true},
 	} {
 		if got := reservedListenPortMsg(tc.port, tc.mode, tc.proto, tc.ppIn) == ""; got != tc.ok {
@@ -105,6 +111,46 @@ func TestStreamsRDPSharedPort(t *testing.T) {
 	if loc := update("rdp"); strings.Contains(loc, "err=") {
 		t.Fatalf("saving an unchanged rdp stream on 443 failed: %s", loc)
 	}
+}
+
+func TestStreamsUDPWebPortSuperAdminOnly(t *testing.T) {
+	h, owner := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, "INSERT INTO reseller_plan_features VALUES (9,'l4')")
+	packageExec(t, db, "INSERT INTO users (id,email,password_hash,role) VALUES (5,'root@example.org','x','super_admin')")
+	root := &auth.Session{UserID: 5, Role: "super_admin"}
+	form := url.Values{
+		"protocol": {"udp"}, "upstream_port": {"51820"}, "backend_ip": {"10.0.0.10"},
+		"node_id": {"1"}, "match_mode": {"any"},
+	}
+	post := func(actor *auth.Session, id, port string, refuse bool) {
+		t.Helper()
+		form.Set("listen_port", port)
+		handler := h.StreamsCreate
+		if id != "" {
+			handler = h.StreamsUpdate
+		}
+		loc, _ := url.QueryUnescape(packagePost(handler, actor, id, form).Header().Get("Location"))
+		if loc == "" || strings.Contains(loc, "err=") != refuse || (refuse && !strings.Contains(loc, udpWebPortDenied)) {
+			t.Fatalf("port %s: refuse=%v, got %s", port, refuse, loc)
+		}
+	}
+	streamID := func(port int) string {
+		t.Helper()
+		var id string
+		if err := db.QueryRow("SELECT id FROM stream_routes WHERE listen_port=?", port).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	post(owner, "", "443", true)
+	post(owner, "", "80", true)
+	post(owner, "", "51820", false)
+	post(owner, streamID(51820), "443", true)
+	post(root, "", "80", false)
+	// A super admin moves the owner's stream; the owner can still save it.
+	post(root, streamID(51820), "443", false)
+	post(owner, streamID(443), "443", false)
 }
 
 func TestRDPLoginPrefixes(t *testing.T) {

@@ -1,32 +1,31 @@
 {{define "admin"}}
-<p class="t-eyebrow" style="margin-bottom:0.25rem;">Step 4</p>
-<h2 class="t-h2" style="margin-bottom:0.375rem;">Admin account</h2>
-<p class="t-small" style="color:rgb(var(--muted));margin-bottom:1.25rem;">
-  This account gets the <code>super_admin</code> role. Password is
-  Argon2id-hashed at rest. Enable 2FA after first login.
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T $.Lang "install.step"}} 4</p>
+<h2 class="r-auth-title mb-2">{{T $.Lang "install.admin_title"}}</h2>
+<p class="r-auth-sub mb-6">
+  {{T $.Lang "install.admin_body_1"}} <code>super_admin</code>{{T $.Lang "install.admin_body_2"}}
 </p>
-<form method="POST" action="/install/admin" style="display:flex;flex-direction:column;gap:0.875rem;">
+<form method="POST" action="/install/admin" class="r-auth-form">
   <div>
-    <label class="t-caption" style="display:block;font-weight:600;margin-bottom:0.375rem;">Full name</label>
+    <label class="r-label mb-1.5">{{T $.Lang "install.full_name"}}</label>
     <input name="full_name" value="{{.Form.FullName}}" required class="r-input">
   </div>
   <div>
-    <label class="t-caption" style="display:block;font-weight:600;margin-bottom:0.375rem;">Email</label>
+    <label class="r-label mb-1.5">{{T $.Lang "login.email"}}</label>
     <input name="email" value="{{.Form.Email}}" type="email" required class="r-input">
   </div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+  <div class="r-grid-2">
     <div>
-      <label class="t-caption" style="display:block;font-weight:600;margin-bottom:0.375rem;">Password</label>
+      <label class="r-label mb-1.5">{{T $.Lang "login.password"}}</label>
       <input name="password" type="password" autocomplete="new-password" minlength="12" required class="r-input">
     </div>
     <div>
-      <label class="t-caption" style="display:block;font-weight:600;margin-bottom:0.375rem;">Confirm password</label>
+      <label class="r-label mb-1.5">{{T $.Lang "auth.reset.confirm_password"}}</label>
       <input name="password_confirm" type="password" autocomplete="new-password" minlength="12" required class="r-input">
     </div>
   </div>
-  <p class="t-caption" style="color:rgb(var(--muted));">Min 12 characters.</p>
-  <div style="display:flex;justify-content:flex-end;padding-top:0.375rem;">
-    <button class="r-btn-primary" type="submit">Create admin &rarr;</button>
+  <p class="r-help mt-1.5">{{T $.Lang "install.min_12"}}</p>
+  <div>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T $.Lang "install.create_admin"}}</button>
   </div>
 </form>
 {{end}}

@@ -19,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/deployment"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -112,6 +113,7 @@ type wizardView struct {
 	Form      any
 	Error     string
 	CSPNonce  string
+	Lang      string
 }
 
 func (v wizardView) IsDone(step string) bool { return v.Completed[step] }
@@ -146,6 +148,7 @@ func (w *Wizard) view(step string, form any, errMsg string) wizardView {
 // renderR is like render but also injects the per-request CSP nonce into v.
 func (w *Wizard) renderR(rw http.ResponseWriter, r *http.Request, step string, v wizardView) {
 	v.CSPNonce = middleware.CSPNonce(r.Context())
+	v.Lang = i18n.LangFromRequest(r)
 	w.render(rw, step, v)
 }
 
@@ -372,6 +375,20 @@ type dbForm struct {
 	RequireMySQL bool
 }
 
+// installMigrateTimeout only guards against a hung database: a slow disk can
+// take minutes over the whole migration set.
+const installMigrateTimeout = 15 * time.Minute
+
+// migrate runs detached from the request. MySQL commits DDL implicitly, so a
+// deadline or a closed browser tab mid-migration would leave a half-applied
+// file that no retry can get past.
+func (w *Wizard) migrate(rw http.ResponseWriter, r *http.Request, pool *sql.DB) error {
+	_ = http.NewResponseController(rw).SetWriteDeadline(time.Now().Add(installMigrateTimeout + time.Minute))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), installMigrateTimeout)
+	defer cancel()
+	return store.RunMigrations(ctx, pool, w.Migrations, w.MigDir)
+}
+
 func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 	w.dbSetupMu.Lock()
 	defer w.dbSetupMu.Unlock()
@@ -435,7 +452,7 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 			w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form, "SQLite pool open failed: "+sanitizeErr(err)))
 			return
 		}
-		if err := store.RunMigrations(ctx, pool, w.Migrations, w.MigDir); err != nil {
+		if err := w.migrate(rw, r, pool); err != nil {
 			_ = pool.Close()
 			w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form, "Migrations failed: "+sanitizeErr(err)))
 			return
@@ -498,7 +515,7 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 		w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form, "Pool open failed: "+sanitizeErr(err)))
 		return
 	}
-	if err := store.RunMigrations(ctx, pool, w.Migrations, w.MigDir); err != nil {
+	if err := w.migrate(rw, r, pool); err != nil {
 		_ = pool.Close()
 		w.Logger.Error("install: migrations failed", "err", err)
 		w.renderR(rw, r, installstate.StepDB, w.view(installstate.StepDB, form, "Migrations failed: "+sanitizeErr(err)))
@@ -520,6 +537,9 @@ func (w *Wizard) DBSubmit(rw http.ResponseWriter, r *http.Request) {
 	s := w.State.Get()
 	s.DB = &dbState
 	s.DBDriver = driver
+	// The migrations may have outlived the setup deadline above.
+	ctx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
 
 	// DR/migration: if the target DB already holds a finished installation
 	// (>=1 admin), hydrate state from it instead of forcing wizard re-entry.

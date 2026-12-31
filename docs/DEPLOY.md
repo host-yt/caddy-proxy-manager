@@ -18,7 +18,7 @@ Before starting the stack on a public VPS, verify every item:
   ```
   Never reuse a value from another project. Rotating this key after install invalidates all encrypted settings rows - take a DB backup before rotating.
 
-- [ ] `DB_PASSWORD` and `MARIADB_ROOT_PASSWORD` are both changed from the `change_me_*` placeholders to strong unique passwords.
+- [ ] `DB_PASSWORD`, `MARIADB_ROOT_PASSWORD` and `REDIS_PASSWORD` are changed from the `change_me_*` placeholders to strong unique passwords.
 
 - [ ] `.env` is excluded from git (`grep '\.env' .gitignore` should match). Never commit it.
 
@@ -51,6 +51,7 @@ services:
   caddy:
     ports:
       - "80:80"
+      - "80:80/udp"
       - "443:443"
       - "443:443/udp"
       # --- L4 streams ---
@@ -156,7 +157,7 @@ cd hostyt-proxy-gateway
 
 # Configure
 cp .env.example .env
-$EDITOR .env   # set APP_URL, APP_SECRET, DB_PASSWORD, CADDY_ACME_EMAIL at minimum
+$EDITOR .env   # see INSTALL.md 2.1 for the required values
 
 # Start core services (app + mariadb + redis + caddy)
 docker compose -f deploy/docker-compose.yml --env-file .env up -d
@@ -181,8 +182,8 @@ Open the install wizard through an SSH port-forward (`ssh -L 8080:127.0.0.1:8080
 - Pass `--env-file .env` explicitly so Docker Compose picks it up regardless of working directory.
 - To pin to a specific release, add to `.env`:
   ```
-  IMAGE_APP=ghcr.io/host-yt/caddy-proxy-manager:v1.2.3
-  IMAGE_CADDY=ghcr.io/host-yt/caddy-proxy-manager-edge:v1.2.3
+  IMAGE_APP=ghcr.io/host-yt/caddy-proxy-manager:1.2.3
+  IMAGE_CADDY=ghcr.io/host-yt/caddy-proxy-manager-edge:1.2.3
   IMAGE_PULL_POLICY=missing
   ```
 
@@ -211,7 +212,7 @@ logs/analytics screens.
 3. Scroll to **Environment variables** and add each required variable.
 4. Deploy.
 
-**Important:** All secrets (`APP_SECRET`, `DB_PASSWORD`, `MARIADB_ROOT_PASSWORD`, `CADDY_ACME_EMAIL`) must be set in the Portainer env-var UI, not hardcoded into the YAML you paste.
+**Important:** All secrets (`APP_SECRET`, `DB_PASSWORD`, `MARIADB_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INSTALL_TOKEN`) must be set in the Portainer env-var UI, not hardcoded into the YAML you paste.
 
 Before deploying on a Linux host with bundled Redis, set the host overcommit
 flag so Redis background persistence does not fail under memory pressure:
@@ -284,7 +285,7 @@ have a separate, path-specific trust check.
 
 ## 5. Caddy module gates
 
-Six feature flags control capabilities that require the custom Caddy image (`deploy/caddy/Dockerfile`, built via xcaddy). **Never flip a gate to `1` while any node in the fleet still runs stock `caddy:2.x`.** The panel pushes a `/load` config to every node on each change; a node that does not have the module compiled in will reject the entire config and go offline.
+Six feature flags control capabilities that require the custom Caddy image (`deploy/caddy/Dockerfile`, built via xcaddy). A node that has been probed uses its own module list. For nodes not probed yet the flag decides, and a node without the module rejects the whole config, so **set the gate to `0` while an unprobed node runs stock `caddy:2.x`.**
 
 | Variable | Module | What it enables |
 |----------|--------|-----------------|
@@ -295,7 +296,7 @@ Six feature flags control capabilities that require the custom Caddy image (`dep
 | `DNS01_AVAILABLE` | `caddy-dns/*` | Wildcard TLS via DNS-01 challenge (needs provider API key) |
 | `GEOIP_AVAILABLE` | `maxmind/caddy-maxmind-geolocation` | Country/CIDR-based allow/deny matcher |
 
-All six default to `0`.
+In `docker-compose.yml` cache and DNS-01 default to `0`, the rest to `1`. `docker-compose.lite.yml` fixes them all at `0`.
 
 **Safe rollout procedure:**
 
@@ -362,13 +363,17 @@ the cron file, or the container filesystem:
 **Back up the `app_data` volume:**
 
 ```bash
+# Look the volume up: with a wrong name docker creates an empty volume and
+# archives nothing, without an error.
+vol=$(docker volume ls -q --filter label=com.docker.compose.volume=app_data)
+[ "$(echo "$vol" | grep -c .)" = 1 ] || { echo "expected one app_data volume, got: $vol" >&2; exit 1; }
 docker run --rm \
-  -v hostyt-proxy-gateway_app_data:/data:ro \
+  -v "$vol":/data:ro \
   -v /var/backups:/out \
   alpine tar czf /out/app_data_$(date +%F).tar.gz -C /data .
 ```
 
-The volume name prefix matches the Docker Compose project name (`hostyt-proxy-gateway` by default; adjust if you named the stack differently in Portainer).
+The volume name prefix is the Compose project name: `deploy` with the commands in this guide, the stack name in Portainer. With several stacks on one host add `--filter label=com.docker.compose.project=<name>`.
 
 **Restore MariaDB:**
 
@@ -377,6 +382,28 @@ gunzip < /var/backups/hostyt_proxy_2026-01-01.sql.gz \
   | docker exec -i $(docker ps -qf name=mariadb) \
       sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -u root hostyt_proxy'
 ```
+
+**Restore a panel backup** (the `.tgz` or `.tgz.age` made under Admin > Backups):
+
+1. Use the same `APP_SECRET` as the panel that made it and a panel image of the
+   same version or newer.
+2. Download the artifact and unpack it. `--out` must be empty:
+
+```bash
+mkdir restored && sudo chown 65532:65532 restored
+docker run --rm --entrypoint /app/hpg-restore -e APP_SECRET \
+  -v "$PWD:/work" ghcr.io/host-yt/caddy-proxy-manager:latest \
+  --in /work/backup.tgz.age --out /work/restored
+```
+
+3. Stop the panel (the `app` service). Leave the database running.
+4. Load `restored/dump.sql` into an **empty** database. MariaDB: the command
+   above. SQLite: `sqlite3 new.db < restored/dump.sql`, then replace the panel's
+   database file with `new.db` and delete the old `-wal` and `-shm` files.
+5. Copy `restored/install_state.json` into the `app_data` volume and
+   `restored/wg/*` into `wg_config`, both owned by `65532:65532`. If the database
+   host or password changed, the saved connection must match the new one.
+6. Start the panel, check `/readyz`, then push the configuration to the nodes.
 
 ---
 
@@ -396,13 +423,30 @@ Redis memory usage is negligible for brute-force counters and sessions at these 
 
 Remote Caddy nodes are stateless and scale horizontally. Each node is a single Caddy container; 512 MB RAM and 1 vCPU handles thousands of concurrent connections.
 
+### Memory limits and container logs
+
+No container has a memory limit by default, so one busy service can push the
+host into its OOM killer. To cap them, set any of `APP_MEM_LIMIT`,
+`MARIADB_MEM_LIMIT`, `REDIS_MEM_LIMIT`, `CADDY_MEM_LIMIT` and
+`NODE_AGENT_MEM_LIMIT` in `.env` (for example `512m` or `2g`) and run `up -d`.
+Watch `docker stats` under normal load first and leave at least twice that: a
+container that reaches its limit is killed, and for Caddy that means an outage.
+
+Container logs are rotated by the compose files at 5 files of 10 MB per
+service. Caddy's own access log rotates at 20 MB, 3 files. The WAF audit log
+(`waf-audit.log` in the `caddy_logs` volume) is not rotated by Caddy; watch its
+size on nodes that use the WAF.
+
+Healthchecks only report. Compose does not restart a container that is
+`unhealthy`, only one that exits, so monitor `docker ps` or `/readyz`.
+
 ---
 
 ## 8. Image tags, provenance and signatures
 
 | Tag | What it is |
 |-----|------------|
-| `vX.Y.Z`, `vX.Y` | A release tag. What production should pin. |
+| `X.Y.Z` | A release, without the `v` of the git tag. What production should pin. The app image also has `X.Y`. |
 | `latest` | The newest release tag. Never a plain push to `main`. |
 | `edge` / `main` | The current `main` branch. Testing only. |
 

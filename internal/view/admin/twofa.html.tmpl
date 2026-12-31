@@ -1,6 +1,7 @@
 {{define "twofa"}}
 <div class="space-y-4">
-{{template "admin_account_tabs" "twofa"}}
+<div class="r-page-head"><div><h1 class="t-h1">{{T $.Lang "nav.account"}}</h1></div></div>
+{{template "admin_account_tabs" (dict "Tab" "twofa" "Keys" (.Can "/admin/api-keys"))}}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
   <section class="r-card">
     <h2 class="t-h3 mb-3">Authenticator app (TOTP)</h2>
@@ -8,6 +9,9 @@
     <div class="mb-4"><span class="r-pill r-pill-success">TOTP is active on your account</span></div>
     <form method="POST" action="/admin/2fa/disable" data-confirm="Disable TOTP?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-danger cursor-pointer">Disable TOTP</button>
     </form>
     {{else if .Enrolling}}
@@ -15,14 +19,14 @@
     <div class="flex items-start gap-6">
       <img src="data:image/png;base64,{{.QRBase64}}" alt="QR" class="ring-1 ring-[rgb(var(--border))] rounded-xl" width="180" height="180">
       <div class="text-xs">
-        <div class="t-eyebrow mb-1">Manual entry</div>
+        <div class="r-label mb-1.5">Manual entry</div>
         <code class="block bg-[rgb(var(--surface-2))] p-2 rounded-lg break-all font-mono">{{.Secret}}</code>
       </div>
     </div>
     <form method="POST" action="/admin/2fa/confirm" class="mt-4 space-y-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="t-eyebrow block mb-1">6-digit code</label>
+        <label class="r-label mb-1.5">6-digit code</label>
         <input name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" required autofocus
                class="r-input w-full max-w-xs font-mono text-center tracking-widest">
       </div>
@@ -32,15 +36,18 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Add a second factor so that even a stolen password can't open your account.</p>
     <form method="POST" action="/admin/2fa/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary cursor-pointer">Set up TOTP</button>
     </form>
     {{end}}
   </section>
 
   {{if .RecoveryCodes}}
-  <section class="r-card ring-[rgb(var(--warning)/.4)] bg-[rgb(var(--warning)/.06)]">
+  <section class="r-card bg-[rgb(var(--warning-weak))]">
     <h2 class="t-h3 text-[rgb(var(--warning))] mb-2">Recovery codes</h2>
-    <p class="t-caption text-[rgb(var(--warning)/.8)] mb-3">Store these safely. Each works once if you lose access to your authenticator. They won't be shown again.</p>
+    <p class="t-caption text-[rgb(var(--warning))] mb-3">Store these safely. Each works once if you lose access to your authenticator. They won't be shown again.</p>
     <ul class="grid grid-cols-2 gap-2 text-sm font-mono">
       {{range .RecoveryCodes}}<li class="bg-[rgb(var(--surface))] ring-1 ring-[rgb(var(--warning)/.3)] rounded-lg px-2 py-1 tabular-nums">{{.}}</li>{{end}}
     </ul>
@@ -62,14 +69,20 @@
     <div class="mb-4"><span class="r-pill r-pill-success">SMS 2FA is active</span></div>
     <form method="POST" action="/admin/2fa/sms/disable" data-confirm="Disable SMS 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-danger cursor-pointer">Disable SMS 2FA</button>
     </form>
     {{else if not .HasSMS}}
-    <p class="t-small text-[rgb(var(--muted))]">SMS provider not configured. Wire it under <a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMS</a> first.</p>
+    <p class="t-small text-[rgb(var(--muted))]">SMS provider not configured. Wire it under {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMS</a>{{else}}Settings &rarr; SMS{{end}} first.</p>
     {{else if .HasPhone}}
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by SMS during sign-in.</p>
     <form method="POST" action="/admin/2fa/sms/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary cursor-pointer">Set up SMS 2FA</button>
     </form>
     {{else}}
@@ -92,14 +105,20 @@
     <div class="mb-4"><span class="r-pill r-pill-success">Email 2FA is active</span></div>
     <form method="POST" action="/admin/2fa/email/disable" data-confirm="Disable Email 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-danger cursor-pointer">Disable Email 2FA</button>
     </form>
     {{else if not .HasMailer}}
-    <p class="t-small text-[rgb(var(--muted))]">SMTP not configured. Wire it under <a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMTP</a> first.</p>
+    <p class="t-small text-[rgb(var(--muted))]">SMTP not configured. Wire it under {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMTP</a>{{else}}Settings &rarr; SMTP{{end}} first.</p>
     {{else}}
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by email during sign-in.</p>
     <form method="POST" action="/admin/2fa/email/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary cursor-pointer">Set up Email 2FA</button>
     </form>
     {{end}}
@@ -108,10 +127,10 @@
   <section class="r-card lg:col-span-2">
     <div class="flex items-center justify-between mb-3">
       <h2 class="t-h3">Passkeys (WebAuthn)</h2>
-      <button id="passkey-add-btn" data-scope="admin" class="r-btn-primary cursor-pointer">+ Add passkey</button>
+      <button id="passkey-add-btn" data-scope="admin" class="r-btn-secondary">{{icon "plus"}}Add passkey</button>
     </div>
     <p class="t-small text-[rgb(var(--muted))] mb-3">Use Touch ID / Windows Hello / a security key. Passkeys can replace your password - pick one on the login page.</p>
-    <label class="text-sm">Current password or email code
+    <label class="text-sm">{{T $.Lang "clientui.twofa.confirm_label"}}
       <input id="passkey-confirmation" type="password" autocomplete="current-password" class="r-input">
     </label>
     <p class="text-xs">For passwordless sign-in, leave this blank and choose Add passkey to request a code.</p>

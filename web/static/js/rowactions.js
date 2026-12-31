@@ -70,6 +70,9 @@
     if (e.key === 'Escape') close();
   });
 
+  // An open menu sits in <body>; put it back so the swap removes it with its row.
+  document.addEventListener('hpg:before-swap', close);
+
   // Re-layout invalidates fixed coords; cheapest is to just close.
   window.addEventListener('scroll', close, true);
   window.addEventListener('resize', close);

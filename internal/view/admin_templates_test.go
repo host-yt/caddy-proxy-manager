@@ -61,7 +61,7 @@ func TestHostsNewTemplateExecutes(t *testing.T) {
 		"RequireClientCert": false, "MTLSCAID": int64(0),
 	}
 	withGroups := map[string]any{
-		"CSRF": "x", "CSPNonce": "n", "Form": form,
+		"CSRF": "x", "CSPNonce": "n", "Lang": "en", "Form": form,
 		"NodeGroups": []map[string]any{
 			{"ID": 1, "Name": "eu-west", "Mode": "active_active", "Nodes": []map[string]any{
 				{"ID": 13, "Name": "node13", "Hostname": "n13.example.com", "IP": "1.2.3.4"},
@@ -91,7 +91,7 @@ func TestHostsNewTemplateExecutes(t *testing.T) {
 		t.Fatalf("mTLS block does not state the SSL dependency")
 	}
 
-	empty := map[string]any{"CSRF": "x", "CSPNonce": "n", "Form": form, "NodeGroups": nil}
+	empty := map[string]any{"CSRF": "x", "CSPNonce": "n", "Lang": "en", "Form": form, "NodeGroups": nil}
 	sb.Reset()
 	if err := at.t.ExecuteTemplate(&sb, "hosts_new", empty); err != nil {
 		t.Fatalf("execute hosts_new empty: %v", err)
@@ -101,7 +101,7 @@ func TestHostsNewTemplateExecutes(t *testing.T) {
 	}
 
 	// No active CA: the control must be hidden rather than offered and refused.
-	noCA := map[string]any{"CSRF": "x", "CSPNonce": "n", "Form": form,
+	noCA := map[string]any{"CSRF": "x", "CSPNonce": "n", "Lang": "en", "Form": form,
 		"NodeGroups": withGroups["NodeGroups"], "Groups": []map[string]any{}}
 	sb.Reset()
 	if err := at.t.ExecuteTemplate(&sb, "hosts_new", noCA); err != nil {

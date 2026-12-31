@@ -103,8 +103,15 @@ func (r *Resolver) LookupISO2(ipStr string) string {
 	return code
 }
 
+// maxCachedIPs bounds the cache: every visitor address of every host passes
+// through it, and one IPv6 client alone can bring any number of them.
+const maxCachedIPs = 50_000
+
 func (r *Resolver) set(ip, code string) {
 	r.mu.Lock()
+	if len(r.cache) >= maxCachedIPs {
+		clear(r.cache)
+	}
 	r.cache[ip] = code
 	r.mu.Unlock()
 }

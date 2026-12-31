@@ -1,32 +1,29 @@
 {{define "welcome"}}
-<p class="t-eyebrow" style="margin-bottom:0.25rem;">Setup</p>
-<h2 class="t-h2" style="margin-bottom:0.5rem;">Welcome</h2>
-<p class="t-body" style="color:rgb(var(--muted));margin-bottom:1rem;">
-  This wizard will configure your control panel. You'll provide database
-  credentials (local or external MariaDB/MySQL), create an admin user,
-  set the panel URL, optionally configure SMTP, and register your first
-  Caddy proxy node.
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T $.Lang "install.setup"}}</p>
+<h2 class="r-auth-title mb-2">{{T $.Lang "install.welcome"}}</h2>
+<p class="r-auth-sub mb-6">
+  {{T $.Lang "install.welcome_body"}}
 </p>
-<ul class="t-small" style="color:rgb(var(--muted));margin-bottom:1.5rem;list-style:disc;padding-left:1.25rem;display:flex;flex-direction:column;gap:0.25rem;">
-  <li>Have your DB host, port, user, and password ready.</li>
-  <li>Use external managed DB or the bundled <code>mariadb</code> service.</li>
-  <li>Pick a strong admin password (Argon2id-hashed at rest).</li>
-  <li>Caddy node Admin API must be reachable from the app container.</li>
+<ul class="r-callout block t-small list-disc !pl-9 mb-6 space-y-1">
+  <li>{{T $.Lang "install.req_db"}}</li>
+  <li>{{T $.Lang "install.req_engine"}} <code>mariadb</code>{{T $.Lang "install.req_engine_post"}}</li>
+  <li>{{T $.Lang "install.req_password"}}</li>
+  <li>{{T $.Lang "install.req_node"}}</li>
 </ul>
-<form method="POST" action="/install/start" style="display:flex;flex-direction:column;gap:1rem;">
+<form method="POST" action="/install/start" class="r-auth-form">
   <div>
-    <label class="t-small" style="display:block;font-weight:500;margin-bottom:0.375rem;" for="install_token">Install token</label>
-    <input id="install_token" name="install_token" type="text" autocomplete="off" class="r-input"
-           style="font-family:monospace;"
-           placeholder="paste the value of INSTALL_TOKEN env var here">
-    <p class="t-caption" style="color:rgb(var(--muted));margin-top:0.375rem;">
-      The panel ships locked. Paste the <code>INSTALL_TOKEN</code> you set in
-      <code>.env</code> (or leave empty if connecting from <code>127.0.0.1</code>).
-      Stored in a strict-SameSite cookie for the wizard duration.
+    <label class="r-label mb-1.5" for="install_token">{{T $.Lang "install.token_label"}}</label>
+    <input id="install_token" name="install_token" type="text" autocomplete="off" class="r-input font-mono"
+          
+           placeholder="{{T $.Lang "install.token_placeholder"}}">
+    <p class="r-help mt-1.5">
+      {{T $.Lang "install.token_help_1"}} <code>INSTALL_TOKEN</code> {{T $.Lang "install.token_help_2"}}
+      <code>.env</code> {{T $.Lang "install.token_help_3"}} <code>127.0.0.1</code>{{T $.Lang "install.token_help_4"}}
+      {{T $.Lang "install.token_help_5"}}
     </p>
   </div>
-  <div style="display:flex;justify-content:flex-end;">
-    <button class="r-btn-primary" type="submit">Start setup &rarr;</button>
+  <div>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T $.Lang "install.start"}}</button>
   </div>
 </form>
 {{end}}

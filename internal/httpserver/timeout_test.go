@@ -11,6 +11,7 @@ import (
 // deadline is not enough when r.Context() itself expires (#51).
 func TestRequestTimeoutSkipsStreams(t *testing.T) {
 	cases := map[string]bool{
+		"/install/db":                       false,
 		"/admin/hosts/7/logs/stream":        false,
 		"/admin/ai/chat/sessions/3/message": false,
 		"/app/ai/chat/sessions/3/message":   false,

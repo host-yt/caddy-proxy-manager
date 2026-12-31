@@ -1,0 +1,43 @@
+package i18n
+
+func init() {
+	register(map[string]string{
+		"portal.routes.sub":        "Track domain, path, service target, and DNS/SSL state in one place.",
+		"portal.routes.export":     "Export CSV",
+		"portal.routes.suspended":  "Some services are suspended - routes may be offline until the suspension is lifted.",
+		"portal.col.route":         "Route",
+		"portal.col.target":        "Target",
+		"portal.col.service":       "Service",
+		"portal.col.actions":       "Actions",
+		"portal.verify.title":      "Verify domain ownership",
+		"portal.verify.help":       "Add this DNS TXT record, then press Re-check. Until verified this route will not serve traffic or get a certificate.",
+		"portal.verify.recheck":    "Re-check",
+		"portal.menu.edit":         "Edit",
+		"portal.menu.logs":         "Logs",
+		"portal.menu.maint_off":    "Disable maintenance mode",
+		"portal.menu.maint_on":     "Enable maintenance mode",
+		"portal.menu.delete":       "Delete",
+		"portal.routes.empty":      "No routes mapped",
+		"portal.routes.empty_help": "Create a route when you know the service and backend port. DNS can be verified from this table after the record is changed.",
+		"portal.routes.create":     "Create route",
+	}, map[string]string{
+		"portal.routes.sub":        "Domena, ścieżka, usługa docelowa oraz stan DNS i SSL w jednym miejscu.",
+		"portal.routes.export":     "Eksport CSV",
+		"portal.routes.suspended":  "Część usług jest zawieszona - trasy mogą nie działać do czasu zdjęcia zawieszenia.",
+		"portal.col.route":         "Trasa",
+		"portal.col.target":        "Cel",
+		"portal.col.service":       "Usługa",
+		"portal.col.actions":       "Działania",
+		"portal.verify.title":      "Potwierdź własność domeny",
+		"portal.verify.help":       "Dodaj ten rekord DNS TXT i naciśnij Sprawdź ponownie. Do czasu potwierdzenia trasa nie obsłuży ruchu i nie dostanie certyfikatu.",
+		"portal.verify.recheck":    "Sprawdź ponownie",
+		"portal.menu.edit":         "Edytuj",
+		"portal.menu.logs":         "Logi",
+		"portal.menu.maint_off":    "Wyłącz tryb konserwacji",
+		"portal.menu.maint_on":     "Włącz tryb konserwacji",
+		"portal.menu.delete":       "Usuń",
+		"portal.routes.empty":      "Brak tras",
+		"portal.routes.empty_help": "Utwórz trasę, gdy znasz usługę i port backendu. Po zmianie rekordu DNS sprawdzisz go z tej tabeli.",
+		"portal.routes.create":     "Utwórz trasę",
+	})
+}

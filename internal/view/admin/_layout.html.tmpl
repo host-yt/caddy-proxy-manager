@@ -12,360 +12,86 @@
 <!-- Palette theme bootstrap: client-side pick applies before paint, even before the ui_theme cookie round-trips. -->
 <script nonce="{{.Data.CSPNonce}}">(function(){try{var ok={default:1,midnight:1,ocean:1,forest:1,violet:1,sunset:1,nord:1,mono:1};var p=localStorage.getItem('ui_theme');if(p&&ok[p]&&p!==document.documentElement.dataset.theme)document.documentElement.dataset.theme=p;}catch(e){}})();</script>
 {{if .Data.Brand.FaviconURL}}<link rel="icon" href="{{.Data.Brand.FaviconURL}}">{{end}}
+<script nonce="{{.Data.CSPNonce}}">(function(){try{if(localStorage.getItem('hpg-rail')==='1')document.documentElement.classList.add('hpg-rail');}catch(e){}})();</script>
 <!-- htmx (self-hosted; XHR-based, covered by CSP connect-src 'self'). Used for
      progressive row-scoped swaps; every hx-* action degrades to a full POST. -->
 <script src="/static/js/htmx.min.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/cmdk.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/shell.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/sheet.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/rowactions.js" nonce="{{.Data.CSPNonce}}" defer></script>
-<style>
-  /* Global form-control dark-mode safety net (see install/_layout for context). */
-  input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]),
-  select, textarea { color: rgb(var(--c-slate-900)); }
-  .dark input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]),
-  .dark select, .dark textarea {
-    background-color: rgb(var(--c-zinc-800));
-    border-color: rgb(var(--c-zinc-700));
-    color: rgb(var(--c-zinc-100));
-  }
-  .dark input::placeholder, .dark textarea::placeholder { color: rgb(var(--c-zinc-500)); }
-  .hpg-nav-hover:hover { background: rgb(var(--surface-2)) !important; }
-</style>
+<script src="/static/js/flags.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/select.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/modal.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/live.js" nonce="{{.Data.CSPNonce}}" defer></script>
 </head>
-<body class="h-full" style="background:rgb(var(--bg));color:rgb(var(--text))">
-<a href="#main-content" class="skip-link">Skip to content</a>
-<!-- Mobile top bar (sticky, md:hidden). Brand left, burger right. -->
-<div class="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 ring-1" style="background:rgb(var(--surface));color:rgb(var(--text));ring-color:rgb(var(--border))">
-  <span class="font-semibold tracking-tight flex items-center gap-2">
-    {{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="h-5 dark:hidden">{{end}}
-    {{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="h-5 hidden dark:block">{{end}}
-    {{if not (or .Data.Brand.LogoURLLight .Data.Brand.LogoURLDark)}}<span class="inline-block w-2 h-2 rounded-full bg-accent" style="box-shadow:0 0 0 4px rgb(var(--accent)/.15)"></span>{{end}}
-    {{if .Data.Brand.BrandName}}{{.Data.Brand.BrandName}}{{else}}Hostyt Proxy{{end}}
-  </span>
-  <button type="button" data-nav-toggle aria-label="Menu" class="p-1 -m-1 cursor-pointer" style="color:rgb(var(--muted))">
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
-  </button>
-</div>
-<div id="nav-backdrop" class="fixed inset-0 bg-black/50 z-30 hidden md:hidden" data-nav-close></div>
-<div class="min-h-full md:pl-56">
-  <aside id="admin-sidebar" class="w-56 border-r p-4 flex-col fixed inset-y-0 left-0 z-40 hidden md:flex md:flex-col overflow-y-auto" style="background:rgb(var(--surface));border-color:rgb(var(--border))">
-    <div class="font-semibold text-base tracking-tight mb-6 pb-4 border-b flex items-center gap-2.5" style="border-color:rgb(var(--border))">
-      {{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="h-6 dark:hidden">{{end}}
-      {{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="h-6 hidden dark:block">{{end}}
-      {{if not (or .Data.Brand.LogoURLLight .Data.Brand.LogoURLDark)}}<span class="inline-block w-2.5 h-2.5 rounded-full" style="background:rgb(var(--accent));box-shadow:0 0 0 4px rgb(var(--accent)/.15)"></span>{{end}}
-      {{if .Data.Brand.BrandName}}{{.Data.Brand.BrandName}}{{else}}Hostyt Proxy{{end}}
-    </div>
-    <nav class="text-sm flex-1">
-      {{if eq .Data.Role "support"}}
-      <!-- Support: read-only limited view -->
-      <div data-nav-group="support">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Read-only</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        <a href="/admin/map" class="nav-link {{if eq .Page "map"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
-          Infrastructure map
-        </a>
-        <a href="/admin/worldmap" class="nav-link {{if eq .Page "worldmap"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          Traffic map
-        </a>
-        <a href="/admin/tunnels" class="nav-link {{if eq .Page "tunnels"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-          Tunnels (WG)
-        </a>
+<body class="h-full" data-ui-search="{{T .Data.Lang "ui.search"}}" data-ui-no-results="{{T .Data.Lang "ui.no_results"}}" data-ui-load-failed="{{T .Data.Lang "ui.load_failed"}}" data-ui-selected="{{T .Data.Lang "ui.selected"}}" data-ui-updated="{{T .Data.Lang "ui.updated"}}" data-ui-select-row="{{T .Data.Lang "ui.select_row"}}" data-ui-confirm-mismatch="{{T .Data.Lang "ui.confirm_mismatch"}}">
+<a href="#main-content" class="skip-link">{{T .Data.Lang "shell.skip"}}</a>
+{{$lang := .Data.Lang}}{{$nav := .Data.Nav .Page}}{{$full := ne .Data.Role "support"}}
+<div id="nav-backdrop" class="hidden fixed inset-0 z-[38] r-scrim lg:hidden" data-nav-close></div>
+<aside id="hpg-side" class="hpg-side hidden lg:flex">
+  <div class="hpg-side-brand">
+    {{if $full}}<details class="r-menu" data-menu>
+      <summary class="hpg-brand">
+        <span class="hpg-brand-mark">{{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="{{if .Data.Brand.LogoURLDark}}dark:hidden{{end}}">{{end}}{{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="{{if .Data.Brand.LogoURLLight}}hidden dark:block{{end}}">{{end}}{{if not (or .Data.Brand.LogoURLLight .Data.Brand.LogoURLDark)}}{{icon "layers"}}{{end}}</span>
+        <span class="hpg-lbl min-w-0 flex-1"><span class="hpg-brand-name truncate">{{if .Data.Brand.BrandName}}{{.Data.Brand.BrandName}}{{else}}Hostyt Proxy{{end}}</span><span class="hpg-brand-sub">{{T .Data.Lang "shell.admin_panel"}}</span></span>
+        <span class="hpg-lbl" style="color:rgb(var(--subtle))">{{icon "chevron-sort"}}</span>
+      </summary>
+      <div class="r-menu-panel is-start">
+        {{if .Data.InMenu "/admin/clients"}}<a href="/admin/clients" class="r-menu-item">{{icon "users"}}{{T $lang "shell.client_portals"}}</a>{{end}}
+        {{if .Data.InMenu "/admin/branding"}}<a href="/admin/branding" class="r-menu-item">{{icon "palette"}}{{T $lang "nav.branding"}}</a>{{end}}
+        <a href="/api-docs" target="_blank" rel="noopener" class="r-menu-item">{{icon "book"}}{{T $lang "shell.api_docs"}}</a>
       </div>
-      </div>
-      <p class="mt-4 px-3 text-xs leading-relaxed" style="color:rgb(var(--muted))">Support access is read-only and limited to assigned clients.</p>
-      {{else}}
-      <!-- Grouped nav: Overview / Proxy & Network / Customers / Security / Observability / Platform (AI chat = floating bubble) -->
+    </details>{{else}}<div class="hpg-brand">
+        <span class="hpg-brand-mark">{{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="{{if .Data.Brand.LogoURLDark}}dark:hidden{{end}}">{{end}}{{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="{{if .Data.Brand.LogoURLLight}}hidden dark:block{{end}}">{{end}}{{if not (or .Data.Brand.LogoURLLight .Data.Brand.LogoURLDark)}}{{icon "layers"}}{{end}}</span>
+        <span class="hpg-lbl min-w-0 flex-1"><span class="hpg-brand-name truncate">{{if .Data.Brand.BrandName}}{{.Data.Brand.BrandName}}{{else}}Hostyt Proxy{{end}}</span><span class="hpg-brand-sub">{{T .Data.Lang "shell.admin_panel"}}</span></span>
+    </div>{{end}}
+  </div>
+  <nav class="hpg-side-nav" aria-label="{{T $lang "shell.main_nav"}}">
+    {{range $nav}}<a href="{{.URL}}" class="nav-link{{if .Active}} is-active{{end}}" title="{{T $lang .Label}}"{{if .Active}} aria-current="page"{{end}}>{{icon .Icon}}<span class="hpg-lbl">{{T $lang .Label}}</span>{{if .Count}}<span class="r-count">{{.Count}}</span>{{end}}</a>
+    {{end}}
+    {{if not $full}}<p class="hpg-lbl px-2.5 pt-3 text-xs leading-relaxed" style="color:rgb(var(--muted))">{{T $lang "shell.support_note"}}</p>{{end}}
+  </nav>
+  <div class="hpg-side-foot hidden lg:block">
+    <button type="button" class="nav-link" data-rail-toggle data-rail-expand="{{T .Data.Lang "shell.expand"}}" aria-expanded="true">{{icon "panel"}}<span class="hpg-lbl hpg-rail-close">{{T .Data.Lang "shell.collapse"}}</span><span class="hpg-lbl hpg-rail-open">{{T .Data.Lang "shell.expand"}}</span></button>
+  </div>
+</aside>
+<!-- Every page the admin may open; read by the command palette. -->
+<div id="hpg-nav-index" hidden>{{range $nav}}{{range .Items}}<a href="{{.URL}}">{{T $lang .Label}}</a>{{end}}{{end}}</div>
 
-      <!-- Overview: Dashboard, Infrastructure map, Traffic map -->
-      <div data-nav-group="overview">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Overview</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        <a href="/admin" class="nav-link {{if eq .Page "dashboard"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-          Dashboard
-        </a>
-        {{if .Data.Features.Map}}<a href="/admin/map" class="nav-link {{if eq .Page "map"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
-          Infrastructure map
-        </a>{{end}}
-        {{if .Data.Features.Map}}<a href="/admin/worldmap" class="nav-link {{if eq .Page "worldmap"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          Traffic map
-        </a>{{end}}
+<div class="hpg-frame">
+  <header class="hpg-topbar">
+    <div class="hpg-topbar-title">{{if .Data.BackURL}}<a href="{{.Data.BackURL}}" aria-label="{{T $lang "shell.back"}}">{{icon "chevron-left"}}</a>{{end}}<span class="truncate">{{.Data.Title}}</span></div>
+    <button type="button" class="hpg-topbar-search" id="cmd-palette-btn" data-palette-open>{{icon "search"}}<span>{{T .Data.Lang "shell.search"}}</span><kbd class="r-kbd">⌘K</kbd></button>
+    <button type="button" class="r-btn-ghost r-btn-icon hpg-search-icon" data-palette-open aria-label="{{T .Data.Lang "shell.search"}}">{{icon "search"}}</button>
+    {{if $full}}<a href="/admin#attention" class="r-btn-ghost r-btn-icon{{if or .Data.FailedHosts .Data.PendingNodes}} hpg-dot-badge{{end}}" title="{{T $lang "shell.attention"}}" aria-label="{{T $lang "shell.attention"}}">{{icon "bell"}}</a>{{end}}
+    <button type="button" data-theme-toggle class="r-btn-ghost r-btn-icon" title="{{T .Data.Lang "shell.theme"}}" aria-label="{{T .Data.Lang "shell.theme"}}"><span class="dark:hidden">{{icon "moon"}}</span><span class="hidden dark:block">{{icon "sun"}}</span></button>
+    <span class="hpg-topbar-sep hidden sm:block" aria-hidden="true"></span>
+    <details class="r-menu" data-menu>
+      <summary class="hpg-user" aria-label="{{T .Data.Lang "shell.account_menu"}}"><span class="r-avatar">{{firstRune .Data.Email}}</span>{{icon "chevron-down"}}</summary>
+      <div class="r-menu-panel">
+        <div class="r-person px-2.5 py-2"><span class="r-avatar">{{firstRune .Data.Email}}</span><span class="min-w-0"><span class="block truncate font-medium">{{.Data.Email}}</span><span class="r-sub">{{if eq .Data.Role "super_admin"}}{{T $lang "shell.role_super"}}{{else if eq .Data.Role "support"}}{{T $lang "shell.role_support"}}{{else if eq .Data.Role "reseller"}}{{T $lang "shell.role_reseller"}}{{else}}{{T $lang "shell.role_admin"}}{{end}}</span></span></div>
+        <div class="r-menu-sep"></div>
+        <a href="/admin/account" class="r-menu-item">{{icon "user"}}{{T $lang "nav.account"}}</a>
+        <a href="/admin/2fa" class="r-menu-item">{{icon "shield"}}{{T $lang "shell.twofa"}}</a>
+        <div class="r-menu-sep"></div>
+        <div class="r-menu-label">{{T .Data.Lang "shell.accent"}}</div>
+        <div class="hpg-swatches"><a href="/theme/default" data-palette-pick="default" data-sw="default" class="hpg-swatch" title="Blue" aria-label="Blue"></a><a href="/theme/midnight" data-palette-pick="midnight" data-sw="midnight" class="hpg-swatch" title="Midnight" aria-label="Midnight"></a><a href="/theme/ocean" data-palette-pick="ocean" data-sw="ocean" class="hpg-swatch" title="Ocean" aria-label="Ocean"></a><a href="/theme/forest" data-palette-pick="forest" data-sw="forest" class="hpg-swatch" title="Forest" aria-label="Forest"></a><a href="/theme/violet" data-palette-pick="violet" data-sw="violet" class="hpg-swatch" title="Violet" aria-label="Violet"></a><a href="/theme/sunset" data-palette-pick="sunset" data-sw="sunset" class="hpg-swatch" title="Sunset" aria-label="Sunset"></a><a href="/theme/nord" data-palette-pick="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></a><a href="/theme/mono" data-palette-pick="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></a></div>
+        <div class="r-menu-label">{{T .Data.Lang "shell.language"}}</div>
+        <div class="flex gap-1.5 px-2 pb-1.5"><a href="/lang/en" class="r-chip{{if ne .Data.Lang "pl"}} is-active{{end}}" lang="en">English</a><a href="/lang/pl" class="r-chip{{if eq .Data.Lang "pl"}} is-active{{end}}" lang="pl">Polski</a></div>
+        <div class="r-menu-sep"></div>
+        <form action="/auth/logout" method="POST"><input type="hidden" name="csrf_token" value="{{.Data.CSRF}}"><button class="r-menu-item">{{icon "logout"}}{{T .Data.Lang "nav.signout"}}</button></form>
       </div>
-      </div>
-
-      <!-- Proxy & Network: Hosts, Streams (L4), Certificates, Caddy nodes, Node groups, Tunnels -->
-      {{if or .Data.Features.Hosts .Data.Features.Streams .Data.Features.Certs .Data.Features.Nodes .Data.Features.Tunnels}}
-      <div class="mt-4 pt-4" style="border-top:1px solid rgb(var(--border))" data-nav-group="proxy">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Proxy &amp; Network</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        {{if .Data.Features.Hosts}}<a href="/admin/hosts" class="nav-link {{if eq .Page "hosts"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/></svg>
-          Hosts
-        </a>{{end}}
-        {{if .Data.Features.Streams}}<a href="/admin/streams" class="nav-link {{if eq .Page "streams"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-          Streams (L4)
-        </a>{{end}}
-        {{if .Data.Features.Certs}}<a href="/admin/certs" class="nav-link {{if eq .Page "certs"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-          Certificates
-        </a>{{end}}
-        {{if .Data.Features.Nodes}}<a href="/admin/nodes" class="nav-link {{if eq .Page "nodes"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/></svg>
-          Caddy nodes
-        </a>{{end}}
-        {{if .Data.Features.Nodes}}<a href="/admin/node-groups" class="nav-link {{if eq .Page "node_groups"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-          Node groups
-        </a>{{end}}
-        {{if .Data.Features.Tunnels}}<a href="/admin/tunnels" class="nav-link {{if eq .Page "tunnels"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-          Tunnels (WG)
-        </a>{{end}}
-      </div>
-      </div>
-      {{end}}
-
-      <!-- Customers: Clients, Plans, Services -->
-      {{if or .Data.Features.Clients .Data.Features.Plans .Data.Features.Services}}
-      <div class="mt-4 pt-4" style="border-top:1px solid rgb(var(--border))" data-nav-group="customers">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Customers</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        {{if .Data.Features.Clients}}<a href="/admin/clients" class="nav-link {{if eq .Page "clients"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
-          Clients
-        </a>{{end}}
-        {{if .Data.Features.Plans}}<a href="/admin/plans" class="nav-link {{if eq .Page "plans"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
-          Plans
-        </a>{{end}}
-        {{if .Data.Features.Services}}<a href="/admin/services" class="nav-link {{if eq .Page "services"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-          Services
-        </a>{{end}}
-        {{if .Data.Features.Services}}<a href="/admin/servers" class="nav-link {{if eq .Page "servers"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2"/></svg>
-          Backend servers
-        </a>{{end}}
-        {{if eq .Data.Role "super_admin"}}<a href="/admin/resellers" class="nav-link {{if eq .Page "resellers"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0H5m14 0h2M5 21H3m9-14h.01M9 7h.01M15 7h.01M12 11h.01M9 11h.01M15 11h.01M12 15h.01M9 15h.01M15 15h.01"/></svg>
-          Resellers
-        </a>{{end}}
-      </div>
-      </div>
-      {{end}}
-
-      <!-- Security: Users, WAF, mTLS, Audit, External allowlist -->
-      {{if or .Data.Features.Users .Data.Features.WAF .Data.Features.Certs .Data.Features.Audit .Data.Features.ExternalAllowlist}}
-      <div class="mt-4 pt-4" style="border-top:1px solid rgb(var(--border))" data-nav-group="security">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Security</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        {{if .Data.Features.Users}}<a href="/admin/users" class="nav-link {{if eq .Page "users"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
-          Users
-        </a>{{end}}
-        {{if .Data.Features.WAF}}<a href="/admin/waf" class="nav-link {{if eq .Page "waf_events"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.618 5.984A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016zM12 9v2m0 4h.01"/></svg>
-          WAF
-        </a>{{end}}
-        {{if .Data.Features.Certs}}<a href="/admin/mtls" class="nav-link {{if eq .Page "mtls"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-          mTLS
-        </a>{{end}}
-        {{if .Data.Features.Audit}}<a href="/admin/audit" class="nav-link {{if eq .Page "audit"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-          Audit
-        </a>{{end}}
-        {{if .Data.Features.ExternalAllowlist}}<a href="/admin/settings/external-allowlist" class="nav-link {{if eq .Page "external_allowlist"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          External allowlist
-        </a>{{end}}
-        {{if eq .Data.Role "super_admin"}}<a href="/admin/legacy-aliases" class="nav-link {{if eq .Page "legacy_aliases"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
-          Legacy aliases
-        </a>{{end}}
-        <a href="/admin/access-groups" class="nav-link {{if eq .Page "access_groups"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4zm6 0a3 3 0 10-3-3"/></svg>
-          Access groups
-        </a>
-      </div>
-      </div>
-      {{end}}
-
-      <!-- Observability: Stats, Alerts, Webhooks -->
-      {{if or .Data.Features.Stats .Data.Features.Alerts}}
-      <div class="mt-4 pt-4" style="border-top:1px solid rgb(var(--border))" data-nav-group="obs">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Observability</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        {{if .Data.Features.Stats}}<a href="/admin/stats" class="nav-link {{if eq .Page "stats"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-          Stats
-        </a>{{end}}
-        {{if .Data.Features.Alerts}}<a href="/admin/alerts" class="nav-link {{if eq .Page "alerts"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
-          Alerts
-        </a>{{end}}
-        <a href="/admin/webhooks" class="nav-link {{if eq .Page "webhooks"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
-          Webhooks
-        </a>
-      </div>
-      </div>
-      {{end}}
-
-      <!-- Platform: Settings, Branding, Backups, DNS providers, NPM import, Deployment, Legal -->
-      {{if or .Data.Features.Backups .Data.Features.Settings .Data.Features.DNSProviders .Data.Features.NPMImport (eq .Data.Role "super_admin")}}
-      <div class="mt-4 pt-4" style="border-top:1px solid rgb(var(--border))" data-nav-group="platform">
-      <button type="button" class="nav-group-btn mb-1"><span class="nav-eyebrow">Platform</span><svg class="nav-chevron" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></svg></button>
-      <div class="space-y-0.5 nav-group-body">
-        {{if .Data.Features.Settings}}<a href="/admin/settings" class="nav-link {{if eq .Page "settings"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-          Settings
-        </a>{{end}}
-        <a href="/admin/branding" class="nav-link {{if eq .Page "branding"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
-          Branding
-        </a>
-        {{if .Data.Features.Backups}}<a href="/admin/backups" class="nav-link {{if eq .Page "backups"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-          Backups
-        </a>{{end}}
-        {{if .Data.Features.DNSProviders}}<a href="/admin/settings/dns-providers" class="nav-link {{if eq .Page "dns_providers"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          DNS providers
-        </a>{{end}}
-        {{if .Data.Features.NPMImport}}<a href="/admin/tools/npm-import" class="nav-link {{if eq .Page "npm_import"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-          NPM import
-        </a>{{end}}
-        {{if eq .Data.Role "super_admin"}}<a href="/admin/deployment" class="nav-link {{if eq .Page "deployment"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-          Deployment
-        </a>{{end}}
-        <a href="/admin/legal" class="nav-link {{if eq .Page "legal"}}is-active{{end}}">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3"/></svg>
-          Legal
-        </a>
-      </div>
-      </div>
-      {{end}}
-
-      <div class="mt-5 pt-4" style="border-top:1px solid rgb(var(--border))">
-        <a href="/api-docs" target="_blank" rel="noopener" class="nav-link">API docs ↗</a>
-      </div>
-      {{end}}
-    </nav>
-  </aside>
-  <main id="main-content" role="main" class="p-6 md:p-8 min-w-0 max-w-full overflow-x-hidden">
-    <!-- Sticky top status bar: breadcrumb + live chips left; controls right -->
-    <header class="sticky top-0 z-20 -mx-6 md:-mx-8 px-4 md:px-6 py-2 mb-6 backdrop-blur ring-1 flex items-center justify-between gap-3 flex-wrap" style="background:rgb(var(--surface)/.92);border-color:rgb(var(--border))">
-      <!-- Left: breadcrumb + live status chips -->
-      <div class="flex items-center gap-3 min-w-0 flex-wrap">
-        <div class="min-w-0">
-          {{if .Data.Breadcrumbs}}
-          <nav aria-label="Breadcrumb" class="flex items-center flex-nowrap gap-1 text-xs overflow-hidden whitespace-nowrap" style="color:rgb(var(--muted))">
-            {{range $i, $c := .Data.Breadcrumbs}}
-              {{if $i}}<span class="shrink-0" style="color:rgb(var(--border))">/</span>{{end}}
-              {{if $c.URL}}<a href="{{$c.URL}}" class="shrink-0 transition-colors hover:underline" style="color:rgb(var(--muted))">{{$c.Label}}</a>{{else}}<span class="truncate" style="color:rgb(var(--text))">{{$c.Label}}</span>{{end}}
-            {{end}}
-          </nav>
-          {{else}}
-          <div class="text-xs font-medium" style="color:rgb(var(--muted))">Admin</div>
-          {{end}}
-          {{if ne .Page "dashboard"}}<div class="text-sm font-semibold tracking-tight truncate" style="color:rgb(var(--text))">{{.Data.Title}}</div>{{end}}
-        </div>
-        <!-- Live status chips (admin only, not support) -->
-        {{if ne .Data.Role "support"}}
-        <div class="hidden sm:flex items-center gap-1.5 flex-wrap">
-          <span class="r-pill r-pill-success">
-            <span style="display:inline-block;width:.45rem;height:.45rem;border-radius:999px;background:currentColor"></span>
-            live
-          </span>
-          {{if .Data.Features.Nodes}}
-          <span class="r-pill r-pill-info" id="hpg-nodes-chip" title="Active Caddy nodes">
-            <svg class="w-3 h-3" fill="none" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.8"><rect x="1" y="1" width="4" height="4" rx="1"/><rect x="7" y="1" width="4" height="4" rx="1"/><rect x="1" y="7" width="4" height="4" rx="1"/><rect x="7" y="7" width="4" height="4" rx="1"/></svg>
-            nodes
-          </span>
-          {{end}}
-          {{if .Data.Features.WAF}}
-          <span class="r-pill r-pill-warning" id="hpg-waf-chip" title="WAF">
-            <svg class="w-3 h-3" fill="none" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.8"><path d="M6 1l4 1.5v3.5a4 4 0 01-4 4 4 4 0 01-4-4V2.5L6 1z"/></svg>
-            WAF
-          </span>
-          {{end}}
-        </div>
-        {{end}}
-      </div>
-      <!-- Right: controls -->
-      <div class="flex items-center gap-1.5 text-xs shrink-0" style="color:rgb(var(--muted))">
-        <!-- ⌘K command palette trigger -->
-        <button type="button" id="cmd-palette-btn"
-                class="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors font-mono ring-1"
-                style="color:rgb(var(--muted));background:rgb(var(--surface-2));ring-color:rgb(var(--border))"
-                title="Search (Cmd+K / Ctrl+K)">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
-          </svg>
-          <span>Search</span>
-          <kbd class="px-1 py-0.5 rounded text-[10px] leading-none" style="background:rgb(var(--surface));border:1px solid rgb(var(--border));color:rgb(var(--muted))">⌘K</kbd>
-        </button>
-        <!-- Theme toggle -->
-        <button type="button" data-theme-toggle class="hpg-nav-hover flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors" style="color:rgb(var(--muted))" title="Toggle theme">
-          <svg id="theme-icon" data-mode="moon" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path data-moon stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-            <g data-sun class="hidden">
-              <circle cx="12" cy="12" r="4"/>
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
-            </g>
-          </svg>
-          <span class="hidden sm:inline">Theme</span>
-        </button>
-        <!-- Palette switcher -->
-        <div class="relative" data-palette-menu>
-          <button type="button" data-palette-toggle class="hpg-nav-hover flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors" style="color:rgb(var(--muted))" title="Color palette" aria-haspopup="true" aria-expanded="false">
-            <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:var(--accent-gradient,rgb(var(--accent)))"></span>
-            <span class="hidden sm:inline">Palette</span>
-          </button>
-          <div data-palette-list class="hidden absolute right-0 mt-2 z-30 w-44 py-1.5 rounded-2xl ring-1 shadow-lg text-sm" style="background:rgb(var(--surface));border-color:rgb(var(--border));ring-color:rgb(var(--border))">
-            {{$cur := .Data.Theme}}
-            <a href="/theme/default" data-palette-pick="default" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Teal (default)</span>{{if eq "default" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/midnight" data-palette-pick="midnight" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Midnight</span>{{if eq "midnight" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/ocean" data-palette-pick="ocean" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Ocean</span>{{if eq "ocean" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/forest" data-palette-pick="forest" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Forest</span>{{if eq "forest" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/violet" data-palette-pick="violet" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Violet</span>{{if eq "violet" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/sunset" data-palette-pick="sunset" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Sunset</span>{{if eq "sunset" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/nord" data-palette-pick="nord" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Nord</span>{{if eq "nord" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-            <a href="/theme/mono" data-palette-pick="mono" class="hpg-nav-hover flex items-center justify-between gap-2 px-3 py-1.5 transition-colors" style="color:rgb(var(--text))"><span>Mono</span>{{if eq "mono" $cur}}<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>{{end}}</a>
-          </div>
-        </div>
-        <!-- Role badge -->
-        {{if .Data.Role}}<span class="r-pill r-pill-neutral hidden md:inline-flex">{{.Data.Role}}</span>{{end}}
-        <!-- Account link -->
-        <a href="/admin/account" title="Account settings"
-           class="hpg-nav-hover hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors truncate max-w-[10rem]"
-           style="color:rgb(var(--muted))">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
-          <span class="truncate">{{.Data.Email}}</span>
-        </a>
-        <!-- Sign out -->
-        <form action="/auth/logout" method="POST" class="inline">
-          <input type="hidden" name="csrf_token" value="{{.Data.CSRF}}">
-          <button class="hpg-nav-hover px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors" style="color:rgb(var(--muted))">{{T .Data.Lang "nav.signout"}}</button>
-        </form>
-      </div>
-    </header>
+    </details>
+  </header>
+  <main id="main-content" role="main" class="hpg-main">
+    {{if ne .Page "settings"}}{{with .Data.AreaTabs .Page}}<nav class="r-tabs hpg-area-tabs" aria-label="{{T $lang "shell.area_nav"}}">{{range .}}<a href="{{.URL}}" class="r-tab{{if .Active}} is-active{{end}}"{{if .Active}} aria-current="page"{{end}}>{{T $lang .Label}}</a>{{end}}</nav>{{end}}{{end}}
     {{if .Data.Flash}}<div data-toast="success" data-toast-msg="{{.Data.Flash}}" class="hidden"></div>{{end}}
     {{if .Data.Error}}<div data-toast="error" data-toast-msg="{{.Data.Error}}" class="hidden"></div>{{end}}
     {{if .Data.SystemBanner}}
-    <div id="hpg-sys-banner" data-banner-text="{{.Data.SystemBanner}}" class="{{if eq .Data.SystemBannerType "error"}}bg-rose-50 border-rose-400 text-rose-800 dark:bg-rose-900/30 dark:border-rose-600 dark:text-rose-200{{else if eq .Data.SystemBannerType "warning"}}bg-amber-50 border-amber-400 text-amber-800 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200{{else}}bg-sky-50 border-sky-400 text-sky-800 dark:bg-sky-900/30 dark:border-sky-600 dark:text-sky-200{{end}} border-l-4 px-4 py-2 text-sm flex items-center gap-2">
-      <span class="flex-1">{{.Data.SystemBanner}}</span>
-      {{if .Data.SystemBannerLink}}<a href="{{.Data.SystemBannerLink}}" target="_blank" rel="noopener" class="ml-2 underline font-medium whitespace-nowrap cursor-pointer">{{if .Data.SystemBannerLinkLabel}}{{.Data.SystemBannerLinkLabel}}{{else}}Learn more{{end}}</a>{{end}}
-      <button id="hpg-sys-banner-x" type="button" class="ml-3 shrink-0 opacity-60 hover:opacity-100 cursor-pointer transition-opacity leading-none" aria-label="Dismiss">&times;</button>
+    <div id="hpg-sys-banner" data-banner-text="{{.Data.SystemBanner}}" class="mb-6 r-callout {{if eq .Data.SystemBannerType "error"}}r-callout-danger{{else if eq .Data.SystemBannerType "warning"}}r-callout-warning{{else}}r-callout-info{{end}}">
+      {{icon "info"}}<span class="flex-1">{{.Data.SystemBanner}}{{if .Data.SystemBannerLink}} <a href="{{.Data.SystemBannerLink}}" target="_blank" rel="noopener" class="font-medium underline">{{if .Data.SystemBannerLinkLabel}}{{.Data.SystemBannerLinkLabel}}{{else}}{{T .Data.Lang "shell.learn_more"}}{{end}}</a>{{end}}</span>
+      <button id="hpg-sys-banner-x" type="button" class="-m-1 p-1 cursor-pointer" aria-label="{{T .Data.Lang "shell.dismiss"}}"><span aria-hidden="true">&times;</span></button>
     </div>
     <script nonce="{{.Data.CSPNonce}}">(function(){var b=document.getElementById('hpg-sys-banner');if(!b)return;function key(s){var h=0,i;for(i=0;i<s.length;i++)h=((h<<5)-h+s.charCodeAt(i))|0;return 'hpg-banner-'+h;}var k=key(b.dataset.bannerText||'');try{if(localStorage.getItem(k)){b.style.display='none';return;}}catch(e){}var x=document.getElementById('hpg-sys-banner-x');if(x)x.addEventListener('click',function(){try{localStorage.setItem(k,'1');}catch(e){}b.style.display='none';});})();</script>
     {{end}}
@@ -417,58 +143,45 @@
     {{if eq .Page "ai_chat"}}{{template "ai_chat" .Data}}{{end}}
     {{if eq .Page "access_groups"}}{{template "access_groups" .Data}}{{end}}
   </main>
-  <footer class="px-6 py-3 text-center">
-    <p class="text-[10px] text-slate-400 dark:text-slate-600">Made with ❤️ in 🇺🇦 &amp; 🇵🇱</p>
-  </footer>
+  <footer class="hpg-foot">Made with ❤️ in 🇺🇦 &amp; 🇵🇱</footer>
 </div>
 
-<!-- AI chat bubble (floating, fixed bottom-right, z-[70] above toasts). -->
+<nav class="hpg-tabbar" aria-label="{{T $lang "shell.main_nav"}}">
+  {{range $i, $a := $nav}}{{if lt $i 4}}<a href="{{$a.URL}}" class="{{if $a.Active}}is-active{{end}}"{{if $a.Active}} aria-current="page"{{end}}>{{icon $a.Icon}}<span>{{T $lang $a.Label}}</span></a>{{end}}{{end}}
+  <button type="button" data-nav-toggle aria-expanded="false" aria-controls="hpg-side">{{icon "more"}}<span>{{T $lang "shell.more"}}</span></button>
+</nav>
+
 {{template "ai_bubble" .}}
 
-<!-- Toast container (bottom-right). Auto-injected toasts stack here.
-     bottom-24 clears the AI bubble (fixed bottom-right, z-[70]) - at bottom-4
-     the bubble sat on top of the first toast and cut off its text. -->
-<div id="hpg-toasts" role="region" aria-live="polite" aria-label="Notifications" class="fixed bottom-24 right-4 z-50 flex flex-col gap-2 pointer-events-none w-80 max-w-[calc(100vw-2rem)]"></div>
+<div id="hpg-toasts" role="region" aria-live="polite" aria-label="{{T .Data.Lang "shell.notifications"}}" class="hpg-toasts"></div>
 
-<!-- Modal confirm (replaces native confirm()). Backdrop blur, centered card. -->
-<div id="hpg-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-  <div class="rounded-[var(--r-lg,16px)] border shadow-[var(--shadow-soft)] max-w-md w-full p-5 space-y-4" style="background:rgb(var(--surface));border-color:rgb(var(--border))">
-    <p id="hpg-modal-msg" class="text-sm whitespace-pre-wrap" style="color:rgb(var(--text))"></p>
+<!-- Confirm and prompt dialogs (replace the native ones, which CSP-safe forms cannot style). -->
+<div id="hpg-modal" role="dialog" aria-modal="true" aria-labelledby="hpg-modal-msg" class="hidden fixed inset-0 z-[80] items-center justify-center p-4">
+  <div class="r-dialog space-y-6">
+    <p id="hpg-modal-msg" class="whitespace-pre-wrap text-[15px] leading-6"></p>
     <div class="flex justify-end gap-2">
-      <button id="hpg-modal-cancel" type="button" class="r-btn-ghost text-sm h-8 px-3">Cancel</button>
-      <button id="hpg-modal-ok" type="button" class="px-3 py-1.5 rounded-[var(--r-sm,8px)] bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 cursor-pointer transition-colors">Confirm</button>
+      <button id="hpg-modal-cancel" type="button" class="r-btn-secondary">{{T .Data.Lang "common.cancel"}}</button>
+      <button id="hpg-modal-ok" type="button" class="r-btn-danger">{{T .Data.Lang "common.confirm"}}</button>
+    </div>
+  </div>
+</div>
+<div id="hpg-prompt" role="dialog" aria-modal="true" aria-labelledby="hpg-prompt-msg" class="hidden fixed inset-0 z-[80] items-center justify-center p-4">
+  <div class="r-dialog space-y-4">
+    <p id="hpg-prompt-msg" class="whitespace-pre-wrap text-[15px] leading-6"></p>
+    <input id="hpg-prompt-input" aria-labelledby="hpg-prompt-msg" type="text" class="r-input">
+    <div class="flex justify-end gap-2 pt-2">
+      <button id="hpg-prompt-cancel" type="button" class="r-btn-secondary">{{T .Data.Lang "common.cancel"}}</button>
+      <button id="hpg-prompt-ok" type="button" class="r-btn-primary">OK</button>
     </div>
   </div>
 </div>
 
-<!-- Modal prompt (replaces native prompt()). Single text input. -->
-<div id="hpg-prompt" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-  <div class="rounded-[var(--r-lg,16px)] border shadow-[var(--shadow-soft)] max-w-md w-full p-5 space-y-4" style="background:rgb(var(--surface));border-color:rgb(var(--border))">
-    <p id="hpg-prompt-msg" class="text-sm whitespace-pre-wrap" style="color:rgb(var(--text))"></p>
-    <input id="hpg-prompt-input" type="text" class="r-input">
-    <div class="flex justify-end gap-2">
-      <button id="hpg-prompt-cancel" type="button" class="r-btn-ghost text-sm h-8 px-3">Cancel</button>
-      <button id="hpg-prompt-ok" type="button" class="r-btn-primary text-sm h-8 px-3">OK</button>
-    </div>
-  </div>
-</div>
-
-<!-- Command palette overlay -->
-<div id="hpg-palette" class="fixed inset-0 z-[60] items-center justify-center p-4" style="display:none;background:rgba(0,0,0,.5);backdrop-filter:blur(4px)" role="dialog" aria-modal="true" aria-label="Command palette">
-  <div class="rounded-[var(--r-lg,16px)] border w-full max-w-xl overflow-hidden" style="background:rgb(var(--surface));border-color:rgb(var(--border));box-shadow:var(--shadow-soft)">
-    <div class="flex items-center gap-2 px-4 py-3 border-b" style="border-color:rgb(var(--border))">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
-      </svg>
-      <input id="hpg-palette-input" type="text" class="flex-1 bg-transparent text-sm outline-none placeholder:opacity-50" style="color:rgb(var(--text))" placeholder="Search hosts, clients, nodes, tunnels..." autocomplete="off" spellcheck="false">
-      <kbd class="hidden sm:inline px-1.5 py-0.5 rounded text-[10px] border" style="color:rgb(var(--muted));background:rgb(var(--surface));border-color:rgb(var(--border))">Esc</kbd>
-    </div>
-    <ul id="hpg-palette-list" role="listbox" class="max-h-72 overflow-y-auto divide-y" style="border-color:rgb(var(--border))"></ul>
-    <div class="px-4 py-2 flex items-center gap-3 text-[10px] border-t" style="color:rgb(var(--muted));border-color:rgb(var(--border))">
-      <span><kbd class="font-mono">↑↓</kbd> navigate</span>
-      <span><kbd class="font-mono">↵</kbd> open</span>
-      <span><kbd class="font-mono">Esc</kbd> close</span>
-    </div>
+<!-- Command palette -->
+<div id="hpg-palette" class="fixed inset-0 z-[60] items-center justify-center p-4" style="display:none" role="dialog" aria-modal="true" aria-label="{{T .Data.Lang "shell.search"}}">
+  <div class="hpg-cmdk">
+    <div class="hpg-cmdk-field">{{icon "search"}}<input id="hpg-palette-input" type="text" aria-label="{{T .Data.Lang "shell.search"}}" placeholder="{{T .Data.Lang "shell.palette_hint"}}" autocomplete="off" spellcheck="false"><kbd class="r-kbd px-1.5">Esc</kbd></div>
+    <ul id="hpg-palette-list" role="listbox" aria-label="{{T .Data.Lang "shell.search"}}"></ul>
+    <div class="hpg-cmdk-foot"><span><kbd class="r-kbd">↑↓</kbd> {{T .Data.Lang "shell.navigate"}}</span><span><kbd class="r-kbd">↵</kbd> {{T .Data.Lang "shell.open"}}</span><span><kbd class="r-kbd px-1.5">Esc</kbd> {{T .Data.Lang "shell.close"}}</span></div>
   </div>
 </div>
 
@@ -478,11 +191,7 @@ window.hpgToast = function(msg, kind){
   if (!msg) return;
   var wrap = document.getElementById('hpg-toasts'); if (!wrap) return;
   var el = document.createElement('div');
-  var palette = kind === 'error'
-    ? 'bg-rose-600 text-white'
-    : kind === 'warn' ? 'bg-amber-500 text-white'
-    : 'bg-emerald-600 text-white';
-  el.className = 'pointer-events-auto rounded-lg shadow-lg px-4 py-3 text-sm ' + palette + ' opacity-0 transition-opacity duration-200';
+  el.className = 'r-toast opacity-0 transition-opacity duration-200' + (kind === 'error' ? ' is-error' : kind === 'warn' ? ' is-warn' : '');
   el.textContent = msg;
   wrap.appendChild(el);
   requestAnimationFrame(function(){ el.classList.remove('opacity-0'); });
@@ -501,7 +210,9 @@ window.hpgConfirm = function(msg){
     var m = document.getElementById('hpg-modal');
     document.getElementById('hpg-modal-msg').textContent = msg || 'Are you sure?';
     m.classList.remove('hidden'); m.classList.add('flex');
+    var release = window.hpgDialog(m, document.getElementById('hpg-modal-cancel'), function(){ done(false); });
     function done(ok){
+      release();
       m.classList.add('hidden'); m.classList.remove('flex');
       document.getElementById('hpg-modal-ok').onclick = null;
       document.getElementById('hpg-modal-cancel').onclick = null;
@@ -521,8 +232,10 @@ window.hpgPrompt = function(msg, defaultValue){
     document.getElementById('hpg-prompt-msg').textContent = msg || '';
     inp.value = defaultValue || '';
     m.classList.remove('hidden'); m.classList.add('flex');
-    setTimeout(function(){ inp.focus(); inp.select(); }, 30);
+    var release = window.hpgDialog(m, inp, function(){ done(null); });
+    inp.select();
     function done(val){
+      release();
       m.classList.add('hidden'); m.classList.remove('flex');
       document.getElementById('hpg-prompt-ok').onclick = null;
       document.getElementById('hpg-prompt-cancel').onclick = null;
@@ -535,7 +248,6 @@ window.hpgPrompt = function(msg, defaultValue){
     m.onclick = function(e){ if (e.target === m) done(null); };
     inp.onkeydown = function(e){
       if (e.key === 'Enter') { e.preventDefault(); done(inp.value); }
-      else if (e.key === 'Escape') { e.preventDefault(); done(null); }
     };
   });
 };
@@ -548,20 +260,71 @@ window.hpgConfirmTyped = function(msg, keyword){
 };
 </script>
 <script nonce="{{.Data.CSPNonce}}">
-// Swap moon/sun SVG paths to reflect the active theme (sun shown in dark mode).
-function applyThemeIcon(dark){
-  var ic=document.getElementById('theme-icon'); if(!ic) return;
-  var moon=ic.querySelector('[data-moon]'), sun=ic.querySelector('[data-sun]');
-  if(moon) moon.classList.toggle('hidden', dark);
-  if(sun) sun.classList.toggle('hidden', !dark);
-}
 function toggleTheme(){
   var d=document.documentElement;
   var dark=d.classList.toggle('dark');
   localStorage.setItem('theme', dark?'dark':'light');
-  applyThemeIcon(dark);
 }
-(function(){applyThemeIcon(document.documentElement.classList.contains('dark'));})();
+// Confirm gates are delegated so rows inserted later (htmx, live lists) are
+// covered too. Capture phase + stopImmediatePropagation: nothing else, htmx
+// included, may act on the submit before the user agreed.
+(function(){
+  var armed = new WeakSet();
+  function send(f, submitter){
+    // A live refresh may have removed the row while the modal was open; the user
+    // confirmed exactly this form, and a detached form cannot submit.
+    if (!f.isConnected) { f.hidden = true; document.body.appendChild(f); }
+    armed.add(f);
+    // submit fires synchronously, so a failed validation leaves nothing armed.
+    try { f.requestSubmit(submitter && submitter.form === f ? submitter : undefined); }
+    finally { armed.delete(f); }
+  }
+  document.addEventListener('submit', function(e){
+    var f = e.target, ask;
+    if (armed.has(f)) return;
+    if (f.hasAttribute('data-confirm-type')) {
+      ask = function(){
+        return window.hpgConfirmTyped(f.dataset.confirm, f.dataset.confirmType).then(function(ok){
+          if (!ok) window.hpgToast(document.body.dataset.uiConfirmMismatch, 'warn');
+          return ok;
+        });
+      };
+    } else if (f.hasAttribute('data-confirm')) {
+      ask = function(){ return window.hpgConfirm(f.dataset.confirm); };
+    } else if (f.hasAttribute('data-confirm-bulk')) {
+      ask = function(){
+        var n = f.querySelectorAll('input[name=ids]:checked').length;
+        if (n === 0) { window.hpgToast(document.body.dataset.uiSelectRow, 'warn'); return Promise.resolve(false); }
+        var sel = f.querySelector('select[name=action]');
+        var a = sel ? sel.value : '';
+        return window.hpgConfirm(a === 'delete' ? 'Delete '+n+' host(s)? This cannot be undone.' : a+' '+n+' host(s)?');
+      };
+    } else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var submitter = e.submitter;
+    ask().then(function(ok){ if (ok) send(f, submitter); });
+  }, true);
+  // button[data-confirm]: gate a single submit button (e.g. a formaction=
+  // delete alongside a plain Save) without confirming the whole form.
+  // requestSubmit fires no click, so this gate needs no armed flag.
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('button[type=submit][data-confirm]');
+    if (!b || !b.form) return;
+    var f = b.form;
+    e.preventDefault();
+    window.hpgConfirm(b.dataset.confirm).then(function(ok){ if (ok) send(f, b); });
+  }, true);
+  // Capture phase: page scripts that count checked rows must see the final state.
+  // Rows hidden by a filter or a collapsed group are never selected.
+  document.addEventListener('change', function(e){
+    var c = e.target;
+    if (!c.matches || !c.matches('[data-check-all]')) return;
+    document.querySelectorAll('input[name="'+CSS.escape(c.dataset.checkAll)+'"]').forEach(function(i){
+      i.checked = c.checked && !i.disabled && !i.closest('[hidden]');
+    });
+  }, true);
+})();
 // Unified handler bindings. CSP forbids inline onclick=/onsubmit=, so
 // templates declare intent via data-* attributes and we wire the
 // addEventListener here in a nonced block.
@@ -569,100 +332,19 @@ document.addEventListener('DOMContentLoaded', function(){
   document.querySelectorAll('[data-theme-toggle]').forEach(function(el){
     el.addEventListener('click', toggleTheme);
   });
-  // Palette switcher: toggle menu; on pick persist to localStorage + apply instantly (server cookie set via the link nav).
-  (function(){
-    var menu = document.querySelector('[data-palette-menu]');
-    if (!menu) return;
-    var btn = menu.querySelector('[data-palette-toggle]');
-    var list = menu.querySelector('[data-palette-list]');
-    function setOpen(open){ list.classList.toggle('hidden', !open); btn.setAttribute('aria-expanded', open?'true':'false'); }
-    btn.addEventListener('click', function(e){ e.stopPropagation(); setOpen(list.classList.contains('hidden')); });
-    document.addEventListener('click', function(e){ if (!menu.contains(e.target)) setOpen(false); });
-    menu.querySelectorAll('[data-palette-pick]').forEach(function(a){
-      a.addEventListener('click', function(){
-        var slug = a.dataset.palettePick;
-        try { localStorage.setItem('ui_theme', slug); } catch(e){}
-        document.documentElement.dataset.theme = slug;
-      });
-    });
-  })();
-  // Mobile nav drawer: data-nav-toggle opens, data-nav-close (backdrop) closes.
-  var sidebar = document.getElementById('admin-sidebar');
-  var backdrop = document.getElementById('nav-backdrop');
-  function setNav(open){
-    if (!sidebar) return;
-    if (open){ sidebar.classList.remove('hidden'); sidebar.classList.add('flex'); backdrop.classList.remove('hidden'); }
-    else { sidebar.classList.add('hidden'); sidebar.classList.remove('flex'); backdrop.classList.add('hidden'); }
-  }
-  document.querySelectorAll('[data-nav-toggle]').forEach(function(b){ b.addEventListener('click', function(){ setNav(true); }); });
-  document.querySelectorAll('[data-nav-close]').forEach(function(b){ b.addEventListener('click', function(){ setNav(false); }); });
-  // data-confirm: gate submit on modal confirmation (replaces native confirm).
-  // Forms that also carry data-confirm-type use the typed-confirm gate instead.
-  document.querySelectorAll('form[data-confirm]:not([data-confirm-type])').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      window.hpgConfirm(f.dataset.confirm).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-      });
-    });
-  });
-  // button[data-confirm]: gate a single submit button (e.g. a formaction=
-  // delete alongside a plain Save) without confirming the whole form.
-  document.querySelectorAll('button[type=submit][data-confirm]').forEach(function(b){
-    var armed = false;
-    b.addEventListener('click', function(e){
-      if (armed) { armed = false; return; }
-      var f = b.form;
-      if (!f) return;
-      e.preventDefault();
-      window.hpgConfirm(b.dataset.confirm).then(function(ok){
-        if (ok) { armed = true; f.requestSubmit ? f.requestSubmit(b) : f.submit(); }
-      });
-    });
-  });
-  // data-confirm-type: high-risk action; user must type data-confirm-type
-  // (the resource name/keyword) exactly before the submit goes through.
-  document.querySelectorAll('form[data-confirm-type]').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      window.hpgConfirmTyped(f.dataset.confirm, f.dataset.confirmType).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-        else { window.hpgToast('Confirmation text did not match - cancelled.', 'warn'); }
-      });
-    });
-  });
-  document.querySelectorAll('[data-check-all]').forEach(function(c){
-    c.addEventListener('change', function(){
-      var name = c.dataset.checkAll;
-      document.querySelectorAll('input[name="'+name+'"]').forEach(function(i){ i.checked = c.checked; });
-    });
-  });
-  document.querySelectorAll('form[data-confirm-bulk]').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      var n = f.querySelectorAll('input[name=ids]:checked').length;
-      if (n === 0) { window.hpgToast('Select at least one row.', 'warn'); return; }
-      var sel = f.querySelector('select[name=action]');
-      var a = sel ? sel.value : '';
-      var msg = a === 'delete' ? 'Delete '+n+' host(s)? This cannot be undone.' : a+' '+n+' host(s)?';
-      window.hpgConfirm(msg).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-      });
-    });
-  });
   // Route htmx's confirm prompts through our nice modal instead of the
   // native confirm(). hx-confirm="..." sets e.detail.question.
   if (window.htmx) {
     document.body.addEventListener('htmx:confirm', function(e){
       if (!e.detail.question) return; // no hx-confirm -> proceed normally
       e.preventDefault();
-      window.hpgConfirm(e.detail.question).then(function(ok){ if (ok) e.detail.issueRequest(true); });
+      window.hpgConfirm(e.detail.question).then(function(ok){
+        if (!ok) return;
+        // htmx ignores detached elements; a live refresh may have replaced the row meanwhile.
+        var el = e.detail.elt;
+        if (!el.isConnected) { el.hidden = true; document.body.appendChild(el); }
+        e.detail.issueRequest(true);
+      });
     });
     document.body.addEventListener('htmx:responseError', function(){
       window.hpgToast('Action failed - reload and retry.', 'error');
@@ -674,7 +356,6 @@ document.addEventListener('DOMContentLoaded', function(){
   });
 });
 </script>
-<script nonce="{{.Data.CSPNonce}}">(function(){var K='hpg-ng';function L(){try{return JSON.parse(localStorage.getItem(K)||'{}')}catch{return{}}}function S(s){try{localStorage.setItem(K,JSON.stringify(s))}catch{}}var st=L();document.querySelectorAll('[data-nav-group]').forEach(function(w){var g=w.dataset.navGroup;var btn=w.querySelector('.nav-group-btn');var body=w.querySelector('.nav-group-body');var chev=btn&&btn.querySelector('.nav-chevron');if(!body)return;var open=st[g]!==false;if(!open){body.style.display='none';if(chev)chev.style.transform='rotate(-90deg)';}if(btn)btn.addEventListener('click',function(){open=!open;st[g]=open;S(st);body.style.display=open?'':'none';if(chev)chev.style.transform=open?'':'rotate(-90deg)';});});document.querySelectorAll('[data-greeting]').forEach(function(el){var h=new Date().getHours();el.textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening';});})();</script>
 </body>
 </html>
 {{end}}

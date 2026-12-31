@@ -54,6 +54,9 @@ type hostLogsData struct {
 	NextURL    string
 }
 
+// CountryOptions feeds the country filter dropdown.
+func (d hostLogsData) CountryOptions() []countryOption { return countryOptions(d.Filter.Country) }
+
 // PageURL builds the logs URL for a given page, preserving all active filters
 // and the sort order. Used by the pagination controls in the template.
 func (d hostLogsData) PageURL(page int) string {

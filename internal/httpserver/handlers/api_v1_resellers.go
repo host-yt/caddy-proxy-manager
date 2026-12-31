@@ -163,6 +163,10 @@ func (h *APIHandlers) ResellerCreate(w http.ResponseWriter, r *http.Request) {
 		BrandName: in.BrandName, SupportEmail: in.SupportEmail,
 	}, reseller.PolicyPatch{PlanID: in.ResellerPlanID, Overselling: in.Overselling, CanCreatePlans: in.CanCreatePlans},
 		in.OwnerEmail, in.Name, hash)
+	if errors.Is(err, reseller.ErrUnknownPackage) {
+		apiErr(w, http.StatusBadRequest, "unknown reseller_plan_id")
+		return
+	}
 	if errors.Is(err, reseller.ErrDuplicate) {
 		apiErr(w, http.StatusConflict, "slug or owner email already exists")
 		return
@@ -229,12 +233,27 @@ func (h *APIHandlers) ResellerUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.SupportEmail != nil {
 		rs.SupportEmail = strings.TrimSpace(*in.SupportEmail)
 	}
+	// Before any write: a bad id must not leave a half-applied update.
+	if in.ResellerPlanID != nil {
+		if err := h.Resellers.PackageExists(ctx, *in.ResellerPlanID); errors.Is(err, reseller.ErrUnknownPackage) {
+			apiErr(w, http.StatusBadRequest, "unknown reseller_plan_id")
+			return
+		} else if err != nil {
+			apiErr(w, http.StatusInternalServerError, "update failed")
+			return
+		}
+	}
 	if err := h.Resellers.Update(ctx, rs); err != nil {
 		apiErr(w, http.StatusInternalServerError, "update failed")
 		return
 	}
 	if in.ResellerPlanID != nil || in.Overselling != nil || in.CanCreatePlans != nil {
-		pol, _ := h.Resellers.PolicyFor(ctx, id)
+		// A swallowed read error would write zero values: no package, unlimited.
+		pol, err := h.Resellers.PolicyFor(ctx, id)
+		if err != nil {
+			apiErr(w, http.StatusInternalServerError, "policy update failed")
+			return
+		}
 		if in.ResellerPlanID != nil {
 			pol.PlanID = *in.ResellerPlanID
 		}
@@ -432,6 +451,10 @@ func (h *APIHandlers) ResellerPlanUpdate(w http.ResponseWriter, r *http.Request)
 	if _, err := h.Resellers.PlanSave(r.Context(), p); err != nil {
 		if errors.Is(err, reseller.ErrDuplicate) {
 			apiErr(w, http.StatusConflict, "package name already exists")
+			return
+		}
+		if errors.Is(err, reseller.ErrNotFound) {
+			apiErr(w, http.StatusNotFound, "not found")
 			return
 		}
 		apiErr(w, http.StatusInternalServerError, "save failed")

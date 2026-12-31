@@ -29,6 +29,21 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- The SMS number can no longer be changed while SMS 2FA is on: turn it off
+  first, which asks for your password. Impersonating admins cannot save the
+  client account page.
+- Manual certificate import refuses expired certificates and ones that do not
+  cover the linked host, and stores certificate blocks only.
+- The access portal now sets `X-Forwarded-User` and `X-Forwarded-Email` for
+  the backend and removes client-supplied copies.
+- mTLS path rules call the panel at the address each node can reach.
+
+- mTLS path rules also apply regardless of letter case and to the directory
+  itself; new rules must start with `/`.
+
+- Cloning a host now keeps its extra Basic Auth users, mTLS path rules and
+  path block rules. Check hosts cloned earlier.
+
 - The tunnel installer is not served when `APP_URL` holds characters a shell
   would interpret.
 - Without `INSTALL_TOKEN`, continuing past the **install wizard** welcome page
@@ -224,6 +239,94 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- SMTP, AI and branding settings save completely or not at all. A failed write
+  now reports an error.
+- Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.
+- Host export respects the group filter.
+- Access log retention deletes in batches and runs at startup, then hourly.
+- Webhooks retry after 1, 5 and 25 minutes and survive a brief database error.
+- The database pool alert counts only connections in use.
+- Sign-in, password reset and verification messages follow the chosen language.
+- UDP streams now reach their upstream over UDP. The generated node config
+  did not name the network, so the proxy dialed the upstream over TCP.
+- Automatic failover in an `active_active` node group no longer drops the down
+  node from the route: it gets the route back as soon as it returns.
+- A backend that stops answering in a pool of two or more is now skipped and
+  the request retried, including with sticky and hash policies. Such pools use
+  a 3s dial timeout and eject a backend for 10s after a connection error,
+  unless the route sets its own values.
+- Upstream weights now work by default on the lite profile and fresh `.env`
+  files, which silently fell back to plain round robin. Set
+  `WEIGHTED_LB_AVAILABLE=0` to keep the old behaviour.
+- A node added to an `active_active` group, or a group switched to that mode,
+  now receives the group's existing routes (within its route capacity).
+- A Caddy node restarted between two health probes gets its config back within
+  about 30 seconds instead of at the next 5-minute drift check.
+- DNS steering matches IPv6 addresses regardless of how they were typed.
+
+- TCP streams with several backends now retry another one, and unreachable
+  backends are taken out of rotation.
+- WireGuard over 443: the `.env` block and agent compose example now set
+  `HPG_WSTUNNEL_BIND_ADDR`. Without it Caddy could not reach wstunnel.
+- **`hpg-restore` printed MariaDB steps for SQLite backups.** It now follows the
+  dump's dialect, and `docs/DEPLOY.md` describes restoring a panel backup.
+- **Stopping the panel cut requests after 10 seconds.** The compose files now
+  set `stop_grace_period: 45s`; add it to a custom stack file. Backup jobs left
+  "running" by a restart are marked failed after two hours.
+- **Restored backups kept wrong timestamps.** On SQLite every date column came
+  back in a form SQLite cannot parse or compare; on MariaDB `TIMESTAMP` values
+  moved when the dump was replayed from a session outside UTC. Archives made
+  before this fix still carry the problem: take a new backup after upgrading.
+
+- API: repeating a reseller, policy, plan or node pool update with unchanged
+  values no longer fails on MySQL (Terraform apply did this).
+- API: an unknown `reseller_plan_id` is rejected instead of leaving the
+  reseller without limits, and updating a missing reseller package returns 404.
+- API: duplicate names and in-use deletes return 409 on SQLite.
+- FOSSBilling: a retried client order with the same `external_ref` returns the
+  existing client.
+- Nodes with thousands of hosts receive their configuration again: a build for
+  10000 hosts took minutes and missed every push deadline, and now takes about a
+  second. Slow configuration writes are no longer reported as failed after 10
+  seconds.
+- The install wizard no longer interrupts database migrations after 10 seconds.
+  On a slow disk that left a half-migrated database that no retry could finish.
+- A login flood no longer makes admin pages slow or takes a healthy panel out of
+  rotation through `/readyz`.
+- The host list, dashboard and node pages stay fast as traffic history
+  grows; the host list used to come back empty. The first start after
+  the upgrade builds an index on `log_rollups`, which can take a few minutes on
+  a large history.
+- The user list is split into pages.
+- The country lookup cache no longer grows with every visitor address.
+- Support users land on the infrastructure map after sign-in instead of a 403
+  page, can open the WAF events they were already allowed to read, and can
+  manage their own account, 2FA, passkeys and linked sign-ins.
+- Menus and pages no longer show resellers, client-scoped admins and support
+  links or buttons that end in a 403.
+- **WAF events** opens from the menu for unrestricted admins and support.
+- The clients CSV export works on SQLite.
+- Resellers and client-scoped admins can save client filters.
+- Panel errors show a page with a way back instead of a line of plain text.
+- Opening the panel root of another role redirects to your own start page.
+- Result messages on **Settings** sections (instances, SSO jump, mTLS, custom
+  fields) are shown again.
+- List filters, sorting and paging survive row and bulk actions.
+- The client portal remembers the chosen palette after a reload.
+- **Settings in `.env` that the compose files did not name never reached the
+  panel**, among them `REQUIRE_ADMIN_2FA`, `AUDIT_SIEM_WEBHOOK`, `CAPTCHA_*`,
+  `EXTERNAL_UPSTREAM_ALLOWLIST`, `CADDY_ACME_STAGING`, `APP_INTERNAL_HOST` and
+  `ALERT_*`. All stacks now pass them. `.env.example` no longer lists variables
+  that nothing reads (SMTP, OIDC and others are set in the panel).
+- ACME email and staging saved in the panel survive a restart.
+- The node join script checks for Docker Compose v2, a running Docker daemon
+  and free ports 80/443 before it uses the join token. Joined nodes run the
+  edge image and start Docker after `wg0` at boot.
+- The documented `app_data` backup command used a volume name that does not
+  exist by default and archived an empty volume.
+- Container logs are rotated, and the panel and databases get enough time to
+  stop. Optional memory limits: `APP_MEM_LIMIT` and others in `.env`.
+- Caddy starts when `CADDY_ACME_EMAIL` is not set.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
@@ -322,6 +425,20 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- The certificate alert now also fires when a served certificate is close to
+  expiry and has not been renewed.
+- **Redesigned lists** in the admin panel and client portal: hosts are grouped
+  by domain, lists filter while you type, dropdowns are searchable, countries
+  show flags, and the tables fit phone screens better.
+- A plain UDP stream (match mode Any) can listen on 80 or 443, for example to
+  carry WireGuard through networks that only allow web ports. Only a super
+  admin can put a stream there. Existing
+  installs must add `"80:80/udp"` to the Caddy service's `ports` to use 80/udp.
+- A host proxied by Cloudflare (orange cloud) no longer stays in pending DNS:
+  if its ownership is already proven it goes live and is marked "Behind
+  Cloudflare", with SSL mode and client IP advice. Unreviewed legacy domain
+  claims (`review_required=1`) stay held. The badge refreshes only when the DNS
+  check runs again.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is
@@ -365,6 +482,12 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 #### Before starting the upgraded panel
 
+- **Review `.env` before using the new compose files.** Values that were
+  ignored so far take effect, for example `REQUIRE_ADMIN_2FA=1`,
+  `CADDY_ACME_STAGING=true` or `ENABLE_AUTO_FAILOVER=1`. Compare with
+  `docker compose -f deploy/docker-compose.yml --env-file .env config app`.
+- **Check your `app_data` backups** if you followed the old backup command:
+  list the archive with `tar tzf` and make sure it is not empty.
 - **Run the candidate image's `/app/server doctor` against the installed
   database.** Doctor reads database settings from the environment independently
   of the wizard's saved configuration. Verify the database and migration

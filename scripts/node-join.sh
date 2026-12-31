@@ -109,6 +109,32 @@ if [[ -e "$conf" || -L "$conf" ]] || wg show wg0 >/dev/null 2>&1; then
   die "wg0 already exists - resolve the existing WireGuard installation before joining"
 fi
 
+# The distro docker.io package does not ship the compose plugin this script
+# needs. Everything that can fail is checked here, before the one-shot token is
+# spent and wg0 exists - after that a re-run is refused.
+if ! docker compose version >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    log "Installing the docker compose plugin via apt-get"
+    export DEBIAN_FRONTEND=noninteractive
+    [[ "$need_apt" -eq 1 ]] || apt-get update -qq
+    for pkg in docker-compose-v2 docker-compose-plugin docker-compose; do
+      # Older distros call the incompatible v1 tool "docker-compose".
+      cand=$(apt-cache policy "$pkg" 2>/dev/null | awk '$1 == "Candidate:" {print $2; exit}' || true)
+      cand=${cand#*:}
+      [[ "$cand" =~ ^([2-9]|[1-9][0-9]+)\. ]] || continue
+      apt-get install -y -qq "$pkg" || true
+      if docker compose version >/dev/null 2>&1; then break; fi
+    done
+  fi
+  docker compose version >/dev/null 2>&1 \
+    || die "docker compose v2 is missing and this distro does not package it. Install it (https://docs.docker.com/compose/install/linux/) and re-run - the join token was not used."
+fi
+docker info >/dev/null 2>&1 \
+  || die "the docker daemon is not running. Start it (systemctl start docker) and re-run - the join token was not used."
+if command -v ss >/dev/null 2>&1 && [[ -n "$(ss -Hltn '( sport = :80 or sport = :443 )')" ]]; then
+  die "port 80 or 443 is already in use on this host (ss -ltnp). Free it and re-run - the join token was not used."
+fi
+
 # 2. Request bootstrap payload from the manager --------------------------
 log "Asking $MANAGER to register this node"
 # Token via the environment, not --arg: /proc/<pid>/environ is owner-only, argv is not.
@@ -210,26 +236,76 @@ if [[ -n "$fingerprint" && "$fingerprint" != "$installed_fingerprint" ]]; then
 fi
 
 # 4. Write Caddy compose + Caddyfile -------------------------------------
-mkdir -p "$INSTALL_DIR/admin"
+mkdir -p "$INSTALL_DIR"/{admin,caddy-logs,geoip,agent-state}
+
+# Caddy publishes a port on the WG address. If docker starts before wg0 at
+# boot that bind fails and the container, with 80/443, stays down.
+if [[ -d /etc/systemd/system ]]; then
+  log "Ordering docker after wg0 at boot"
+  mkdir -p /etc/systemd/system/docker.service.d
+  (umask 022; cat > /etc/systemd/system/docker.service.d/hpg-wg0.conf <<EOF
+[Unit]
+Wants=wg-quick@wg0.service
+After=wg-quick@wg0.service
+EOF
+  )
+  systemctl daemon-reload || warn "systemctl daemon-reload failed - run it before the next reboot"
+fi
+
+# Caddy reaches the host-side wstunnel server through its own bridge gateway,
+# so that address must be known. Same subnet as deploy/remote-node/.
+subnets=$(docker network ls -q | xargs -r docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null || true)
+extra_hosts=""
+networks=""
+if grep -qE '(^|[[:space:]])172\.18\.' <<<"$subnets"; then
+  warn "172.18.0.0/16 is used by another docker network - WSS tunnel transport will not work on this node"
+else
+  extra_hosts='    extra_hosts:
+      - "host.docker.internal:172.18.0.1"'
+  networks='networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16
+          gateway: 172.18.0.1'
+fi
 
 log "Writing $INSTALL_DIR/docker-compose.yml"
 cat > "$INSTALL_DIR/docker-compose.yml" <<EOF
 services:
   caddy:
-    image: caddy:2.11.9
+    # The edge build: the stock image has no WAF, cache, stream, rate-limit or
+    # GeoIP modules, so routes using them do not work there.
+    image: \${IMAGE_CADDY:-ghcr.io/host-yt/caddy-proxy-manager-edge:1.19.2}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:2019/config/ || curl -fsS --max-time 5 -o /dev/null --unix-socket ${INSTALL_DIR}/admin/caddy-admin.sock http://localhost/config/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     ports:
       # SEC-002: Caddy's admin API authenticates nothing, so whoever can route
       # to this address owns the node. Published on the WG address for the
       # legacy direct path; see the migration steps this script prints.
       - "${admin_listen}:2019"
       - "80:80"
+      - "80:80/udp"
       - "443:443"
       - "443:443/udp"
+${extra_hosts}
     volumes:
       - ./Caddyfile.bootstrap:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+      # Shared with the node-agent: it forwards the logs and syncs the GeoIP DB.
+      - ${INSTALL_DIR}/caddy-logs:/var/log/caddy
+      - ${INSTALL_DIR}/geoip:/data/geoip:ro
       # Shared with the node-agent: where Caddy puts its admin socket once
       # HPG_CADDY_ADMIN_LISTEN below is switched to the socket form.
       - ${INSTALL_DIR}/admin:${INSTALL_DIR}/admin
@@ -242,6 +318,7 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+${networks}
 EOF
 
 log "Writing $INSTALL_DIR/Caddyfile.bootstrap"
@@ -251,7 +328,7 @@ log "Writing $INSTALL_DIR/Caddyfile.bootstrap"
 cat > "$INSTALL_DIR/Caddyfile.bootstrap" <<EOF
 {
 	admin {\$HPG_CADDY_ADMIN_LISTEN:0.0.0.0:2019}
-	email ${acme_email}
+${acme_email:+	email ${acme_email}}
 	on_demand_tls {
 		ask ${ask_url}
 	}
@@ -264,7 +341,8 @@ EOF
 
 # 5. Start Caddy ---------------------------------------------------------
 log "Starting Caddy container"
-docker compose -f "$INSTALL_DIR/docker-compose.yml" up -d
+docker compose -f "$INSTALL_DIR/docker-compose.yml" up -d \
+  || die "Caddy did not start. The node is registered and wg0 is up, so do not join again: fix the error above and run: docker compose -f $INSTALL_DIR/docker-compose.yml up -d"
 
 # 6. Final instructions --------------------------------------------------
 echo

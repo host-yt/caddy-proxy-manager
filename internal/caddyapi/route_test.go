@@ -195,8 +195,13 @@ func TestBuildRouteLoadBalancing(t *testing.T) {
 		t.Errorf("query policy must emit key\nfull: %s", s)
 	}
 
-	// No policy => no load_balancing key.
-	if s := mustJSON(base); strings.Contains(s, "load_balancing") {
+	// No policy => no load_balancing key, unless a pool needs retries.
+	if s := mustJSON(base); !strings.Contains(s, `"selection_policy":{"policy":"random"}`) {
+		t.Errorf("pool without a policy must still retry\nfull: %s", s)
+	}
+	single := base
+	single.Upstreams = base.Upstreams[:1]
+	if s := mustJSON(single); strings.Contains(s, "load_balancing") {
 		t.Errorf("no policy must omit load_balancing\nfull: %s", s)
 	}
 	// Configurable retry timing: whole-second value collapses to "Xs" form.
@@ -768,7 +773,7 @@ func TestBuildNodeConfigKeepsAccessLogRotationsUncompressed(t *testing.T) {
 	cfg := BuildNodeConfig(nil, NodeSettings{AccessLogURL: "https://panel.example/internal/access-log"})
 	logs := cfg["logging"].(map[string]any)["logs"].(map[string]any)
 	writer := logs["hpg_access"].(map[string]any)["writer"].(map[string]any)
-	if writer["roll"] != true || writer["roll_compress"] != false {
+	if writer["roll"] != true || writer["roll_gzip"] != false {
 		t.Fatalf("expected uncompressed access log rotations, got %v", writer)
 	}
 }

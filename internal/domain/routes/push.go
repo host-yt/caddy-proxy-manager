@@ -358,7 +358,7 @@ func (s *Service) ReconcileDrift(ctx context.Context) {
 				return
 			}
 			client := s.NodeClient(ctx, n.id, n.apiURL)
-			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			actual, err := s.actualNodeManifestHash(probeCtx, client)
 			cancel()
 			if err != nil {
@@ -509,6 +509,15 @@ func (np *nodePush) render(built []caddyapi.Route) map[string]any {
 // A failed node-wide read says nothing about the route being revalidated.
 var errSnapshotRead = errors.New("node snapshot read failed")
 
+// askURLFor picks the panel address a node can call back to.
+func (s *Service) askURLFor(apiURL, meshIP string) string {
+	// Manually registered nodes can have a remote admin URL without a mesh IP.
+	if s.RemoteAskURL != "" && (meshIP != "" || security.RemoteNodeAdminURL(apiURL)) {
+		return s.RemoteAskURL
+	}
+	return s.AskURL
+}
+
 // buildNodePush renders the full Caddy config for a node from DB. Read-only;
 // holds no lock.
 func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, error) {
@@ -617,11 +626,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 	}
 	mtlsFailOpen := s.loadMTLSFailOpen(ctx)
 	trustCFIP := s.loadTrustCloudflareIP(ctx)
-	askURL := s.AskURL
-	// Manually registered nodes can have a remote admin URL without a mesh IP.
-	if s.RemoteAskURL != "" && (meshIP != "" || security.RemoteNodeAdminURL(apiURL)) {
-		askURL = s.RemoteAskURL
-	}
+	askURL := s.askURLFor(apiURL, meshIP)
 	settings := caddyapi.NodeSettings{
 		ACMEEmail:                s.ACMEEmail,
 		ACMEStaging:              s.ACMEStaging,
@@ -675,6 +680,10 @@ func (s *Service) logModuleGaps(nodeID int64, built []caddyapi.Route, st caddyap
 				s.Logger.Error("WAF module missing on node: blocking-mode route answers 503 until Coraza is back",
 					"node_id", nodeID, "route_id", r.ID)
 			}
+		}
+		if r.RateLimitEnabled && !st.RateLimitModuleAvailable {
+			s.Logger.Warn("rate limit module missing on node: route served WITHOUT its rate limit",
+				"node_id", nodeID, "route_id", r.ID)
 		}
 		mode := strings.ToLower(strings.TrimSpace(r.GeoMode))
 		if (mode == "allow" || mode == "deny") && !st.GeoModuleAvailable {
@@ -1304,7 +1313,9 @@ func (s *Service) actualNodeManifestHash(ctx context.Context, client *caddyapi.C
 	for _, path := range managedConfigPaths {
 		raw, err := client.GetRaw(ctx, "/config/"+path)
 		if err != nil {
-			if path == "apps/http/servers/srv0" {
+			// A failed read is not an absent app: taking it for one reports
+			// false drift and reloads a healthy node.
+			if path == "apps/http/servers/srv0" || !errors.Is(err, caddyapi.ErrPathAbsent) {
 				return "", err
 			}
 			continue

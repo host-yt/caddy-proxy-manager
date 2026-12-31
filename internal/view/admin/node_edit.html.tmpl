@@ -1,142 +1,149 @@
 {{define "node_edit"}}
-<div class="space-y-6 max-w-2xl">
-  <div>
-    <a href="/admin/nodes" class="t-caption hover:text-[rgb(var(--accent))] transition-colors">
-      <svg class="w-3 h-3 inline-block mr-1" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3L5 8l5 5"/></svg>
-      all nodes
-    </a>
-    <h2 class="t-h2 mt-1">Edit node: {{.Name}}</h2>
-    <p class="t-caption mt-0.5">{{.PublicHostname}}{{if .PublicIP}} &middot; {{.PublicIP}}{{end}}</p>
+<div class="r-stack">
+  <div class="r-page-head">
+    <div>
+      <h1 class="t-h1">Edit node: {{.Name}}</h1>
+      <p>{{.PublicHostname}}{{if .PublicIP}} &middot; {{.PublicIP}}{{end}}</p>
+    </div>
+    <div class="r-page-actions"><a href="/admin/nodes" class="r-btn-secondary">{{T $.Lang "nodeedit.all"}}</a></div>
   </div>
 
-  {{if .Error}}<p class="t-small" style="color:rgb(var(--danger))">{{.Error}}</p>{{end}}
+  {{if .Error}}<div class="r-callout r-callout-danger">{{.Error}}</div>{{end}}
 
-  <section class="r-card space-y-4">
-    <h3 class="t-eyebrow">Outbound IP inventory</h3>
-    <p class="t-caption">
-      List of source IPs available on this node's NICs. One IP per line. Used when a
-      route's egress mode is set to "fixed" (dropdown) or "random" (picked deterministically per route).
-      Leave empty if this node has only one egress IP.
-    </p>
+  <section class="r-section">
+    <div class="r-section-head">
+      <h2 class="t-h3">{{T $.Lang "nodeedit.outbound_title"}}</h2>
+      <p class="t-small">
+        {{T $.Lang "nodeedit.outbound_1"}}
+        {{T $.Lang "nodeedit.outbound_2"}}
+        {{T $.Lang "nodeedit.outbound_3"}}
+      </p>
+    </div>
+    <div class="space-y-4">
     <form method="POST" action="/admin/nodes/{{.NodeID}}/edit" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <div class="r-card space-y-4">
       <div>
-        <label class="t-caption font-medium block mb-1">Admin API URL</label>
+        <label class="r-label mb-1.5">{{T $.Lang "nodeedit.admin_api"}}</label>
         <input type="text" name="api_url" value="{{.APIURL}}"
           placeholder="http://10.66.0.2:2021"
-          class="r-input w-full font-mono text-xs">
-        <p class="t-caption mt-1">Where the panel reaches this node's Caddy admin API: the node-agent admin proxy
-          (<code>http://&lt;wg-ip&gt;:2021</code>), or <code>unix:///sockets/caddy-admin.sock</code> when Caddy's admin
-          endpoint is a socket shared with the panel through a volume. Leave unchanged if unsure - a wrong value stops
-          all config pushes to this node.</p>
+          class="r-input w-full font-mono t-small">
+        <p class="t-caption mt-1">{{T $.Lang "nodeedit.admin_1"}}
+          (<code>http://&lt;wg-ip&gt;:2021</code>){{T $.Lang "nodeedit.admin_2a"}} <code>unix:///sockets/caddy-admin.sock</code> {{T $.Lang "nodeedit.admin_2b"}}
+          {{T $.Lang "nodeedit.admin_3"}}
+          {{T $.Lang "nodeedit.admin_4"}}</p>
       </div>
       <div>
-        <label class="t-caption font-medium block mb-1">Outbound IPs</label>
+        <label class="r-label mb-1.5">{{T $.Lang "nodeedit.outbound_ips"}}</label>
         <textarea name="outbound_ips" rows="6"
           placeholder="203.0.113.1&#10;203.0.113.2&#10;2001:db8::1"
-          class="r-input w-full font-mono text-xs">{{.OutboundIPs}}</textarea>
-        <p class="t-caption mt-1">Bare IPv4 or IPv6 addresses only, one per line. Caddy rejects /load if an address is not on the NIC.</p>
+          class="r-input w-full font-mono t-small">{{.OutboundIPs}}</textarea>
+        <p class="t-caption mt-1">{{T $.Lang "nodeedit.ips_hint"}}</p>
       </div>
       <!-- Module capabilities: which custom Caddy modules are present on this node -->
-      <fieldset class="space-y-3 border-t border-[rgb(var(--border))] pt-4">
-        <legend class="t-eyebrow mb-2">Module capabilities</legend>
+      </div>
+
+      <div class="r-more-group">
+      <details class="r-more"{{if .ModulesDeclared}} open{{end}}>
+        <summary>{{T $.Lang "nodeedit.modules"}}</summary>
+        <div class="space-y-3">
         <input type="hidden" name="modules_form_version" value="1">
         <label class="flex items-center gap-2 cursor-pointer t-body">
-          <input type="checkbox" name="declare_modules" value="1" {{if .ModulesDeclared}}checked{{end}}
-            class="rounded accent-[rgb(var(--accent))]">
-          Override fleet defaults for this node
+          <input type="checkbox" name="declare_modules" value="1" {{if .ModulesDeclared}}checked{{end}}>
+          {{T $.Lang "nodeedit.override"}}
         </label>
-        <p class="t-caption -mt-1">Enable the override to save the module choices below. Confirm each installed module, including rate limiting for WSS tunnels. Leave the override off to inherit fleet settings for ordinary routes.</p>
+        <p class="t-caption -mt-1">{{T $.Lang "nodeedit.override_hint"}}</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label class="flex items-center gap-2 cursor-pointer t-body">
-            <input type="checkbox" name="has_waf" value="1" {{if .HasWAF}}checked{{end}}
-              class="rounded accent-[rgb(var(--accent))]">
+            <input type="checkbox" name="has_waf" value="1" {{if .HasWAF}}checked{{end}}>
             WAF (Coraza)
           </label>
           <label class="flex items-center gap-2 cursor-pointer t-body">
-            <input type="checkbox" name="has_l4" value="1" {{if .HasL4}}checked{{end}}
-              class="rounded accent-[rgb(var(--accent))]">
+            <input type="checkbox" name="has_l4" value="1" {{if .HasL4}}checked{{end}}>
             L4 Streams
           </label>
           <label class="flex items-center gap-2 cursor-pointer t-body">
-            <input type="checkbox" name="has_dns_module" value="1" {{if .HasDNSModule}}checked{{end}}
-              class="rounded accent-[rgb(var(--accent))]">
+            <input type="checkbox" name="has_dns_module" value="1" {{if .HasDNSModule}}checked{{end}}>
             DNS-01 (cert challenges)
           </label>
           <label class="flex items-center gap-2 cursor-pointer t-body">
-            <input type="checkbox" name="has_rate_limit" value="1" {{if .HasRateLimit}}checked{{end}}
-              class="rounded accent-[rgb(var(--accent))]">
-            Rate limit
+            <input type="checkbox" name="has_rate_limit" value="1" {{if .HasRateLimit}}checked{{end}}>
+            {{T $.Lang "nodeedit.rate_limit"}}
           </label>
           <label class="flex items-center gap-2 cursor-pointer t-body">
-            <input type="checkbox" name="has_geoip" value="1" {{if .HasGeoIP}}checked{{end}}
-              class="rounded accent-[rgb(var(--accent))]">
+            <input type="checkbox" name="has_geoip" value="1" {{if .HasGeoIP}}checked{{end}}>
             GeoIP
           </label>
         </div>
         <div class="pt-1">
-          <label class="t-caption font-medium block mb-1">Caddy version</label>
+          <label class="r-label mb-1.5">{{T $.Lang "nodeedit.caddy_version"}}</label>
           <input type="text" name="caddy_version" value="{{.CaddyVersion}}" placeholder="e.g. 2.8.4"
-            class="r-input w-48 font-mono text-xs">
+            class="r-input w-48 font-mono t-small">
         </div>
-      </fieldset>
+      </div>
+      </details>
 
       <!-- SEC-002: the panel authenticates itself to the node-agent admin proxy
            with a per-node key. This box is the migration window, not a setting. -->
-      <fieldset class="space-y-3 border-t border-[rgb(var(--border))] pt-4">
-        <legend class="t-eyebrow mb-2">Admin API transport</legend>
+      <details class="r-more"{{if .AllowUnauthAdmin}} open{{end}}>
+        <summary>{{T $.Lang "nodeedit.api_transport"}}</summary>
+        <div class="space-y-3">
         <label class="flex items-center gap-2 cursor-pointer t-body">
           <input type="checkbox" id="allow_unauth_admin" name="allow_unauthenticated_admin" value="1"
-            {{if .AllowUnauthAdmin}}checked{{end}}
-            class="rounded accent-[rgb(var(--accent))] transition-colors">
+            {{if .AllowUnauthAdmin}}checked{{end}}>
           Allow pushing to this node over an unauthenticated admin API (migration window)
         </label>
-        <p class="t-caption -mt-1">Leave this off unless you need direct pushes during migration. Issuing a key leaves the API URL unchanged. The panel clears the box when it uses the proxy URL with a decryptable key. See <a href="https://github.com/host-yt/caddy-proxy-manager/blob/main/docs/MULTI_NODE.md" target="_blank" rel="noopener" class="underline hover:no-underline transition-all">MULTI_NODE.md &sect;12</a>.</p>
-      </fieldset>
+        <p class="t-caption -mt-1">{{T $.Lang "nodeedit.transport_1"}} <a href="https://github.com/host-yt/caddy-proxy-manager/blob/main/docs/MULTI_NODE.md" target="_blank" rel="noopener" class="underline hover:no-underline transition-all">MULTI_NODE.md &sect;12</a>{{T $.Lang "nodeedit.transport_2"}}</p>
+      </div>
+      </details>
 
       <!-- Inbound PROXY protocol: node sits behind an L4 balancer (HAProxy etc.)
            that prepends a PROXY v1/v2 header so Caddy sees the real client IP. -->
-      <fieldset class="space-y-3 border-t border-[rgb(var(--border))] pt-4">
-        <legend class="t-eyebrow mb-2">Inbound PROXY protocol</legend>
+      <details class="r-more"{{if .ProxyProtocolIn}} open{{end}}>
+        <summary>{{T $.Lang "nodeedit.proxy_in"}}</summary>
+        <div class="space-y-3">
         <label class="flex items-center gap-2 cursor-pointer t-body">
-          <input type="checkbox" id="pp_in" name="proxy_protocol_in" value="1" {{if .ProxyProtocolIn}}checked{{end}}
-            class="rounded accent-[rgb(var(--accent))]">
+          <input type="checkbox" id="pp_in" name="proxy_protocol_in" value="1" {{if .ProxyProtocolIn}}checked{{end}}>
           Behind L4 load balancer (PROXY protocol)
         </label>
-        <p class="t-caption -mt-1">Enable when an L4 balancer or tunnel (e.g. HAProxy) sits in front of this node and sends a PROXY protocol header. Without this, geo-blocking, WAF, rate-limit and analytics see the balancer's IP instead of the real client.</p>
+        <p class="t-caption -mt-1">{{T $.Lang "nodeedit.proxy_hint"}}</p>
         <div id="pp_fields" class="space-y-3 {{if not .ProxyProtocolIn}}hidden{{end}}">
           <div>
-            <label class="t-caption font-medium block mb-1">Allow-list (CIDRs)</label>
+            <label class="r-label mb-1.5">{{T $.Lang "nodeedit.allow_list"}}</label>
             <textarea id="pp_allow" name="proxy_protocol_allow" rows="2"
-              placeholder="10.0.0.0/8, 203.0.113.5/32" class="r-input w-full font-mono text-xs">{{.ProxyProtocolAllow}}</textarea>
-            <p class="t-caption mt-1">Comma-separated. Only these peers are trusted to prepend a PROXY header. Leave empty to ignore PROXY headers (the connecting address is used).</p>
+              placeholder="10.0.0.0/8, 203.0.113.5/32" class="r-input w-full font-mono t-small">{{.ProxyProtocolAllow}}</textarea>
+            <p class="t-caption mt-1">{{T $.Lang "nodeedit.allow_hint"}}</p>
           </div>
           <!-- SECURITY: a PROXY header is an unauthenticated claim of client IP.
                Any peer allowed to speak it can spoof its source IP - always
                restrict this to the load balancer's own address in production. -->
-          <div id="pp_warning" class="hidden r-card bg-[rgb(var(--danger-weak),0.15)] ring-danger/30 t-caption text-danger">
+          <div id="pp_warning" class="hidden r-callout r-callout-danger">
             <div class="flex items-start gap-2">
-              <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-              <span>Accepting PROXY headers from any source allows client-IP spoofing - restrict to your LB address.</span>
+              {{icon "alert"}}
+              <span>{{T $.Lang "nodeedit.proxy_warn"}}</span>
             </div>
           </div>
           <div>
-            <label class="t-caption font-medium block mb-1">Header timeout (ms)</label>
+            <label class="r-label mb-1.5">{{T $.Lang "nodeedit.header_timeout"}}</label>
             <input type="number" name="proxy_protocol_timeout_ms" min="1" value="{{.ProxyProtocolTimeoutMs}}"
-              class="r-input w-32 font-mono text-xs">
-            <p class="t-caption mt-1">How long Caddy waits for the PROXY header before dropping the connection.</p>
+              class="r-input w-32 font-mono t-small">
+            <p class="t-caption mt-1">{{T $.Lang "nodeedit.timeout_hint"}}</p>
           </div>
         </div>
-      </fieldset>
+      </div>
+      </details>
 
-      <div class="flex items-center justify-end gap-3 pt-1">
-        <a href="/admin/nodes" class="r-btn-ghost cursor-pointer">Cancel</a>
-        <button type="submit" class="r-btn-primary cursor-pointer">Save</button>
+      </div>
+
+      <div class="r-savebar flex items-center justify-end gap-3">
+        <a href="/admin/nodes" class="r-btn-ghost">{{T $.Lang "common.cancel"}}</a>
+        <button type="submit" class="r-btn-primary">{{T $.Lang "common.save"}}</button>
       </div>
     </form>
+    </div>
   </section>
 </div>
-<script>
+<script nonce="{{.CSPNonce}}">
 (function(){
   var cb = document.getElementById('pp_in');
   var fields = document.getElementById('pp_fields');

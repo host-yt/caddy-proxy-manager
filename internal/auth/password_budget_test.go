@@ -12,7 +12,7 @@ func TestInteractivePasswordBudget(t *testing.T) {
 	if PanelPasswords.slots == PortalPasswords.slots {
 		t.Fatal("panel and portal share slots")
 	}
-	for procs, want := range map[int]int{1: 2, 6: 3, 256: 4} {
+	for procs, want := range map[int]int{1: 1, 4: 1, 8: 2, 256: 4} {
 		if got := cap(newPasswordPool(procs).slots); got != want {
 			t.Errorf("%d processors: %d slots, want %d", procs, got, want)
 		}

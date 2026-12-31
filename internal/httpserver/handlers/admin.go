@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/listparams"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
@@ -192,11 +194,51 @@ type baseAdminData struct {
 	// request from install_state so the layout shows only enabled modules.
 	Profile  string
 	Features deployment.Features
+	// Confined admins (reseller, client-scoped) reach only their own surface.
+	Confined bool
+	// Numbers next to menu entries; always 0 for confined admins.
+	FailedHosts  int
+	PendingNodes int
 	// SystemBanner is shown site-wide; empty means no banner.
 	SystemBanner          string
 	SystemBannerType      string // "info" | "warning" | "error"
 	SystemBannerLink      string // optional CTA URL
 	SystemBannerLinkLabel string // optional CTA label; defaults to "Learn more"
+}
+
+// Can reports whether the router lets this user open path. Templates use it so
+// a role is never shown a link that ends in a 403.
+func (d baseAdminData) Can(path string) bool {
+	path, _, _ = strings.Cut(path, "?")
+	return middleware.PanelPathVisible(d.Role, d.Confined, path)
+}
+
+// ReadOnly reports whether the user cannot change panel data.
+func (d baseAdminData) ReadOnly() bool { return d.Role == "support" }
+
+// visibleFeatures narrows the profile's modules to those the role can open.
+func (d baseAdminData) visibleFeatures(f deployment.Features) deployment.Features {
+	f.Hosts = f.Hosts && d.Can("/admin/hosts")
+	f.Streams = f.Streams && d.Can("/admin/streams")
+	f.Certs = f.Certs && d.Can("/admin/certs")
+	f.Map = f.Map && d.Can("/admin/map")
+	f.Nodes = f.Nodes && d.Can("/admin/nodes")
+	f.Tunnels = f.Tunnels && d.Can("/admin/tunnels")
+	f.Clients = f.Clients && d.Can("/admin/clients")
+	f.Plans = f.Plans && d.Can("/admin/plans")
+	f.Services = f.Services && d.Can("/admin/services")
+	f.Users = f.Users && d.Can("/admin/users")
+	f.Audit = f.Audit && d.Can("/admin/audit")
+	f.APITokens = f.APITokens && d.Can("/admin/api-keys")
+	f.WAF = f.WAF && d.Can("/admin/waf")
+	f.ExternalAllowlist = f.ExternalAllowlist && d.Can("/admin/settings/external-allowlist")
+	f.Stats = f.Stats && d.Can("/admin/stats")
+	f.Alerts = f.Alerts && d.Can("/admin/alerts")
+	f.Backups = f.Backups && d.Can("/admin/backups")
+	f.DNSProviders = f.DNSProviders && d.Can("/admin/settings/dns-providers")
+	f.NPMImport = f.NPMImport && d.Can("/admin/tools/npm-import")
+	f.Settings = f.Settings && d.Can("/admin/settings")
+	return f
 }
 
 // pageBreadcrumbs maps a page key to its breadcrumb trail (section + leaf).
@@ -259,6 +301,7 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		d.AdminName = greetingName(sess.Email)
 		d.Role = sess.Role
 		d.CSRF = sess.CSRFToken
+		d.Confined = middleware.ConfinedAdmin(sess)
 		// Reseller-admin sees their reseller's brand overlaid on global.
 		if sess.ResellerID > 0 {
 			d.Brand = LoadBrandingFor(r.Context(), h.DB(), sess.ResellerID)
@@ -275,7 +318,7 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		prof = deployment.Parse(h.State.Get().Profile)
 	}
 	d.Profile = string(prof)
-	d.Features = prof.Features()
+	d.Features = d.visibleFeatures(prof.Features())
 	// Load system announcement banner from DB.
 	if db := h.DB(); db != nil {
 		var text, btype, link, linkLabel string
@@ -285,6 +328,14 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		db.QueryRowContext(ctx2, "SELECT value FROM settings WHERE `key`=?", "system.banner_type").Scan(&btype)
 		db.QueryRowContext(ctx2, "SELECT value FROM settings WHERE `key`=?", "system.banner_link").Scan(&link)
 		db.QueryRowContext(ctx2, "SELECT value FROM settings WHERE `key`=?", "system.banner_link_label").Scan(&linkLabel)
+		if !d.Confined && d.Role != "support" {
+			if d.Features.Hosts {
+				_ = db.QueryRowContext(ctx2, "SELECT COUNT(*) FROM routes WHERE status='failed'").Scan(&d.FailedHosts)
+			}
+			if d.Features.Nodes {
+				_ = db.QueryRowContext(ctx2, "SELECT COUNT(*) FROM caddy_nodes WHERE approved_at IS NULL").Scan(&d.PendingNodes)
+			}
+		}
 		if strings.TrimSpace(text) != "" {
 			d.SystemBanner = strings.TrimSpace(text)
 			d.SystemBannerType = btype
@@ -334,6 +385,7 @@ func fillBreadcrumbs(page string, data any) any {
 	if bc := base.FieldByName("Breadcrumbs"); bc.IsValid() && bc.Len() > 0 {
 		return data // handler set its own trail; leave it
 	}
+	caller := baseAdminData{Role: base.FieldByName("Role").String(), Confined: base.FieldByName("Confined").Bool()}
 	crumbs, ok := pageBreadcrumbs[page]
 	if !ok {
 		// Unmapped page: single crumb from the page title.
@@ -343,10 +395,17 @@ func fillBreadcrumbs(page string, data any) any {
 		}
 		crumbs = []Crumb{{Label: title, URL: ""}}
 	}
+	visible := make([]Crumb, len(crumbs))
+	for i, c := range crumbs {
+		if c.URL != "" && !caller.Can(c.URL) {
+			c.URL = ""
+		}
+		visible[i] = c
+	}
 	// Addressable copy so the embedded field is settable.
 	cp := reflect.New(orig.Type()).Elem()
 	cp.Set(orig)
-	cp.FieldByName("baseAdminData").FieldByName("Breadcrumbs").Set(reflect.ValueOf(crumbs))
+	cp.FieldByName("baseAdminData").FieldByName("Breadcrumbs").Set(reflect.ValueOf(visible))
 	return cp.Interface()
 }
 
@@ -363,6 +422,43 @@ func (h *AdminHandlers) render(w http.ResponseWriter, page string, data any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+// maxKeptQuery bounds the filter query carried through a redirect.
+const maxKeptQuery = 1024
+
+// keepListQuery carries filters, sorting and paging across a form post that
+// returns to the page it was sent from. Keys set by path win.
+func keepListQuery(r *http.Request, path string) string {
+	if r.Method != http.MethodPost {
+		return path
+	}
+	ref, err := url.Parse(r.Referer())
+	if err != nil || ref.Host != r.Host || len(ref.RawQuery) > maxKeptQuery {
+		return path
+	}
+	base, rawQuery, _ := strings.Cut(path, "?")
+	if strings.TrimSuffix(ref.Path, "/") != base {
+		return path
+	}
+	own, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return path
+	}
+	kept := ref.Query()
+	for key := range kept {
+		// Messages, one-time reveals and open edit forms belong to one view.
+		if key == "flash" || key == "err" || key == "edit" || strings.HasPrefix(key, "show_") || own.Has(key) {
+			kept.Del(key)
+		}
+	}
+	if len(kept) == 0 {
+		return path
+	}
+	if rawQuery != "" {
+		return path + "&" + kept.Encode()
+	}
+	return base + "?" + kept.Encode()
+}
+
 func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errMsg string) {
 	u, err := url.Parse(path)
 	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(path, "/") ||
@@ -370,6 +466,10 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 		strings.Contains(u.Path, "\\") || strings.ContainsFunc(u.Path, unicode.IsControl) {
 		path = "/admin"
 	}
+	// A query placed after "#" never reaches the server, so the message would
+	// be lost.
+	path, fragment, hasFragment := strings.Cut(path, "#")
+	path = keepListQuery(r, path)
 	var parts []string
 	if flash != "" {
 		parts = append(parts, "flash="+escapeQuery(flash))
@@ -383,6 +483,9 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 			sep = "&"
 		}
 		path += sep + strings.Join(parts, "&")
+	}
+	if hasFragment {
+		path += "#" + fragment
 	}
 	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // The destination is restricted to local paths above.
 }
@@ -528,6 +631,7 @@ func (h *AdminHandlers) Dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.Attention, d.Truncated = h.dashboardAttention(ctx, db, sc)
+	d.Attention = slices.DeleteFunc(d.Attention, func(i AttentionItem) bool { return !d.Can(i.URL) })
 	if !sc.scoped {
 		d.RecentEvents = h.dashboardRecentEvents(ctx, db)
 		d.Traffic = h.dashboardTraffic(ctx, db)
@@ -753,16 +857,24 @@ func (h *AdminHandlers) dashboardRecentEvents(ctx context.Context, db *sql.DB) [
 	return out
 }
 
+// rollupsSince is a derived table with one row per route: its traffic in the
+// last n units. Summing before the joins lets the query read only the recent
+// part of idx_lr_bucket; joined from routes it walks each route's full history.
+func rollupsSince(n int, unit string) string {
+	return `(SELECT route_id, SUM(requests) AS requests, SUM(bytes_resp) AS bytes_resp
+		 FROM log_rollups WHERE bucket_start >= ` + store.DateSub(n, unit) + ` GROUP BY route_id)`
+}
+
 // dashboardTopRoutes returns the 5 busiest routes by request count in the last 24h.
 func (h *AdminHandlers) dashboardTopRoutes(ctx context.Context, db *sql.DB, sc dashScope) []dashTopRoute {
 	rc, ra := sc.cond("s.client_id")
 	rows, err := db.QueryContext(ctx,
-		`SELECT lr.route_id, r.domain, SUM(lr.requests) AS reqs
-		 FROM log_rollups lr JOIN routes r ON r.id = lr.route_id
+		`SELECT lr.route_id, r.domain, lr.requests
+		 FROM `+rollupsSince(24, "HOUR")+` lr
+		 JOIN routes r ON r.id = lr.route_id
 		 JOIN services s ON s.id = r.service_id
-		 WHERE lr.bucket_start >= `+store.DateSub(24, "HOUR")+rc+`
-		 GROUP BY lr.route_id, r.domain
-		 ORDER BY reqs DESC LIMIT 5`, ra...)
+		 WHERE 1=1`+rc+`
+		 ORDER BY lr.requests DESC LIMIT 5`, ra...)
 	if err != nil {
 		return nil
 	}
@@ -781,15 +893,16 @@ func (h *AdminHandlers) dashboardTopRoutes(ctx context.Context, db *sql.DB, sc d
 func (h *AdminHandlers) dashboardTopClients(ctx context.Context, db *sql.DB, sc dashScope) []dashTopClient {
 	rc, ra := sc.cond("s.client_id")
 	rows, err := db.QueryContext(ctx,
-		`SELECT s.client_id, COALESCE(c.display_name, u.full_name, u.email), SUM(lr.bytes_resp) AS bw
-		 FROM log_rollups lr
-		 JOIN routes r ON r.id = lr.route_id
-		 JOIN services s ON s.id = r.service_id
-		 JOIN clients c ON c.id = s.client_id
+		`SELECT t.client_id, COALESCE(c.display_name, u.full_name, u.email), t.bw
+		 FROM (SELECT s.client_id, SUM(lr.bytes_resp) AS bw
+		         FROM `+rollupsSince(7, "DAY")+` lr
+		         JOIN routes r ON r.id = lr.route_id
+		         JOIN services s ON s.id = r.service_id
+		        WHERE 1=1`+rc+`
+		        GROUP BY s.client_id) t
+		 JOIN clients c ON c.id = t.client_id
 		 JOIN users u ON u.id = c.user_id
-		 WHERE lr.bucket_start >= `+store.DateSub(7, "DAY")+rc+`
-		 GROUP BY s.client_id, c.display_name, u.email, u.full_name
-		 ORDER BY bw DESC LIMIT 5`, ra...)
+		 ORDER BY t.bw DESC LIMIT 5`, ra...)
 	if err != nil {
 		return nil
 	}
@@ -878,7 +991,7 @@ type nodesData struct {
 }
 
 func (h *AdminHandlers) Nodes(w http.ResponseWriter, r *http.Request) {
-	d := nodesData{baseAdminData: h.base(r, "Caddy nodes")}
+	d := nodesData{baseAdminData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.nodes"))}
 	if h.State != nil {
 		if st := h.State.Get(); st.App != nil {
 			d.AppURL = st.App.URL
@@ -3613,6 +3726,12 @@ type usersData struct {
 	ScopeTruncated      bool
 	Filter              string
 	Q                   string
+	Total               int
+	TotalPgs            int
+	Page                int
+	Size                int
+	PrevURL             string
+	NextURL             string
 	CanCreateSuperAdmin bool
 	CanManageScopes     bool
 }
@@ -3634,12 +3753,6 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
 	defer cancel()
 
-	// Collect ordered IDs in Go so the editor never receives a truncated GROUP_CONCAT.
-	q := `SELECT users.id, COALESCE(full_name,''), email, role, is_active, totp_enabled,
-	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
-	             acs.client_id,
-	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
-	      FROM users LEFT JOIN admin_client_scope acs ON acs.admin_user_id = users.id`
 	args := []any{}
 	var conds []string
 	if d.Filter != "" {
@@ -3651,14 +3764,42 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 		like := "%" + d.Q + "%"
 		args = append(args, like, like)
 	}
+	where := ""
 	if len(conds) > 0 {
-		q += " WHERE " + strings.Join(conds, " AND ")
+		where = " WHERE " + strings.Join(conds, " AND ")
 	}
-	q += " ORDER BY users.id, acs.client_id"
 	fail := func(err error) {
 		h.Logger.Error("load users and client scope", "err", err)
 		http.Error(w, "could not load users and client scope", http.StatusInternalServerError)
 	}
+	lp := listparams.Parse(r, nil, listparams.Defaults{Size: 50})
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users"+where, args...).Scan(&d.Total); err != nil {
+		fail(err)
+		return
+	}
+	// The last user of a page can be deleted while it is open.
+	d.TotalPgs = max(1, (d.Total+lp.Size-1)/lp.Size)
+	lp.Page = min(lp.Page, d.TotalPgs)
+	d.Page, d.Size = lp.Page, lp.Size
+	if lp.Page > 1 {
+		d.PrevURL = buildPageURL(r.URL.Query(), lp.Page-1)
+	}
+	if lp.Page < d.TotalPgs {
+		d.NextURL = buildPageURL(r.URL.Query(), lp.Page+1)
+	}
+
+	// Collect ordered IDs in Go so the editor never receives a truncated GROUP_CONCAT.
+	// The page is cut before the join, which yields one row per scoped client.
+	q := `SELECT users.id, COALESCE(full_name,''), email, role, is_active, totp_enabled,
+	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
+	             acs.client_id,
+	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
+	      FROM (SELECT id, full_name, email, role, is_active, totp_enabled, last_login_at,
+	                   is_restricted, reseller_id
+	              FROM users` + where + ` ORDER BY id LIMIT ? OFFSET ?) users
+	      LEFT JOIN admin_client_scope acs ON acs.admin_user_id = users.id
+	      ORDER BY users.id, acs.client_id`
+	args = append(args, lp.Size, lp.Offset())
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		fail(err)
@@ -4689,7 +4830,7 @@ type settingsData struct {
 }
 
 func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
-	d := settingsData{baseAdminData: h.base(r, "Settings")}
+	d := settingsData{baseAdminData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.settings"))}
 	if h.State != nil {
 		st := h.State.Get()
 		if st.App != nil {
@@ -4915,20 +5056,19 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 		"smtp.from_email": fromEmail,
 		"smtp.from_name":  fromName,
 	}
-	if err := h.saveSettings(ctx, db, pairs, false); err != nil {
-		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+sanitizeErr(err))
-		return
-	}
+	// Publish the server and its replacement password together to live senders.
+	var secret map[string]string
 	if password != "" {
 		ct, err := h.encryptSetting(password)
 		if err != nil {
 			redirectWithFlash(w, r, "/admin/settings", "", "encrypt failed")
 			return
 		}
-		if err := h.saveSettings(ctx, db, map[string]string{"smtp.password": ct}, true); err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "password save failed")
-			return
-		}
+		secret = map[string]string{"smtp.password": ct}
+	}
+	if err := saveSettingsTx(ctx, db, pairs, secret); err != nil {
+		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+sanitizeErr(err))
+		return
 	}
 	sess := middleware.SessionFromContext(r.Context())
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -6300,7 +6440,7 @@ func (h *AdminHandlers) NodesJoinToken(w http.ResponseWriter, r *http.Request) {
 	})
 	// Render the full page with the plaintext + one-liner. Never put it
 	// in the URL - would land in browser history and access logs.
-	d := nodesData{baseAdminData: h.base(r, "Caddy nodes")}
+	d := nodesData{baseAdminData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.nodes"))}
 	d.NewJoinToken = tk.Plain
 	d.NewJoinTTL = tk.ExpiresAt.Format(time.RFC3339)
 	d.AppURL = appURLFromInstallState(h.State)
@@ -6446,12 +6586,12 @@ func (h *AdminHandlers) populateNodesData(ctx context.Context, d *nodesData) {
 		        CASE WHEN n.wg_psk_enc IS NOT NULL THEN 'active'
 		             WHEN n.wg_psk_pending_enc IS NOT NULL THEN 'pending' ELSE '' END,
 		        COALESCE(n.allow_unauthenticated_admin,0),
-		        COALESCE((SELECT SUM(lr.bytes_resp)
-		                  FROM log_rollups lr
-		                  JOIN routes rr ON rr.id = lr.route_id
-		                  WHERE rr.caddy_node_id = n.id
-		                    AND lr.bucket_start >= `+store.DateSub(1, "DAY")+`), 0)
+		        COALESCE(bw.bytes_resp, 0)
 		 FROM caddy_nodes n JOIN node_groups g ON g.id = n.node_group_id
+		 LEFT JOIN (SELECT rr.caddy_node_id, SUM(lr.bytes_resp) AS bytes_resp
+		              FROM `+rollupsSince(1, "DAY")+` lr
+		              JOIN routes rr ON rr.id = lr.route_id
+		             GROUP BY rr.caddy_node_id) bw ON bw.caddy_node_id = n.id
 		 ORDER BY n.priority DESC, n.id ASC`)
 	if err == nil {
 		defer rows.Close()

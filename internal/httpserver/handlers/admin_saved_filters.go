@@ -122,7 +122,7 @@ func (h *AdminHandlers) SavedFilterSave(w http.ResponseWriter, r *http.Request) 
 	name := strings.TrimSpace(r.FormValue("filter_name"))
 	queryRaw := strings.TrimSpace(r.FormValue("query_json"))
 	if name == "" || queryRaw == "" {
-		http.Error(w, "name and query required", http.StatusBadRequest)
+		redirectWithFlash(w, r, savedFilterBack(viewKey), "", "Name and filter are required.")
 		return
 	}
 	// Validate it is parseable JSON so we don't store garbage.
@@ -141,7 +141,7 @@ func (h *AdminHandlers) SavedFilterSave(w http.ResponseWriter, r *http.Request) 
 		`SELECT COUNT(*) FROM saved_filters WHERE user_id=? AND view_key=?`,
 		sess.UserID, viewKey).Scan(&cnt)
 	if cnt >= 10 {
-		http.Error(w, "saved filter limit reached (10 per view)", http.StatusBadRequest)
+		redirectWithFlash(w, r, savedFilterBack(viewKey), "", "Saved filter limit reached (10 per view).")
 		return
 	}
 
@@ -150,11 +150,10 @@ func (h *AdminHandlers) SavedFilterSave(w http.ResponseWriter, r *http.Request) 
 		sess.UserID, viewKey, name, queryRaw)
 	if err != nil {
 		h.Logger.Error("save filter insert", "err", err)
-		http.Error(w, "insert failed", http.StatusInternalServerError)
+		redirectWithFlash(w, r, savedFilterBack(viewKey), "", "Filter could not be saved.")
 		return
 	}
-	back := savedFilterBack(viewKey)
-	http.Redirect(w, r, back+"?flash=Filter+saved.", http.StatusSeeOther)
+	redirectWithFlash(w, r, savedFilterBack(viewKey), "Filter saved.", "")
 }
 
 // SavedFilterDelete handles POST /admin/saved-filters/{view}/{id}/delete
@@ -179,9 +178,10 @@ func (h *AdminHandlers) SavedFilterDelete(w http.ResponseWriter, r *http.Request
 		id, sess.UserID, viewKey)
 	if err != nil {
 		h.Logger.Error("save filter delete", "err", err)
+		redirectWithFlash(w, r, savedFilterBack(viewKey), "", "Filter could not be removed.")
+		return
 	}
-	back := savedFilterBack(viewKey)
-	http.Redirect(w, r, back, http.StatusSeeOther)
+	redirectWithFlash(w, r, savedFilterBack(viewKey), "Filter removed.", "")
 }
 
 // isAllowedViewKey gates which views can have saved filters.

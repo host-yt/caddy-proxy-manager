@@ -28,6 +28,36 @@ var supported = map[string]bool{LangEN: true, LangPL: true}
 // Catalog: key → per-lang text. Missing key falls back to the key itself.
 var catalog = map[string]map[string]string{
 	LangEN: {
+		"login.expired":        "Your login form expired. Please try again.",
+		"login.required":       "Email and password are required.",
+		"login.long_email":     "Email too long.",
+		"login.busy":           "Sign-in is busy. Please try again.",
+		"login.disabled":       "Account is disabled.",
+		"login.sso":            "Password login disabled - use SSO.",
+		"login.session":        "Could not create session.",
+		"login.challenge":      "Could not start 2FA challenge.",
+		"portal.expired":       "Session expired. Please try again.",
+		"portal.denied":        "Your account is not authorized for this application.",
+		"err.db":               "Database not configured.",
+		"err.server":           "Server error.",
+		"err.unavailable":      "Service unavailable.",
+		"forgot.required":      "Email required.",
+		"forgot.unavailable":   "Server unavailable.",
+		"forgot.busy":          "Email delivery is busy. Please try again in 30 seconds.",
+		"forgot.sent":          "If that email exists, a reset link is on its way.",
+		"forgot.verify":        "If your account needs verification, check your email for a link.",
+		"reset.subject":        "Reset your Hostyt Proxy password",
+		"reset.required":       "All fields required.",
+		"reset.mismatch":       "Passwords do not match.",
+		"reset.short":          "Min 12 characters.",
+		"reset.invalid":        "Reset link invalid or expired.",
+		"reset.disabled":       "Password login is disabled. Use SSO or a passkey, or contact your administrator.",
+		"reset.done":           "Password updated. Passkeys and linked sign-ins were removed. Add them again in your account settings. Please sign in.",
+		"otp.subject":          "%s - your verification code: %s",
+		"otp.login_title":      "Sign-in verification code",
+		"otp.login_intro":      "Someone (hopefully you) is signing in to your account.",
+		"otp.setup_title":      "Email 2FA setup code",
+		"otp.setup_intro":      "To activate Email two-factor authentication, enter this code in the panel.",
 		"nav.dashboard":        "Dashboard",
 		"nav.routes":           "Routes",
 		"nav.services":         "Services",
@@ -46,6 +76,13 @@ var catalog = map[string]map[string]string{
 		"chat.thread_full":     "Conversation full. Start a new conversation.",
 		"chat.too_long":        "Messages are limited to 16 KiB.",
 		"nav.plans":            "Plans",
+		"streams.web_ports":    "80/443: only RDP (TCP), or UDP with match mode Any (super admin only).",
+		"streams.wg_hint":      "WireGuard: UDP on 443 or 80. Use a DNS-only (grey cloud) record and set PersistentKeepalive = 25. One server per port.",
+		"streams.reserved":     "Ports 80 and 443 belong to HTTP/HTTPS: only RDP (TCP) or a plain UDP stream can use them; 2019 is reserved for admin.",
+		"cf.badge":             "Behind Cloudflare",
+		"cf.ssl":               "Set Cloudflare SSL/TLS mode to Full (strict). Never use Flexible.",
+		"cf.trust_off":         "Cloudflare client IPs are not trusted, so rate limits and IP rules see Cloudflare addresses.",
+		"cf.trust_link":        "Open setting",
 		"nav.nodes":            "Caddy nodes",
 		"nav.users":            "Users",
 		"nav.api_keys":         "API keys",
@@ -78,6 +115,43 @@ var catalog = map[string]map[string]string{
 		"common.confirm":       "Confirm",
 	},
 	LangPL: {
+		"streams.web_ports":    "80/443: tylko RDP (TCP) albo UDP w trybie dopasowania Any (tylko super admin).",
+		"streams.wg_hint":      "WireGuard: UDP na 443 lub 80. Użyj rekordu DNS-only (szara chmurka) i ustaw PersistentKeepalive = 25. Jeden serwer na port.",
+		"streams.reserved":     "Porty 80 i 443 należą do HTTP/HTTPS: może z nich korzystać tylko RDP (TCP) albo zwykły strumień UDP; 2019 jest zarezerwowany dla admina.",
+		"cf.badge":             "Za Cloudflare",
+		"cf.ssl":               "Ustaw w Cloudflare tryb SSL/TLS Full (strict). Nigdy Flexible.",
+		"cf.trust_off":         "Adresy klientów z Cloudflare nie są zaufane, więc limity i reguły IP widzą adresy Cloudflare.",
+		"cf.trust_link":        "Otwórz ustawienie",
+		"login.expired":        "Formularz logowania wygasł. Spróbuj ponownie.",
+		"login.required":       "Podaj adres e-mail i hasło.",
+		"login.long_email":     "Adres e-mail jest za długi.",
+		"login.busy":           "Logowanie jest chwilowo niedostępne. Spróbuj ponownie.",
+		"login.disabled":       "Konto jest wyłączone.",
+		"login.sso":            "Logowanie hasłem jest wyłączone. Użyj SSO.",
+		"login.session":        "Nie udało się utworzyć sesji.",
+		"login.challenge":      "Nie udało się rozpocząć weryfikacji dwuetapowej.",
+		"portal.expired":       "Sesja wygasła. Spróbuj ponownie.",
+		"portal.denied":        "Twoje konto nie ma dostępu do tej aplikacji.",
+		"err.db":               "Baza danych nie jest skonfigurowana.",
+		"err.server":           "Błąd serwera.",
+		"err.unavailable":      "Usługa jest niedostępna.",
+		"forgot.required":      "Podaj adres e-mail.",
+		"forgot.unavailable":   "Serwer jest niedostępny.",
+		"forgot.busy":          "Wysyłka wiadomości jest chwilowo niedostępna. Spróbuj ponownie za 30 sekund.",
+		"forgot.sent":          "Jeśli istnieje konto z tym adresem e-mail, otrzymasz link do resetowania hasła.",
+		"forgot.verify":        "Jeśli Twoje konto wymaga weryfikacji, sprawdź pocztę i kliknij link w wiadomości.",
+		"reset.subject":        "Zresetuj hasło do Hostyt Proxy",
+		"reset.required":       "Wypełnij wszystkie pola.",
+		"reset.mismatch":       "Hasła nie są takie same.",
+		"reset.short":          "Hasło musi mieć co najmniej 12 znaków.",
+		"reset.invalid":        "Link do resetowania hasła jest nieprawidłowy lub wygasł.",
+		"reset.disabled":       "Logowanie hasłem jest wyłączone. Użyj SSO lub klucza dostępu albo skontaktuj się z administratorem.",
+		"reset.done":           "Hasło zostało zmienione. Usunięto klucze dostępu i powiązane metody logowania. Dodaj je ponownie w ustawieniach konta. Zaloguj się.",
+		"otp.subject":          "%s - Twój kod weryfikacyjny: %s",
+		"otp.login_title":      "Kod weryfikacyjny do logowania",
+		"otp.login_intro":      "Ktoś próbuje zalogować się na Twoje konto. Jeśli to nie Ty, nie udostępniaj nikomu tego kodu.",
+		"otp.setup_title":      "Kod do włączenia weryfikacji dwuetapowej przez e-mail",
+		"otp.setup_intro":      "Aby włączyć weryfikację dwuetapową przez e-mail, wpisz ten kod w panelu.",
 		"nav.dashboard":        "Pulpit",
 		"nav.routes":           "Trasy",
 		"nav.services":         "Usługi",
@@ -127,6 +201,20 @@ var catalog = map[string]map[string]string{
 		"common.delete":        "Usuń",
 		"common.confirm":       "Potwierdź",
 	},
+}
+
+// register merges an area's strings into the catalog. Call it from init() in
+// catalog_<area>.go. A duplicate key panics so two areas cannot silently
+// overwrite each other.
+func register(en, pl map[string]string) {
+	for lang, m := range map[string]map[string]string{LangEN: en, LangPL: pl} {
+		for k, v := range m {
+			if _, dup := catalog[lang][k]; dup {
+				panic("i18n: duplicate key " + lang + "/" + k)
+			}
+			catalog[lang][k] = v
+		}
+	}
 }
 
 // T translates `key` into the given language. Falls back to en, then key.
