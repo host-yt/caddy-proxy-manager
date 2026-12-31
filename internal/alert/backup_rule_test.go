@@ -80,13 +80,22 @@ func (f *backupFixture) wantLogged(step string, want int) {
 	}
 }
 
+// SQLite accepts broken UTF-8 that MariaDB would refuse in alert_log.
+func TestShorten(t *testing.T) {
+	for in, want := range map[string]string{"": "", " a\r\n\tb\x00 ": "a b", "x\xffy": "x?y", "żółw": "żół..."} {
+		if got := shorten(in, 3); got != want {
+			t.Errorf("shorten(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestBackupFailedAlertsOncePerJob(t *testing.T) {
 	eachAlertDB(t, func(t *testing.T, db *sql.DB) {
 		f := newBackupFixture(t, db)
 		f.ticks(2)
 		f.wantLogged("no jobs", 0)
 
-		id := f.job("scheduled", "failed", "upload:\r\n"+strings.Repeat("ż", 400)+"\xff", 1)
+		id := f.job("scheduled", "failed", "upload:\r\n"+strings.Repeat("ż", 400), 1)
 		got := f.firing()
 		if len(got) != 1 {
 			t.Fatalf("alerts = %+v", got)
@@ -113,6 +122,9 @@ func TestBackupFailedAlertsOncePerJob(t *testing.T) {
 
 		// Each kind is tracked separately.
 		f.job("verification", "failed", "sha256 mismatch", 0)
+		if got := f.firing(); len(got) != 2 || !strings.HasPrefix(got[1].Title, "Backup verification failed: ") {
+			t.Fatalf("verification alert = %+v", got)
+		}
 		f.ticks(3)
 		f.wantLogged("verification failure", 3)
 	})

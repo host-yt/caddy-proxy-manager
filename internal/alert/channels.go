@@ -39,6 +39,21 @@ const (
 	StatusNotConfigured = "not_configured"
 )
 
+// Fixed reasons in ChannelResult, which the panel translates. Any other reason
+// is the provider's own error text.
+const (
+	ReasonTimeout         = "timed out"
+	ReasonNoDatabase      = "database not connected"
+	ReasonNotQueued       = "could not be queued"
+	ReasonNoRecipient     = "no recipient"
+	ReasonNoSMTP          = "SMTP is not set up"
+	ReasonNoSMSGateway    = "SMS gateway is not set up"
+	ReasonInsecureGateway = "SMS gateway URL must use https://"
+	ReasonTokenUnreadable = "saved bot token cannot be decrypted"
+	ReasonNoToken         = "bot token is missing"
+	ReasonNoChat          = "chat ID is missing"
+)
+
 // ChannelResult is what happened to one alert on one channel. Reason is short
 // and carries no secrets.
 type ChannelResult struct {
@@ -126,7 +141,7 @@ func (e *Evaluator) fanout(ctx context.Context, db *sql.DB, cfg Config, a Alert)
 	done := make(chan outcome, len(senders))
 	results := make([]ChannelResult, len(senders))
 	for i, s := range senders {
-		results[i] = ChannelResult{Channel: s.channel, Status: StatusFailed, Reason: "timed out"}
+		results[i] = ChannelResult{Channel: s.channel, Status: StatusFailed, Reason: ReasonTimeout}
 		go func() {
 			status, reason := s.send()
 			done <- outcome{i, status, reason}
@@ -165,9 +180,9 @@ func (e *Evaluator) sendWebhooks(ctx context.Context, a Alert) (status, reason s
 	})
 	switch {
 	case errors.Is(err, webhook.ErrNoDatabase):
-		return StatusFailed, "database not connected"
+		return StatusFailed, ReasonNoDatabase
 	case err != nil:
-		return StatusFailed, "could not be queued"
+		return StatusFailed, ReasonNotQueued
 	case queued == 0:
 		return StatusNotConfigured, ""
 	}
@@ -180,13 +195,13 @@ func (e *Evaluator) sendEmail(ctx context.Context, db *sql.DB, cfg Config, a Ale
 	}
 	to := e.resolveAdminEmail(ctx, db, cfg)
 	if to == "" {
-		return StatusNotConfigured, "no recipient"
+		return StatusNotConfigured, ReasonNoRecipient
 	}
 	if !e.Mailer.Configured(ctx) {
 		if ctx.Err() != nil {
-			return StatusFailed, "timed out"
+			return StatusFailed, ReasonTimeout
 		}
-		return StatusNotConfigured, "SMTP is not set up"
+		return StatusNotConfigured, ReasonNoSMTP
 	}
 	if err := e.Mailer.Send(ctx, to, "[HPG Alert] "+a.Title, "alert", map[string]any{"Alert": a}); err != nil {
 		return StatusFailed, failReason(err, "")
@@ -203,11 +218,11 @@ func (e *Evaluator) sendSMS(ctx context.Context, cfg Config, a Alert) (status, r
 		return StatusFailed, failReason(err, "")
 	}
 	if gateway.IsZero() {
-		return StatusNotConfigured, "SMS gateway is not set up"
+		return StatusNotConfigured, ReasonNoSMSGateway
 	}
 	if err := e.SMS.Send(ctx, cfg.AdminPhone, "[HPG] "+a.Title+": "+a.Detail); err != nil {
 		if errors.Is(err, sms.ErrInsecureGateway) {
-			return StatusFailed, sms.ErrInsecureGateway.Error()
+			return StatusFailed, ReasonInsecureGateway
 		}
 		return StatusFailed, failReason(err, "")
 	}
@@ -217,13 +232,13 @@ func (e *Evaluator) sendSMS(ctx context.Context, cfg Config, a Alert) (status, r
 func (e *Evaluator) sendTelegramAlert(ctx context.Context, cfg Config, a Alert) (status, reason string) {
 	switch {
 	case cfg.telegramTokenUnreadable:
-		return StatusFailed, "saved bot token cannot be decrypted"
+		return StatusFailed, ReasonTokenUnreadable
 	case cfg.TelegramBotToken == "" && cfg.TelegramChatID == "":
 		return StatusNotConfigured, ""
 	case cfg.TelegramBotToken == "":
-		return StatusNotConfigured, "bot token is missing"
+		return StatusNotConfigured, ReasonNoToken
 	case cfg.TelegramChatID == "":
-		return StatusNotConfigured, "chat ID is missing"
+		return StatusNotConfigured, ReasonNoChat
 	}
 	if err := sendTelegram(ctx, cfg.TelegramBotToken, cfg.TelegramChatID, telegramText(a)); err != nil {
 		return StatusFailed, failReason(err, cfg.TelegramBotToken)
@@ -235,7 +250,7 @@ func (e *Evaluator) sendTelegramAlert(ctx context.Context, cfg Config, a Alert) 
 // and to show. URLs are dropped because gateways can carry a token in them.
 func failReason(err error, secret string) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "timed out"
+		return ReasonTimeout
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) {

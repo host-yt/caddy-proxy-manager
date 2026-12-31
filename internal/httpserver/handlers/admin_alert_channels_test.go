@@ -92,7 +92,7 @@ func TestAlertChannelsSaveChangeAndClear(t *testing.T) {
 		t.Errorf("missing phone field changed the value: %q", v)
 	}
 	var meta string
-	if err := db.QueryRow(`SELECT meta_json FROM audit_log WHERE action = 'admin.alert.channels.update' ORDER BY id DESC LIMIT 1`).Scan(&meta); err != nil {
+	if err := db.QueryRow(`SELECT meta FROM audit_log WHERE action = 'admin.alert.channels.update' ORDER BY id DESC LIMIT 1`).Scan(&meta); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(meta, alert.KeyAdminEmail) || !strings.Contains(meta, alert.KeyTelegramChatID) ||
@@ -222,5 +222,17 @@ func TestAlertTestReportsEachChannel(t *testing.T) {
 	if flash != "" || !strings.Contains(errMsg, "Telegram: failed (telegram: HTTP 401") || !strings.Contains(errMsg, "Webhooks: queued") ||
 		strings.Contains(errMsg, testBotToken) {
 		t.Errorf("failed channel: %q %q", flash, errMsg)
+	}
+}
+
+func TestAlertTestSummaryIsTranslated(t *testing.T) {
+	for reason := range alertReasonKeys {
+		msg, ok := alertTestSummary("pl", []alert.ChannelResult{{Channel: alert.ChannelEmail, Status: alert.StatusFailed, Reason: reason}})
+		if ok || strings.Contains(msg, reason) || strings.Contains(msg, "alch.") || !strings.Contains(msg, "błąd (") {
+			t.Errorf("%q: %q", reason, msg)
+		}
+	}
+	if msg, _ := alertTestSummary("pl", []alert.ChannelResult{{Channel: alert.ChannelSMS, Status: alert.StatusFailed, Reason: "HTTP 500"}}); !strings.Contains(msg, "(HTTP 500)") {
+		t.Errorf("provider error lost: %q", msg)
 	}
 }

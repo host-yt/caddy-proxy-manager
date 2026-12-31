@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strconv"
 
@@ -57,11 +56,15 @@ func backupFailed(ctx context.Context, db *sql.DB, log *slog.Logger) []Alert {
 		if errText = shorten(errText, maxBackupErrorRunes); errText == "" {
 			errText = "no error recorded"
 		}
+		title, action := "Backup failed: ", kind+" backup to "
+		if kind == "verification" {
+			title, action = "Backup verification failed: ", "check of the newest backup on "
+		}
 		out = append(out, Alert{
 			RuleID:   "backup_failed",
 			Severity: SeverityCritical,
-			Title:    "Backup failed: " + name,
-			Detail:   fmt.Sprintf("%s backup to %s failed: %s", kind, name, errText),
+			Title:    title + name,
+			Detail:   action + name + " failed: " + errText,
 			Labels: map[string]string{
 				"job_id":           strconv.FormatInt(id, 10),
 				"destination_id":   dest,

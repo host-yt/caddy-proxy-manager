@@ -213,6 +213,20 @@ func (h *AdminHandlers) AlertsTestFire(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, back, "", msg)
 }
 
+// alertReasonKeys translates the fixed reasons; provider errors are shown as is.
+var alertReasonKeys = map[string]string{
+	alert.ReasonTimeout:         "alch.why_timeout",
+	alert.ReasonNoDatabase:      "alch.why_no_db",
+	alert.ReasonNotQueued:       "alch.why_not_queued",
+	alert.ReasonNoRecipient:     "alch.why_no_recipient",
+	alert.ReasonNoSMTP:          "alch.why_no_smtp",
+	alert.ReasonNoSMSGateway:    "alch.why_no_sms_gateway",
+	alert.ReasonInsecureGateway: "alch.why_insecure_gateway",
+	alert.ReasonTokenUnreadable: "alch.why_token_unreadable",
+	alert.ReasonNoToken:         "alch.why_no_token",
+	alert.ReasonNoChat:          "alch.why_no_chat",
+}
+
 // alertTestSummary renders one line per result. ok is false when a channel
 // failed or none delivered.
 func alertTestSummary(lang string, results []alert.ChannelResult) (msg string, ok bool) {
@@ -220,8 +234,11 @@ func alertTestSummary(lang string, results []alert.ChannelResult) (msg string, o
 	delivered, failed := false, false
 	for _, res := range results {
 		part := i18n.T(lang, "alch.ch_"+res.Channel) + ": " + i18n.T(lang, "alch.res_"+res.Status)
-		if res.Reason != "" {
-			part += " (" + res.Reason + ")"
+		if reason := res.Reason; reason != "" {
+			if key, ok := alertReasonKeys[reason]; ok {
+				reason = i18n.T(lang, key)
+			}
+			part += " (" + reason + ")"
 		}
 		parts = append(parts, part)
 		delivered = delivered || res.Status == alert.StatusSent || res.Status == alert.StatusQueued

@@ -252,9 +252,10 @@ func TestUnreadableTokenKeepsOtherChannels(t *testing.T) {
 // A provider that ignores its context must not hold up the caller.
 func TestFanoutReturnsAtDeadline(t *testing.T) {
 	db := openAlertDB(t)
-	release := make(chan struct{})
+	entered, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	fakeTelegram(t, func(*http.Request) (*http.Response, error) {
+		close(entered)
 		<-release
 		return nil, errors.New("late")
 	})
@@ -265,6 +266,7 @@ func TestFanoutReturnsAtDeadline(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s", d)
 	}
+	<-entered // the sender has read the transport that cleanup restores
 	if got[ChannelTelegram].Status != StatusFailed || got[ChannelTelegram].Reason != "timed out" || got[ChannelSMS].Status != StatusNotConfigured {
 		t.Errorf("results = %+v", got)
 	}
