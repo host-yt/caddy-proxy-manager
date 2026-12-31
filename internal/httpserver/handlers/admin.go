@@ -40,6 +40,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/wgpeer"
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/listparams"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
@@ -753,16 +754,24 @@ func (h *AdminHandlers) dashboardRecentEvents(ctx context.Context, db *sql.DB) [
 	return out
 }
 
+// rollupsSince is a derived table with one row per route: its traffic in the
+// last n units. Summing before the joins lets the query read only the recent
+// part of idx_lr_bucket; joined from routes it walks each route's full history.
+func rollupsSince(n int, unit string) string {
+	return `(SELECT route_id, SUM(requests) AS requests, SUM(bytes_resp) AS bytes_resp
+		 FROM log_rollups WHERE bucket_start >= ` + store.DateSub(n, unit) + ` GROUP BY route_id)`
+}
+
 // dashboardTopRoutes returns the 5 busiest routes by request count in the last 24h.
 func (h *AdminHandlers) dashboardTopRoutes(ctx context.Context, db *sql.DB, sc dashScope) []dashTopRoute {
 	rc, ra := sc.cond("s.client_id")
 	rows, err := db.QueryContext(ctx,
-		`SELECT lr.route_id, r.domain, SUM(lr.requests) AS reqs
-		 FROM log_rollups lr JOIN routes r ON r.id = lr.route_id
+		`SELECT lr.route_id, r.domain, lr.requests
+		 FROM `+rollupsSince(24, "HOUR")+` lr
+		 JOIN routes r ON r.id = lr.route_id
 		 JOIN services s ON s.id = r.service_id
-		 WHERE lr.bucket_start >= `+store.DateSub(24, "HOUR")+rc+`
-		 GROUP BY lr.route_id, r.domain
-		 ORDER BY reqs DESC LIMIT 5`, ra...)
+		 WHERE 1=1`+rc+`
+		 ORDER BY lr.requests DESC LIMIT 5`, ra...)
 	if err != nil {
 		return nil
 	}
@@ -781,15 +790,16 @@ func (h *AdminHandlers) dashboardTopRoutes(ctx context.Context, db *sql.DB, sc d
 func (h *AdminHandlers) dashboardTopClients(ctx context.Context, db *sql.DB, sc dashScope) []dashTopClient {
 	rc, ra := sc.cond("s.client_id")
 	rows, err := db.QueryContext(ctx,
-		`SELECT s.client_id, COALESCE(c.display_name, u.full_name, u.email), SUM(lr.bytes_resp) AS bw
-		 FROM log_rollups lr
-		 JOIN routes r ON r.id = lr.route_id
-		 JOIN services s ON s.id = r.service_id
-		 JOIN clients c ON c.id = s.client_id
+		`SELECT t.client_id, COALESCE(c.display_name, u.full_name, u.email), t.bw
+		 FROM (SELECT s.client_id, SUM(lr.bytes_resp) AS bw
+		         FROM `+rollupsSince(7, "DAY")+` lr
+		         JOIN routes r ON r.id = lr.route_id
+		         JOIN services s ON s.id = r.service_id
+		        WHERE 1=1`+rc+`
+		        GROUP BY s.client_id) t
+		 JOIN clients c ON c.id = t.client_id
 		 JOIN users u ON u.id = c.user_id
-		 WHERE lr.bucket_start >= `+store.DateSub(7, "DAY")+rc+`
-		 GROUP BY s.client_id, c.display_name, u.email, u.full_name
-		 ORDER BY bw DESC LIMIT 5`, ra...)
+		 ORDER BY t.bw DESC LIMIT 5`, ra...)
 	if err != nil {
 		return nil
 	}
@@ -3613,6 +3623,12 @@ type usersData struct {
 	ScopeTruncated      bool
 	Filter              string
 	Q                   string
+	Total               int
+	TotalPgs            int
+	Page                int
+	Size                int
+	PrevURL             string
+	NextURL             string
 	CanCreateSuperAdmin bool
 	CanManageScopes     bool
 }
@@ -3634,12 +3650,6 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3_000_000_000)
 	defer cancel()
 
-	// Collect ordered IDs in Go so the editor never receives a truncated GROUP_CONCAT.
-	q := `SELECT users.id, COALESCE(full_name,''), email, role, is_active, totp_enabled,
-	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
-	             acs.client_id,
-	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
-	      FROM users LEFT JOIN admin_client_scope acs ON acs.admin_user_id = users.id`
 	args := []any{}
 	var conds []string
 	if d.Filter != "" {
@@ -3651,14 +3661,42 @@ func (h *AdminHandlers) UsersList(w http.ResponseWriter, r *http.Request) {
 		like := "%" + d.Q + "%"
 		args = append(args, like, like)
 	}
+	where := ""
 	if len(conds) > 0 {
-		q += " WHERE " + strings.Join(conds, " AND ")
+		where = " WHERE " + strings.Join(conds, " AND ")
 	}
-	q += " ORDER BY users.id, acs.client_id"
 	fail := func(err error) {
 		h.Logger.Error("load users and client scope", "err", err)
 		http.Error(w, "could not load users and client scope", http.StatusInternalServerError)
 	}
+	lp := listparams.Parse(r, nil, listparams.Defaults{Size: 50})
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users"+where, args...).Scan(&d.Total); err != nil {
+		fail(err)
+		return
+	}
+	// The last user of a page can be deleted while it is open.
+	d.TotalPgs = max(1, (d.Total+lp.Size-1)/lp.Size)
+	lp.Page = min(lp.Page, d.TotalPgs)
+	d.Page, d.Size = lp.Page, lp.Size
+	if lp.Page > 1 {
+		d.PrevURL = buildPageURL(r.URL.Query(), lp.Page-1)
+	}
+	if lp.Page < d.TotalPgs {
+		d.NextURL = buildPageURL(r.URL.Query(), lp.Page+1)
+	}
+
+	// Collect ordered IDs in Go so the editor never receives a truncated GROUP_CONCAT.
+	// The page is cut before the join, which yields one row per scoped client.
+	q := `SELECT users.id, COALESCE(full_name,''), email, role, is_active, totp_enabled,
+	             COALESCE(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i'), ''),
+	             acs.client_id,
+	             COALESCE(is_restricted,0), reseller_id IS NOT NULL
+	      FROM (SELECT id, full_name, email, role, is_active, totp_enabled, last_login_at,
+	                   is_restricted, reseller_id
+	              FROM users` + where + ` ORDER BY id LIMIT ? OFFSET ?) users
+	      LEFT JOIN admin_client_scope acs ON acs.admin_user_id = users.id
+	      ORDER BY users.id, acs.client_id`
+	args = append(args, lp.Size, lp.Offset())
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		fail(err)
@@ -6446,12 +6484,12 @@ func (h *AdminHandlers) populateNodesData(ctx context.Context, d *nodesData) {
 		        CASE WHEN n.wg_psk_enc IS NOT NULL THEN 'active'
 		             WHEN n.wg_psk_pending_enc IS NOT NULL THEN 'pending' ELSE '' END,
 		        COALESCE(n.allow_unauthenticated_admin,0),
-		        COALESCE((SELECT SUM(lr.bytes_resp)
-		                  FROM log_rollups lr
-		                  JOIN routes rr ON rr.id = lr.route_id
-		                  WHERE rr.caddy_node_id = n.id
-		                    AND lr.bucket_start >= `+store.DateSub(1, "DAY")+`), 0)
+		        COALESCE(bw.bytes_resp, 0)
 		 FROM caddy_nodes n JOIN node_groups g ON g.id = n.node_group_id
+		 LEFT JOIN (SELECT rr.caddy_node_id, SUM(lr.bytes_resp) AS bytes_resp
+		              FROM `+rollupsSince(1, "DAY")+` lr
+		              JOIN routes rr ON rr.id = lr.route_id
+		             GROUP BY rr.caddy_node_id) bw ON bw.caddy_node_id = n.id
 		 ORDER BY n.priority DESC, n.id ASC`)
 	if err == nil {
 		defer rows.Close()

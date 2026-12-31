@@ -258,15 +258,15 @@ func (h *AdminHandlers) Stats(w http.ResponseWriter, r *http.Request) {
 	// --- Top clients (ordered by 7d bandwidth desc) -------------------
 	crows, _ := db.QueryContext(ctx,
 		`SELECT c.id, COALESCE(NULLIF(c.display_name,""), u.email),
-		        (SELECT COUNT(*) FROM services s WHERE s.client_id = c.id),
-		        (SELECT COUNT(*) FROM routes r JOIN services s ON s.id=r.service_id WHERE s.client_id=c.id),
-		        (SELECT COUNT(*) FROM routes r JOIN services s ON s.id=r.service_id WHERE s.client_id=c.id AND r.status="active"),
-		        COALESCE((SELECT SUM(lr.bytes_resp) FROM log_rollups lr
-		                  JOIN routes r ON r.id=lr.route_id
-		                  JOIN services s ON s.id=r.service_id
-		                  WHERE s.client_id=c.id
-		                  AND lr.bucket_start >= (`+store.DateSub(7, "DAY")+`)), 0)
+		        COALESCE(t.services,0), COALESCE(t.routes,0), COALESCE(t.active,0), COALESCE(t.bw,0)
 		 FROM clients c JOIN users u ON u.id=c.user_id
+		 LEFT JOIN (SELECT s.client_id, COUNT(DISTINCT s.id) AS services, COUNT(r.id) AS routes,
+		                   SUM(CASE WHEN r.status='active' THEN 1 ELSE 0 END) AS active,
+		                   SUM(lr.bytes_resp) AS bw
+		              FROM services s
+		              LEFT JOIN routes r ON r.service_id=s.id
+		              LEFT JOIN `+rollupsSince(7, "DAY")+` lr ON lr.route_id=r.id
+		             GROUP BY s.client_id) t ON t.client_id=c.id
 		 ORDER BY 6 DESC, 4 DESC LIMIT 10`)
 	if crows != nil {
 		for crows.Next() {
@@ -314,7 +314,7 @@ func (h *AdminHandlers) Stats(w http.ResponseWriter, r *http.Request) {
 		        COUNT(DISTINCT r.id)
 		 FROM caddy_nodes n
 		 LEFT JOIN routes r ON r.caddy_node_id=n.id
-		 LEFT JOIN log_rollups lr ON lr.route_id=r.id AND lr.bucket_start >= (`+store.DateSub(7, "DAY")+`)
+		 LEFT JOIN `+rollupsSince(7, "DAY")+` lr ON lr.route_id=r.id
 		 GROUP BY n.id, n.name
 		 ORDER BY 3 DESC LIMIT 10`)
 	if ntrRows != nil {

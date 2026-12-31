@@ -54,7 +54,7 @@
         <p class="t-eyebrow">Accounts</p>
         <h2 class="t-h3 mt-0.5">Panel users</h2>
       </div>
-      <span class="r-pill r-pill-neutral">{{len .Users}} users</span>
+      <span class="r-pill r-pill-neutral">{{.Total}} users</span>
     </div>
     <div class="overflow-x-auto">
       <table class="r-table w-full text-sm">
@@ -153,6 +153,7 @@
       </table>
     </div>
   </section>
+  {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
 </div>
 
 <div id="usr-modal" class="fixed inset-0 z-50 hidden">
