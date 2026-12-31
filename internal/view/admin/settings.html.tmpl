@@ -1,7 +1,7 @@
 {{define "settings"}}
 <div class="space-y-4">
 
-  <div class="r-page-head"><div><h1 class="t-h1">Settings</h1><p>Changes save per section.</p></div></div>
+  <div class="r-page-head"><div><h1 class="sr-only">{{T .Lang "nav.settings"}}</h1><p>{{T .Lang "settings.per_section"}}</p></div></div>
 
   <div class="r-with-vnav">
   <nav class="r-vnav" aria-label="Settings">
@@ -30,12 +30,28 @@
     <button type="button" data-settings-tab="alerts" class="hpg-settings-tab r-segment-item">Alerts</button>
     <button type="button" data-settings-tab="geoip" class="hpg-settings-tab r-segment-item">GeoIP database</button>
     <span class="r-vnav-label">Developer</span>
-    <button type="button" data-settings-tab="apidocs" class="hpg-settings-tab r-segment-item">API docs</button>
     <button type="button" data-settings-tab="ai" class="hpg-settings-tab r-segment-item">AI assistant</button>
-    <button type="button" data-settings-tab="banner" class="hpg-settings-tab r-segment-item">Announcement</button>
     <button type="button" data-settings-tab="instances" class="hpg-settings-tab r-segment-item">Instances</button>
+    <span class="r-vnav-label">{{T .Lang "settings.pages"}}</span>
+    {{range .AreaTabs "settings"}}{{if and (ne .Key "settings") (ne .Key "branding")}}<a href="{{.URL}}" class="r-segment-item">{{T $.Lang .Label}}</a>{{end}}{{end}}
   </nav>
   <div class="min-w-0 flex flex-col gap-4">
+
+  <!-- ── General ───────────────────────────────────────────── -->
+  <section data-settings-pane="general" class="hpg-settings-pane r-card">
+    <h2 class="t-h3 mb-3">General information</h2>
+    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+      <div>
+        <dt class="t-eyebrow">Public URL</dt>
+        <dd class="font-mono break-all mt-0.5 text-[rgb(var(--text))]">{{.AppURL}}</dd>
+      </div>
+      <div>
+        <dt class="t-eyebrow">Installed</dt>
+        <dd class="mt-0.5"><span class="r-pill r-pill-success">yes</span></dd>
+      </div>
+    </dl>
+    <p class="t-caption mt-3">To change the panel URL, edit APP_URL in .env and restart.</p>
+  </section>
 
   <!-- ── Admin 2FA ───────────────────────────────────────────── -->
   <section data-settings-pane="security" class="hpg-settings-pane hidden r-card">
@@ -79,7 +95,7 @@
   </section>
 
   <!-- ── API docs ───────────────────────────────────────────── -->
-  <section data-settings-pane="apidocs" class="hpg-settings-pane hidden r-card">
+  <section data-settings-pane="general" class="hpg-settings-pane r-card">
     <h2 class="t-h3 mb-2">API documentation visibility</h2>
     <p class="t-small mb-4"><code class="text-xs">/api-docs</code> renders the Scalar API Reference. SSO jump and other internal endpoints are NOT in the spec. Off = anonymous visitors get 404, admins still see it when logged in.</p>
     <form method="POST" action="/admin/settings/apidocs" class="space-y-4">
@@ -320,22 +336,6 @@
     }
   })();
   </script>
-
-  <!-- ── General ───────────────────────────────────────────── -->
-  <section data-settings-pane="general" class="hpg-settings-pane r-card">
-    <h2 class="t-h3 mb-3">General information</h2>
-    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-      <div>
-        <dt class="t-eyebrow">Public URL</dt>
-        <dd class="font-mono break-all mt-0.5 text-[rgb(var(--text))]">{{.AppURL}}</dd>
-      </div>
-      <div>
-        <dt class="t-eyebrow">Installed</dt>
-        <dd class="mt-0.5"><span class="r-pill r-pill-success">yes</span></dd>
-      </div>
-    </dl>
-    <p class="t-caption mt-3">To change the panel URL, edit APP_URL in .env and restart.</p>
-  </section>
 
   <!-- ── Branding ──────────────────────────────────────────── -->
   <section data-settings-pane="branding" class="hpg-settings-pane hidden space-y-4">
@@ -1602,6 +1602,8 @@
 <script nonce="{{.CSPNonce}}">
 (function(){
   var tabs = document.querySelectorAll('[data-settings-tab]');
+  // Sections merged into General keep their old #anchors and ?tab= links.
+  var merged = {banner: 'general', apidocs: 'general'};
   function activate(name){
     // Re-query panes each time: banner/instances sections appear after this script in the DOM.
     var panes = document.querySelectorAll('[data-settings-pane]');
@@ -1616,9 +1618,12 @@
   function knownTab(name){ for (var i=0;i<tabs.length;i++){ if (tabs[i].dataset.settingsTab === name) return true; } return false; }
   tabs.forEach(function(b){ b.addEventListener('click', function(){ activate(b.dataset.settingsTab); }); });
   var hash = (location.hash || '').replace('#','');
+  hash = merged[hash] || hash;
   var qtab = new URLSearchParams(location.search).get('tab') || '';
+  qtab = merged[qtab] || qtab;
   var saved = '';
   try { saved = localStorage.getItem('settings_tab') || ''; } catch(e){}
+  saved = merged[saved] || saved;
   // Defer initial activation so all panes (banner/instances are below this script) are in DOM.
   document.addEventListener('DOMContentLoaded', function(){
     if (hash && knownTab(hash)) activate(hash);
@@ -1627,6 +1632,7 @@
   });
   window.addEventListener('hashchange', function(){
     var h = location.hash.slice(1);
+    h = merged[h] || h;
     if (h && knownTab(h)) activate(h);
   });
 
@@ -1913,7 +1919,7 @@
 })();
 </script>
 
-<section data-settings-pane="banner" class="hpg-settings-pane hidden r-card">
+<section data-settings-pane="general" class="hpg-settings-pane r-card">
   <h2 class="t-h3 mb-2">System announcement</h2>
   <p class="t-small mb-4">Displays a banner on every page for all users (admin and client portal). Leave blank to clear the announcement.</p>
   <form method="POST" action="/admin/settings/banner" class="space-y-4">

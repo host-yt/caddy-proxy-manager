@@ -85,7 +85,7 @@
     </details>
   </header>
   <main id="main-content" role="main" class="hpg-main">
-    {{with .Data.AreaTabs .Page}}<nav class="r-tabs hpg-area-tabs" aria-label="{{T $lang "shell.area_nav"}}">{{range .}}<a href="{{.URL}}" class="r-tab{{if .Active}} is-active{{end}}"{{if .Active}} aria-current="page"{{end}}>{{T $lang .Label}}</a>{{end}}</nav>{{end}}
+    {{if ne .Page "settings"}}{{with .Data.AreaTabs .Page}}<nav class="r-tabs hpg-area-tabs" aria-label="{{T $lang "shell.area_nav"}}">{{range .}}<a href="{{.URL}}" class="r-tab{{if .Active}} is-active{{end}}"{{if .Active}} aria-current="page"{{end}}>{{T $lang .Label}}</a>{{end}}</nav>{{end}}{{end}}
     {{if .Data.Flash}}<div data-toast="success" data-toast-msg="{{.Data.Flash}}" class="hidden"></div>{{end}}
     {{if .Data.Error}}<div data-toast="error" data-toast-msg="{{.Data.Error}}" class="hidden"></div>{{end}}
     {{if .Data.SystemBanner}}
