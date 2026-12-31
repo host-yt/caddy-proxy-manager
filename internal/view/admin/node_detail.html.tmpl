@@ -21,7 +21,7 @@
     <div class="r-stat">
       <div class="r-stat-label">{{T .Lang "nodedet.health"}}</div>
       <div class="r-stat-value">
-        {{if eq .Node.Health "healthy"}}<span style="color:rgb(var(--success))">healthy</span>{{else if eq .Node.Health "unhealthy"}}<span style="color:rgb(var(--danger))">{{T .Lang "nodedet.unhealthy"}}</span>{{else}}<span class="text-[rgb(var(--muted))]">{{.Node.Health}}</span>{{end}}
+        {{if eq .Node.Health "healthy"}}<span style="color:rgb(var(--success))">{{T .Lang "nodedet.healthy"}}</span>{{else if eq .Node.Health "unhealthy"}}<span style="color:rgb(var(--danger))">{{T .Lang "nodedet.unhealthy"}}</span>{{else}}<span class="text-[rgb(var(--muted))]">{{.Node.Health}}</span>{{end}}
       </div>
       <div class="r-stat-note">{{if .Node.LastSeen}}seen {{.Node.LastSeen}}{{else}}never seen{{end}}</div>
       <div class="r-stat-note">
@@ -81,7 +81,7 @@
       <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
         <div class="r-stat-label mb-1">{{T .Lang "nodedet.wstunnel"}}</div>
         <div class="font-semibold">
-          {{if .Node.WstunnelHealthy.Bool}}<span style="color:rgb(var(--success))">healthy</span>{{else}}<span style="color:rgb(var(--danger))">{{T .Lang "nodedet.down"}}</span>{{end}}
+          {{if .Node.WstunnelHealthy.Bool}}<span style="color:rgb(var(--success))">{{T .Lang "nodedet.healthy"}}</span>{{else}}<span style="color:rgb(var(--danger))">{{T .Lang "nodedet.down"}}</span>{{end}}
         </div>
       </div>
       {{end}}
@@ -325,7 +325,7 @@
       data-confirm="Drain node? All active routes will be moved to a healthy peer in the same group. This disables the node.">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button class="r-btn-ghost" style="color:rgb(var(--danger))">
-        Drain node
+        {{T .Lang "nodedet.drain_node"}}
       </button>
     </form>
     {{if .Node.Approved}}<span class="t-caption">Rebuild the full Caddy config from the database and POST /load on this node.</span>{{end}}
