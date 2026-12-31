@@ -9,6 +9,9 @@
     </p>
     <form method="POST" action="/app/2fa/disable" data-confirm="Disable 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="text-sm px-3 py-1.5 rounded-md bg-rose-600 text-white hover:bg-rose-700">Disable 2FA</button>
     </form>
     {{else if .Enrolling}}
@@ -33,6 +36,9 @@
     <p class="text-sm text-muted mb-3">Protect your account with a second factor.</p>
     <form method="POST" action="/app/2fa/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary">Set up 2FA</button>
     </form>
     {{end}}
@@ -66,12 +72,18 @@
     </p>
     <form method="POST" action="/app/2fa/sms/disable" data-confirm="Disable SMS 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="text-sm px-3 py-1.5 rounded-md bg-rose-600 text-white hover:bg-rose-700">Disable SMS 2FA</button>
     </form>
     {{else if .HasPhone}}
     <p class="text-sm text-muted mb-3">Use your phone number as a second factor instead of an authenticator app.</p>
     <form method="POST" action="/app/2fa/sms/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary">Set up SMS 2FA</button>
     </form>
     {{else}}
@@ -114,6 +126,9 @@
     </p>
     <form method="POST" action="/app/2fa/email/disable" data-confirm="Disable Email 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="text-sm px-3 py-1.5 rounded-md bg-rose-600 text-white hover:bg-rose-700">Disable Email 2FA</button>
     </form>
     {{else if not .HasMailer}}
@@ -122,6 +137,9 @@
     <p class="text-sm text-muted mb-3">Receive a 6-digit code at your email address during sign-in.</p>
     <form method="POST" action="/app/2fa/email/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary">Set up Email 2FA</button>
     </form>
     {{end}}

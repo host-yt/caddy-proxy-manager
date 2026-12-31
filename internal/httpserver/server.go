@@ -695,15 +695,15 @@ func (s *Server) routes() {
 		})
 		r.Route("/2fa", func(r chi.Router) {
 			r.Get("/", s.deps.Admin.TwoFAPage)
-			r.Post("/start", s.deps.Admin.TwoFAStart)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/start", s.deps.Admin.TwoFAStart)
 			r.Post("/confirm", s.deps.Admin.TwoFAConfirm)
-			r.Post("/disable", s.deps.Admin.TwoFADisable)
-			r.Post("/sms/start", s.deps.Admin.AdminSMSOTPStart)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/disable", s.deps.Admin.TwoFADisable)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/sms/start", s.deps.Admin.AdminSMSOTPStart)
 			r.Post("/sms/confirm", s.deps.Admin.AdminSMSOTPConfirm)
-			r.Post("/sms/disable", s.deps.Admin.AdminSMSOTPDisable)
-			r.Post("/email/start", s.deps.Admin.AdminEmailOTPStart)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/sms/disable", s.deps.Admin.AdminSMSOTPDisable)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/email/start", s.deps.Admin.AdminEmailOTPStart)
 			r.Post("/email/confirm", s.deps.Admin.AdminEmailOTPConfirm)
-			r.Post("/email/disable", s.deps.Admin.AdminEmailOTPDisable)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/email/disable", s.deps.Admin.AdminEmailOTPDisable)
 		})
 		if s.deps.Passkey != nil {
 			r.Route("/passkeys", func(r chi.Router) {
@@ -854,19 +854,19 @@ func (s *Server) routes() {
 		r.Route("/2fa", func(r chi.Router) {
 			r.Use(mw.BlockImpersonatedWrites)
 			r.Get("/", s.deps.Client.TwoFAPage)
-			r.Post("/start", s.deps.Client.TwoFAStart)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/start", s.deps.Client.TwoFAStart)
 			r.Post("/confirm", s.deps.Client.TwoFAConfirm)
-			r.Post("/disable", s.deps.Client.TwoFADisable)
-			r.Post("/sms/start", s.deps.Client.SMSOTPStart)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/disable", s.deps.Client.TwoFADisable)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/sms/start", s.deps.Client.SMSOTPStart)
 			r.Post("/sms/confirm", s.deps.Client.SMSOTPConfirm)
-			r.Post("/sms/disable", s.deps.Client.SMSOTPDisable)
-			r.Post("/email/start", s.deps.Client.EmailOTPStart)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/sms/disable", s.deps.Client.SMSOTPDisable)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/email/start", s.deps.Client.EmailOTPStart)
 			r.Post("/email/confirm", s.deps.Client.EmailOTPConfirm)
-			r.Post("/email/disable", s.deps.Client.EmailOTPDisable)
+			r.With(s.deps.Auth.ConfirmSecondFactorChange).Post("/email/disable", s.deps.Client.EmailOTPDisable)
 		})
 		if s.deps.Passkey != nil {
 			r.Route("/passkeys", func(r chi.Router) {
-			r.Use(mw.BlockImpersonatedWrites)
+				r.Use(mw.BlockImpersonatedWrites)
 				r.Get("/", s.deps.Passkey.List)
 				r.Post("/register/begin", s.deps.Passkey.RegisterBegin)
 				r.Post("/register/finish", s.deps.Passkey.RegisterFinish)
@@ -892,7 +892,7 @@ func (s *Server) routes() {
 		r.Post("/geo-block", s.deps.Client.GeoBlockUpdate)
 		if s.deps.OAuthIdentity != nil {
 			r.Route("/oauth-identities", func(r chi.Router) {
-			r.Use(mw.BlockImpersonatedWrites)
+				r.Use(mw.BlockImpersonatedWrites)
 				r.Get("/", s.deps.OAuthIdentity.List)
 				r.Post("/{id}/unlink", s.deps.OAuthIdentity.Unlink)
 				r.Post("/link/oidc", s.deps.Auth.OIDCStart)
