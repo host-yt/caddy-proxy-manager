@@ -72,7 +72,7 @@ SELECT l.route_id, r.domain, r.path_prefix, r.service_id, l.prior_status,
  ORDER BY l.review_required DESC, l.route_id;
 ```
 
-A `pending_dns` route with `review_required = 1` does not go live behind the
+A route with `review_required = 1` that is not already active does not go live behind the
 Cloudflare proxy, because DNS cannot show who owns it there. After confirming
 ownership, set `review_required = 0` for that `route_id` and re-check. To ask
 for TXT proof instead, set `domain_verified = 0` on the route.

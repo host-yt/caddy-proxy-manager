@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"log/slog"
@@ -21,13 +22,15 @@ func TestAdvanceRouteBehindCloudflare(t *testing.T) {
 		proxied  int
 		claim    bool // unreviewed legacy claim
 		token    string
+		from     string // status before the check; default pending_dns
 	}{
-		{"proxied and verified goes live", 1, dns.ErrProxied, false, 1, false, ""},
-		{"proxied and unverified is held", 0, dns.ErrProxied, true, 0, false, ""},
-		{"foreign address is held", 1, dns.ErrDNSMismatch, true, 0, false, ""},
-		{"proxied legacy claim is held", 1, dns.ErrProxied, true, 0, true, ""},
-		{"direct legacy claim goes live", 1, nil, false, 0, true, ""},
-		{"re-proven legacy claim goes live", 1, dns.ErrProxied, false, 1, true, "tok"},
+		{"proxied and verified goes live", 1, dns.ErrProxied, false, 1, false, "", ""},
+		{"proxied and unverified is held", 0, dns.ErrProxied, true, 0, false, "", ""},
+		{"foreign address is held", 1, dns.ErrDNSMismatch, true, 0, false, "", ""},
+		{"proxied legacy claim is held", 1, dns.ErrProxied, true, 0, true, "", ""},
+		{"retried legacy claim is held", 1, dns.ErrProxied, true, 0, true, "", "pending_ssl"},
+		{"direct legacy claim goes live", 1, nil, false, 0, true, "", ""},
+		{"re-proven legacy claim goes live", 1, dns.ErrProxied, false, 1, true, "tok", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prev := dnsCheck
@@ -41,7 +44,8 @@ func TestAdvanceRouteBehindCloudflare(t *testing.T) {
 			if err := db.QueryRow("SELECT id FROM routes WHERE caddy_node_id=?", nodeID).Scan(&routeID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec("UPDATE routes SET status='pending_dns', domain_verified=? WHERE id=?", tc.verified, routeID); err != nil {
+			from := cmp.Or(tc.from, "pending_dns")
+			if _, err := db.Exec("UPDATE routes SET status=?, domain_verified=? WHERE id=?", from, tc.verified, routeID); err != nil {
 				t.Fatal(err)
 			}
 			if tc.claim {

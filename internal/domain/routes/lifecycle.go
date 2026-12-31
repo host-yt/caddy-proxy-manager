@@ -1425,7 +1425,7 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	err = dnsCheck(ctx, domain, nodeHostname.String, nodeIP.String)
 	proxied := errors.Is(err, dns.ErrProxied)
 	// An unreviewed legacy claim was never proven: direct DNS was its only check.
-	if proxied && status == "pending_dns" && s.legacyClaimUnproven(ctx, routeID) {
+	if proxied && status != "active" && s.legacyClaimUnproven(ctx, routeID) {
 		proxied, err = false, errLegacyClaimReview
 	}
 	if err != nil && !proxied {
