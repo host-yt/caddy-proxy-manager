@@ -90,6 +90,14 @@ var ConfinedAdminPaths = []string{
 	// /admin/search NOT allow-listed: AdminSearch unscoped (F3 to scope).
 }
 
+// SuperAdminPaths are pages whose handlers refuse every other role.
+var SuperAdminPaths = []string{
+	"/admin/audit/export",
+	"/admin/legacy-aliases*",
+	"/admin/mtls*",
+	"/admin/resellers",
+}
+
 // ConfinedAdmin reports whether sess is limited to ConfinedAdminPaths.
 // A super_admin never is: stale flags from a promotion must not lock the
 // platform owner out of global infra.
@@ -104,6 +112,9 @@ func ConfinedAdmin(sess *auth.Session) bool {
 
 // PanelPathVisible reports whether a page link to path works for the caller.
 func PanelPathVisible(role string, confined bool, path string) bool {
+	if role != "super_admin" && pathAllowed(path, SuperAdminPaths) {
+		return false
+	}
 	if role == "support" && !pathAllowed(path, SupportReadPaths) {
 		return false
 	}

@@ -2,6 +2,9 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/deployment"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
+	"github.com/host-yt/caddy-proxy-manager/internal/wafevents"
 )
 
 var adminHrefRe = regexp.MustCompile(`href="(/admin[^"?#]*)`)
@@ -38,8 +44,10 @@ func TestRolesSeeOnlyLinksTheyCanOpen(t *testing.T) {
 			"dashboard": dashboardData{baseAdminData: base, Scoped: tc.confined},
 			"worldmap":  worldmapData{baseAdminData: base},
 			"ai_chat":   aiChatData{baseAdminData: base},
+			"host_logs": hostLogsData{baseAdminData: base},
+			"audit":     auditData{baseAdminData: base},
 		} {
-			if tc.role == "support" && page == "dashboard" {
+			if tc.role == "support" && (page == "dashboard" || page == "audit") {
 				continue // not reachable
 			}
 			var buf bytes.Buffer
@@ -91,5 +99,25 @@ func TestRedirectWithFlashKeepsMessageAndFilters(t *testing.T) {
 				t.Errorf("message lost in %q", got)
 			}
 		})
+	}
+}
+
+// The menu links to the unfiltered WAF page, so it must open for every role
+// that sees the link, limited to the caller's clients.
+func TestWafReadScopeWithoutRoute(t *testing.T) {
+	db := openSearchScopeDB(t)
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, Logger: slog.New(slog.DiscardHandler),
+		AdminScope: adminscope.New(func() *sql.DB { return db })}
+	all := wafevents.Filter{}
+	if !h.wafReadScope(context.Background(), &auth.Session{UserID: 0, Role: "support"}, &all) || all.Scoped {
+		t.Errorf("unrestricted support: %+v", all)
+	}
+	scoped := wafevents.Filter{}
+	if !h.wafReadScope(context.Background(), &auth.Session{UserID: 30, Role: "support"}, &scoped) || !scoped.Scoped || len(scoped.ClientIDs) != 2 {
+		t.Errorf("scoped support: %+v", scoped)
+	}
+	other := wafevents.Filter{RouteID: -1}
+	if h.wafReadScope(context.Background(), &auth.Session{UserID: 0, Role: "support"}, &other) {
+		t.Error("negative route id accepted")
 	}
 }

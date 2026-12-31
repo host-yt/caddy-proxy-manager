@@ -371,6 +371,7 @@ func fillBreadcrumbs(page string, data any) any {
 	if bc := base.FieldByName("Breadcrumbs"); bc.IsValid() && bc.Len() > 0 {
 		return data // handler set its own trail; leave it
 	}
+	caller := baseAdminData{Role: base.FieldByName("Role").String(), Confined: base.FieldByName("Confined").Bool()}
 	crumbs, ok := pageBreadcrumbs[page]
 	if !ok {
 		// Unmapped page: single crumb from the page title.
@@ -380,10 +381,17 @@ func fillBreadcrumbs(page string, data any) any {
 		}
 		crumbs = []Crumb{{Label: title, URL: ""}}
 	}
+	visible := make([]Crumb, len(crumbs))
+	for i, c := range crumbs {
+		if c.URL != "" && !caller.Can(c.URL) {
+			c.URL = ""
+		}
+		visible[i] = c
+	}
 	// Addressable copy so the embedded field is settable.
 	cp := reflect.New(orig.Type()).Elem()
 	cp.Set(orig)
-	cp.FieldByName("baseAdminData").FieldByName("Breadcrumbs").Set(reflect.ValueOf(crumbs))
+	cp.FieldByName("baseAdminData").FieldByName("Breadcrumbs").Set(reflect.ValueOf(visible))
 	return cp.Interface()
 }
 

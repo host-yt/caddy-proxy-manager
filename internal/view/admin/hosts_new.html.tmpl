@@ -15,7 +15,7 @@
   <!-- First-run: no eligible nodes yet - guide instead of a dead form. -->
   <div class="r-card space-y-4">
     <p class="t-body font-medium">No Caddy nodes are ready yet</p>
-    {{if not (.Can "/admin/nodes")}}
+    {{if .Confined}}
     <p class="t-caption">Your account has no node to place hosts on. Ask the platform administrator to assign one.</p>
     {{else}}
     <p class="t-caption">A host needs at least one approved and enabled Caddy node to serve traffic. Three steps:</p>

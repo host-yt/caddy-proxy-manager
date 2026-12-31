@@ -95,8 +95,10 @@
 {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
 
 <div class="mt-3 flex flex-wrap items-center gap-3">
+  {{if .Can "/admin/audit/export"}}
   <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=csv" class="r-btn-secondary text-xs">Export CSV</a>
   <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=json" class="r-btn-secondary text-xs">Export JSON</a>
+  {{end}}
   <button type="button" id="audit-save-filter-btn" class="r-btn-ghost text-xs cursor-pointer transition-colors" style="color:rgb(var(--accent))">Save filter</button>
   {{if eq .Role "super_admin"}}
   <form method="POST" action="/admin/audit/clear" class="inline ml-auto"

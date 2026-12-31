@@ -103,7 +103,7 @@
     {{.Counts.PendingHosts}} provisioning
   </a>
   {{end}}
-  {{if .Counts.MTLSCAsExpiringSoon}}
+  {{if and .Counts.MTLSCAsExpiringSoon (.Can "/admin/mtls")}}
   <a href="/admin/mtls" class="r-pill r-pill-warning cursor-pointer transition-colors">
     <span class="h-1.5 w-1.5 rounded-full bg-current inline-block mr-1"></span>
     {{.Counts.MTLSCAsExpiringSoon}} mTLS CA expiring
@@ -194,7 +194,7 @@
         </span>
         <h2 class="t-h3">Recent activity</h2>
       </div>
-      <a href="/admin/audit" class="t-caption cursor-pointer hover:underline" style="color:rgb(var(--accent))">View all</a>
+      {{if .Can "/admin/audit"}}<a href="/admin/audit" class="t-caption cursor-pointer hover:underline" style="color:rgb(var(--accent))">View all</a>{{end}}
     </div>
     {{if .RecentEvents}}
     <ul class="space-y-3">
