@@ -27,6 +27,11 @@ is deliberately left as published.
 before replacing any containers. Run the candidate panel's doctor before
 startup and check SQLite integrations for 64-bit service IDs.
 
+### Added
+
+- The certificate alert now also fires when a served certificate is close to
+  expiry and has not been renewed.
+
 ### Security
 
 - The tunnel installer is not served when `APP_URL` holds characters a shell
