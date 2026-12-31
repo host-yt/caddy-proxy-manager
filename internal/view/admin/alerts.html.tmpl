@@ -23,7 +23,7 @@
 <div class="r-stack">
 
   <nav class="r-chips">
-    <a href="/admin/alerts" class="r-chip {{if eq .RuleFilter ""}}is-active{{end}}">All</a>
+    <a href="/admin/alerts" class="r-chip {{if eq .RuleFilter ""}}is-active{{end}}">{{T .Lang "alerts.f_all"}}</a>
     {{range $r := .KnownRules}}
     <a href="/admin/alerts?rule={{$r}}" class="r-chip {{if eq $.RuleFilter $r}}is-active{{end}}">{{$r}}</a>
     {{end}}
@@ -33,23 +33,23 @@
   {{if .RulesStatus}}
   <section class="r-table-card">
     <div class="r-toolbar">
-      <h2 class="t-h3">Alert rules <span class="t-muted t-small">7-day summary</span></h2>
+      <h2 class="t-h3">{{T .Lang "alerts.rules_title"}} <span class="t-muted t-small">{{T .Lang "alerts.summary_7d"}}</span></h2>
     </div>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Rule</th>
-            <th>Last fired</th>
-            <th class="num">7d count</th>
-            <th>Description</th>
+            <th>{{T .Lang "alerts.col_rule"}}</th>
+            <th>{{T .Lang "alerts.col_last"}}</th>
+            <th class="num">{{T .Lang "alerts.col_count"}}</th>
+            <th>{{T .Lang "alerts.col_desc"}}</th>
           </tr>
         </thead>
         <tbody>
         {{range .RulesStatus}}
           <tr>
             <td class="r-cell-main font-mono">{{.RuleID}}</td>
-            <td class="tnum" data-label="Last fired">{{if .LastFired}}{{localTime .LastFired "2006-01-02 15:04"}}{{else}}<span class="t-muted">never</span>{{end}}</td>
+            <td class="tnum" data-label="Last fired">{{if .LastFired}}{{localTime .LastFired "2006-01-02 15:04"}}{{else}}<span class="t-muted">{{T .Lang "alerts.never"}}</span>{{end}}</td>
             <td class="num" data-label="7d count">{{if gt .FireCount 0}}<span class="r-pill r-pill-warning">{{.FireCount}}</span>{{else}}<span class="t-muted">{{.FireCount}}</span>{{end}}</td>
             <td class="t-small" data-label="Description"><span>{{.Description}}</span></td>
           </tr>
@@ -62,29 +62,29 @@
 
   <!-- Alert thresholds -->
   <section class="r-card">
-    <div class="r-card-head"><h2 class="t-h3">Alert thresholds</h2></div>
+    <div class="r-card-head"><h2 class="t-h3">{{T .Lang "alerts.thresholds"}}</h2></div>
     <dl class="grid grid-cols-2 md:grid-cols-3 gap-4">
-      <div><dt class="r-stat-label">Node offline after</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.NodeOfflineMinutes}} min</dd></div>
-      <div><dt class="r-stat-label">WG stale after</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.WGStaleSeconds}} s</dd></div>
-      <div><dt class="r-stat-label">Cert stuck after</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.CertStuckMinutes}} min</dd></div>
-      <div><dt class="r-stat-label">Error rate threshold</dt><dd class="t-h2 mt-0.5 tnum">{{.ErrorRatePct100}}%</dd></div>
-      <div><dt class="r-stat-label">Error rate window</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.ErrorRateWindowMinutes}} min</dd></div>
-      <div><dt class="r-stat-label">Cooldown</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.CooldownSeconds}} s</dd></div>
+      <div><dt class="r-stat-label">{{T .Lang "alerts.node_offline"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.NodeOfflineMinutes}} min</dd></div>
+      <div><dt class="r-stat-label">{{T .Lang "alerts.wg_stale"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.WGStaleSeconds}} s</dd></div>
+      <div><dt class="r-stat-label">{{T .Lang "alerts.cert_stuck"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.CertStuckMinutes}} min</dd></div>
+      <div><dt class="r-stat-label">{{T .Lang "alerts.err_threshold"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.ErrorRatePct100}}%</dd></div>
+      <div><dt class="r-stat-label">{{T .Lang "alerts.err_window"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.ErrorRateWindowMinutes}} min</dd></div>
+      <div><dt class="r-stat-label">{{T .Lang "alerts.cooldown"}}</dt><dd class="t-h2 mt-0.5 tnum">{{.AlertCfg.CooldownSeconds}} s</dd></div>
     </dl>
     <dl class="mt-4">
       <div class="flex items-center gap-3">
         <dt class="r-stat-label w-24 shrink-0">Telegram</dt>
-        <dd>{{if .AlertCfg.TelegramChatID}}<span class="r-pill r-pill-success">{{.AlertCfg.TelegramChatID}}</span>{{else}}<span class="r-pill r-pill-neutral">not configured</span>{{end}}</dd>
+        <dd>{{if .AlertCfg.TelegramChatID}}<span class="r-pill r-pill-success">{{.AlertCfg.TelegramChatID}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T .Lang "alerts.not_configured"}}</span>{{end}}</dd>
       </div>
     </dl>
-    <p class="t-caption mt-3">Configure via ALERT_* environment variables. See docs/DEPLOY.md.</p>
+    <p class="t-caption mt-3">{{T .Lang "alerts.config_hint"}}</p>
   </section>
 
   {{if .Rows}}
   <section class="r-table-card">
     <div class="r-toolbar">
       <div class="flex items-center gap-3">
-        <h2 class="t-h3">Fired alerts</h2>
+        <h2 class="t-h3">{{T .Lang "alerts.fired"}}</h2>
         <span class="r-count">{{.Total}}</span>
       </div>
     </div>
@@ -92,9 +92,9 @@
       {{range .Rows}}
       <li class="r-list-row flex-col sm:flex-row !items-start">
         <div class="shrink-0 sm:w-24 pt-0.5">
-          {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">critical</span>
-          {{else if eq .Severity "warning"}}<span class="r-pill r-pill-warning">warning</span>
-          {{else}}<span class="r-pill r-pill-info">info</span>
+          {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">{{T .Lang "alerts.sev_critical"}}</span>
+          {{else if eq .Severity "warning"}}<span class="r-pill r-pill-warning">{{T .Lang "alerts.sev_warning"}}</span>
+          {{else}}<span class="r-pill r-pill-info">{{T .Lang "alerts.sev_info"}}</span>
           {{end}}
         </div>
         <div class="min-w-0 flex-1">
@@ -116,15 +116,15 @@
     <div class="r-empty-icon">
       {{icon "check-circle"}}
     </div>
-    <h2 class="t-h3">All quiet - no alerts have fired</h2>
-    <p class="t-small max-w-md">Alerts fire automatically when a monitored condition trips - a node going offline, a certificate nearing expiry, or a sync failure. Nothing needs your attention right now.</p>
+    <h2 class="t-h3">{{T .Lang "alerts.quiet_title"}}</h2>
+    <p class="t-small max-w-md">{{T .Lang "alerts.quiet_body"}}</p>
   </div>
   {{end}}
 
   {{if .KnownRules}}
   <div class="r-card">
-    <h2 class="t-h3 mb-1">Monitored conditions</h2>
-    <p class="t-small mb-4">These conditions are watched and can raise an alert.</p>
+    <h2 class="t-h3 mb-1">{{T .Lang "alerts.monitored"}}</h2>
+    <p class="t-small mb-4">{{T .Lang "alerts.monitored_sub"}}</p>
     <ul class="flex flex-wrap gap-2">
       {{range $r := .KnownRules}}
       <li class="r-pill r-pill-neutral font-mono">{{$r}}</li>
