@@ -8,36 +8,34 @@
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
 </head>
-<body style="background:rgb(var(--bg));color:rgb(var(--text))" class="min-h-screen flex items-center justify-center p-4">
-<div class="w-full max-w-sm mx-auto">
+<body class="r-auth">
+<main class="r-auth-col">
 
-  <header class="text-center mb-6">
-    <div class="icon-chip mx-auto mb-3" style="background:rgb(var(--accent)/.12)">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="color:rgb(var(--accent))" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+  <header class="r-auth-brand">{{template "authMark" "bell"}}</header>
+
+  <div class="r-card r-auth-card">
+    <div class="r-auth-head">
+      <h1 class="r-auth-title">Email verification</h1>
+      <p class="r-auth-sub">Enter the 6-digit code sent to your email.</p>
     </div>
-    <h1 class="t-h2">Email verification</h1>
-    <p class="t-small mt-1" style="color:rgb(var(--muted))">Enter the 6-digit code sent to your email.</p>
-  </header>
-
-  <div class="r-card">
     {{if .Error}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
+    <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
     {{end}}
 
-    <form method="POST" action="/auth/email-otp" class="space-y-4">
+    <form method="POST" action="/auth/email-otp" class="r-auth-form">
       <div>
-        <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Verification code</label>
+        <label class="r-label mb-1.5">Verification code</label>
         <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code"
                placeholder="123456"
-               class="r-input w-full text-center text-2xl tracking-widest tabular-nums font-mono">
+               class="r-input r-auth-code font-mono">
       </div>
-      <button class="r-btn-primary w-full cursor-pointer">Verify code</button>
+      <button class="r-btn-primary r-auth-btn">Verify code</button>
     </form>
 
-    <p class="text-center t-caption mt-4" style="color:rgb(var(--muted))">Code expires in 10 minutes.</p>
+    <p class="r-auth-foot">Code expires in 10 minutes.</p>
   </div>
 
-</div>
+</main>
 </body>
 </html>
 {{end}}

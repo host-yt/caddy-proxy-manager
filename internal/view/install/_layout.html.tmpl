@@ -18,33 +18,29 @@
   }
   .step-dot.done { background-color:rgb(var(--success)); }
   .step-dot.active {
-    background-color:rgb(var(--accent));
-    box-shadow:0 0 0 3px rgb(var(--accent) / .25);
+    background-color:rgb(var(--ink));
+    box-shadow:0 0 0 3px rgb(var(--ink) / .25);
   }
 </style>
 </head>
-<body style="min-height:100vh;background:rgb(var(--bg));color:rgb(var(--text));display:flex;align-items:center;justify-content:center;padding:1rem;">
-<div style="width:100%;max-width:38rem;">
+<body class="r-auth">
+<div class="r-auth-col is-wide">
 
-  <header style="text-align:center;margin-bottom:2rem;">
-    <div style="display:inline-flex;align-items:center;justify-content:center;width:3rem;height:3rem;border-radius:0.875rem;background:rgb(var(--accent) / .12);margin-bottom:0.75rem;">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgb(var(--accent))" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
-      </svg>
-    </div>
-    <h1 class="t-h2" style="margin-bottom:0.125rem;">Hostyt Proxy Gateway</h1>
+  <header class="r-auth-brand">
+    <span class="icon-chip">{{icon "layers"}}</span>
+    <h1 class="t-h3">Hostyt Proxy Gateway</h1>
     <p class="t-caption" style="color:rgb(var(--muted));">Install wizard</p>
   </header>
 
-  <nav style="display:flex;justify-content:center;gap:0.5rem;margin-bottom:1.5rem;" aria-label="Setup progress">
+  <nav class="flex justify-center gap-2 mb-4" aria-label="Setup progress">
     {{range $i, $s := .Data.Steps}}
       <span class="step-dot {{if eq $s $.Step}}active{{else if $.Data.IsDone $s}}done{{end}}" title="{{$s}}"></span>
     {{end}}
   </nav>
 
-  <main class="r-card" style="padding:1.75rem;">
+  <main class="r-card r-auth-card">
     {{if .Data.Error}}
-      <div style="margin-bottom:1rem;padding:0.75rem 1rem;border-radius:0.5rem;background:rgb(var(--danger) / .08);border:1px solid rgb(var(--danger) / .25);color:rgb(var(--danger));font-size:0.875rem;">
+      <div class="r-callout r-callout-danger block" role="alert">
         {{.Data.Error}}
       </div>
     {{end}}
@@ -58,8 +54,8 @@
     {{if eq .Step "done"}}{{template "done" .Data}}{{end}}
   </main>
 
-  <footer style="text-align:center;margin-top:1.25rem;display:flex;align-items:center;justify-content:center;gap:0.75rem;">
-    <button type="button" data-theme-toggle class="r-btn-ghost" style="padding:0.25rem 0.5rem;display:inline-flex;align-items:center;gap:0.375rem;" title="Toggle theme">
+  <footer class="flex items-center justify-center gap-3 mt-4">
+    <button type="button" data-theme-toggle class="r-btn-ghost r-btn-sm" title="Toggle theme">
       <svg id="theme-icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
         <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
       </svg>
