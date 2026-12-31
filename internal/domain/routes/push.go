@@ -358,7 +358,7 @@ func (s *Service) ReconcileDrift(ctx context.Context) {
 				return
 			}
 			client := s.NodeClient(ctx, n.id, n.apiURL)
-			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			actual, err := s.actualNodeManifestHash(probeCtx, client)
 			cancel()
 			if err != nil {
@@ -1304,7 +1304,9 @@ func (s *Service) actualNodeManifestHash(ctx context.Context, client *caddyapi.C
 	for _, path := range managedConfigPaths {
 		raw, err := client.GetRaw(ctx, "/config/"+path)
 		if err != nil {
-			if path == "apps/http/servers/srv0" {
+			// A timeout is not an absent app: reading it as one reports false
+			// drift and reloads a healthy node.
+			if path == "apps/http/servers/srv0" || ctx.Err() != nil {
 				return "", err
 			}
 			continue

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // captures the method+path+body of the last request the client made.
@@ -113,5 +114,27 @@ func TestAdminRequestsRefuseRedirects(t *testing.T) {
 	}
 	if followed {
 		t.Error("client reached the redirect target")
+	}
+}
+
+// A large node answers a config write well after the short probe timeout.
+func TestConfigWriteOutlivesProbeTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	c := New(srv.URL)
+	c.hc.Timeout = 20 * time.Millisecond
+	if err := c.Load(context.Background(), map[string]any{}); err != nil {
+		t.Fatalf("Load gave up before the node answered: %v", err)
+	}
+	if _, err := c.GetRaw(context.Background(), "/config/"); err == nil {
+		t.Fatal("GetRaw must keep the short timeout")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := c.Load(ctx, map[string]any{}); err == nil {
+		t.Fatal("Load must still honour the caller's deadline")
 	}
 }

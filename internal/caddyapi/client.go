@@ -262,6 +262,12 @@ func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, maxAdminResponse))
 }
 
+// configTimeout covers config writes. Caddy provisions the whole config again
+// before it answers one, which takes several seconds on a busy node with
+// thousands of hosts; giving up earlier reports an applied config as failed.
+// The caller's context still ends the request sooner.
+const configTimeout = 30 * time.Second
+
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct string) error {
 	if c.blocked != nil {
 		return c.blocked
@@ -274,7 +280,9 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct
 		req.Header.Set("Content-Type", ct)
 	}
 	c.authorize(req)
-	resp, err := c.hc.Do(req)
+	hc := *c.hc
+	hc.Timeout = max(hc.Timeout, configTimeout)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("caddy %s %s: %w", method, path, err)
 	}
