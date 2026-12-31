@@ -579,3 +579,50 @@ func init() {
 		"services.save":           "Zapisz usługę",
 	})
 }
+
+// Clients page: create/edit modal and save-filter modal.
+func init() {
+	register(map[string]string{
+		"clients.m_close":          "Close",
+		"clients.m_edit_title":     "Edit client",
+		"clients.m_save_changes":   "Save changes",
+		"clients.m_create":         "Create client",
+		"clients.m_intro":          "Clients are customer accounts that own services and hosts. Panel login accounts with roles live under Users.",
+		"clients.m_display_name":   "Display name",
+		"clients.m_email":          "Email (login)",
+		"clients.m_password":       "Initial password",
+		"clients.m_pw_help_smtp":   "Optional. Leave empty to email the customer a set-password link. Min 12 chars if given.",
+		"clients.m_pw_help_nosmtp": "Required (SMTP is not configured, so no invite can be sent). Min 12 chars.",
+		"clients.m_ext_ref":        "External reference (FOSSBilling order ID)",
+		"clients.m_tag":            "Tag",
+		"clients.m_tag_ph":         "e.g. enterprise",
+		"clients.m_category":       "Category",
+		"clients.m_category_ph":    "e.g. saas",
+		"clients.m_select":         "- select -",
+		"clients.m_filter_name":    "Filter name",
+		"clients.m_filter_ph":      "e.g. Recent clients",
+		"clients.m_delete_confirm": "Delete client",
+		"clients.m_delete_tail":    " and their user account?",
+	}, map[string]string{
+		"clients.m_close":          "Zamknij",
+		"clients.m_edit_title":     "Edytuj klienta",
+		"clients.m_save_changes":   "Zapisz zmiany",
+		"clients.m_create":         "Utwórz klienta",
+		"clients.m_intro":          "Klienci to konta kupujących, które posiadają usługi i hosty. Konta logowania do panelu z rolami są w sekcji Użytkownicy.",
+		"clients.m_display_name":   "Nazwa wyświetlana",
+		"clients.m_email":          "Email (login)",
+		"clients.m_password":       "Hasło początkowe",
+		"clients.m_pw_help_smtp":   "Opcjonalnie. Zostaw puste, a klient dostanie email z linkiem do ustawienia hasła. Jeśli podasz hasło, min. 12 znaków.",
+		"clients.m_pw_help_nosmtp": "Wymagane (SMTP nie jest skonfigurowany, więc zaproszenie nie może zostać wysłane). Min. 12 znaków.",
+		"clients.m_ext_ref":        "Referencja zewnętrzna (ID zamówienia FOSSBilling)",
+		"clients.m_tag":            "Tag",
+		"clients.m_tag_ph":         "np. enterprise",
+		"clients.m_category":       "Kategoria",
+		"clients.m_category_ph":    "np. saas",
+		"clients.m_select":         "- wybierz -",
+		"clients.m_filter_name":    "Nazwa filtra",
+		"clients.m_filter_ph":      "np. Ostatni klienci",
+		"clients.m_delete_confirm": "Usunąć klienta",
+		"clients.m_delete_tail":    " wraz z jego kontem użytkownika?",
+	})
+}

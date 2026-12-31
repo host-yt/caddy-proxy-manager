@@ -99,7 +99,7 @@
                 data-category="{{.Category}}"
                 data-ai-chat="{{if .AIChatEnabled}}1{{else}}0{{end}}"
                 data-cf="{{.CustomFieldsJSON}}">{{T $lang "hosts.edit"}}</button>
-              <form method="POST" action="/admin/clients/{{.ID}}/delete" class="contents" data-confirm="Delete client {{.DisplayName}} and their user account?">
+              <form method="POST" action="/admin/clients/{{.ID}}/delete" class="contents" data-confirm="{{T $lang "clients.m_delete_confirm"}} {{.DisplayName}}{{T $lang "clients.m_delete_tail"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $lang "common.delete"}}</button>
               </form>
@@ -123,24 +123,26 @@
 </section>
 
 <!-- Create/Edit modal -->
-<div id="cli-modal" class="fixed inset-0 z-50 hidden">
+<div id="cli-modal" class="fixed inset-0 z-50 hidden"
+  data-t-new="{{T $lang "clients.new"}}" data-t-edit="{{T $lang "clients.m_edit_title"}}"
+  data-t-create="{{T $lang "clients.m_create"}}" data-t-save="{{T $lang "clients.m_save_changes"}}">
   <div id="cli-modal-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
     <div class="r-dialog relative max-h-[90vh] max-w-lg overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="cli-modal-title">
       <div class="mb-1 flex items-center justify-between gap-3">
-        <h2 id="cli-modal-title" class="t-h2">New client</h2>
-        <button type="button" id="cli-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="Close">{{icon "x"}}</button>
+        <h2 id="cli-modal-title" class="t-h2">{{T $lang "clients.new"}}</h2>
+        <button type="button" id="cli-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $lang "clients.m_close"}}">{{icon "x"}}</button>
       </div>
-      <p class="t-small mb-5">Clients are customer accounts that own services and hosts. Panel login accounts with roles live under Users.</p>
+      <p class="t-small mb-5">{{T $lang "clients.m_intro"}}</p>
 
       <form autocomplete="off" id="cli-form" method="POST" action="/admin/clients" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="r-label mb-1.5">Display name</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_display_name"}}</label>
           <input name="display_name" required placeholder="Acme Corp" class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">Email (login)</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_email"}}</label>
           <input name="email" type="email" required placeholder="ops@acme.com" class="r-input w-full">
         </div>
         <label id="cli-chat-field" class="hidden">
@@ -152,22 +154,22 @@
         </label>
         <!-- Create-only: password is set on creation, never touched on edit. -->
         <div id="cli-password-field">
-          <label class="r-label mb-1.5">Initial password</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_password"}}</label>
           <input name="password" type="password" autocomplete="new-password" minlength="12"{{if not .SMTPConfigured}} required data-req{{end}} class="r-input w-full">
-          <p class="r-help mt-1.5">{{if .SMTPConfigured}}Optional. Leave empty to email the customer a set-password link. Min 12 chars if given.{{else}}Required (SMTP is not configured, so no invite can be sent). Min 12 chars.{{end}}</p>
+          <p class="r-help mt-1.5">{{if .SMTPConfigured}}{{T $lang "clients.m_pw_help_smtp"}}{{else}}{{T $lang "clients.m_pw_help_nosmtp"}}{{end}}</p>
         </div>
         <div>
-          <label class="r-label mb-1.5">External reference (FOSSBilling order ID)</label>
+          <label class="r-label mb-1.5">{{T $lang "clients.m_ext_ref"}}</label>
           <input name="external_ref" class="r-input w-full">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="r-label mb-1.5">Tag</label>
-            <input name="tag" maxlength="64" placeholder="e.g. enterprise" class="r-input w-full">
+            <label class="r-label mb-1.5">{{T $lang "clients.m_tag"}}</label>
+            <input name="tag" maxlength="64" placeholder="{{T $lang "clients.m_tag_ph"}}" class="r-input w-full">
           </div>
           <div>
-            <label class="r-label mb-1.5">Category</label>
-            <input name="category" maxlength="64" placeholder="e.g. saas" class="r-input w-full">
+            <label class="r-label mb-1.5">{{T $lang "clients.m_category"}}</label>
+            <input name="category" maxlength="64" placeholder="{{T $lang "clients.m_category_ph"}}" class="r-input w-full">
           </div>
         </div>
         {{range .CustomFieldDefs}}
@@ -180,7 +182,7 @@
           </label>
           {{else if eq .Type "select"}}
           <select name="cf_{{.Key}}" class="r-select w-full cursor-pointer"{{if .Required}} required{{end}}>
-            <option value="">- select -</option>
+            <option value="">{{T $lang "clients.m_select"}}</option>
             {{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}
           </select>
           {{else if eq .Type "number"}}
@@ -191,8 +193,8 @@
         </div>
         {{end}}
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button type="button" id="cli-modal-cancel" class="r-btn-secondary cursor-pointer">Cancel</button>
-          <button type="submit" id="cli-modal-submit" class="r-btn-primary cursor-pointer">Create client</button>
+          <button type="button" id="cli-modal-cancel" class="r-btn-secondary cursor-pointer">{{T $lang "common.cancel"}}</button>
+          <button type="submit" id="cli-modal-submit" class="r-btn-primary cursor-pointer">{{T $lang "clients.m_create"}}</button>
         </div>
       </form>
     </div>
@@ -205,19 +207,19 @@
   <div class="absolute inset-0 flex items-center justify-center p-4">
     <div class="r-dialog" role="dialog" aria-modal="true">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="t-h2">Save filter</h2>
-        <button type="button" id="cli-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="Close">{{icon "x"}}</button>
+        <h2 class="t-h2">{{T $lang "clients.save_filter"}}</h2>
+        <button type="button" id="cli-sf-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="{{T $lang "clients.m_close"}}">{{icon "x"}}</button>
       </div>
       <form method="POST" action="/admin/saved-filters/clients" class="space-y-3 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div id="cli-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
-          <label class="r-label mb-1.5">Filter name</label>
-          <input name="filter_name" required placeholder="e.g. Recent clients" class="r-input w-full">
+          <label class="r-label mb-1.5">{{T $lang "clients.m_filter_name"}}</label>
+          <input name="filter_name" required placeholder="{{T $lang "clients.m_filter_ph"}}" class="r-input w-full">
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" id="cli-sf-cancel" class="r-btn-secondary cursor-pointer">Cancel</button>
-          <button type="submit" class="r-btn-primary cursor-pointer">Save</button>
+          <button type="button" id="cli-sf-cancel" class="r-btn-secondary cursor-pointer">{{T $lang "common.cancel"}}</button>
+          <button type="submit" class="r-btn-primary cursor-pointer">{{T $lang "common.save"}}</button>
         </div>
       </form>
     </div>
@@ -250,8 +252,8 @@
     form.action = "/admin/clients";
     chatField.classList.add("hidden");
     chatInput.disabled = true;
-    if (title) title.textContent = "New client";
-    if (submit) submit.textContent = "Create client";
+    if (title) title.textContent = modal.dataset.tNew;
+    if (submit) submit.textContent = modal.dataset.tCreate;
     if (pwField) pwField.classList.remove("hidden");
     if (pwInput) { pwInput.required = pwInput.hasAttribute("data-req"); pwInput.disabled = false; }
     open();
@@ -271,8 +273,8 @@
     chatField.classList.remove("hidden");
     chatInput.disabled = false;
     chatInput.value = d.aiChat;
-    if (title) title.textContent = "Edit client";
-    if (submit) submit.textContent = "Save changes";
+    if (title) title.textContent = modal.dataset.tEdit;
+    if (submit) submit.textContent = modal.dataset.tSave;
     if (pwField) pwField.classList.add("hidden");
     if (pwInput) { pwInput.required = false; pwInput.disabled = true; }
     setVal("display_name", d.name);
