@@ -1,7 +1,7 @@
 {{define "users"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">{{T .Lang "nav.users"}} <span id="usr-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{len .Users}})</span></h1>
+    <h1 class="t-h1">{{T .Lang "nav.users"}} <span id="usr-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{.Total}})</span></h1>
     <p>{{T .Lang "users.sub"}}</p>
   </div>
   <div class="r-page-actions"><button type="button" id="usr-new-btn" class="r-btn-primary">{{icon "plus"}}New staff user</button></div>
@@ -111,6 +111,7 @@
         </tbody>
       </table>
     </div>
+    {{if .Users}}{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}{{end}}
     </div>
   </section>
 </div>

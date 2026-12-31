@@ -1043,7 +1043,9 @@ func (s *Server) routes() {
 // clear their write deadline, but chi's Timeout also puts a deadline on
 // r.Context(), which would still end them at 30s. They bound themselves
 // (client disconnect; the AI handler sets its own provider deadline).
+// /install/db runs every migration and sets its own deadline too.
 var streamPaths = []string{
+	"/install/db",
 	"/admin/hosts/*/logs/stream",
 	"/admin/ai/chat/sessions/*/message",
 	"/app/ai/chat/sessions/*/message",

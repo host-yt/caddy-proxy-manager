@@ -281,6 +281,20 @@ startup and check SQLite integrations for 64-bit service IDs.
 - API: duplicate names and in-use deletes return 409 on SQLite.
 - FOSSBilling: a retried client order with the same `external_ref` returns the
   existing client.
+- Nodes with thousands of hosts receive their configuration again: a build for
+  10000 hosts took minutes and missed every push deadline, and now takes about a
+  second. Slow configuration writes are no longer reported as failed after 10
+  seconds.
+- The install wizard no longer interrupts database migrations after 10 seconds.
+  On a slow disk that left a half-migrated database that no retry could finish.
+- A login flood no longer makes admin pages slow or takes a healthy panel out of
+  rotation through `/readyz`.
+- The host list, dashboard and node pages stay fast as traffic history
+  grows; the host list used to come back empty. The first start after
+  the upgrade builds an index on `log_rollups`, which can take a few minutes on
+  a large history.
+- The user list is split into pages.
+- The country lookup cache no longer grows with every visitor address.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save

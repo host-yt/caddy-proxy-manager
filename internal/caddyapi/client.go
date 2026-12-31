@@ -241,6 +241,10 @@ func (c *Client) CacheAppLoaded(ctx context.Context) (bool, error) {
 // (security review P1).
 const maxAdminResponse = 32 << 20 // 32 MiB
 
+// ErrPathAbsent marks the answer Caddy gives for a config path it does not
+// have, as opposed to a node or proxy that failed to answer.
+var ErrPathAbsent = errors.New("caddy GET")
+
 // GetRaw fetches the JSON value at a config path.
 func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 	if c.blocked != nil {
@@ -256,11 +260,20 @@ func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w %s: %s", ErrPathAbsent, path, resp.Status)
+	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("caddy GET %s: %s", path, resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxAdminResponse))
 }
+
+// configTimeout covers config writes. Caddy provisions the whole config again
+// before it answers one, which takes several seconds on a busy node with
+// thousands of hosts; giving up earlier reports an applied config as failed.
+// The caller's context still ends the request sooner.
+const configTimeout = 30 * time.Second
 
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct string) error {
 	if c.blocked != nil {
@@ -274,7 +287,9 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct
 		req.Header.Set("Content-Type", ct)
 	}
 	c.authorize(req)
-	resp, err := c.hc.Do(req)
+	hc := *c.hc
+	hc.Timeout = max(hc.Timeout, configTimeout)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("caddy %s %s: %w", method, path, err)
 	}

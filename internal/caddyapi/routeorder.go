@@ -76,13 +76,7 @@ func EmissionOrder(routes []Route) []int {
 		}
 	}
 	// Distinct host strings can still collide (wildcard covers concrete).
-	for i := 0; i < len(hosts); i++ {
-		for j := i + 1; j < len(hosts); j++ {
-			if HostsOverlap(hosts[i], hosts[j]) {
-				union(byHost[hosts[i]][0], byHost[hosts[j]][0])
-			}
-		}
-	}
+	unionOverlappingHosts(hosts, func(a, b string) { union(byHost[a][0], byHost[b][0]) })
 
 	groups := make(map[int][]int)
 	for i := range routes {
@@ -114,6 +108,81 @@ func EmissionOrder(routes []Route) []int {
 		}
 	}
 	return order
+}
+
+// unionOverlappingHosts joins every pair of distinct normalized hosts for which
+// HostsOverlap holds, without comparing all pairs: a node can carry tens of
+// thousands of hosts and this runs on every config build.
+func unionOverlappingHosts(hosts []string, union func(a, b string)) {
+	// Hosts with the same label count and "*" positions only overlap when equal,
+	// so only differently shaped hosts need comparing.
+	type shape struct {
+		stars string // one byte per label, '*' where the label is a wildcard
+		hosts [][]string
+	}
+	index := map[string]int{}
+	var shapes []shape
+	for _, h := range hosts {
+		if !ValidHostMatcher(h) {
+			// Unmodellable matcher: assumed to overlap everything.
+			for _, other := range hosts {
+				union(h, other)
+			}
+			return
+		}
+		labels := strings.Split(h, ".")
+		stars := make([]byte, len(labels))
+		for i, l := range labels {
+			stars[i] = '-'
+			if l == "*" {
+				stars[i] = '*'
+			}
+		}
+		k, ok := index[string(stars)]
+		if !ok {
+			k = len(shapes)
+			index[string(stars)] = k
+			shapes = append(shapes, shape{stars: string(stars)})
+		}
+		shapes[k].hosts = append(shapes[k].hosts, labels)
+	}
+	// Two hosts intersect when they agree on every label neither one wildcards.
+	project := func(labels []string, a, b string) string {
+		var sb strings.Builder
+		for i, l := range labels {
+			if a[i] == '*' || b[i] == '*' {
+				l = "*"
+			}
+			sb.WriteString(l)
+			sb.WriteByte('.')
+		}
+		return sb.String()
+	}
+	for i, a := range shapes {
+		for _, b := range shapes[i+1:] {
+			if len(a.stars) != len(b.stars) {
+				continue
+			}
+			byKey := make(map[string][]string, len(a.hosts))
+			for _, labels := range a.hosts {
+				key := project(labels, a.stars, b.stars)
+				byKey[key] = append(byKey[key], strings.Join(labels, "."))
+			}
+			for _, labels := range b.hosts {
+				key := project(labels, a.stars, b.stars)
+				matched := byKey[key]
+				if len(matched) == 0 {
+					continue
+				}
+				host := strings.Join(labels, ".")
+				for _, m := range matched {
+					union(m, host)
+				}
+				// Already joined with each other: one is enough from here on.
+				byKey[key] = matched[:1]
+			}
+		}
+	}
 }
 
 // wildcardRank is 1 for a route matching any "*." host.

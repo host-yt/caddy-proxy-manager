@@ -284,7 +284,7 @@ func (m *Manager) scanFleet(ctx context.Context, selfKey string, ownGen int) (bo
 		newest   = ownGen
 	)
 	for {
-		keys, next, err := m.rdb.Scan(ctx, cursor, fleetKeyPrefix+"*", 200).Result()
+		keys, next, err := m.rdb.Scan(ctx, cursor, fleetKeyPrefix+"*", redisScanCount).Result()
 		if err != nil {
 			return false, 0, err
 		}
