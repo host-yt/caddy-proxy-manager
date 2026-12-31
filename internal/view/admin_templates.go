@@ -23,12 +23,15 @@ type AdminTemplates struct {
 // CommonFuncs returns template helper funcs shared by every template set:
 //
 //	T(lang, key)   → i18n.T (returns key when not translated)
+//	flag(cc)       → <img> of a country flag, or "" for anything but a
+//	                 two-letter code.
 //	nonceAttr      → emits ` nonce="<n>"` or "" - useful for conditional
 //	                 third-party script tags that we don't want to mark
 //	                 when the nonce is missing.
 func CommonFuncs() template.FuncMap {
 	return template.FuncMap{
-		"T": i18n.T,
+		"T":    i18n.T,
+		"flag": flag,
 		"nonceAttr": func(n string) template.HTMLAttr {
 			if n == "" {
 				return ""
@@ -96,6 +99,16 @@ func CommonFuncs() template.FuncMap {
 			return fmt.Sprintf("%.2f GB", float64(n)/1024/1024/1024)
 		},
 	}
+}
+
+// flag mirrors window.hpgFlag in flags.js; keep the markup in sync. The strict
+// A-Z check is what makes returning template.HTML safe.
+func flag(cc string) template.HTML {
+	cc = strings.ToUpper(strings.TrimSpace(cc))
+	if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
+		return ""
+	}
+	return template.HTML(`<img class="hpg-flag" src="/static/img/flags/` + cc + `.svg" alt="" loading="lazy" width="18" height="12">`)
 }
 
 func LoadAdminTemplates() (*AdminTemplates, error) {
