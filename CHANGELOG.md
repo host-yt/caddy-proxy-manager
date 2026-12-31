@@ -255,6 +255,16 @@ startup and check SQLite integrations for 64-bit service IDs.
   backends are taken out of rotation.
 - WireGuard over 443: the `.env` block and agent compose example now set
   `HPG_WSTUNNEL_BIND_ADDR`. Without it Caddy could not reach wstunnel.
+- **`hpg-restore` printed MariaDB steps for SQLite backups.** It now follows the
+  dump's dialect, and `docs/DEPLOY.md` describes restoring a panel backup.
+- **Stopping the panel cut requests after 10 seconds.** The compose files now
+  set `stop_grace_period: 45s`; add it to a custom stack file. Backup jobs left
+  "running" by a restart are marked failed after two hours.
+- **Restored backups kept wrong timestamps.** On SQLite every date column came
+  back in a form SQLite cannot parse or compare; on MariaDB `TIMESTAMP` values
+  moved when the dump was replayed from a session outside UTC. Archives made
+  before this fix still carry the problem: take a new backup after upgrading.
+
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save

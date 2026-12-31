@@ -379,6 +379,28 @@ gunzip < /var/backups/hostyt_proxy_2026-01-01.sql.gz \
       sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -u root hostyt_proxy'
 ```
 
+**Restore a panel backup** (the `.tgz` or `.tgz.age` made under Admin > Backups):
+
+1. Use the same `APP_SECRET` as the panel that made it and a panel image of the
+   same version or newer.
+2. Download the artifact and unpack it. `--out` must be empty:
+
+```bash
+mkdir restored && sudo chown 65532:65532 restored
+docker run --rm --entrypoint /app/hpg-restore -e APP_SECRET \
+  -v "$PWD:/work" ghcr.io/host-yt/caddy-proxy-manager:latest \
+  --in /work/backup.tgz.age --out /work/restored
+```
+
+3. Stop the panel (the `app` service). Leave the database running.
+4. Load `restored/dump.sql` into an **empty** database. MariaDB: the command
+   above. SQLite: `sqlite3 new.db < restored/dump.sql`, then replace the panel's
+   database file with `new.db` and delete the old `-wal` and `-shm` files.
+5. Copy `restored/install_state.json` into the `app_data` volume and
+   `restored/wg/*` into `wg_config`, both owned by `65532:65532`. If the database
+   host or password changed, the saved connection must match the new one.
+6. Start the panel, check `/readyz`, then push the configuration to the nodes.
+
 ---
 
 ## 7. Resource sizing

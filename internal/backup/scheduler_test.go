@@ -180,3 +180,19 @@ func TestSweepOrphanedTempIgnoresUnrelatedFiles(t *testing.T) {
 		t.Errorf("unrelated temp file must not be touched: %v", err)
 	}
 }
+
+func TestFailInterruptedJobs(t *testing.T) {
+	db, destID, _ := openMigratedSQLite(t)
+	if _, err := db.Exec(`INSERT INTO backup_jobs (destination_id,kind,status,created_at)
+		VALUES (?,'manual','running','2000-01-01 00:00:00'), (?,'scheduled','running',CURRENT_TIMESTAMP)`, destID, destID); err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{Service: &Service{DB: func() *sql.DB { return db }, Logger: slog.Default()}}
+	s.failInterruptedJobs(t.Context(), 2*time.Hour)
+	for kind, want := range map[string]string{"manual": "failed", "scheduled": "running"} {
+		var got string
+		if err := db.QueryRow("SELECT status FROM backup_jobs WHERE kind=?", kind).Scan(&got); err != nil || got != want {
+			t.Errorf("%s job status = %q (%v), want %q", kind, got, err, want)
+		}
+	}
+}

@@ -72,7 +72,7 @@ then rewrites the state file, so a crash at any step is resumed by
 re-running the same command instead of leaving the DB and file on different keys.
 
 ### `cmd/restore/`
-CLI tool to restore a DB backup from a configured destination (S3/SFTP/FTP).
+CLI tool (`hpg-restore`) that decrypts and unpacks a downloaded backup artifact. It never touches the database; see `DEPLOY.md` "Restore a panel backup".
 
 ### `cmd/sso-jump-gen/`
 CLI tool for generating [signed SSO jump links](SPEC.md#sso-jump-token).

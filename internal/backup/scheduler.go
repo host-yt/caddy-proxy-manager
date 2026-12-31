@@ -38,8 +38,24 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-t.C:
 			// Manual backups also leave temp files when scheduling is off.
 			sweepOrphanedTemp(2 * time.Hour)
+			s.failInterruptedJobs(ctx, 2*time.Hour)
 			t.Reset(min(s.nextInterval(ctx), 30*time.Minute))
 		}
+	}
+}
+
+// failInterruptedJobs closes rows left 'running' by a process that was
+// stopped mid-backup. maxAge stays above the per-run budget.
+func (s *Scheduler) failInterruptedJobs(ctx context.Context, maxAge time.Duration) {
+	db := s.Service.DB()
+	if db == nil {
+		return
+	}
+	cutoff := time.Now().UTC().Add(-maxAge).Format(time.DateTime)
+	if _, err := db.ExecContext(ctx,
+		`UPDATE backup_jobs SET status='failed', error_text='interrupted before it finished', finished_at=CURRENT_TIMESTAMP
+		 WHERE status='running' AND created_at < ?`, cutoff); err != nil {
+		s.Service.Logger.Warn("backup scheduler: close interrupted jobs", "err", err)
 	}
 }
 
