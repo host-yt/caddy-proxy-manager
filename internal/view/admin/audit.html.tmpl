@@ -1,62 +1,72 @@
 {{define "audit"}}
-<!-- Entity filter tab bar -->
-<nav class="r-segment mb-4 flex-wrap max-w-full" role="tablist">
-  <a href="/admin/audit" class="r-segment-item {{if eq .Filter ""}}is-active{{end}}">All</a>
-  <a href="/admin/audit?entity=auth" class="r-segment-item {{if eq .Filter "auth"}}is-active{{end}}">Auth</a>
-  <a href="/admin/audit?entity=plan" class="r-segment-item {{if eq .Filter "plan"}}is-active{{end}}">Plans</a>
-  <a href="/admin/audit?entity=client" class="r-segment-item {{if eq .Filter "client"}}is-active{{end}}">Clients</a>
-  <a href="/admin/audit?entity=service" class="r-segment-item {{if eq .Filter "service"}}is-active{{end}}">Services</a>
-  <a href="/admin/audit?entity=route" class="r-segment-item {{if eq .Filter "route"}}is-active{{end}}">Routes</a>
-  <a href="/admin/audit?entity=user" class="r-segment-item {{if eq .Filter "user"}}is-active{{end}}">Users</a>
-  <a href="/admin/audit?entity=node" class="r-segment-item {{if eq .Filter "node"}}is-active{{end}}">Nodes</a>
-  <a href="/admin/audit?entity=settings" class="r-segment-item {{if eq .Filter "settings"}}is-active{{end}}">Settings</a>
-</nav>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T .Lang "nav.audit"}}</h1>
+  </div>
+  <div class="r-page-actions">
+    <div id="audit-export" class="flex flex-wrap items-center gap-2">
+      <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=csv" class="r-btn-secondary">{{icon "download"}}Export CSV</a>
+      <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=json" class="r-btn-secondary">{{icon "download"}}Export JSON</a>
+    </div>
+    {{if eq .Role "super_admin"}}
+    <form method="POST" action="/admin/audit/clear" class="inline"
+          data-confirm-type="DELETE" data-confirm="Permanently delete ALL audit entries? This cannot be undone.">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="r-btn-danger cursor-pointer">{{icon "trash"}}Clear log</button>
+    </form>
+    {{end}}
+  </div>
+</div>
 
-<form method="GET" action="/admin/audit" class="r-card mb-4 hpg-toolbar" role="search" data-live="#audit-list,#audit-export,#audit-query">
+<section class="r-table-card !overflow-visible">
+<form method="GET" action="/admin/audit" class="r-toolbar" role="search" data-live="#audit-list,#audit-export,#audit-query">
   {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
   <input type="hidden" name="entity" value="{{.Filter}}">
-  <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_audit"}}" aria-label="{{T .Lang "list.search_audit"}}" class="r-input">
-  <input name="action" value="{{.ActionLike}}" placeholder="{{T .Lang "list.action_contains"}}" aria-label="{{T .Lang "list.action_contains"}}" class="r-input">
-  <input name="actor" value="{{.ActorLike}}" placeholder="{{T .Lang "list.actor"}}" aria-label="{{T .Lang "list.actor"}}" class="r-input">
-  <label class="t-caption flex items-center gap-2">{{T .Lang "list.since"}} <input name="since" type="date" value="{{.Since}}" class="r-input"></label>
-  <button type="submit" class="r-btn-secondary cursor-pointer">{{T .Lang "list.filter"}}</button>
-  <a href="/admin/audit{{if .Filter}}?entity={{.Filter}}{{end}}" class="r-btn-ghost">{{T .Lang "list.reset"}}</a>
+  <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_audit"}}" aria-label="{{T .Lang "list.search_audit"}}" class="r-input"></label>
+  <div class="r-toolbar-end">
+    <button type="button" id="audit-save-filter-btn" class="r-btn-ghost">Save filter</button>
+    <details class="r-filters" data-menu>
+      <summary class="r-btn-ghost">{{icon "filter"}}{{T .Lang "hosts.filters"}}{{if or .ActionLike .ActorLike .Since}} <span class="r-pill-dot"></span>{{end}}</summary>
+      <div class="r-filters-panel">
+        <div class="r-field"><input name="action" value="{{.ActionLike}}" placeholder="{{T .Lang "list.action_contains"}}" aria-label="{{T .Lang "list.action_contains"}}" class="r-input"></div>
+        <div class="r-field"><input name="actor" value="{{.ActorLike}}" placeholder="{{T .Lang "list.actor"}}" aria-label="{{T .Lang "list.actor"}}" class="r-input"></div>
+        <label class="r-field">{{T .Lang "list.since"}} <input name="since" type="date" value="{{.Since}}" class="r-input"></label>
+        <div class="flex justify-end gap-2"><a href="/admin/audit{{if .Filter}}?entity={{.Filter}}{{end}}" class="r-btn-ghost r-btn-sm">{{T .Lang "list.reset"}}</a><button type="submit" class="r-btn-primary r-btn-sm">{{T .Lang "list.filter"}}</button></div>
+      </div>
+    </details>
+  </div>
+  <div class="r-toolbar-chips r-chips basis-full">
+        <a href="/admin/audit" class="r-chip {{if eq .Filter ""}}is-active{{end}}">All</a>
+        <a href="/admin/audit?entity=auth" class="r-chip {{if eq .Filter "auth"}}is-active{{end}}">Auth</a>
+        <a href="/admin/audit?entity=plan" class="r-chip {{if eq .Filter "plan"}}is-active{{end}}">Plans</a>
+        <a href="/admin/audit?entity=client" class="r-chip {{if eq .Filter "client"}}is-active{{end}}">Clients</a>
+        <a href="/admin/audit?entity=service" class="r-chip {{if eq .Filter "service"}}is-active{{end}}">Services</a>
+        <a href="/admin/audit?entity=route" class="r-chip {{if eq .Filter "route"}}is-active{{end}}">Routes</a>
+        <a href="/admin/audit?entity=user" class="r-chip {{if eq .Filter "user"}}is-active{{end}}">Users</a>
+        <a href="/admin/audit?entity=node" class="r-chip {{if eq .Filter "node"}}is-active{{end}}">Nodes</a>
+        <a href="/admin/audit?entity=settings" class="r-chip {{if eq .Filter "settings"}}is-active{{end}}">Settings</a>
+  </div>
 </form>
 
 {{if .SavedFilters}}
-<div class="r-card mb-4">
-  <p class="t-eyebrow mb-2">Saved filters</p>
-  <div class="flex flex-wrap gap-2">
-    {{range .SavedFilters}}
-    <div class="flex items-center gap-1">
-      <a href="/admin/audit?saved_filter={{.ID}}" class="r-pill r-pill-info cursor-pointer">{{.Name}}</a>
-      <form method="POST" action="/admin/saved-filters/audit/{{.ID}}/delete" class="inline">
-        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-        <button type="submit" class="t-muted hover:text-[rgb(var(--danger))] text-xs cursor-pointer" title="Delete filter">&times;</button>
-      </form>
-    </div>
-    {{end}}
-  </div>
+<div class="flex flex-wrap items-center gap-2 px-4 pb-3">
+  {{range .SavedFilters}}
+  <span class="r-chip !pr-1"><a href="/admin/audit?saved_filter={{.ID}}">{{.Name}}</a>
+    <form method="POST" action="/admin/saved-filters/audit/{{.ID}}/delete" class="inline-flex">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <button type="submit" class="px-1.5 leading-none cursor-pointer hover:text-[rgb(var(--danger))]" title="Delete filter" aria-label="Delete filter">&times;</button>
+    </form></span>
+  {{end}}
 </div>
 {{end}}
 
 <div id="audit-list">
-<div class="r-card !p-0 overflow-hidden mb-4">
-  <table class="r-table">
+<div class="overflow-x-auto">
+  <table class="r-table r-table-stack">
     <thead>
       <tr>
-        <th>
-          <a href="/admin/audit?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&q={{.Q}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "desc")}}asc{{else}}desc{{end}}" class="flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
-            When
-            {{if eq .Sort "created_at"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
-          </a>
-        </th>
-        <th>
-          <a href="/admin/audit?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&q={{.Q}}&sort=actor&dir={{if and (eq .Sort "actor") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
-            Actor
-            {{if eq .Sort "actor"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
-          </a>
-        </th>
+        <th{{if eq .Sort "created_at"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/audit?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&q={{.Q}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "desc")}}asc{{else}}desc{{end}}" class="r-sort">When</a></th>
+        <th{{if eq .Sort "actor"}} aria-sort="{{if eq .Dir "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/admin/audit?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&q={{.Q}}&sort=actor&dir={{if and (eq .Sort "actor") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="r-sort">Actor</a></th>
         <th>Action</th>
         <th>Entity</th>
         <th>ID</th>
@@ -66,15 +76,15 @@
     <tbody>
       {{range .Entries}}
       <tr>
-        <td class="font-mono text-xs tabular-nums whitespace-nowrap">{{.CreatedAt}}</td>
-        <td>{{.ActorLabel}}</td>
-        <td><code class="text-xs">{{.Action}}</code></td>
-        <td>{{.Entity}}</td>
-        <td class="text-xs t-muted tabular-nums">{{.EntityID}}</td>
-        <td class="font-mono text-xs t-muted">{{.IP}}</td>
+        <td class="r-cell-main font-mono tnum whitespace-nowrap">{{.CreatedAt}}</td>
+        <td data-label="Actor">{{.ActorLabel}}</td>
+        <td data-label="Action"><code class="r-tag">{{.Action}}</code></td>
+        <td data-label="Entity">{{.Entity}}</td>
+        <td class="t-muted tnum" data-label="ID">{{.EntityID}}</td>
+        <td class="font-mono t-muted" data-label="IP">{{.IP}}</td>
       </tr>
       {{else}}
-      <tr><td colspan="6" class="px-4 py-8 text-center t-muted">No audit entries match your filter.</td></tr>
+      <tr><td colspan="6"><div class="r-empty"><p>No audit entries match your filter.</p></div></td></tr>
       {{end}}
     </tbody>
   </table>
@@ -83,40 +93,22 @@
 {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
 </div>
 
-<div class="mt-3 flex flex-wrap items-center gap-3">
-  <div id="audit-export" class="flex flex-wrap items-center gap-3">
-  <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=csv" class="r-btn-secondary text-xs">Export CSV</a>
-  <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=json" class="r-btn-secondary text-xs">Export JSON</a>
-  </div>
-  <button type="button" id="audit-save-filter-btn" class="r-btn-ghost text-xs cursor-pointer transition-colors" style="color:rgb(var(--accent))">Save filter</button>
-  {{if eq .Role "super_admin"}}
-  <form method="POST" action="/admin/audit/clear" class="inline ml-auto"
-        data-confirm-type="DELETE" data-confirm="Permanently delete ALL audit entries? This cannot be undone.">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" class="r-btn-danger text-xs inline-flex items-center gap-1 cursor-pointer">
-      <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-      </svg>
-      Clear log
-    </button>
-  </form>
-  {{end}}
-</div>
+</section>
 
 <!-- Save filter modal -->
 <div id="audit-save-modal" class="fixed inset-0 z-50 hidden">
-  <div class="absolute inset-0 backdrop-blur-sm" style="background:rgba(0,0,0,0.5)" id="audit-modal-overlay"></div>
+  <div class="r-scrim absolute inset-0" id="audit-modal-overlay"></div>
   <div class="absolute inset-0 flex items-center justify-center p-4">
-    <div class="r-card rounded-2xl shadow-xl w-full max-w-sm !p-6" role="dialog" aria-modal="true">
+    <div class="r-dialog relative" role="dialog" aria-modal="true">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="t-h3">Save filter</h3>
-        <button type="button" id="audit-modal-close" class="t-muted hover:text-[rgb(var(--text))] cursor-pointer text-lg leading-none">&times;</button>
+        <h2 class="t-h2">Save filter</h2>
+        <button type="button" id="audit-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="Close">{{icon "x"}}</button>
       </div>
       <form method="POST" action="/admin/saved-filters/audit" class="space-y-3">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div id="audit-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
-          <label class="t-eyebrow block mb-1">Filter name</label>
+          <label class="r-label mb-1.5">Filter name</label>
           <input name="filter_name" required placeholder="e.g. Auth events today" class="r-input w-full">
         </div>
         <div class="flex justify-end gap-2 pt-1">

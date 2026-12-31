@@ -1,43 +1,46 @@
 {{define "stats"}}
-<!-- Tab bar -->
-<div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
-  <nav class="r-segment" role="tablist" data-stats-tabs{{if .HostsTab}} data-default="hosts"{{end}}>
-    <button type="button" class="r-segment-item hpg-stats-tab" data-tab="overview" aria-selected="true">Overview</button>
-    <button type="button" class="r-segment-item hpg-stats-tab" data-tab="traffic" aria-selected="false">Traffic</button>
-    <button type="button" class="r-segment-item hpg-stats-tab" data-tab="hosts" aria-selected="false">Hosts</button>
-    <button type="button" class="r-segment-item hpg-stats-tab" data-tab="cache" aria-selected="false">Cache</button>
-    <button type="button" class="r-segment-item hpg-stats-tab" data-tab="security" aria-selected="false">Security &amp; Ops</button>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T .Lang "nav.stats"}}</h1>
+  </div>
+  <div class="r-page-actions">
+    <a href="/admin/worldmap" class="r-btn-secondary">{{icon "globe"}}Traffic by country</a>
+  </div>
+</div>
+<div class="mb-6">
+  <nav class="r-chips" role="tablist" data-stats-tabs{{if .HostsTab}} data-default="hosts"{{end}}>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="overview" aria-selected="true">Overview</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="traffic" aria-selected="false">Traffic</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="hosts" aria-selected="false">Hosts</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="cache" aria-selected="false">Cache</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="security" aria-selected="false">Security &amp; Ops</button>
   </nav>
-  <a href="/admin/worldmap" class="r-btn-secondary text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors">
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-    Traffic by country
-  </a>
 </div>
 
 <!-- Overview -->
 <div data-pane="overview">
-<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-  <div class="r-card">
-    <div class="t-eyebrow">Caddy nodes</div>
-    <div class="t-display mt-1 tabular-nums">{{.NodeCount}}</div>
-    <div class="t-small mt-1"><span style="color:rgb(var(--success))">{{.NodeHealthy}}</span> healthy · <span style="color:rgb(var(--danger))">{{.NodeDown}}</span> down</div>
+<div class="r-card r-hero mb-6"><div class="r-stats">
+  <div class="r-stat">
+    <div class="r-stat-label">Caddy nodes</div>
+    <div class="r-stat-value">{{.NodeCount}}</div>
+    <div class="r-stat-note"><span style="color:rgb(var(--success))">{{.NodeHealthy}}</span> healthy · <span style="color:rgb(var(--danger))">{{.NodeDown}}</span> down</div>
   </div>
-  <div class="r-card">
-    <div class="t-eyebrow">Routes (active)</div>
-    <div class="t-display mt-1 tabular-nums">{{.RouteActive}}</div>
-    <div class="t-small mt-1 tabular-nums">{{.RoutePending}} pending · {{.RouteFailed}} failed</div>
+  <div class="r-stat">
+    <div class="r-stat-label">Routes (active)</div>
+    <div class="r-stat-value">{{.RouteActive}}</div>
+    <div class="r-stat-note tnum">{{.RoutePending}} pending · {{.RouteFailed}} failed</div>
   </div>
-  <div class="r-card">
-    <div class="t-eyebrow">Clients</div>
-    <div class="t-display mt-1 tabular-nums">{{.ClientCount}}</div>
-    <div class="t-small mt-1 tabular-nums">{{.ServiceCount}} services</div>
+  <div class="r-stat">
+    <div class="r-stat-label">Clients</div>
+    <div class="r-stat-value">{{.ClientCount}}</div>
+    <div class="r-stat-note tnum">{{.ServiceCount}} services</div>
   </div>
-  <div class="r-card">
-    <div class="t-eyebrow">Requests / 24h</div>
-    <div class="t-display mt-1 tabular-nums">{{.Requests24h}}</div>
-    <div class="t-small mt-1 tabular-nums">{{.Errors24h}} errors</div>
+  <div class="r-stat">
+    <div class="r-stat-label">Requests / 24h</div>
+    <div class="r-stat-value">{{.Requests24h}}</div>
+    <div class="r-stat-note tnum">{{.Errors24h}} errors</div>
   </div>
-</div>
+</div></div>
 
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Route status</h2>
@@ -48,21 +51,21 @@
   <section class="r-card">
     <h2 class="t-h3 mb-3">Top clients by bandwidth</h2>
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
-          <tr><th>Client</th><th>Services</th><th>Routes</th><th>Active</th><th>Bandwidth 7d</th></tr>
+          <tr><th>Client</th><th class="num">Services</th><th class="num">Routes</th><th class="num">Active</th><th class="num">Bandwidth 7d</th></tr>
         </thead>
         <tbody>
           {{range .TopClients}}
           <tr>
-            <td>{{if gt .ClientID 0}}<a href="/admin/clients/{{.ClientID}}" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
-            <td class="tabular-nums">{{.Services}}</td>
-            <td class="tabular-nums">{{.Routes}}</td>
-            <td class="tabular-nums" style="color:rgb(var(--success))">{{.Active}}</td>
-            <td class="font-mono tabular-nums">{{.Bandwidth7dHuman}}</td>
+            <td class="r-cell-main">{{if gt .ClientID 0}}<a href="/admin/clients/{{.ClientID}}" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+            <td class="num" data-label="Services">{{.Services}}</td>
+            <td class="num" data-label="Routes">{{.Routes}}</td>
+            <td class="num" style="color:rgb(var(--success))" data-label="Active">{{.Active}}</td>
+            <td class="num font-mono" data-label="Bandwidth 7d">{{.Bandwidth7dHuman}}</td>
           </tr>
           {{else}}
-          <tr><td colspan="5" class="px-3 py-6 text-center t-muted">No clients yet.</td></tr>
+          <tr><td colspan="5" class="t-muted !text-center !py-8">No clients yet.</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -91,26 +94,26 @@
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Recent signups</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Email</th>
           <th>Role</th>
-          <th>Joined</th>
+          <th class="num">Joined</th>
         </tr>
       </thead>
       <tbody>
         {{range .RecentSignups}}
         <tr>
-          <td>
+          <td class="r-cell-main">
             <a href="/admin/users?q={{.Email}}" class="hover:underline cursor-pointer transition-colors" style="color:rgb(var(--accent))">{{.Email}}</a>
           </td>
-          <td>
+          <td data-label="Role">
             {{if eq .Role "admin"}}<span class="r-pill r-pill-info">{{.Role}}</span>
             {{else}}<span class="r-pill r-pill-neutral">{{.Role}}</span>
             {{end}}
           </td>
-          <td class="font-mono text-xs tabular-nums">{{.CreatedAt}}</td>
+          <td class="num font-mono text-xs" data-label="Joined">{{.CreatedAt}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -122,21 +125,21 @@
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Plan distribution</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
-        <tr><th>Plan</th><th>Clients</th><th>Services</th><th>Routes</th><th>Active</th></tr>
+        <tr><th>Plan</th><th class="num">Clients</th><th class="num">Services</th><th class="num">Routes</th><th class="num">Active</th></tr>
       </thead>
       <tbody>
         {{range .PlanUsage}}
         <tr>
-          <td>{{.PlanName}}</td>
-          <td class="font-bold tabular-nums">{{.ClientCount}}</td>
-          <td class="tabular-nums">{{.ServiceCount}}</td>
-          <td class="tabular-nums">{{.RouteCount}}</td>
-          <td class="tabular-nums" style="color:rgb(var(--success))">{{.ActiveRoutes}}</td>
+          <td class="r-cell-main">{{.PlanName}}</td>
+          <td class="num font-bold" data-label="Clients">{{.ClientCount}}</td>
+          <td class="num" data-label="Services">{{.ServiceCount}}</td>
+          <td class="num" data-label="Routes">{{.RouteCount}}</td>
+          <td class="num" style="color:rgb(var(--success))" data-label="Active">{{.ActiveRoutes}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="5" class="px-3 py-6 text-center t-muted">No plans configured.</td></tr>
+        <tr><td colspan="5" class="t-muted !text-center !py-8">No plans configured.</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -147,17 +150,17 @@
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Node traffic (7d)</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
-        <tr><th>Node</th><th>Bandwidth 7d</th><th>Requests 7d</th><th>Routes</th></tr>
+        <tr><th>Node</th><th class="num">Bandwidth 7d</th><th class="num">Requests 7d</th><th class="num">Routes</th></tr>
       </thead>
       <tbody>
         {{range .NodeTraffic}}
         <tr>
-          <td class="font-medium">{{.NodeName}}</td>
-          <td class="font-mono tabular-nums">{{.Bytes7dHuman}}</td>
-          <td class="font-mono tabular-nums">{{.Requests7d}}</td>
-          <td class="tabular-nums">{{.RouteCount}}</td>
+          <td class="r-cell-main font-medium">{{.NodeName}}</td>
+          <td class="num font-mono" data-label="Bandwidth 7d">{{.Bytes7dHuman}}</td>
+          <td class="num font-mono" data-label="Requests 7d">{{.Requests7d}}</td>
+          <td class="num" data-label="Routes">{{.RouteCount}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -170,7 +173,7 @@
 <section class="r-card mb-6" style="border-color:rgb(var(--danger) / .4)">
   <h2 class="t-h3 mb-3" style="color:rgb(var(--danger))">Plan violations</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Client</th>
@@ -181,11 +184,11 @@
       <tbody>
         {{range .PlanViolations}}
         <tr>
-          <td>
+          <td class="r-cell-main">
             <a href="/admin/clients/{{.ClientID}}" class="hover:underline cursor-pointer transition-colors" style="color:rgb(var(--accent))">{{.ClientEmail}}</a>
           </td>
-          <td>{{.PlanName}}</td>
-          <td style="color:rgb(var(--danger))">{{.Reason}}</td>
+          <td data-label="Plan">{{.PlanName}}</td>
+          <td style="color:rgb(var(--danger))" data-label="Issue">{{.Reason}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -198,7 +201,7 @@
 <section class="r-card mb-6" style="border-color:rgb(var(--warning) / .4)">
   <h2 class="t-h3 mb-3" style="color:rgb(var(--warning))">Module mismatches (routes using unavailable Caddy modules)</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Domain</th>
@@ -209,11 +212,11 @@
       <tbody>
         {{range .ModuleMismatches}}
         <tr>
-          <td>
+          <td class="r-cell-main">
             <a href="/admin/hosts?q={{.Domain}}" class="hover:underline cursor-pointer transition-colors font-mono" style="color:rgb(var(--accent))">{{.Domain}}</a>
           </td>
-          <td>{{.NodeName}}</td>
-          <td class="font-medium" style="color:rgb(var(--warning))">{{.Feature}}</td>
+          <td data-label="Node">{{.NodeName}}</td>
+          <td class="font-medium" style="color:rgb(var(--warning))" data-label="Missing module">{{.Feature}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -226,26 +229,26 @@
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Top WAF events (7d)</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Domain</th>
-          <th>Total events</th>
-          <th>Blocked</th>
+          <th class="num">Total events</th>
+          <th class="num">Blocked</th>
         </tr>
       </thead>
       <tbody>
         {{range .WAFTopRoutes}}
         <tr>
-          <td class="font-mono">
+          <td class="r-cell-main font-mono">
             {{if and (ne .Domain "(deleted)") (ne .RouteID 0)}}
             <a href="/admin/waf?route_id={{.RouteID}}" class="hover:underline cursor-pointer transition-colors" style="color:rgb(var(--accent))">{{.Domain}}</a>
             {{else}}
             <span class="t-muted">{{.Domain}}</span>
             {{end}}
           </td>
-          <td class="font-mono tabular-nums">{{.EventCount}}</td>
-          <td class="font-mono tabular-nums" style="color:rgb(var(--danger))">{{.Blocked}}</td>
+          <td class="num font-mono" data-label="Total events">{{.EventCount}}</td>
+          <td class="num font-mono" style="color:rgb(var(--danger))" data-label="Blocked">{{.Blocked}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -265,36 +268,36 @@
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Per-node traffic</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Node</th>
           <th>Health</th>
-          <th>Routes</th>
-          <th>Req / last hour</th>
-          <th>Errors / hour</th>
-          <th>Bytes out / hour</th>
-          <th>Active conns</th>
+          <th class="num">Routes</th>
+          <th class="num">Req / last hour</th>
+          <th class="num">Errors / hour</th>
+          <th class="num">Bytes out / hour</th>
+          <th class="num">Active conns</th>
         </tr>
       </thead>
       <tbody>
         {{range .NodeStats}}
         <tr>
-          <td class="font-medium">{{.Name}}</td>
-          <td>
+          <td class="r-cell-main font-medium">{{.Name}}</td>
+          <td data-label="Health">
             {{if eq .Health "healthy"}}<span class="r-pill r-pill-success">{{.Health}}</span>
             {{else if eq .Health "down"}}<span class="r-pill r-pill-danger">{{.Health}}</span>
             {{else}}<span class="r-pill r-pill-neutral">{{.Health}}</span>
             {{end}}
           </td>
-          <td class="tabular-nums">{{.CurrentRoutes}} / {{.MaxRoutes}}</td>
-          <td class="font-mono tabular-nums">{{.RequestsHour}}</td>
-          <td class="font-mono tabular-nums" style="color:rgb(var(--danger))">{{.ErrorsHour}}</td>
-          <td class="font-mono tabular-nums">{{.BytesOutHourHuman}}</td>
-          <td class="font-mono tabular-nums">{{.ActiveConns}}</td>
+          <td class="num" data-label="Routes">{{.CurrentRoutes}} / {{.MaxRoutes}}</td>
+          <td class="num font-mono" data-label="Req / last hour">{{.RequestsHour}}</td>
+          <td class="num font-mono" style="color:rgb(var(--danger))" data-label="Errors / hour">{{.ErrorsHour}}</td>
+          <td class="num font-mono" data-label="Bytes out / hour">{{.BytesOutHourHuman}}</td>
+          <td class="num font-mono" data-label="Active conns">{{.ActiveConns}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="7" class="px-3 py-6 text-center t-muted">No nodes scraped yet. Metrics start populating ~60s after a node comes online.</td></tr>
+        <tr><td colspan="7" class="t-muted !text-center !py-8">No nodes scraped yet. Metrics start populating ~60s after a node comes online.</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -330,12 +333,12 @@
 
 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
   <div class="r-card">
-    <div class="t-eyebrow">Transfer / 24h</div>
-    <div class="t-display mt-1 tabular-nums">{{if .BytesTotalHuman}}{{.BytesTotalHuman}}{{else}}-{{end}}</div>
+    <div class="r-stat-label">Transfer / 24h</div>
+    <div class="r-stat-value">{{if .BytesTotalHuman}}{{.BytesTotalHuman}}{{else}}-{{end}}</div>
     <div class="t-small mt-1">response bytes</div>
   </div>
   <div class="r-card">
-    <p class="t-eyebrow mb-2">Protocol (24h)</p>
+    <p class="r-stat-label mb-2">Protocol (24h)</p>
     <div class="flex flex-wrap gap-1.5">
       {{range .ProtoBreakdown}}
       {{if eq .Proto "h2"}}<span class="r-pill r-pill-info">{{.Proto}} <span class="tabular-nums font-bold ml-1">{{.Count}}</span></span>
@@ -353,15 +356,15 @@
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Top ASNs (7d)</h2>
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
-        <tr><th>Organization</th><th class="text-right">Requests</th></tr>
+        <tr><th>Organization</th><th class="num">Requests</th></tr>
       </thead>
       <tbody>
         {{range .TopASNs}}
         <tr>
-          <td class="font-mono">{{.Org}}</td>
-          <td class="text-right font-mono tabular-nums">{{.Count}}</td>
+          <td class="r-cell-main font-mono">{{.Org}}</td>
+          <td class="num font-mono" data-label="Requests">{{.Count}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -378,33 +381,33 @@
   <form method="GET" action="/admin/stats#hosts" data-live="#stats-hosts-period,#stats-hosts-results" class="flex flex-wrap items-end gap-3" role="search">
     <input type="hidden" name="sort" value="{{.Sort}}">
     <input type="hidden" name="dir" value="{{.Dir}}">
-    <label class="flex flex-col gap-1">
-      <span class="t-eyebrow">Period</span>
+    <label class="r-field">
+      <span class="r-label">Period</span>
       <select name="range" class="r-select">
         <option value="today"{{if eq .Range "today"}} selected{{end}}>Today</option>
         <option value="month"{{if eq .Range "month"}} selected{{end}}>This month</option>
         <option value="custom"{{if eq .Range "custom"}} selected{{end}}>Custom range</option>
       </select>
     </label>
-    <label class="flex flex-col gap-1">
-      <span class="t-eyebrow">From</span>
+    <label class="r-field">
+      <span class="r-label">From</span>
       <input type="date" name="from" value="{{.From}}" class="r-input">
     </label>
-    <label class="flex flex-col gap-1">
-      <span class="t-eyebrow">To</span>
+    <label class="r-field">
+      <span class="r-label">To</span>
       <input type="date" name="to" value="{{.To}}" class="r-input">
     </label>
     {{if .MultiNode}}
-    <label class="flex flex-col gap-1">
-      <span class="t-eyebrow">Node</span>
+    <label class="r-field">
+      <span class="r-label">Node</span>
       <select name="node" class="r-select">
         <option value="">All nodes</option>
         {{$sel := .Node}}{{range .Nodes}}<option value="{{.ID}}"{{if eq .ID $sel}} selected{{end}}>{{.Name}}</option>{{end}}
       </select>
     </label>
     {{end}}
-    <label class="flex flex-col gap-1">
-      <span class="t-eyebrow">Domain</span>
+    <label class="r-field">
+      <span class="r-label">Domain</span>
       <input type="search" name="q" value="{{.Q}}" maxlength="100" placeholder="Search domain" class="r-input">
     </label>
     <button type="submit" class="r-btn-primary">Apply</button>
@@ -419,37 +422,37 @@
 <!-- The totals follow the filter, so they are swapped together with the table. -->
 <div id="stats-hosts-results">
 <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-  <div class="r-card"><div class="t-eyebrow">Hosts</div><div class="t-display mt-1 tabular-nums">{{.Matching}}</div></div>
-  <div class="r-card"><div class="t-eyebrow">Requests</div><div class="t-display mt-1 tabular-nums">{{.Requests}}</div></div>
-  <div class="r-card"><div class="t-eyebrow">Sent (responses)</div><div class="t-display mt-1 tabular-nums">{{.BytesResp}}</div></div>
-  <div class="r-card"><div class="t-eyebrow">Received (requests)</div><div class="t-display mt-1 tabular-nums">{{.BytesReq}}</div><div class="t-small mt-1 tabular-nums">{{.BytesTot}} total</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">Hosts</div><div class="r-stat-value">{{.Matching}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">Requests</div><div class="r-stat-value">{{.Requests}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">Sent (responses)</div><div class="r-stat-value">{{.BytesResp}}</div></div>
+  <div class="r-card r-stat"><div class="r-stat-label">Received (requests)</div><div class="r-stat-value">{{.BytesReq}}</div><div class="t-small mt-1 tabular-nums">{{.BytesTot}} total</div></div>
 </div>
 
 <section class="r-card mb-6">
   <h2 class="t-h3 mb-3">Traffic per host</h2>
   {{if .Err}}<p class="t-small mb-3" style="color:rgb(var(--danger))">Could not load the per-host report; see the panel log.</p>{{end}}
   <div class="overflow-x-auto">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th><a href="{{.SortDom}}" class="hover:text-[rgb(var(--accent))]">Domain{{if eq .Sort "domain"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
-          <th class="text-right"><a href="{{.SortReq}}" class="hover:text-[rgb(var(--accent))]">Requests{{if eq .Sort "requests"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
-          <th class="text-right">Sent</th>
-          <th class="text-right">Received</th>
-          <th class="text-right"><a href="{{.SortBw}}" class="hover:text-[rgb(var(--accent))]">Bandwidth{{if eq .Sort "bandwidth"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th class="num"><a href="{{.SortReq}}" class="hover:text-[rgb(var(--accent))]">Requests{{if eq .Sort "requests"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th class="num">Sent</th>
+          <th class="num">Received</th>
+          <th class="num"><a href="{{.SortBw}}" class="hover:text-[rgb(var(--accent))]">Bandwidth{{if eq .Sort "bandwidth"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
         </tr>
       </thead>
       <tbody>
         {{range .Rows}}
         <tr>
-          <td><a href="/admin/hosts/{{.RouteID}}/edit" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Domain}}{{.PathPrefix}}</a>{{if ne .Status "active"}} <span class="t-caption">{{.Status}}</span>{{end}}</td>
-          <td class="font-mono tabular-nums text-right">{{.RequestsH}}</td>
-          <td class="font-mono tabular-nums text-right">{{.BytesRespH}}</td>
-          <td class="font-mono tabular-nums text-right">{{.BytesReqH}}</td>
-          <td class="font-mono tabular-nums text-right">{{.BytesTotalH}}</td>
+          <td class="r-cell-main"><a href="/admin/hosts/{{.RouteID}}/edit" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Domain}}{{.PathPrefix}}</a>{{if ne .Status "active"}} <span class="t-caption">{{.Status}}</span>{{end}}</td>
+          <td class="num font-mono" data-label="Requests">{{.RequestsH}}</td>
+          <td class="num font-mono" data-label="Sent">{{.BytesRespH}}</td>
+          <td class="num font-mono" data-label="Received">{{.BytesReqH}}</td>
+          <td class="num font-mono" data-label="Bandwidth">{{.BytesTotalH}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="5" class="px-3 py-6 text-center t-muted">No hosts match.</td></tr>
+        <tr><td colspan="5" class="t-muted !text-center !py-8">No hosts match.</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -472,36 +475,36 @@
   </div>
   <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
     <div>
-      <div class="t-eyebrow">Cached routes</div>
+      <div class="r-stat-label">Cached routes</div>
       <div class="t-h2 mt-0.5 tabular-nums">{{.Cache.RoutesWithCache}}</div>
     </div>
     <div>
-      <div class="t-eyebrow">With Vary key</div>
+      <div class="r-stat-label">With Vary key</div>
       <div class="t-h2 mt-0.5 tabular-nums">{{.Cache.RoutesWithVary}}</div>
     </div>
     <div>
-      <div class="t-eyebrow">Purge</div>
+      <div class="r-stat-label">Purge</div>
       <div class="t-small mt-1">Per route - open <em>Edit host</em>, click <em>Purge cache</em>.</div>
     </div>
   </div>
   {{if .Cache.TopCachedHosts}}
   <div class="overflow-x-auto mt-4">
-    <table class="r-table">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Host</th>
           <th>Node</th>
-          <th>TTL</th>
+          <th class="num">TTL</th>
           <th>Vary</th>
         </tr>
       </thead>
       <tbody>
         {{range .Cache.TopCachedHosts}}
         <tr>
-          <td class="font-mono">{{.Domain}}{{.PathPrefix}}</td>
-          <td>{{.NodeName}}</td>
-          <td class="font-mono tabular-nums">{{.TTLSecs}}s</td>
-          <td class="font-mono">{{if .Vary}}{{.Vary}}{{else}}-{{end}}</td>
+          <td class="r-cell-main font-mono">{{.Domain}}{{.PathPrefix}}</td>
+          <td data-label="Node">{{.NodeName}}</td>
+          <td class="num font-mono" data-label="TTL">{{.TTLSecs}}s</td>
+          <td class="font-mono" data-label="Vary">{{if .Vary}}{{.Vary}}{{else}}-{{end}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -519,36 +522,36 @@
     <h2 class="t-h3 mb-3">Auth &amp; 2FA (last 24h)</h2>
     <div class="grid grid-cols-2 gap-3">
       <div class="rounded-xl p-3" style="background:rgb(var(--success) / .1)">
-        <div class="t-eyebrow" style="color:rgb(var(--success))">Logins OK</div>
-        <div class="t-display tabular-nums mt-0.5" style="color:rgb(var(--success))">{{.Security.LoginSuccess}}</div>
+        <div class="r-stat-label" style="color:rgb(var(--success))">Logins OK</div>
+        <div class="r-stat-value" style="color:rgb(var(--success))">{{.Security.LoginSuccess}}</div>
       </div>
       <div class="rounded-xl p-3" style="background:rgb(var(--danger) / .1)">
-        <div class="t-eyebrow" style="color:rgb(var(--danger))">Logins failed</div>
-        <div class="t-display tabular-nums mt-0.5" style="color:rgb(var(--danger))">{{.Security.LoginFail}}</div>
+        <div class="r-stat-label" style="color:rgb(var(--danger))">Logins failed</div>
+        <div class="r-stat-value" style="color:rgb(var(--danger))">{{.Security.LoginFail}}</div>
       </div>
     </div>
     <div class="mt-4">
-      <div class="t-eyebrow mb-2">Login path</div>
-      <table class="w-full text-sm">
+      <div class="r-stat-label mb-2">Login path</div>
+      <div class="overflow-x-auto"><table class="r-table">
         <tbody class="divide-y" style="border-color:rgb(var(--border))">
-          <tr><td class="py-1.5 t-body">Password</td><td class="text-right font-mono tabular-nums">{{.Security.LoginViaPass}}</td></tr>
-          <tr><td class="py-1.5 t-body">OIDC / SSO</td><td class="text-right font-mono tabular-nums">{{.Security.LoginViaOIDC}}</td></tr>
-          <tr><td class="py-1.5 t-body">Passkey</td><td class="text-right font-mono tabular-nums">{{.Security.LoginViaPassk}}</td></tr>
-          <tr><td class="py-1.5 t-body">SSO jump</td><td class="text-right font-mono tabular-nums">{{.Security.LoginViaSSOJ}}</td></tr>
+          <tr><td>Password</td><td class="num font-mono">{{.Security.LoginViaPass}}</td></tr>
+          <tr><td>OIDC / SSO</td><td class="num font-mono">{{.Security.LoginViaOIDC}}</td></tr>
+          <tr><td>Passkey</td><td class="num font-mono">{{.Security.LoginViaPassk}}</td></tr>
+          <tr><td>SSO jump</td><td class="num font-mono">{{.Security.LoginViaSSOJ}}</td></tr>
         </tbody>
-      </table>
+      </table></div>
     </div>
     <div class="mt-4">
-      <div class="t-eyebrow mb-2">2FA factor used</div>
-      <table class="w-full text-sm">
+      <div class="r-stat-label mb-2">2FA factor used</div>
+      <div class="overflow-x-auto"><table class="r-table">
         <tbody class="divide-y" style="border-color:rgb(var(--border))">
-          <tr><td class="py-1.5 t-body">TOTP</td><td class="text-right font-mono tabular-nums">{{.Security.MFATOTP}}</td></tr>
-          <tr><td class="py-1.5 t-body">SMS</td><td class="text-right font-mono tabular-nums">{{.Security.MFASMS}}</td></tr>
-          <tr><td class="py-1.5 t-body">Email</td><td class="text-right font-mono tabular-nums">{{.Security.MFAEmail}}</td></tr>
-          <tr><td class="py-1.5 t-body">Passkey</td><td class="text-right font-mono tabular-nums">{{.Security.MFAPasskey}}</td></tr>
-          <tr><td class="py-1.5 t-muted">None (password only)</td><td class="text-right font-mono tabular-nums">{{.Security.MFANone}}</td></tr>
+          <tr><td>TOTP</td><td class="num font-mono">{{.Security.MFATOTP}}</td></tr>
+          <tr><td>SMS</td><td class="num font-mono">{{.Security.MFASMS}}</td></tr>
+          <tr><td>Email</td><td class="num font-mono">{{.Security.MFAEmail}}</td></tr>
+          <tr><td>Passkey</td><td class="num font-mono">{{.Security.MFAPasskey}}</td></tr>
+          <tr><td class="t-muted">None (password only)</td><td class="num font-mono">{{.Security.MFANone}}</td></tr>
         </tbody>
-      </table>
+      </table></div>
     </div>
     <div class="mt-4 t-small">
       OTP fails: <span class="font-mono tabular-nums">{{.Security.OTPFails}}</span> ·
@@ -559,46 +562,46 @@
 
   <section class="r-card">
     <h2 class="t-h3 mb-3">Enrollment posture</h2>
-    <table class="w-full text-sm">
+    <div class="overflow-x-auto"><table class="r-table">
       <tbody class="divide-y" style="border-color:rgb(var(--border))">
-        <tr><td class="py-1.5 t-body">Active admins</td><td class="text-right font-mono tabular-nums">{{.Security.ActiveAdmins}}</td></tr>
-        <tr><td class="py-1.5 t-body">Active clients</td><td class="text-right font-mono tabular-nums">{{.Security.ActiveClient}}</td></tr>
-        <tr><td class="py-1.5 t-body">Users with TOTP</td><td class="text-right font-mono tabular-nums">{{.Security.UsersWithTOTP}}</td></tr>
-        <tr><td class="py-1.5 t-body">Users with SMS 2FA</td><td class="text-right font-mono tabular-nums">{{.Security.UsersWithSMS}}</td></tr>
-        <tr><td class="py-1.5 t-body">Users with Email 2FA</td><td class="text-right font-mono tabular-nums">{{.Security.UsersWithMail}}</td></tr>
-        <tr><td class="py-1.5 t-body">Users with Passkey</td><td class="text-right font-mono tabular-nums">{{.Security.UsersWithPK}}</td></tr>
+        <tr><td>Active admins</td><td class="num font-mono">{{.Security.ActiveAdmins}}</td></tr>
+        <tr><td>Active clients</td><td class="num font-mono">{{.Security.ActiveClient}}</td></tr>
+        <tr><td>Users with TOTP</td><td class="num font-mono">{{.Security.UsersWithTOTP}}</td></tr>
+        <tr><td>Users with SMS 2FA</td><td class="num font-mono">{{.Security.UsersWithSMS}}</td></tr>
+        <tr><td>Users with Email 2FA</td><td class="num font-mono">{{.Security.UsersWithMail}}</td></tr>
+        <tr><td>Users with Passkey</td><td class="num font-mono">{{.Security.UsersWithPK}}</td></tr>
       </tbody>
-    </table>
+    </table></div>
     <p class="t-caption mt-3">Pull from <code>users</code> table. A 0 row means the matching migration hasn't run on this database.</p>
   </section>
 
   <section class="r-card">
     <h2 class="t-h3 mb-3">Caddy &amp; routes (last 24h)</h2>
-    <table class="w-full text-sm">
+    <div class="overflow-x-auto"><table class="r-table">
       <tbody class="divide-y" style="border-color:rgb(var(--border))">
-        <tr><td class="py-1.5 t-body">Caddy pushes OK</td><td class="text-right font-mono tabular-nums" style="color:rgb(var(--success))">{{.Ops.CaddyPushes}}</td></tr>
-        <tr><td class="py-1.5 t-body">Caddy pushes failed</td><td class="text-right font-mono tabular-nums" style="color:rgb(var(--danger))">{{.Ops.CaddyPushFails}}</td></tr>
-        <tr><td class="py-1.5 t-body">Cache flushes</td><td class="text-right font-mono tabular-nums">{{.Ops.CacheFlushes}}</td></tr>
-        <tr><td class="py-1.5 t-body">Routes created</td><td class="text-right font-mono tabular-nums">{{.Ops.RoutesCreated}}</td></tr>
-        <tr><td class="py-1.5 t-body">Routes deleted</td><td class="text-right font-mono tabular-nums">{{.Ops.RoutesDeleted}}</td></tr>
-        <tr><td class="py-1.5 t-body">SSO-jump logins</td><td class="text-right font-mono tabular-nums">{{.Ops.SSOJumpSuccess}}</td></tr>
-        <tr><td class="py-1.5 t-body">SSO-jump denied</td><td class="text-right font-mono tabular-nums">{{.Ops.SSOJumpDenied}}</td></tr>
+        <tr><td>Caddy pushes OK</td><td class="num font-mono" style="color:rgb(var(--success))">{{.Ops.CaddyPushes}}</td></tr>
+        <tr><td>Caddy pushes failed</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.CaddyPushFails}}</td></tr>
+        <tr><td>Cache flushes</td><td class="num font-mono">{{.Ops.CacheFlushes}}</td></tr>
+        <tr><td>Routes created</td><td class="num font-mono">{{.Ops.RoutesCreated}}</td></tr>
+        <tr><td>Routes deleted</td><td class="num font-mono">{{.Ops.RoutesDeleted}}</td></tr>
+        <tr><td>SSO-jump logins</td><td class="num font-mono">{{.Ops.SSOJumpSuccess}}</td></tr>
+        <tr><td>SSO-jump denied</td><td class="num font-mono">{{.Ops.SSOJumpDenied}}</td></tr>
       </tbody>
-    </table>
+    </table></div>
   </section>
 
   <section class="r-card">
     <h2 class="t-h3 mb-3">Integrations (last 24h)</h2>
-    <table class="w-full text-sm">
+    <div class="overflow-x-auto"><table class="r-table">
       <tbody class="divide-y" style="border-color:rgb(var(--border))">
-        <tr><td class="py-1.5 t-body">Backups run</td><td class="text-right font-mono tabular-nums" style="color:rgb(var(--success))">{{.Ops.BackupsRun}}</td></tr>
-        <tr><td class="py-1.5 t-body">Backups failed</td><td class="text-right font-mono tabular-nums" style="color:rgb(var(--danger))">{{.Ops.BackupsFailed}}</td></tr>
-        <tr><td class="py-1.5 t-body">Webhooks sent</td><td class="text-right font-mono tabular-nums">{{.Ops.WebhookSent}}</td></tr>
-        <tr><td class="py-1.5 t-body">Webhooks failed</td><td class="text-right font-mono tabular-nums" style="color:rgb(var(--danger))">{{.Ops.WebhookFailed}}</td></tr>
-        <tr><td class="py-1.5 t-body">API keys created</td><td class="text-right font-mono tabular-nums">{{.Ops.APIKeysCreated}}</td></tr>
-        <tr><td class="py-1.5 t-body">API keys revoked</td><td class="text-right font-mono tabular-nums">{{.Ops.APIKeysRevoked}}</td></tr>
+        <tr><td>Backups run</td><td class="num font-mono" style="color:rgb(var(--success))">{{.Ops.BackupsRun}}</td></tr>
+        <tr><td>Backups failed</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.BackupsFailed}}</td></tr>
+        <tr><td>Webhooks sent</td><td class="num font-mono">{{.Ops.WebhookSent}}</td></tr>
+        <tr><td>Webhooks failed</td><td class="num font-mono" style="color:rgb(var(--danger))">{{.Ops.WebhookFailed}}</td></tr>
+        <tr><td>API keys created</td><td class="num font-mono">{{.Ops.APIKeysCreated}}</td></tr>
+        <tr><td>API keys revoked</td><td class="num font-mono">{{.Ops.APIKeysRevoked}}</td></tr>
       </tbody>
-    </table>
+    </table></div>
     <p class="t-caption mt-3">Raw Prometheus surface: <a class="hover:underline" style="color:rgb(var(--accent))" href="/metrics" target="_blank" rel="noopener">/metrics</a> (IP-gated by <code>APP_METRICS_ALLOW</code>).</p>
   </section>
 </div>
@@ -607,11 +610,12 @@
 <script src="/static/js/chart.umd.min.js" nonce="{{.CSPNonce}}"></script>
 <script nonce="{{.CSPNonce}}">
 (function(){
-  var dark = document.documentElement.classList.contains('dark');
-  var grid = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
-  var tick = dark ? '#94a3b8' : '#475569';
-  Chart.defaults.color = tick;
-  Chart.defaults.borderColor = grid;
+  function tok(name, alpha){
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim().split(/\s+/).join(',');
+    return alpha === undefined ? 'rgb(' + v + ')' : 'rgba(' + v + ',' + alpha + ')';
+  }
+  Chart.defaults.color = tok('--muted');
+  Chart.defaults.borderColor = tok('--border');
 
   var charts = [];
   // Labels arrive as epoch seconds; render in the browser's TZ.
@@ -621,7 +625,7 @@
     type: 'doughnut',
     data: {
       labels: {{.RouteStatusLabels}},
-      datasets: [{ data: {{.RouteStatusValues}}, backgroundColor: ['#10b981','#f59e0b','#ef4444','#94a3b8'] }]
+      datasets: [{ data: {{.RouteStatusValues}}, backgroundColor: [tok('--success'),tok('--warning'),tok('--danger'),tok('--subtle')] }]
     },
     options: { plugins:{legend:{position:'bottom'}}, cutout:'65%' }
   }));
@@ -630,7 +634,7 @@
     type: 'line',
     data: {
       labels: hh({{.TrafficLabels}}),
-      datasets: [{ label:'req/hour', data: {{.TrafficValues}}, borderColor:'#4f46e5', backgroundColor:'rgba(79,70,229,0.15)', fill:true, tension:0.3, pointRadius:0 }]
+      datasets: [{ label:'req/hour', data: {{.TrafficValues}}, borderColor:tok('--chart-1'), backgroundColor:tok('--chart-1',0.15), fill:true, tension:0.3, pointRadius:0 }]
     },
     options: { plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true}} }
   }));
@@ -639,10 +643,22 @@
     type: 'bar',
     data: {
       labels: hh({{.ActivityLabels}}),
-      datasets: [{ label:'audit events', data: {{.ActivityValues}}, backgroundColor:'#6366f1' }]
+      datasets: [{ label:'audit events', data: {{.ActivityValues}}, backgroundColor:tok('--chart-1') }]
     },
     options: { plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true}} }
   }));
+
+  function recolor(){
+    Chart.defaults.color = tok('--muted');
+    Chart.defaults.borderColor = tok('--border');
+    var ds = charts.map(function(c){ return c.data.datasets[0]; });
+    ds[0].backgroundColor = [tok('--success'),tok('--warning'),tok('--danger'),tok('--subtle')];
+    ds[1].borderColor = tok('--chart-1');
+    ds[1].backgroundColor = tok('--chart-1',0.15);
+    ds[2].backgroundColor = tok('--chart-1');
+    charts.forEach(function(c){ c.update(); });
+  }
+  new MutationObserver(recolor).observe(document.documentElement, {attributes:true, attributeFilter:['class','data-theme']});
 
   // Client-side tabs. Charts inside hidden panes render at 0px, so resize on reveal.
   var bar = document.querySelector('[data-stats-tabs]');
