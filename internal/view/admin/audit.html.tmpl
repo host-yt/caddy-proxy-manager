@@ -12,28 +12,15 @@
   <a href="/admin/audit?entity=settings" class="r-segment-item {{if eq .Filter "settings"}}is-active{{end}}">Settings</a>
 </nav>
 
-<form method="GET" action="/admin/audit" class="r-card mb-4 grid grid-cols-1 sm:grid-cols-5 gap-3">
+<form method="GET" action="/admin/audit" class="r-card mb-4 hpg-toolbar" role="search" data-live="#audit-list,#audit-export,#audit-query">
+  {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
   <input type="hidden" name="entity" value="{{.Filter}}">
-  <div>
-    <label class="t-eyebrow block mb-1">Search</label>
-    <input name="q" value="{{.Q}}" placeholder="action, entity, actor..." class="r-input w-full">
-  </div>
-  <div>
-    <label class="t-eyebrow block mb-1">Action contains</label>
-    <input name="action" value="{{.ActionLike}}" placeholder="impersonate" class="r-input w-full">
-  </div>
-  <div>
-    <label class="t-eyebrow block mb-1">Actor (email or system)</label>
-    <input name="actor" value="{{.ActorLike}}" placeholder="alice@" class="r-input w-full">
-  </div>
-  <div>
-    <label class="t-eyebrow block mb-1">Since</label>
-    <input name="since" type="date" value="{{.Since}}" class="r-input w-full">
-  </div>
-  <div class="flex items-end gap-2">
-    <button class="r-btn-primary text-xs cursor-pointer transition-colors">Filter</button>
-    <a href="/admin/audit{{if .Filter}}?entity={{.Filter}}{{end}}" class="r-btn-secondary text-xs">Reset</a>
-  </div>
+  <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_audit"}}" aria-label="{{T .Lang "list.search_audit"}}" class="r-input">
+  <input name="action" value="{{.ActionLike}}" placeholder="Action contains" aria-label="Action contains" class="r-input">
+  <input name="actor" value="{{.ActorLike}}" placeholder="Actor (email or system)" aria-label="Actor (email or system)" class="r-input">
+  <label class="t-caption flex items-center gap-2">Since <input name="since" type="date" value="{{.Since}}" class="r-input"></label>
+  <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
+  <a href="/admin/audit{{if .Filter}}?entity={{.Filter}}{{end}}" class="r-btn-ghost">Reset</a>
 </form>
 
 {{if .SavedFilters}}
@@ -53,6 +40,7 @@
 </div>
 {{end}}
 
+<div id="audit-list">
 <div class="r-card !p-0 overflow-hidden mb-4">
   <table class="r-table">
     <thead>
@@ -93,10 +81,13 @@
 </div>
 
 {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
+</div>
 
 <div class="mt-3 flex flex-wrap items-center gap-3">
+  <div id="audit-export" class="flex flex-wrap items-center gap-3">
   <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=csv" class="r-btn-secondary text-xs">Export CSV</a>
   <a href="/admin/audit/export?entity={{.Filter}}&action={{.ActionLike}}&actor={{.ActorLike}}&since={{.Since}}&format=json" class="r-btn-secondary text-xs">Export JSON</a>
+  </div>
   <button type="button" id="audit-save-filter-btn" class="r-btn-ghost text-xs cursor-pointer transition-colors" style="color:rgb(var(--accent))">Save filter</button>
   {{if eq .Role "super_admin"}}
   <form method="POST" action="/admin/audit/clear" class="inline ml-auto"
@@ -123,7 +114,7 @@
       </div>
       <form method="POST" action="/admin/saved-filters/audit" class="space-y-3">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="hidden" name="query_json" value="{{.QueryValues}}">
+        <div id="audit-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
           <label class="t-eyebrow block mb-1">Filter name</label>
           <input name="filter_name" required placeholder="e.g. Auth events today" class="r-input w-full">
