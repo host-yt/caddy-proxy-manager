@@ -33,22 +33,20 @@
     </div>
   </section>
 
-  <form method="GET" action="/admin/users" class="flex items-center gap-2 flex-wrap">
-    <input type="search" name="q" value="{{.Q}}"
-           placeholder="Email or name…"
-           class="r-input w-48">
-    <select name="role" class="r-select">
+  <form method="GET" action="/admin/users" class="hpg-toolbar" role="search" data-live="#usr-list">
+    <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_users"}}" aria-label="{{T .Lang "list.search_users"}}" class="r-input">
+    <select name="role" class="r-select" aria-label="{{T .Lang "list.role"}}">
       <option value="" {{if eq .Filter ""}}selected{{end}}>All roles</option>
       <option value="super_admin" {{if eq .Filter "super_admin"}}selected{{end}}>Super admin</option>
       <option value="admin" {{if eq .Filter "admin"}}selected{{end}}>Admin</option>
       <option value="client" {{if eq .Filter "client"}}selected{{end}}>Client</option>
       <option value="support" {{if eq .Filter "support"}}selected{{end}}>Support</option>
     </select>
-    <button type="submit" class="r-btn-primary cursor-pointer">Filter</button>
-    {{if or .Q .Filter}}<a href="/admin/users" class="t-small text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] transition-colors">Clear</a>{{end}}
+    <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
+    <a href="/admin/users" class="r-btn-ghost">Clear</a>
   </form>
 
-  <section class="r-card !p-0 overflow-hidden">
+  <section id="usr-list" class="r-card !p-0 overflow-hidden">
     <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-[rgb(var(--border))]">
       <div>
         <p class="t-eyebrow">Accounts</p>
@@ -147,7 +145,7 @@
             </td>
           </tr>
           {{else}}
-          <tr><td colspan="6" class="px-4 py-14 text-center text-[rgb(var(--muted))]">No users.</td></tr>
+          <tr><td colspan="6" class="px-4 py-14 text-center text-[rgb(var(--muted))]">{{if or .Q .Filter}}{{T .Lang "list.no_match"}}{{else}}No users.{{end}}</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -272,21 +270,22 @@
     open();
   });
 
-  document.querySelectorAll(".usr-edit-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var d = this.dataset;
-      form.reset();
-      form.action = "/admin/users/" + d.id + "/edit";
-      if (title) title.textContent = "Edit staff user";
-      if (pwLabel) pwLabel.textContent = "New password";
-      if (pwInput) { pwInput.required = false; pwInput.placeholder = "Leave blank to keep current"; }
-      setVal("full_name", d.fullname);
-      setVal("email", d.email);
-      setVal("role", d.role);
-      setVal("password", "");
-      setChecked("is_active", d.active === "1");
-      open();
-    });
+  // Delegated: rows are replaced whenever the list refreshes.
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest(".usr-edit-btn");
+    if (!btn) return;
+    var d = btn.dataset;
+    form.reset();
+    form.action = "/admin/users/" + d.id + "/edit";
+    if (title) title.textContent = "Edit staff user";
+    if (pwLabel) pwLabel.textContent = "New password";
+    if (pwInput) { pwInput.required = false; pwInput.placeholder = "Leave blank to keep current"; }
+    setVal("full_name", d.fullname);
+    setVal("email", d.email);
+    setVal("role", d.role);
+    setVal("password", "");
+    setChecked("is_active", d.active === "1");
+    open();
   });
 
   ["usr-modal-close","usr-modal-cancel","usr-modal-overlay"].forEach(function(id){
@@ -302,18 +301,18 @@
   var form = document.getElementById("usr-scope-form");
   if (!modal || !form) return;
   function close(){ modal.classList.add("hidden"); }
-  document.querySelectorAll(".usr-scope-btn").forEach(function(btn){
-    btn.addEventListener("click", function(){
-      var selected = {};
-      (btn.dataset.scope || "").split(",").forEach(function(id){ if (id) selected[id] = true; });
-      form.action = "/admin/users/" + btn.dataset.id + "/scope";
-      var title = document.getElementById("usr-scope-title");
-      if (title) title.textContent = "Assign clients to " + btn.dataset.email;
-      var restr = document.getElementById("usr-scope-restricted");
-      if (restr) restr.checked = btn.dataset.restricted === "1";
-      form.querySelectorAll('input[name="client_ids"]').forEach(function(cb){ cb.checked = !!selected[cb.value]; });
-      modal.classList.remove("hidden");
-    });
+  document.addEventListener("click", function(e){
+    var btn = e.target.closest(".usr-scope-btn");
+    if (!btn) return;
+    var selected = {};
+    (btn.dataset.scope || "").split(",").forEach(function(id){ if (id) selected[id] = true; });
+    form.action = "/admin/users/" + btn.dataset.id + "/scope";
+    var title = document.getElementById("usr-scope-title");
+    if (title) title.textContent = "Assign clients to " + btn.dataset.email;
+    var restr = document.getElementById("usr-scope-restricted");
+    if (restr) restr.checked = btn.dataset.restricted === "1";
+    form.querySelectorAll('input[name="client_ids"]').forEach(function(cb){ cb.checked = !!selected[cb.value]; });
+    modal.classList.remove("hidden");
   });
   ["usr-scope-close","usr-scope-cancel","usr-scope-overlay"].forEach(function(id){
     var el = document.getElementById(id); if (el) el.addEventListener("click", close);

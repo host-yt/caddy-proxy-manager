@@ -1,4 +1,5 @@
 {{define "waf_events"}}
+{{$filtered := or .Filter.Severity .Filter.Action .Filter.Host .Filter.RemoteIP .Filter.RuleID (gt .Filter.RouteID 0) (not .Filter.From.IsZero) (not .Filter.To.IsZero)}}
 <div class="space-y-4">
   <div class="flex items-center justify-between gap-4">
     <div>
@@ -12,6 +13,8 @@
       <p class="t-caption mt-0.5">Firewall rule matches and blocked requests across all hosts</p>
     </div>
     <div class="flex items-center gap-2">
+      <!-- Follows the route filter: a stale copy would delete events of every route. -->
+      <div id="waf-clear">
       {{if .CanClear}}
       <form method="POST" action="/admin/waf/events/clear" class="inline" data-confirm="Permanently delete {{if gt .Filter.RouteID 0}}this route's{{else}}ALL{{end}} WAF events? This cannot be undone.">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -24,6 +27,7 @@
         </button>
       </form>
       {{end}}
+      </div>
       <a href="/admin/waf.json" target="_blank" class="r-btn-secondary text-xs">JSON</a>
       <div class="relative" id="waf-export-wrap">
         <button type="button" id="waf-btn-export" class="r-btn-secondary text-xs inline-flex items-center gap-1 cursor-pointer">
@@ -47,6 +51,38 @@
   <div class="r-card text-sm" style="border-color:rgb(var(--danger));color:rgb(var(--danger))">{{.Error}}</div>
   {{end}}
 
+  <!-- Only the rule ID is a "contains" match; exact fields apply on change. -->
+  <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-card hpg-toolbar" role="search" data-live="#waf-clear,#waf-list">
+    <input type="search" name="rule_id" placeholder="Rule ID contains" aria-label="Rule ID contains" value="{{.Filter.RuleID}}" class="r-input">
+    <select name="severity" aria-label="Severity" class="r-select cursor-pointer">
+      <option value="">{{T .Lang "list.all_severities"}}</option>
+      {{range $s := (slice "low" "medium" "high" "critical")}}
+      <option value="{{$s}}" {{if eq $.Filter.Severity $s}}selected{{end}}>{{$s}}</option>
+      {{end}}
+    </select>
+    <select name="action" aria-label="Action" class="r-select cursor-pointer">
+      <option value="">{{T .Lang "list.all_actions"}}</option>
+      {{range $a := (slice "blocked" "detected")}}
+      <option value="{{$a}}" {{if eq $.Filter.Action $a}}selected{{end}}>{{$a}}</option>
+      {{end}}
+    </select>
+    <input type="text" name="host" placeholder="{{T .Lang "list.host_exact"}}" aria-label="{{T .Lang "list.host_exact"}}" value="{{.Filter.Host}}" class="r-input" data-live-change>
+    <input type="text" name="remote_ip" placeholder="{{T .Lang "list.ip_exact"}}" aria-label="{{T .Lang "list.ip_exact"}}" value="{{.Filter.RemoteIP}}" class="r-input" data-live-change>
+    <input type="number" name="route_id" placeholder="Route ID" aria-label="Route ID" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input" data-live-change>
+    <label class="t-caption flex items-center gap-2">From <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <label class="t-caption flex items-center gap-2">To <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <select name="limit" aria-label="Per page" class="r-select cursor-pointer">
+      {{range $n := (slice 25 50 100 200 500)}}
+      <option value="{{$n}}" {{if eq $.Filter.Limit $n}}selected{{end}}>{{$n}} {{T $.Lang "list.per_page"}}</option>
+      {{end}}
+    </select>
+    <div class="hpg-toolbar-end flex items-center gap-2">
+      <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
+      <a href="/admin/waf" class="r-btn-ghost">Clear</a>
+    </div>
+  </form>
+
+  <div id="waf-list" class="space-y-4">
   {{if .Entries}}
   <div class="flex flex-wrap gap-2">
     <span id="waf-chip-total" class="r-pill r-pill-neutral">{{.Total}} total{{if gt .TotalPgs 1}} · {{len .Entries}} shown{{end}}</span>
@@ -68,64 +104,6 @@
   </div>
   {{end}}
 
-  <!-- Filter form -->
-  <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-card flex flex-wrap gap-3 items-end">
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Severity</label>
-      <select name="severity" class="r-select text-xs cursor-pointer">
-        <option value="">All</option>
-        {{range $s := (slice "low" "medium" "high" "critical")}}
-        <option value="{{$s}}" {{if eq $.Filter.Severity $s}}selected{{end}}>{{$s}}</option>
-        {{end}}
-      </select>
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Action</label>
-      <select name="action" class="r-select text-xs cursor-pointer">
-        <option value="">All</option>
-        {{range $a := (slice "blocked" "detected")}}
-        <option value="{{$a}}" {{if eq $.Filter.Action $a}}selected{{end}}>{{$a}}</option>
-        {{end}}
-      </select>
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Host</label>
-      <input type="text" name="host" placeholder="example.com" value="{{.Filter.Host}}" class="r-input w-36 text-xs font-mono">
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Remote IP</label>
-      <input type="text" name="remote_ip" placeholder="1.2.3.4" value="{{.Filter.RemoteIP}}" class="r-input w-32 text-xs font-mono">
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Rule ID contains</label>
-      <input type="text" name="rule_id" placeholder="rule-001" value="{{.Filter.RuleID}}" class="r-input w-36 text-xs font-mono">
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">From</label>
-      <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input text-xs">
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">To</label>
-      <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input text-xs">
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Route ID</label>
-      <input type="number" name="route_id" placeholder="0" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input w-24 text-xs font-mono">
-    </div>
-    <div class="flex flex-col gap-1">
-      <label class="t-caption">Per page</label>
-      <select name="limit" class="r-select text-xs cursor-pointer">
-        {{range $n := (slice 25 50 100 200 500)}}
-        <option value="{{$n}}" {{if eq $.Filter.Limit $n}}selected{{end}}>{{$n}}</option>
-        {{end}}
-      </select>
-    </div>
-    <div class="flex items-center gap-2 ml-auto">
-      <button type="submit" class="r-btn-primary text-xs cursor-pointer">Filter</button>
-      <a href="/admin/waf" class="r-btn-secondary text-xs">Clear</a>
-    </div>
-  </form>
-
   {{if not .Entries}}
   <div class="r-empty">
     <div class="r-empty-icon">
@@ -133,8 +111,13 @@
         <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
       </svg>
     </div>
+    {{if $filtered}}
+    <h3 class="t-h3">{{T .Lang "list.no_match"}}</h3>
+    <p class="t-small">{{T .Lang "list.no_match_hint"}}</p>
+    {{else}}
     <h3 class="t-h3">No WAF events yet</h3>
     <p class="t-small">Events appear once the WAF module emits them.</p>
+    {{end}}
   </div>
   {{end}}
 
@@ -274,6 +257,8 @@
     </div>
   </section>
   {{end}}
+
+  </div>
 
   <!-- Suppress rule modal -->
   <div id="waf-suppress-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center" style="background:rgba(0,0,0,0.45)">

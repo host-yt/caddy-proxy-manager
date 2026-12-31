@@ -18,7 +18,7 @@
         <p class="t-eyebrow">Fleet</p>
         <h2 class="t-h3">Services</h2>
       </div>
-      <span class="r-pill r-pill-neutral">{{len .Services}}</span>
+      <span id="svc-count"><span class="r-pill r-pill-neutral">{{len .Services}}</span></span>
     </div>
     <button type="button" id="svc-new-btn" class="r-btn-primary cursor-pointer">
       <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
@@ -27,25 +27,20 @@
   </div>
 
   <div class="px-5 py-3 border-b border-[rgb(var(--border))]">
-    <form method="GET" action="/admin/services" class="flex flex-wrap items-center gap-2">
-      <input type="search" name="q" value="{{.Q}}"
-             placeholder="Name, IP, or client…"
-             class="r-input w-52">
-      <select name="status" class="r-select">
+    <form method="GET" action="/admin/services" class="hpg-toolbar" role="search" data-live="#svc-count,#svc-list">
+      <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_services"}}" aria-label="{{T .Lang "list.search_services"}}" class="r-input">
+      <select name="status" class="r-select" aria-label="{{T .Lang "list.status"}}">
         <option value="" {{if eq .StatusFilter ""}}selected{{end}}>All statuses</option>
         <option value="active" {{if eq .StatusFilter "active"}}selected{{end}}>Active</option>
         <option value="suspended" {{if eq .StatusFilter "suspended"}}selected{{end}}>Suspended</option>
         <option value="terminated" {{if eq .StatusFilter "terminated"}}selected{{end}}>Terminated</option>
       </select>
-      <button type="submit" class="r-btn-primary cursor-pointer">Filter</button>
-      {{if or .Q .StatusFilter}}
+      <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
       <a href="/admin/services" class="r-btn-ghost">Clear</a>
-      {{end}}
     </form>
   </div>
 
   <!-- Bulk action bar - hidden until a checkbox is selected -->
-  {{if .Services}}
   <div id="svc-bulk-bar" class="hidden px-5 py-3 border-b border-[rgb(var(--border))] flex items-center gap-2">
     <span class="t-eyebrow">Bulk action</span>
     <select id="svc-bulk-select" class="r-select">
@@ -56,9 +51,8 @@
     <button type="button" id="svc-bulk-apply" class="r-btn-secondary cursor-pointer">Apply</button>
     <span id="svc-bulk-count" class="t-caption text-[rgb(var(--muted))]"></span>
   </div>
-  {{end}}
 
-  <div class="overflow-x-auto">
+  <div id="svc-list" class="overflow-x-auto">
     <table class="r-table">
       <thead>
         <tr>
@@ -121,7 +115,7 @@
           </td>
         </tr>
         {{else}}
-        <tr><td colspan="8" class="px-5 py-12 text-center text-[rgb(var(--muted))]">No services yet.</td></tr>
+        <tr><td colspan="8" class="px-5 py-12 text-center text-[rgb(var(--muted))]">{{if or .Q .StatusFilter}}{{T .Lang "list.no_match"}}{{else}}No services yet.{{end}}</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -221,26 +215,24 @@
     if (!bar) return;
     if (checked.length > 0) {
       bar.classList.remove('hidden');
-      if (bulkCount) bulkCount.textContent = checked.length + ' selected';
+      if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', checked.length);
     } else {
       bar.classList.add('hidden');
     }
   }
 
-  // Attach change handler to row checkboxes and the select-all header checkbox.
-  document.querySelectorAll('tbody input.svc-row-chk').forEach(function(c) {
-    c.addEventListener('change', updateBar);
+  // Delegated: rows are replaced whenever the list refreshes.
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('.svc-row-chk, [data-check-all]')) updateBar();
   });
-  document.querySelectorAll('[data-check-all]').forEach(function(c) {
-    c.addEventListener('change', updateBar);
-  });
+  document.addEventListener('hpg:swapped', updateBar);
 
   // Apply bulk action on button click.
   if (bulkApply) {
     bulkApply.addEventListener('click', function () {
       var action = bulkSel ? bulkSel.value : '';
       var ids = Array.from(document.querySelectorAll('tbody input.svc-row-chk:checked')).map(function(c) { return c.value; });
-      if (ids.length === 0) { window.hpgToast && window.hpgToast('Select at least one row.', 'warn'); return; }
+      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || 'Select at least one row.', 'warn'); return; }
       var msg = action === 'delete' ? 'Delete ' + ids.length + ' service(s)? This cannot be undone.' : action + ' ' + ids.length + ' service(s)?';
       var go = function () {
         document.getElementById('svc-bulk-action').value = action;
@@ -316,32 +308,31 @@
   });
 
   // Edit mode: prefill from data-* attrs, post to /{id}/edit.
-  var editBtns = document.querySelectorAll(".svc-edit-btn");
-  for (var i = 0; i < editBtns.length; i++) {
-    editBtns[i].addEventListener("click", function () {
-      var d = this.dataset;
-      form.action = "/admin/services/" + d.id + "/edit";
-      if (title) title.textContent = "Edit service";
-      setVal("client_id", d.client);
-      setVal("name", d.name);
-      setVal("backend_ip", d.backend);
-      setVal("port_start", d.pstart);
-      setVal("port_end", d.pend);
-      setVal("plan_id", d.plan);
-      setVal("external_reference", d.extref);
-      setVal("notes", d.notes);
-      // Preselect the matching registered server, else fall back to custom IP.
-      if (serverSel) {
-        var matched = false;
-        for (var j = 0; j < serverSel.options.length; j++) {
-          if (serverSel.options[j].value === d.backend) { serverSel.selectedIndex = j; matched = true; break; }
-        }
-        if (!matched) serverSel.value = "";
-        syncServerSelect();
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest(".svc-edit-btn");
+    if (!btn) return;
+    var d = btn.dataset;
+    form.action = "/admin/services/" + d.id + "/edit";
+    if (title) title.textContent = "Edit service";
+    setVal("client_id", d.client);
+    setVal("name", d.name);
+    setVal("backend_ip", d.backend);
+    setVal("port_start", d.pstart);
+    setVal("port_end", d.pend);
+    setVal("plan_id", d.plan);
+    setVal("external_reference", d.extref);
+    setVal("notes", d.notes);
+    // Preselect the matching registered server, else fall back to custom IP.
+    if (serverSel) {
+      var matched = false;
+      for (var j = 0; j < serverSel.options.length; j++) {
+        if (serverSel.options[j].value === d.backend) { serverSel.selectedIndex = j; matched = true; break; }
       }
-      open();
-    });
-  }
+      if (!matched) serverSel.value = "";
+      syncServerSelect();
+    }
+    open();
+  });
 
   var closeBtn = document.getElementById("svc-modal-close");
   var cancelBtn = document.getElementById("svc-modal-cancel");

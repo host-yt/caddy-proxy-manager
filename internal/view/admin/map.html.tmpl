@@ -63,12 +63,15 @@
         <p>Each lane shows how a client reaches services, public hosts, edge nodes, and private WG peers.</p>
       </div>
       <div class="hpg-topology-tools">
-        <form method="GET" action="/admin/map" class="contents" role="search">
+        <form method="GET" action="/admin/map" class="contents" role="search" data-live="#hpg-map-lanes,#hpg-map-details">
+        <!-- Set by the page script so a new search keeps the status filter in the URL. -->
+        <input type="hidden" name="filter" id="hpg-topology-status" value="">
         <label class="hpg-topology-search">
           <span class="sr-only">Search topology</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/></svg>
-          <input id="hpg-topology-search" name="q" value="{{.Query}}" type="search" class="r-input" placeholder="Search clients, hosts, nodes, WG IPs (Enter: all pages)">
+          <input id="hpg-topology-search" name="q" value="{{.Query}}" type="search" class="r-input" placeholder="{{T .Lang "list.search_map"}}">
         </label>
+        <noscript><button type="submit" class="r-btn-secondary">Search</button></noscript>
         </form>
         <div class="r-segment" aria-label="Topology filters">
           <button type="button" data-topology-filter="all" class="r-segment-item is-active cursor-pointer"><i class="hpg-dot"></i>all</button>
@@ -79,6 +82,7 @@
       </div>
     </div>
 
+    <div id="hpg-map-lanes">
     {{if .Clients}}
     <div class="hpg-topology-scroll">
       <div class="hpg-topology-grid hpg-topology-labels" aria-hidden="true">
@@ -195,9 +199,10 @@
       {{end}}
     </div>
     {{end}}
+    </div>
   </section>
 
-  <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_23rem]">
+  <div id="hpg-map-details" class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_23rem]">
     <section class="r-card !p-0 overflow-hidden">
       <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -348,7 +353,7 @@
         {{else}}
         <div class="px-5 py-16 text-center">
           <p class="t-body font-medium">No topology data to show.</p>
-          <p class="mx-auto mt-1 max-w-md t-small">{{if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
+          <p class="mx-auto mt-1 max-w-md t-small">{{if .Query}}{{T .Lang "list.no_match_hint"}}{{else if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
         </div>
         {{end}}
       </div>
@@ -463,14 +468,9 @@
   var LS_KEY = 'hpg_map_filters';
   var shell = document.querySelector('.hpg-topology-shell');
   if (!shell) return;
-  var lanes = Array.prototype.slice.call(shell.querySelectorAll('[data-topology-lane]'));
-  var cards = Array.prototype.slice.call(shell.querySelectorAll('[data-map-card]'));
-  var search = document.getElementById('hpg-topology-search');
+  var lanes = [], title, meta, count, link;
+  var statusField = document.getElementById('hpg-topology-status');
   var filterButtons = Array.prototype.slice.call(shell.querySelectorAll('[data-topology-filter]'));
-  var title = document.getElementById('hpg-inspector-title');
-  var meta = document.getElementById('hpg-inspector-meta');
-  var count = document.getElementById('hpg-visible-count');
-  var link = document.getElementById('hpg-inspector-link');
   var activeFilter = 'all';
 
   // --- URL + localStorage persistence ---
@@ -485,7 +485,7 @@
     return { filter: f || 'all' };
   }
 
-  function persistState(q, filter) {
+  function persistState(filter) {
     // Write to both URL and localStorage so bookmarks and reloads both work.
     var params = new URLSearchParams(window.location.search);
     if (filter && filter !== 'all') { params.set('filter', filter); } else { params.delete('filter'); }
@@ -531,23 +531,18 @@
     }
   }
 
-  // The server already applied its ?q= search (on fields a lane may not show,
-  // e.g. a contact's full name), so the box only narrows the page further
-  // once its text differs from that term.
-  var serverQ = search ? search.value.trim().toLowerCase() : '';
+  // The text search runs on the server, across all pages; this only applies the
+  // status filter to the lanes of the current page.
   function applyFilters() {
-    var q = search ? search.value.trim().toLowerCase() : '';
-    if (q === serverQ) q = '';
     var visible = 0;
     lanes.forEach(function(lane) {
-      var textMatch = !q || lane.textContent.toLowerCase().indexOf(q) !== -1;
-      var toneMatch = activeFilter === 'all' || laneTone(lane) === activeFilter;
-      var show = textMatch && toneMatch;
+      var show = activeFilter === 'all' || laneTone(lane) === activeFilter;
       lane.classList.toggle('is-filtered-out', !show);
       if (show) visible++;
     });
     if (count) count.textContent = visible + (visible === 1 ? ' client visible' : ' clients visible');
-    persistState(q, activeFilter);
+    if (statusField) statusField.value = activeFilter === 'all' ? '' : activeFilter;
+    persistState(activeFilter);
   }
 
   // Restore saved state.
@@ -559,12 +554,22 @@
     });
   }
 
-  cards.forEach(function(card) {
-    card.dataset.mapTone = cardTone(card);
-    card.addEventListener('mouseenter', function(){ selectCard(card); });
-    card.addEventListener('focus', function(){ selectCard(card); });
-    card.addEventListener('click', function(){ selectCard(card); });
-  });
+  // Runs again after every live search, which replaces the lanes and inspector.
+  function init() {
+    lanes = Array.prototype.slice.call(shell.querySelectorAll('[data-topology-lane]'));
+    title = document.getElementById('hpg-inspector-title');
+    meta = document.getElementById('hpg-inspector-meta');
+    count = document.getElementById('hpg-visible-count');
+    link = document.getElementById('hpg-inspector-link');
+    selectedCard = selectedLane = null;
+    shell.querySelectorAll('[data-map-card]').forEach(function(card) {
+      card.dataset.mapTone = cardTone(card);
+      card.addEventListener('mouseenter', function(){ selectCard(card); });
+      card.addEventListener('focus', function(){ selectCard(card); });
+      card.addEventListener('click', function(){ selectCard(card); });
+    });
+    applyFilters();
+  }
   filterButtons.forEach(function(btn) {
     btn.addEventListener('click', function() {
       activeFilter = btn.dataset.topologyFilter || 'all';
@@ -572,30 +577,24 @@
       applyFilters();
     });
   });
-  if (search) search.addEventListener('input', applyFilters);
-  applyFilters();
+  init();
+  document.addEventListener('hpg:swapped', function(e) {
+    if (e.detail.region.id === 'hpg-map-lanes') init();
+  });
 
   // --- Mobile overflow menus ---
-  document.querySelectorAll('[data-row-actions]').forEach(function(wrap) {
-    var btn = wrap.querySelector('.hpg-row-actions-toggle');
-    var menu = wrap.querySelector('.hpg-row-actions-menu');
-    if (!btn || !menu) return;
-    btn.addEventListener('click', function(e) {
-      e.stopPropagation();
-      var open = !menu.classList.contains('hidden');
-      // Close all other menus first.
-      document.querySelectorAll('.hpg-row-actions-menu').forEach(function(m) { m.classList.add('hidden'); });
-      document.querySelectorAll('.hpg-row-actions-toggle').forEach(function(b) { b.setAttribute('aria-expanded','false'); });
-      if (!open) {
-        menu.classList.remove('hidden');
-        btn.setAttribute('aria-expanded','true');
-      }
-    });
-  });
-  // Click outside closes all menus.
-  document.addEventListener('click', function() {
+  // Delegated: the rows are replaced by a live search. Any click closes the
+  // open menu; a click on a closed toggle then opens its own.
+  document.addEventListener('click', function(e) {
+    var btn = e.target.closest('.hpg-row-actions-toggle');
+    var menu = btn && btn.parentNode.querySelector('.hpg-row-actions-menu');
+    var open = menu && menu.classList.contains('hidden');
     document.querySelectorAll('.hpg-row-actions-menu').forEach(function(m) { m.classList.add('hidden'); });
     document.querySelectorAll('.hpg-row-actions-toggle').forEach(function(b) { b.setAttribute('aria-expanded','false'); });
+    if (open) {
+      menu.classList.remove('hidden');
+      btn.setAttribute('aria-expanded','true');
+    }
   });
 })();
 </script>
@@ -756,7 +755,7 @@
     resizeTimer = setTimeout(renderEdges, 80);
   }
 
-  /* Re-render on filter/search changes (lanes may appear/disappear). */
+  /* Re-render on filter changes (lanes may appear/disappear). */
   var filterTimer;
   function onFilterChange() {
     clearTimeout(filterTimer);
@@ -775,13 +774,18 @@
   }
   window.addEventListener('resize', onResize);
 
-  /* Observe topology filter/search mutations to redraw after lanes hide/show. */
+  /* Redraw after the status filter hides or shows lanes. */
   var filterBtns = shell.querySelectorAll('[data-topology-filter]');
   filterBtns.forEach(function(btn) {
     btn.addEventListener('click', onFilterChange);
   });
-  var searchInput = document.getElementById('hpg-topology-search');
-  if (searchInput) searchInput.addEventListener('input', onFilterChange);
+  /* A live search replaced the lanes: watch the new ones. */
+  document.addEventListener('hpg:swapped', function(e) {
+    if (e.detail.region.id !== 'hpg-map-lanes') return;
+    if (io) io.disconnect();
+    lanesInView.clear();
+    start();
+  });
 
   /* Redraw when colour scheme toggles (dark/light). */
   var mq = window.matchMedia('(prefers-color-scheme: dark)');
