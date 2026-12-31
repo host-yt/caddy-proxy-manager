@@ -1016,16 +1016,22 @@ X-Authentik-Meta-Version</pre>
         <span class="block mt-1 t-caption text-muted">GeoIP not configured</span>
         {{end}}
       </div>
-      <div class="relative" data-geo-multi="country">
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="geo-countries-toggle">Countries</label>
-        <button type="button" id="geo-countries-toggle" data-geo-toggle class="r-input w-full text-left flex items-center justify-between gap-2 cursor-pointer">
-          <span data-geo-summary class="truncate text-xs text-muted">No countries selected</span>
-          <svg class="w-4 h-4 shrink-0 text-muted" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/></svg>
-        </button>
-        <div data-geo-panel class="hidden absolute z-20 mt-1 w-full r-card !p-2 shadow-lg max-h-72 flex flex-col gap-2">
-          <input type="search" data-geo-search placeholder="Search country or code..." class="r-input w-full text-xs">
-          <div data-geo-options class="overflow-y-auto flex-1 pr-1 space-y-0.5"></div>
+      <div data-geo-multi="country" data-none="{{T .Lang "countries.none_countries"}}" data-remove="{{T .Lang "countries.remove"}}">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <label class="block t-caption font-medium text-[rgb(var(--text))]" for="geo-countries-toggle">{{T .Lang "countries.countries"}}</label>
+          <button type="button" data-geo-clear class="hidden t-caption text-muted hover:underline cursor-pointer">{{T .Lang "countries.clear"}}</button>
         </div>
+        <div class="relative">
+          <button type="button" id="geo-countries-toggle" data-geo-toggle aria-haspopup="listbox" aria-expanded="false" aria-controls="geo-countries-panel" aria-describedby="geo-countries-summary" class="r-input w-full text-left flex items-center justify-between gap-2 cursor-pointer">
+            <span id="geo-countries-summary" data-geo-summary class="truncate text-xs text-muted">{{T .Lang "countries.none_countries"}}</span>
+            <svg class="w-4 h-4 shrink-0 text-muted" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/></svg>
+          </button>
+          <div id="geo-countries-panel" data-geo-panel hidden class="hpg-popover" style="position:absolute;z-index:30;top:calc(100% + 4px);left:0;width:100%;max-height:20rem">
+          <input type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="true" aria-controls="geo-countries-list" aria-label="{{T .Lang "countries.search"}}" placeholder="{{T .Lang "countries.search"}}" data-geo-search class="hpg-popover-search">
+            <div id="geo-countries-list" role="listbox" aria-multiselectable="true" aria-label="{{T .Lang "countries.countries"}}" tabindex="-1" data-geo-options class="hpg-popover-list"></div>
+          </div>
+        </div>
+        <div data-geo-chips class="mt-2 flex flex-wrap gap-1.5"></div>
         <input type="hidden" name="geo_countries" id="geo_countries_input" value="{{.GeoCountries}}">
         <span class="t-caption text-muted">Selected countries apply with the chosen mode above.</span>
       </div>
@@ -1050,15 +1056,21 @@ X-Authentik-Meta-Version</pre>
         <textarea id="f-geo_allow_cidrs" aria-describedby="f-geo_allow_cidrs-help" name="geo_allow_cidrs" rows="3" placeholder="1.2.3.4, 10.0.0.0/8, 2001:db8::/32" class="r-input w-full font-mono text-xs">{{.GeoAllowCIDRs}}</textarea>
         <span id="f-geo_allow_cidrs-help" class="t-caption text-muted">Comma-separated IPs or CIDR ranges that bypass the country block.</span>
       </div>
-      <div class="relative" data-geo-multi="continent">
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="geo-continents-toggle">Continents</label>
-        <button type="button" id="geo-continents-toggle" data-geo-toggle class="r-input w-full text-left flex items-center justify-between gap-2 cursor-pointer">
-          <span data-geo-summary class="truncate text-xs text-muted">No continents selected</span>
-          <svg class="w-4 h-4 shrink-0 text-muted" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/></svg>
-        </button>
-        <div data-geo-panel class="hidden absolute z-20 mt-1 w-full r-card !p-2 shadow-lg">
-          <div data-geo-options class="space-y-0.5"></div>
+      <div data-geo-multi="continent" data-none="{{T .Lang "countries.none_continents"}}" data-remove="{{T .Lang "countries.remove"}}">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <label class="block t-caption font-medium text-[rgb(var(--text))]" for="geo-continents-toggle">{{T .Lang "countries.continents"}}</label>
+          <button type="button" data-geo-clear class="hidden t-caption text-muted hover:underline cursor-pointer">{{T .Lang "countries.clear"}}</button>
         </div>
+        <div class="relative">
+          <button type="button" id="geo-continents-toggle" data-geo-toggle aria-haspopup="listbox" aria-expanded="false" aria-controls="geo-continents-panel" aria-describedby="geo-continents-summary" class="r-input w-full text-left flex items-center justify-between gap-2 cursor-pointer">
+            <span id="geo-continents-summary" data-geo-summary class="truncate text-xs text-muted">{{T .Lang "countries.none_continents"}}</span>
+            <svg class="w-4 h-4 shrink-0 text-muted" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/></svg>
+          </button>
+          <div id="geo-continents-panel" data-geo-panel hidden class="hpg-popover" style="position:absolute;z-index:30;top:calc(100% + 4px);left:0;width:100%;max-height:20rem">
+            <div id="geo-continents-list" role="listbox" aria-multiselectable="true" aria-label="{{T .Lang "countries.continents"}}" tabindex="-1" data-geo-options class="hpg-popover-list"></div>
+          </div>
+        </div>
+        <div data-geo-chips class="mt-2 flex flex-wrap gap-1.5"></div>
         <input type="hidden" name="geo_continents" id="geo_continents_input" value="{{.GeoContinents}}">
         <span class="t-caption text-muted">Each selected continent expands to its member countries.</span>
       </div>
@@ -1072,61 +1084,169 @@ X-Authentik-Meta-Version</pre>
     <script nonce="{{.CSPNonce}}">
     (function(){
       var CC = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" ");
-      var CONTS = [["AF","Africa"],["AS","Asia"],["EU","Europe"],["NA","North America"],["SA","South America"],["OC","Oceania"],["AN","Antarctica"]];
-      var regionNames = null;
-      try { regionNames = new Intl.DisplayNames(['en'], {type:'region'}); } catch(e){}
-      function cname(cc){ if(regionNames){ try{ var n=regionNames.of(cc); if(n&&n!==cc) return n; }catch(e){} } return cc; }
-      function flag(cc){ try{ return String.fromCodePoint.apply(null,[].map.call(cc,function(c){return 0x1F1E6+c.charCodeAt(0)-65;})); }catch(e){ return ''; } }
+      // UN M49 numbers let the browser translate continent names too.
+      var CONTS = [["AF","Africa","002"],["AS","Asia","142"],["EU","Europe","150"],["NA","North America","003"],["SA","South America","005"],["OC","Oceania","009"],["AN","Antarctica","AQ"]];
+      var lang = document.documentElement.lang || 'en', regionNames = null;
+      try { regionNames = new Intl.DisplayNames([lang], {type:'region'}); } catch(e){}
+      function rname(code, fallback){
+        try { var n = regionNames && regionNames.of(code); if (n && n !== code) return n; } catch(e){}
+        return fallback;
+      }
+      // NFD does not split the Polish l with stroke.
+      function norm(s){ return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\u0142/g,'l'); }
 
-      document.querySelectorAll('[data-geo-multi]').forEach(function(root){
-        var kind = root.getAttribute('data-geo-multi');
+      function setup(root){
+        var country = root.getAttribute('data-geo-multi') === 'country';
+        function q(name){ return root.querySelector('[data-geo-' + name + ']'); }
         var input = root.querySelector('input[type=hidden]');
-        var summary = root.querySelector('[data-geo-summary]');
-        var panel = root.querySelector('[data-geo-panel]');
-        var toggle = root.querySelector('[data-geo-toggle]');
-        var optWrap = root.querySelector('[data-geo-options]');
-        var search = root.querySelector('[data-geo-search]');
-        var selected = {};
-        (input.value||'').split(',').forEach(function(t){ t=t.trim().toUpperCase(); if(t) selected[t]=true; });
+        var toggle = q('toggle'), summary = q('summary'), panel = q('panel'), list = q('options');
+        var search = q('search'), chips = q('chips'), clear = q('clear');
+        var selected = [], rows = [], order = [], active = -1, moved = false;
+        input.value.toUpperCase().split(/[\s,;]+/).forEach(function(c){ if (c && selected.indexOf(c) < 0) selected.push(c); });
 
-        var items = kind==='continent'
-          ? CONTS.map(function(c){return {code:c[0],label:c[1],flag:''};})
-          : CC.map(function(c){return {code:c,label:cname(c),flag:flag(c)};});
-        if(kind!=='continent') items.sort(function(a,b){return a.label.localeCompare(b.label);});
+        var items = country
+          ? CC.map(function(c){ return {code:c, label:rname(c, c)}; })
+          : CONTS.map(function(c){ return {code:c[0], label:rname(c[2], c[1])}; });
+        // A saved code outside the list must stay visible and removable.
+        selected.forEach(function(c){ if (!items.some(function(it){ return it.code === c; })) items.push({code:c, label:country ? rname(c, c) : c}); });
+        if (country) items.sort(function(a,b){ return a.label.localeCompare(b.label, lang); });
 
-        function sync(){
-          var keys = Object.keys(selected).filter(function(k){return selected[k];});
-          input.value = keys.join(',');
-          summary.classList.toggle('text-muted', keys.length===0);
-          var plural = kind==='country' ? 'countries' : kind+'s';
-          summary.textContent = keys.length===0 ? ('No '+plural+' selected')
-            : (keys.length+' '+(keys.length>1?plural:kind)+' selected');
+        function on(it){ return selected.indexOf(it.code) >= 0; }
+        function flag(it){ return country && window.hpgFlag ? window.hpgFlag(it.code) : null; }
+        function span(cls, text){ var n = document.createElement('span'); n.className = cls; n.textContent = text; return n; }
+
+        // The hidden input is only written on a user's change, never on load.
+        function commit(){
+          input.value = selected.join(',');
+          input.dispatchEvent(new Event('change', {bubbles:true}));
+          draw();
         }
-        function render(filter){
-          filter=(filter||'').trim().toLowerCase();
-          optWrap.innerHTML='';
-          items.forEach(function(it){
-            if(filter && it.label.toLowerCase().indexOf(filter)<0 && it.code.toLowerCase().indexOf(filter)<0) return;
-            var lab=document.createElement('label');
-            lab.className='flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[rgb(var(--surface-2))] cursor-pointer text-xs';
-            var cb=document.createElement('input'); cb.type='checkbox'; cb.className='cursor-pointer'; cb.checked=!!selected[it.code];
-            cb.addEventListener('change',function(){ selected[it.code]=cb.checked; sync(); });
-            lab.appendChild(cb);
-            if(it.flag){ var fl=document.createElement('span'); fl.textContent=it.flag; lab.appendChild(fl); }
-            var nm=document.createElement('span'); nm.textContent=it.label+' ('+it.code+')'; lab.appendChild(nm);
-            optWrap.appendChild(lab);
+        function draw(){
+          var n = selected.length;
+          summary.textContent = n ? (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', n) : root.dataset.none;
+          summary.classList.toggle('text-muted', !n);
+          clear.classList.toggle('hidden', !n);
+          chips.textContent = '';
+          items.filter(on).forEach(function(it, i){
+            var chip = span('r-pill r-pill-neutral', ''), f = flag(it), x = document.createElement('button');
+            if (f) chip.appendChild(f);
+            chip.appendChild(span('', it.label));
+            x.type = 'button';
+            x.className = 'px-1 cursor-pointer';
+            x.textContent = '\u00d7';
+            x.setAttribute('aria-label', root.dataset.remove.replace('{name}', function(){ return it.label; }));
+            x.addEventListener('click', function(){
+              flip(it);
+              var left = chips.querySelectorAll('button');
+              (left[Math.min(i, left.length - 1)] || toggle).focus();
+            });
+            chip.appendChild(x);
+            chips.appendChild(chip);
           });
         }
-        toggle.addEventListener('click',function(e){
-          e.stopPropagation();
-          var willOpen = panel.classList.contains('hidden');
-          panel.classList.toggle('hidden');
-          if(willOpen){ render(search?search.value:''); if(search) search.focus(); }
+        function flip(it){
+          if (on(it)) selected = selected.filter(function(c){ return c !== it.code; });
+          else selected.push(it.code);
+          rows.forEach(function(r){ if (r.it === it) r.el.setAttribute('aria-selected', on(it)); });
+          commit();
+        }
+
+        function setActive(i){
+          var holder = search || list;
+          if (rows[active]) rows[active].el.classList.remove('is-active');
+          active = i;
+          if (!rows[i]) { holder.removeAttribute('aria-activedescendant'); return; }
+          rows[i].el.classList.add('is-active');
+          holder.setAttribute('aria-activedescendant', rows[i].el.id);
+        }
+        function step(d){
+          if (!rows.length) return;
+          moved = true;
+          setActive((active + d + rows.length) % rows.length);
+          rows[active].el.scrollIntoView({block:'nearest'});
+        }
+        function rank(it, s){
+          var l = norm(it.label), c = it.code.toLowerCase();
+          return !s || c === s || l.indexOf(s) === 0 ? 0 : l.indexOf(s) > 0 || c.indexOf(s) === 0 ? 1 : -1;
+        }
+        function render(){
+          var s = search ? norm(search.value.trim()) : '';
+          list.textContent = '';
+          rows = [];
+          [0, 1].forEach(function(want){
+            order.forEach(function(it){
+              if (rank(it, s) !== want) return;
+              var d = document.createElement('div'), f = flag(it);
+              d.id = list.id + '-' + it.code;
+              d.className = 'hpg-option';
+              d.setAttribute('role', 'option');
+              d.setAttribute('aria-selected', on(it));
+              if (f) d.appendChild(f);
+              d.appendChild(span('hpg-option-label', it.label));
+              if (country) d.appendChild(span('hpg-option-sub', it.code));
+              list.appendChild(d);
+              rows.push({it:it, el:d});
+            });
+          });
+          if (!rows.length) list.appendChild(span('hpg-popover-empty', document.body.dataset.uiNoResults || 'No results'));
+          list.scrollTop = 0;
+          setActive(rows.length ? 0 : -1);
+        }
+
+        function open(){
+          if (search) search.value = '';
+          moved = false;
+          order = items.filter(on).concat(items.filter(function(it){ return !on(it); }));
+          panel.hidden = false;
+          toggle.setAttribute('aria-expanded', 'true');
+          render();
+          (search || list).focus();
+        }
+        function close(refocus){
+          if (panel.hidden) return;
+          if (refocus) toggle.focus();
+          panel.hidden = true;
+          toggle.setAttribute('aria-expanded', 'false');
+        }
+
+        toggle.addEventListener('click', function(){ if (panel.hidden) open(); else close(true); });
+        toggle.addEventListener('keydown', function(e){
+          if (e.key === 'ArrowDown') { e.preventDefault(); if (panel.hidden) open(); else (search || list).focus(); }
+          else if (e.key === 'Escape' && !panel.hidden) { e.stopPropagation(); close(true); }
         });
-        if(search) search.addEventListener('input',function(){ render(search.value); });
-        document.addEventListener('click',function(e){ if(!root.contains(e.target)) panel.classList.add('hidden'); });
-        render(''); sync();
-      });
+        clear.addEventListener('click', function(){
+          selected = [];
+          rows.forEach(function(r){ r.el.setAttribute('aria-selected', 'false'); });
+          commit();
+          toggle.focus();
+        });
+        if (search) search.addEventListener('input', function(){ moved = false; render(); });
+        panel.addEventListener('keydown', function(e){
+          if (e.isComposing) return;
+          if (e.key === 'ArrowDown') step(1);
+          else if (e.key === 'ArrowUp') step(-1);
+          else if (e.key === 'Escape') { e.stopPropagation(); close(true); }
+          // Space still types inside a query ("united s") until an arrow key is used.
+          else if (e.key === 'Enter' || (e.key === ' ' && (!search || !search.value || moved))) { if (rows[active]) flip(rows[active].it); }
+          else return;
+          e.preventDefault();
+        });
+        // Keep focus in the search box while clicking options.
+        list.addEventListener('mousedown', function(e){ if (e.target.closest('.hpg-option')) e.preventDefault(); });
+        list.addEventListener('click', function(e){
+          var el = e.target.closest('.hpg-option');
+          var i = rows.findIndex(function(r){ return r.el === el; });
+          if (i >= 0) { setActive(i); flip(rows[i].it); }
+        });
+        panel.addEventListener('focusout', function(e){
+          if (e.relatedTarget && !panel.contains(e.relatedTarget) && e.relatedTarget !== toggle) close(false);
+        });
+        document.addEventListener('mousedown', function(e){ if (!panel.contains(e.target) && !toggle.contains(e.target)) close(false); });
+        draw();
+      }
+      function init(){ document.querySelectorAll('[data-geo-multi]').forEach(setup); }
+      // flags.js is deferred, so it runs after this inline script.
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
     })();
     </script>
 
@@ -1592,21 +1712,22 @@ X-Authentik-Meta-Version</pre>
     // Location rules repeater.
     var locWrap = document.getElementById('hpg-locations');
     var locAdd = document.getElementById('hpg-location-add');
+    // aria-label: the label text here includes the options, and the dropdown is named after it.
     function locRow(){
       var div = document.createElement('div');
       div.className = 'hpg-location-row r-card space-y-3';
       div.innerHTML =
         '<div class="grid grid-cols-1 md:grid-cols-12 gap-2">' +
           '<label class="md:col-span-3 block"><span class="block t-caption text-muted mb-1">Path</span><input name="loc_path[]" placeholder="/api/*" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Action</span><select name="loc_action[]" class="r-select w-full text-xs cursor-pointer"><option value="proxy">Proxy</option><option value="rewrite">Rewrite</option><option value="redirect">Redirect</option><option value="block">Block</option></select></label>' +
-          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Scheme</span><select name="loc_upstream_scheme[]" class="r-select w-full text-xs cursor-pointer"><option value="http">http</option><option value="https">https</option></select></label>' +
+          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Action</span><select name="loc_action[]" aria-label="Action" class="r-select w-full text-xs cursor-pointer"><option value="proxy">Proxy</option><option value="rewrite">Rewrite</option><option value="redirect">Redirect</option><option value="block">Block</option></select></label>' +
+          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Scheme</span><select name="loc_upstream_scheme[]" aria-label="Scheme" class="r-select w-full text-xs cursor-pointer"><option value="http">http</option><option value="https">https</option></select></label>' +
           '<label class="md:col-span-3 block"><span class="block t-caption text-muted mb-1">Upstream host</span><input name="loc_upstream_host[]" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs"></label>' +
           '<label class="md:col-span-1 block"><span class="block t-caption text-muted mb-1">Port</span><input type="number" name="loc_upstream_port[]" min="1" max="65535" class="r-input w-full text-xs"></label>' +
           '<div class="md:col-span-1 flex items-end"><button type="button" class="hpg-location-del r-btn-ghost t-small text-danger cursor-pointer">remove</button></div>' +
         '</div>' +
         '<div class="grid grid-cols-1 md:grid-cols-12 gap-2">' +
           '<label class="md:col-span-7 block"><span class="block t-caption text-muted mb-1">Redirect URL</span><input name="loc_redirect_url[]" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Code</span><select name="loc_redirect_code[]" class="r-select w-full text-xs cursor-pointer"><option value="308">308</option><option value="301">301</option><option value="307">307</option><option value="302">302</option></select></label>' +
+          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Code</span><select name="loc_redirect_code[]" aria-label="Code" class="r-select w-full text-xs cursor-pointer"><option value="308">308</option><option value="301">301</option><option value="307">307</option><option value="302">302</option></select></label>' +
           '<label class="md:col-span-3 block"><span class="block t-caption text-muted mb-1">Rewrite URI</span><input name="loc_rewrite_uri[]" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
         '</div>';
       return div;
