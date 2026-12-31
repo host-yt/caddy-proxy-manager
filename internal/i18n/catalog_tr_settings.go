@@ -1112,7 +1112,7 @@ func init() {
 		"st.certstore_nodes":     "Nodes using it",
 		"nodeedit.certs_title":   "Certificate storage",
 		"nodeedit.certs_shared":  "Use the shared certificate storage",
-		"nodeedit.certs_hint":    "Needs the current edge image (Redis storage module) and a store set in Settings, ACME / TLS. This node can then read every certificate key in the store.",
+		"nodeedit.certs_hint":    "Needs the current edge image (Redis storage module) and a store set in Settings, ACME / TLS. This node can then read every certificate key in the store. It needs an authenticated admin endpoint (node-agent proxy or unix socket).",
 	}, map[string]string{
 		"st.certstore_title":     "Wspólny magazyn certyfikatów",
 		"st.certstore_intro":     "Serwer Redis, osobny od Redisa panelu, przez który włączone węzły dzielą certyfikaty i odpowiadają za siebie na wyzwania ACME. Każdy włączony węzeł może odczytać każdy klucz prywatny z magazynu. Włącza się go osobno na stronie edycji węzła.",
@@ -1127,6 +1127,6 @@ func init() {
 		"st.certstore_nodes":     "Węzły, które z niego korzystają",
 		"nodeedit.certs_title":   "Magazyn certyfikatów",
 		"nodeedit.certs_shared":  "Używaj wspólnego magazynu certyfikatów",
-		"nodeedit.certs_hint":    "Wymaga aktualnego obrazu brzegowego (moduł magazynu Redis) i magazynu ustawionego w Ustawieniach, ACME / TLS. Węzeł może wtedy odczytać każdy klucz certyfikatu z magazynu.",
+		"nodeedit.certs_hint":    "Wymaga aktualnego obrazu brzegowego (moduł magazynu Redis) i magazynu ustawionego w Ustawieniach, ACME / TLS. Węzeł może wtedy odczytać każdy klucz certyfikatu z magazynu. Wymaga uwierzytelnionego API administracyjnego (proxy node-agenta lub gniazdo unix).",
 	})
 }

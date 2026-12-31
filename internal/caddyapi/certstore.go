@@ -37,6 +37,8 @@ func (c CertStore) storageJSON() map[string]any {
 	}
 	if c.TLS {
 		out["tls_enabled"] = true
+		// The module's default already, pinned so a bump cannot change it.
+		out["tls_insecure"] = false
 		if c.CAPEM != "" {
 			out["tls_server_certs_pem"] = c.CAPEM
 		}

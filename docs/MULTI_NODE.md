@@ -819,6 +819,13 @@ What to know before turning it on:
   store the uptime you expect from the panel, or better.
 - A wrong address or password is rejected when the config is loaded and the
   node keeps its previous config; look for `caddy push failed` in the panel log.
+- An opted-in node must be reached through the node-agent admin proxy, a unix
+  socket or as the bundled Caddy: an open admin API would let anyone who
+  reaches it read the store password and key, so such pushes are refused. Only
+  a super admin can change that node's admin endpoint.
+- Removing or distrusting a node does not take its copy of the credentials
+  away. Change the Redis password, then save the new one in Settings. The
+  panel does not rotate the encryption key.
 - Keep `APP_SECRET`: it protects the stored password and encryption key.
 - To turn it off, untick the node or clear the address. The node goes back to
   its local disk.

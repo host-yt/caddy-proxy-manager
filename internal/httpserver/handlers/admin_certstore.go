@@ -17,6 +17,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // certStoreView drives the shared certificate storage card (super_admin only).
@@ -105,21 +106,38 @@ func (h *AdminHandlers) SettingsCertStore(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	plain := map[string]string{routes.CertStoreAddrKey: ""}
-	secret := map[string]string{}
 	if addr != "" {
 		if err := validCertStore(addr, username, password, dbIndex, caPEM, h.PanelRedisAddr); err != nil {
 			redirectWithFlash(w, r, back, "", "shared storage: "+err.Error())
 			return
 		}
-		// A swallowed read error would look like a first save and replace the
-		// encryption key, so this read must not go through loadSettingsRaw.
-		curAddr, hasKey, err := currentCertStore(ctx, db)
-		if err != nil {
-			h.Logger.Error("cert store read failed, nothing saved", "err", err)
+	}
+	// Placeholder rows give FOR UPDATE something to lock, so two first saves
+	// cannot each generate a key (same pattern as the WireGuard keypair).
+	for _, k := range []string{routes.CertStoreAddrKey, routes.CertStoreEncKey} {
+		if _, err := db.ExecContext(ctx,
+			store.InsertOrIgnore()+" INTO settings (`key`, value, is_encrypted) VALUES (?, '', 0)", k); err != nil {
 			redirectWithFlash(w, r, back, "", "save failed")
 			return
 		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		redirectWithFlash(w, r, back, "", "save failed")
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	// A swallowed read error would look like a first save and replace the
+	// encryption key, so this read must not go through loadSettingsRaw.
+	curAddr, hasKey, err := currentCertStore(ctx, tx)
+	if err != nil {
+		h.Logger.Error("cert store read failed, nothing saved", "err", err)
+		redirectWithFlash(w, r, back, "", "save failed")
+		return
+	}
+	plain := map[string]string{routes.CertStoreAddrKey: ""}
+	secret := map[string]string{}
+	if addr != "" {
 		plain = map[string]string{
 			routes.CertStoreAddrKey:     addr,
 			routes.CertStoreUsernameKey: username,
@@ -153,9 +171,17 @@ func (h *AdminHandlers) SettingsCertStore(w http.ResponseWriter, r *http.Request
 			secret[routes.CertStoreEncKey] = ct
 		}
 	}
-	if err := saveSettingsTx(ctx, db, plain, secret); err != nil {
+	if err := writeSettings(ctx, tx, plain, secret); err != nil {
 		redirectWithFlash(w, r, back, "", "save failed")
 		return
+	}
+	if err := tx.Commit(); err != nil {
+		redirectWithFlash(w, r, back, "", "save failed")
+		return
+	}
+	// The store joins the deny set for tenant targets, so every node rescreens.
+	if h.Routes != nil {
+		h.Routes.SchedulePushAllNodes(ctx)
 	}
 	h.pushCertStoreNodes(ctx, db)
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
@@ -165,9 +191,11 @@ func (h *AdminHandlers) SettingsCertStore(w http.ResponseWriter, r *http.Request
 	redirectWithFlash(w, r, back, "Shared certificate storage saved.", "")
 }
 
-// currentCertStore reads the stored address and whether a key already exists.
-func currentCertStore(ctx context.Context, db *sql.DB) (addr string, hasKey bool, err error) {
-	rows, err := db.QueryContext(ctx, "SELECT `key`, value FROM settings WHERE `key` IN (?, ?)",
+// currentCertStore locks and reads the stored address and whether a key exists.
+func currentCertStore(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (addr string, hasKey bool, err error) {
+	rows, err := q.QueryContext(ctx, "SELECT `key`, value FROM settings WHERE `key` IN (?, ?)"+store.ForUpdate(),
 		routes.CertStoreAddrKey, routes.CertStoreEncKey)
 	if err != nil {
 		return "", false, err

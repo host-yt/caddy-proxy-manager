@@ -127,11 +127,22 @@ func TestCertStorePagesAndNodeOptIn(t *testing.T) {
 	optedIn := func() int {
 		return countRows(t, db, `SELECT COUNT(*) FROM caddy_nodes WHERE id = 1 AND shared_cert_storage = 1`)
 	}
+	setURL := func(u string) {
+		if _, err := db.Exec(`UPDATE caddy_nodes SET api_url = ?, allow_unauthenticated_admin = 0 WHERE id = 1`, u); err != nil {
+			t.Fatal(err)
+		}
+	}
 	on := url.Values{"cert_storage_form": {"1"}, "shared_cert_storage": {"1"}}
 	do(h.NodesUpdate, http.MethodPost, "admin", on)
 	if optedIn() != 0 {
 		t.Fatal("admin opted a node in")
 	}
+	setURL("http://edge.example.com:2019")
+	do(h.NodesUpdate, http.MethodPost, "super_admin", on)
+	if optedIn() != 0 {
+		t.Fatal("node with an open admin API opted in")
+	}
+	setURL("http://edge.example.com:2021")
 	do(h.NodesUpdate, http.MethodPost, "super_admin", on)
 	if optedIn() != 1 {
 		t.Fatal("super_admin opt-in not saved")
@@ -140,6 +151,32 @@ func TestCertStorePagesAndNodeOptIn(t *testing.T) {
 	do(h.NodesUpdate, http.MethodPost, "super_admin", url.Values{})
 	if optedIn() != 1 {
 		t.Fatal("unrelated save cleared the opt-in")
+	}
+	node := func() (u string, allow bool) {
+		if err := db.QueryRow(`SELECT api_url, allow_unauthenticated_admin FROM caddy_nodes WHERE id = 1`).Scan(&u, &allow); err != nil {
+			t.Fatal(err)
+		}
+		return u, allow
+	}
+	// A plain admin cannot redirect the store secrets elsewhere.
+	for _, form := range []url.Values{
+		{"api_url": {"http://evil.example.com:2021"}},
+		{"api_url": {"http://EDGE.example.com:2021"}},
+		{"allow_unauthenticated_admin": {"1"}},
+	} {
+		do(h.NodesUpdate, http.MethodPost, "admin", form)
+		if u, allow := node(); u != "http://edge.example.com:2021" || allow {
+			t.Fatalf("admin changed the endpoint with %v: %s %v", form, u, allow)
+		}
+	}
+	// Unrelated edits still save, and a super_admin may repoint.
+	do(h.NodesUpdate, http.MethodPost, "admin", url.Values{"api_url": {"http://edge.example.com:2021"}, "caddy_version": {"2.11.9"}})
+	if countRows(t, db, `SELECT COUNT(*) FROM caddy_nodes WHERE id = 1 AND caddy_version = '2.11.9'`) != 1 {
+		t.Fatal("unrelated admin edit refused")
+	}
+	do(h.NodesUpdate, http.MethodPost, "super_admin", url.Values{"api_url": {"http://edge2.example.com:2021"}})
+	if u, _ := node(); u != "http://edge2.example.com:2021" {
+		t.Fatalf("super_admin could not repoint: %s", u)
 	}
 	for _, page := range []struct {
 		h      http.HandlerFunc

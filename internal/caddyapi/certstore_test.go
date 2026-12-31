@@ -22,7 +22,7 @@ func TestBuildNodeConfigCertStore(t *testing.T) {
 		store CertStore
 		want  string
 	}{
-		{"tls and auth", full, `{"address":["10.66.0.1:6380"],"db":"2","encryption_key":"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk","key_prefix":"hpg-certs","module":"redis","password":"pw","tls_enabled":true,"tls_server_certs_pem":"PEM","username":"caddy"}`},
+		{"tls and auth", full, `{"address":["10.66.0.1:6380"],"db":"2","encryption_key":"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk","key_prefix":"hpg-certs","module":"redis","password":"pw","tls_enabled":true,"tls_insecure":false,"tls_server_certs_pem":"PEM","username":"caddy"}`},
 		// A CA without TLS is meaningless and must not switch TLS on.
 		{"plain", CertStore{Address: "r:6379", DB: "0", CAPEM: "PEM", EncryptionKey: "k"}, `{"address":["r:6379"],"db":"0","encryption_key":"k","key_prefix":"hpg-certs","module":"redis"}`},
 	} {

@@ -627,6 +627,12 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 	}
 	var certStore *caddyapi.CertStore
 	if sharedCerts {
+		// The config carries the store's password and key, and an open admin
+		// API would hand them to anyone who reaches it.
+		if security.UnauthenticatedNodeAdminURL(apiURL) {
+			return nil, fmt.Errorf("%w: node %d uses shared certificate storage but its admin endpoint is not authenticated",
+				errSnapshotRead, nodeID)
+		}
 		if certStore, err = s.loadCertStore(ctx); err != nil {
 			return nil, fmt.Errorf("%w: %w", errSnapshotRead, err)
 		}

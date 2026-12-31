@@ -13,7 +13,7 @@ func TestBuildNodePushCertStore(t *testing.T) {
 	db := migratedSQLite(t)
 	for _, q := range []string{
 		`INSERT INTO node_groups (id, name) VALUES (91, 'g')`,
-		`INSERT INTO caddy_nodes (id, node_group_id, name, api_url, public_hostname) VALUES (91, 91, 'n', 'http://n:2019', 'n.test')`,
+		`INSERT INTO caddy_nodes (id, node_group_id, name, api_url, public_hostname) VALUES (91, 91, 'n', 'http://n.test:2021', 'n.test')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -58,6 +58,16 @@ func TestBuildNodePushCertStore(t *testing.T) {
 	set(CertStorePasswordKey, "garbage")
 	if _, err := build(); !errors.Is(err, errSnapshotRead) {
 		t.Fatalf("err = %v, want errSnapshotRead", err)
+	}
+	set(CertStorePasswordKey, "enc:pw")
+	if _, err := db.Exec(`UPDATE caddy_nodes SET api_url = 'http://n.test:2019' WHERE id = 91`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(); !errors.Is(err, errSnapshotRead) {
+		t.Fatalf("open admin API got the store secrets: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE caddy_nodes SET api_url = 'http://n.test:2021' WHERE id = 91`); err != nil {
+		t.Fatal(err)
 	}
 	set(CertStoreAddrKey, "")
 	if got, err := build(); err != nil || got != nil {
