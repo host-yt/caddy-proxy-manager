@@ -92,15 +92,16 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
 <div class="r-stack">
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Nodes</h1>
+    <h1 class="t-h1">{{T .Lang "nodes.title"}}</h1>
+    <p>{{T .Lang "nodes.desc"}}</p>
   </div>
   <div class="r-page-actions">
     <form method="POST" action="/admin/nodes/apply-wg" class="inline">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-ghost">Apply WG config</button>
+      <button class="r-btn-ghost">{{T .Lang "nodes.apply_wg"}}</button>
     </form>
-    <button type="button" id="hpg-add-node-btn" class="r-btn-secondary">Add node manually</button>
-    <a class="r-btn-primary" href="#node-join">{{icon "plus"}}Auto-join</a>
+    <button type="button" id="hpg-add-node-btn" class="r-btn-secondary">{{T .Lang "nodes.add_manual"}}</button>
+    <button type="button" id="hpg-join-btn" class="r-btn-primary" aria-haspopup="dialog">{{icon "plus"}}{{T .Lang "nodes.autojoin"}}</button>
   </div>
 </div>
 
@@ -177,7 +178,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
             <td data-label="Health">
               <span><span class="r-pill {{if eq .Health "healthy"}}r-pill-success{{else if eq .Health "down"}}r-pill-danger{{else}}r-pill-neutral{{end}}">
                 <span class="r-pill-dot"></span>
-                {{.Health}}
+                {{state $.Lang .Health}}
               </span>
               {{if not .Enabled}}<span class="r-pill r-pill-warning ml-1">disabled</span>{{end}}</span>
             </td>
@@ -299,43 +300,42 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
     </div>
   </section>
 
-  <section class="r-section" id="node-join">
-    <div class="r-section-head">
-      <h2 class="t-h3">Auto-join - one-command node</h2>
-      <p class="t-small">Generates a one-time token + curl command. New node installs WireGuard + Docker + Caddy, joins the mesh, and registers itself. The manager-side WG sidecar picks up the new peer within ~10 s - no manual <code>wg syncconf</code> needed.</p>
-    </div>
-    <div class="r-card">
-    <form method="POST" action="/admin/nodes/join-token" class="space-y-4">
+  <div id="node-join" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <form method="POST" action="/admin/nodes/join-token" class="r-dialog space-y-4 overflow-y-auto max-h-[90vh]" style="max-width:32rem" role="dialog" aria-modal="true" aria-labelledby="hpg-join-title">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="t-h3" id="hpg-join-title">{{T .Lang "nodes.autojoin_title"}}</h3>
+          <p class="t-caption mt-1">{{T .Lang "nodes.autojoin_help"}}</p>
+        </div>
+        <button type="button" data-join-close class="r-btn-ghost r-btn-icon" aria-label="{{T .Lang "nodes.close"}}">{{icon "x"}}</button>
+      </div>
       <div class="r-grid-2">
         <div>
-          <label class="r-label mb-1.5">Node group</label>
-          <select name="node_group_id" required class="r-select w-full">
+          <label class="r-label mb-1.5" for="nj-group">{{T .Lang "nodes.group"}}</label>
+          <select id="nj-group" name="node_group_id" required class="r-select w-full">
             {{range .Groups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
         </div>
         <div>
-          <label class="r-label mb-1.5">Name hint (optional)</label>
-          <input name="name_hint" placeholder="node-fra-01" class="r-input w-full">
+          <label class="r-label mb-1.5" for="nj-name">{{T .Lang "nodes.name_hint"}}</label>
+          <input id="nj-name" name="name_hint" placeholder="node-fra-01" class="r-input w-full">
+        </div>
+        <div>
+          <label class="r-label mb-1.5" for="nj-max">{{T .Lang "nodes.max_routes"}}</label>
+          <input id="nj-max" name="max_routes" type="number" min="1" value="1000" class="r-input w-full">
+        </div>
+        <div>
+          <label class="r-label mb-1.5" for="nj-prio">{{T .Lang "nodes.priority"}}</label>
+          <input id="nj-prio" name="priority" type="number" min="0" value="100" class="r-input w-full">
         </div>
       </div>
-      <details class="r-more">
-        <summary>Max routes <small>/ Priority</small></summary>
-        <div class="r-grid-2">
-          <div>
-            <label class="r-label mb-1.5">Max routes</label>
-            <input name="max_routes" type="number" min="1" value="1000" class="r-input w-full">
-          </div>
-          <div>
-            <label class="r-label mb-1.5">Priority</label>
-            <input name="priority" type="number" min="0" value="100" class="r-input w-full">
-          </div>
-        </div>
-      </details>
-      <button class="r-btn-primary">Generate join command</button>
+      <div class="flex justify-end gap-2">
+        <button type="button" data-join-close class="r-btn-ghost">{{T .Lang "nodes.cancel"}}</button>
+        <button class="r-btn-primary">{{T .Lang "nodes.generate"}}</button>
+      </div>
     </form>
-    </div>
-  </section>
+  </div>
 
   <!-- Customer-tunnel modal. Lets the operator enable/disable wg-tun0
        on a node and pick the UDP listen port + public endpoint. -->
@@ -541,14 +541,20 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
   </script>
   <script nonce="{{.CSPNonce}}">
   (function(){
-    var m = document.getElementById('hpg-add-node-modal');
-    var open = document.getElementById('hpg-add-node-btn');
-    if (!m || !open) return;
-    open.addEventListener('click', function(){ m.classList.remove('hidden'); m.classList.add('flex'); });
-    document.querySelectorAll('[data-add-node-close]').forEach(function(b){
-      b.addEventListener('click', function(){ m.classList.add('hidden'); m.classList.remove('flex'); });
-    });
-    m.addEventListener('click', function(e){ if (e.target === m) { m.classList.add('hidden'); m.classList.remove('flex'); } });
+    function dialog(boxId, btnId, closeSel){
+      var m = document.getElementById(boxId), open = document.getElementById(btnId);
+      if (!m || !open) return;
+      function hide(){ m.classList.add('hidden'); m.classList.remove('flex'); open.focus(); }
+      open.addEventListener('click', function(){
+        m.classList.remove('hidden'); m.classList.add('flex');
+        var f = m.querySelector('select, input:not([type=hidden])'); if (f) f.focus();
+      });
+      m.querySelectorAll(closeSel).forEach(function(b){ b.addEventListener('click', hide); });
+      m.addEventListener('click', function(e){ if (e.target === m) hide(); });
+      document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !m.classList.contains('hidden')) hide(); });
+    }
+    dialog('hpg-add-node-modal', 'hpg-add-node-btn', '[data-add-node-close]');
+    dialog('node-join', 'hpg-join-btn', '[data-join-close]');
   })();
   </script>
 </div>
