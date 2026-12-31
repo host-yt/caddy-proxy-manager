@@ -39,29 +39,28 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Open `.env` and set the required variables. Compose refuses to render without
-them, and it reports only the first one it hits:
+Generate the secrets (`.env` is not a shell script: a `$(...)` in it is stored
+literally, not run):
+
+```bash
+for name in APP_SECRET DB_PASSWORD MARIADB_ROOT_PASSWORD REDIS_PASSWORD INSTALL_TOKEN; do
+  sed -i "s|^$name=.*|$name=$(openssl rand -hex 32)|" .env
+done
+```
+
+Then open `.env` and set the rest. Compose refuses to render without the
+required variables, and it reports only the first one it hits:
 
 ```bash
 # Publicly reachable URL of the panel (must match your DNS A record)
 APP_URL=https://panel.example.com
 
-# Random 64-character hex secret - generate with:
-APP_SECRET=$(openssl rand -hex 32)
-
-# MariaDB + Redis passwords - use strong, unique values
-DB_PASSWORD=change_me_strong
-MARIADB_ROOT_PASSWORD=change_me_root_strong
-REDIS_PASSWORD=change_me_redis_strong
-
-# One-shot token that unlocks the install wizard
-INSTALL_TOKEN=$(openssl rand -hex 16)
-
 # Let's Encrypt contact address
 CADDY_ACME_EMAIL=ops@example.com
 ```
 
-`DB_NAME` and `DB_USER` are also required; `.env.example` already fills them in.
+Keep a copy of `APP_SECRET` off the host: without it encrypted settings and
+backups cannot be read. `DB_NAME` and `DB_USER` are also required; `.env.example` already fills them in.
 
 ### 2.2 Preflight
 
@@ -113,7 +112,8 @@ If saving the first admin step fails, retry with the original email and
 password. If the account is inactive, reactivate it first. The wizard never
 creates a second `super_admin`.
 
-The wizard is only reachable while `INSTALLED=0`. It flips itself to `1` on completion.
+The wizard closes itself on completion; the state is kept in
+`data/install_state.json` on the `app_data` volume, not in `.env`.
 
 ### 2.5 Full vs Lite stack
 
@@ -147,7 +147,7 @@ enablement runbook and the offline trap.
 
 ## 3. Environment variables reference
 
-All variables live in `.env` (copied from `.env.example`). Values in the **Default** column are the compose fallback when the variable is absent; **-** means no default (the field is blank or must be set explicitly).
+All variables live in `.env` (copied from `.env.example`). Values in the **Default** column are the compose fallback when the variable is absent; **-** means no default (the field is blank or must be set explicitly). Compose passes the panel only the variables listed under `app` in the compose file; `docker compose -f deploy/docker-compose.yml --env-file .env config app` shows what it receives. Put comments on their own line: after an empty `KEY=` Compose reads `# note` as the value.
 
 ### App
 
@@ -164,7 +164,7 @@ All variables live in `.env` (copied from `.env.example`). Values in the **Defau
 
 | Variable | Default | Required | Description |
 |---|---|---|---|
-| `INSTALLED` | `0` | no | `0` = wizard accessible; wizard sets this to `1` on completion. Do not flip manually before running the wizard. |
+| `INSTALL_TOKEN` | - | recommended | Unlocks the wizard from a non-loopback address (see 2.4) |
 | `INSTALL_ALLOW_PLAINTEXT` | `0` | no | `1` serves the wizard over plain HTTP to non-loopback addresses (install token and admin password then cross the network in cleartext). |
 
 ### Database
@@ -236,26 +236,14 @@ node configuration on removal so a delayed update preserves a new route.
 | Variable | Default | Required | Description |
 |---|---|---|---|
 | `CADDY_ADMIN_URL` | `http://caddy:2019` | no | Internal URL for the Caddy Admin API |
-| `CADDY_PUBLIC_HOSTNAME` | `proxy.example.com` | no | Public hostname of this Caddy node (shown in node list) |
-| `CADDY_PUBLIC_IP` | - | no | Override public IP of this node (auto-detected when blank) |
 | `CADDY_ACME_EMAIL` | `ops@example.com` | **yes** | Contact address sent to Let's Encrypt |
-| `CADDY_ACME_STAGING` | `false` | no | Set `true` to use Let's Encrypt staging CA while testing |
+| `CADDY_ACME_STAGING` | `false` | no | Set `true` to use Let's Encrypt staging CA while testing. ACME settings saved in the panel win over this and over `CADDY_ACME_EMAIL` |
 
 ### SMTP
 
-All SMTP variables are optional. They provide bootstrap defaults; the admin UI can override them at runtime.
+SMTP is configured in the install wizard or the admin panel, not in `.env`.
 
-| Variable | Default | Description |
-|---|---|---|
-| `SMTP_HOST` | - | SMTP server hostname |
-| `SMTP_PORT` | `587` | SMTP port |
-| `SMTP_ENCRYPTION` | `tls` | `tls`, `ssl`, or `none` |
-| `SMTP_USERNAME` | - | SMTP auth username |
-| `SMTP_PASSWORD` | - | SMTP auth password |
-| `SMTP_FROM_EMAIL` | `no-reply@example.com` | Sender address |
-| `SMTP_FROM_NAME` | `Hostyt Proxy` | Sender display name |
-
-SMTP must be configured (env or admin UI) to invite a new client by email: leave the
+SMTP must be configured to invite a new client by email: leave the
 password empty in the Add client form and the customer gets a set-password link, valid
 30 minutes. Without SMTP the password is required.
 
@@ -267,8 +255,6 @@ password empty in the Add client form and the customer gets a set-password link,
 | `SESSION_COOKIE_SECURE` | `true` | Always enabled in production. For local HTTP testing use `APP_ENV=development` |
 | `SESSION_COOKIE_SECURE_STRICT` | `true` in production | Production always sets Secure on session and challenge cookies. Development defaults to `false` |
 | `SESSION_COOKIE_SAMESITE` | `lax` | SameSite policy: `lax`, `strict`, or `none` |
-| `CSRF_COOKIE_NAME` | `hpg_csrf` | CSRF cookie name |
-| `RATE_LIMIT_LOGIN_PER_MIN` | `10` | Max login attempts per IP per minute |
 | `RATE_LIMIT_ASK_PER_MIN` | `120` | Per-IP budget per minute for uncached TLS asks. Above the limit, only primary domains, verified aliases and WSS hosts in the shared snapshot receive a live check. |
 
 ### CAPTCHA (optional)
@@ -279,23 +265,9 @@ password empty in the Add client form and the customer gets a set-password link,
 | `CAPTCHA_SITE_KEY` | - | Provider site key |
 | `CAPTCHA_SECRET` | - | Provider secret key |
 
-### OIDC / SSO (optional)
+### OIDC / SSO
 
-These are bootstrap defaults; the admin UI is the canonical place to configure OIDC.
-
-| Variable | Default | Description |
-|---|---|---|
-| `OIDC_ENABLED` | `false` | Enable OIDC login |
-| `OIDC_ISSUER` | - | OIDC issuer URL (e.g. `https://auth.example.com`) |
-| `OIDC_CLIENT_ID` | - | Client ID |
-| `OIDC_CLIENT_SECRET` | - | Client secret |
-| `OIDC_REDIRECT_URL` | - | Callback URL registered with the provider |
-
-### SSO jump login
-
-| Variable | Default | Description |
-|---|---|---|
-| `SSO_JUMP_SHARED_SECRET` | - | Shared secret for FOSSBilling / Hostyt jump-login |
+OIDC, OAuth providers and jump-login secrets are configured in the admin panel, not in `.env`.
 
 ### External HTTPS upstream
 
@@ -305,14 +277,17 @@ These are bootstrap defaults; the admin UI is the canonical place to configure O
 
 ### Caddy module gates
 
-These flags must remain `0` until **every** Caddy node in the fleet (central and remote) runs the custom xcaddy image. Flipping one to `1` while any node runs stock Caddy will cause that node to reject the next `/load` call and go offline.
+The full and Portainer stacks default these to match their bundled edge image; Lite fixes them all at `0`. A node that has been probed uses its own module list (node page -> Module capabilities); the flags decide for nodes not probed yet. While such a node runs stock Caddy, set the matching flag to `0`, or it rejects the next config push.
 
-| Variable | Default | Description |
+| Variable | Full stack | Description |
 |---|---|---|
-| `WEIGHTED_LB_AVAILABLE` | `0` | Enable `weighted_round_robin` load-balancing policy |
-| `RATE_LIMIT_AVAILABLE` | `0` | Enable per-route rate-limit handler (`caddy-ratelimit`) |
-| `WAF_MODULE_AVAILABLE` | `0` | Enable per-route Coraza WAF (`coraza-caddy`) |
-| `DNS01_AVAILABLE` | `0` | Enable wildcard DNS-01 certificate automation |
+| `WAF_MODULE_AVAILABLE` | `1` | Per-route Coraza WAF (`coraza-caddy`) |
+| `RATE_LIMIT_AVAILABLE` | `1` | Per-route rate-limit handler (`caddy-ratelimit`) |
+| `WEIGHTED_LB_AVAILABLE` | `1` | `weighted_round_robin` load-balancing policy |
+| `GEOIP_AVAILABLE` | `1` | GeoIP country matcher |
+| `LAYER4_AVAILABLE` | `1` | TCP/UDP streams (`caddy-l4`) |
+| `CACHE_HANDLER_AVAILABLE` | `0` (`1` in the Portainer stack) | Per-route response cache |
+| `DNS01_AVAILABLE` | `0` | Wildcard DNS-01 certificate automation |
 
 ### Admin 2FA enforcement
 
@@ -349,7 +324,7 @@ The wizard runs the following ordered steps (`internal/installstate/state.go`):
 
 7. **Caddy node** - the wizard registers the bundled `caddy` container (from `CADDY_ADMIN_URL`) as the first node, pushes the initial Caddy config via the Admin API, and adds a virtual host route for `APP_URL` → the `app` container so the panel becomes accessible at `https://panel.example.com` (with a valid TLS certificate) without requiring a manual "Add host" step.
 
-On completion the wizard sets `INSTALLED=1` in the persistent state file. The `/install` path becomes inaccessible.
+On completion the wizard marks the installation finished in its state file. The `/install` path becomes inaccessible.
 
 After the wizard, sign in at `APP_URL` with the admin credentials you created.
 
@@ -488,8 +463,8 @@ Check readiness, tunnel health and any pending SSO recovery above. Resume traffi
 To pin to a specific release, set `IMAGE_APP` and `IMAGE_CADDY` in `.env`:
 
 ```bash
-IMAGE_APP=ghcr.io/host-yt/caddy-proxy-manager:v1.2.3
-IMAGE_CADDY=ghcr.io/host-yt/caddy-proxy-manager-edge:v1.2.3
+IMAGE_APP=ghcr.io/host-yt/caddy-proxy-manager:1.2.3
+IMAGE_CADDY=ghcr.io/host-yt/caddy-proxy-manager-edge:1.2.3
 ```
 
 ---
@@ -502,5 +477,4 @@ See [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) for common issues:
 - `APP_SECRET` missing or too short
 - TLS certificate not issued (On-Demand TLS `ask` endpoint unreachable)
 - Caddy Admin API connection refused
-- Wizard inaccessible after `INSTALLED` was set manually
 - WireGuard mesh issues (multi-node)

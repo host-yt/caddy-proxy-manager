@@ -10,6 +10,14 @@
 # host: it binds the same ports and will fail to start.
 # =========================================================================
 
+# Docker keeps container logs without a size limit by default, which fills the
+# disk of a busy host sooner or later.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # One-shot: the GeoIP mmdb lives on a volume shared by app (writer, UID 65532
   # non-root) and caddy (reader, root). Whichever container mounts it first owns
@@ -25,6 +33,7 @@ services:
       - geoip_data:/data/geoip
       - caddy_admin:/sockets
     restart: "no"
+    logging: *logging
     # Must be explicit: without it compose spawns an implicit `default` network
     # whose auto-IPAM grabs 172.18.0.0/16 - the subnet `internal` pins below -
     # and whichever loses the race dies with "Pool overlaps with other one".
@@ -35,8 +44,10 @@ services:
     image: ${IMAGE_APP:-ghcr.io/host-yt/caddy-proxy-manager:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
-    # Longer than the 35s request drain on SIGTERM.
+    # The panel drains requests for up to 35s; the default 10s would cut them.
     stop_grace_period: 45s
+    mem_limit: ${APP_MEM_LIMIT:-0}
+    logging: *logging
     # App runs as distroless nonroot; block any setuid privilege escalation.
     security_opt:
       - no-new-privileges:true
@@ -98,6 +109,61 @@ services:
       DNS01_AVAILABLE: ${DNS01_AVAILABLE:-0}
       RATE_LIMIT_AVAILABLE: ${RATE_LIMIT_AVAILABLE:-1}
       WEIGHTED_LB_AVAILABLE: ${WEIGHTED_LB_AVAILABLE:-1}
+      # Optional settings. A name without a value is passed only when it is set
+      # in .env, so an unset one keeps the panel's built-in default. A setting
+      # missing here never reaches the panel, however it is spelled in .env.
+      ALERT_ADMIN_EMAIL:
+      ALERT_ADMIN_PHONE:
+      ALERT_CERT_STUCK_MIN:
+      ALERT_COOLDOWN_SEC:
+      ALERT_DB_POOL_PCT:
+      ALERT_DRILL_STALE_DAYS:
+      ALERT_ERROR_RATE_MIN_REQS:
+      ALERT_ERROR_RATE_PCT:
+      ALERT_ERROR_RATE_WINDOW_MIN:
+      ALERT_MANUAL_CERT_DAYS_WARN:
+      ALERT_NODE_OFFLINE_MIN:
+      ALERT_RETENTION_DAYS:
+      ALERT_TELEGRAM_BOT_TOKEN:
+      ALERT_TELEGRAM_CHAT_ID:
+      ALERT_WAF_SURGE_THRESHOLD:
+      ALERT_WAF_SURGE_WINDOW_MIN:
+      ALERT_WG_FETCH_GRACE_HOURS:
+      ALERT_WG_STALE_SEC:
+      APP_INTERNAL_HOST:
+      APP_INTERNAL_PORT:
+      APP_METRICS_ALLOW:
+      APP_TRUST_REALIP_HEADERS:
+      ASK_ALLOW_CIDRS:
+      AUDIT_SIEM_WEBHOOK:
+      CADDY_ACME_STAGING:
+      CAPTCHA_PROVIDER:
+      CAPTCHA_SECRET:
+      CAPTCHA_SITE_KEY:
+      DB_DRIVER:
+      DB_DSN:
+      DB_SQLITE_PATH:
+      DNS_STEERING_INTERVAL:
+      ENABLE_AUTO_FAILOVER:
+      EXTERNAL_UPSTREAM_ALLOWLIST:
+      FOSSBILLING_ALLOW_IPS:
+      HPG_ADMIN_PROXY_PORTS:
+      HPG_ALLOW_UNAUTHENTICATED_NODE_ADMIN:
+      HPG_DNS_RESOLVERS:
+      HPG_DRILL_DSN:
+      HPG_GEOIP_INTERVAL:
+      HPG_PUSH_DEBOUNCE_MS:
+      HPG_SLAVE:
+      HPG_SLAVE_TOKEN:
+      INCREMENTAL_PATCH:
+      LOG_RETENTION_PER_ROUTE:
+      MTLS_RBAC_ALLOW_UNSIGNED:
+      RATE_LIMIT_ASK_PER_MIN:
+      REDIS_DB:
+      REQUIRE_ADMIN_2FA:
+      REQUIRE_ADMIN_2FA_GRACE_HOURS:
+      SESSION_COOKIE_NAME:
+      SESSION_COOKIE_SAMESITE:
     # Reports readiness; it does not restart anything on its own (Compose has
     # no autoheal). start_period is generous: a first boot runs every migration
     # before /readyz turns green, and a restart during that would loop forever.
@@ -134,6 +200,10 @@ services:
   mariadb:
     image: mariadb:11@sha256:6422478cb8e159f080fb1d8ccf65101e26fe51385787fde7d16c3b165a331f15
     restart: unless-stopped
+    # A kill during the final flush means crash recovery on the next start.
+    stop_grace_period: 60s
+    mem_limit: ${MARIADB_MEM_LIMIT:-0}
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     environment:
@@ -154,6 +224,9 @@ services:
   redis:
     image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${REDIS_MEM_LIMIT:-0}
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     # No ":-" empty default - empty --requirepass disables auth entirely.
@@ -182,6 +255,8 @@ services:
       dockerfile: Dockerfile
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    mem_limit: ${CADDY_MEM_LIMIT:-0}
+    logging: *logging
     cap_add:
       - NET_BIND_SERVICE
     ports:
@@ -220,7 +295,8 @@ services:
       # - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
       ASK_ENDPOINT_URL: http://app:8080/internal/ask
-      ACME_EMAIL: ${CADDY_ACME_EMAIL}
+      # Never empty: Caddy refuses to start on an email line without a value.
+      ACME_EMAIL: ${CADDY_ACME_EMAIL:-bootstrap@invalid.local}
       # Bootstrap bind only: after the first push the panel owns this value.
       # Keep it identical to the panel's HPG_CADDY_ADMIN_LISTEN, else a Caddy
       # restart puts the admin endpoint back on TCP until the next push.
@@ -241,6 +317,8 @@ services:
     image: ${IMAGE_NODE_AGENT:-ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    mem_limit: ${NODE_AGENT_MEM_LIMIT:-0}
+    logging: *logging
     network_mode: host
     cap_add:
       - NET_ADMIN
@@ -295,6 +373,7 @@ services:
     image: ${IMAGE_WG:-ghcr.io/host-yt/caddy-proxy-manager-wg:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    logging: *logging
     cap_add:
       - NET_ADMIN
       - SYS_MODULE

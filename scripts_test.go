@@ -302,6 +302,9 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 		"existing":                     `"acme_email":"a@b.c"`,
 		"concurrent":                   `"acme_email":"a@b.c"`,
 		"bad key":                      `"preshared_key":"bad"`,
+		"no compose":                   `"acme_email":"a@b.c"`,
+		"daemon down":                  `"acme_email":"a@b.c"`,
+		"port in use":                  `"acme_email":"a@b.c"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -326,6 +329,9 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				"wg-quick":  "#!/bin/sh\nexit 0\n",
 				"docker":    "#!/bin/sh\nexit 0\n",
 				"systemctl": "#!/bin/sh\nexit 0\n",
+				"ss":        "#!/bin/sh\nexit 0\n",
+				"apt-get":   "#!/bin/sh\nexit 0\n",
+				"apt-cache": "#!/bin/sh\necho '  Candidate: 1.29.2-3'\n",
 			}
 			wgDir := filepath.Join(dir, "wireguard")
 			conf := filepath.Join(wgDir, "wg0.conf")
@@ -345,6 +351,12 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				}
 			case "concurrent":
 				fakes["curl"] += "printf old > \"$CONF\"\n"
+			case "no compose":
+				fakes["docker"] = "#!/bin/sh\n[ \"$1\" != compose ]\n"
+			case "daemon down":
+				fakes["docker"] = "#!/bin/sh\n[ \"$1\" != info ]\n"
+			case "port in use":
+				fakes["ss"] = "#!/bin/sh\necho 'LISTEN 0 511 0.0.0.0:80 0.0.0.0:*'\n"
 			case "bad key":
 				fakes["curl"] = strings.Replace(fakes["curl"], `"public_key"`, field+`,"public_key"`, 1)
 			}
@@ -358,16 +370,24 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 			if err := os.WriteFile(tokenFile, []byte("tok"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			unitDir := filepath.Join(dir, "systemd")
+			if err := os.Mkdir(unitDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			nodeDir := filepath.Join(dir, "node")
 			cmd := exec.Command("bash", "-s", "--", "--manager", "https://panel.example", "--token-file", tokenFile,
-				"--install-dir", filepath.Join(dir, "node"))
-			cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(script), "/etc/wireguard", wgDir))
+				"--install-dir", nodeDir)
+			cmd.Stdin = strings.NewReader(strings.NewReplacer("/etc/wireguard", wgDir, "/etc/systemd/system", unitDir).Replace(string(script)))
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CONF="+conf)
 			out, err := cmd.CombinedOutput()
 			data, readErr := os.ReadFile(conf)
 			switch name {
-			case "live":
+			case "live", "no compose", "daemon down", "port in use":
+				if name != "live" && !strings.Contains(string(out), "the join token was not used") {
+					t.Fatalf("missing retry hint:\n%s", out)
+				}
 				if _, requested := os.Stat(conf + ".requested"); err == nil || !os.IsNotExist(requested) || !os.IsNotExist(readErr) {
-					t.Fatalf("live wg0 was not preserved: %v\n%s", err, out)
+					t.Fatalf("join was not stopped before the request: %v\n%s", err, out)
 				}
 				return
 			case "existing", "concurrent":
@@ -394,11 +414,123 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 				if err != nil || !strings.Contains(string(data), "PrivateKey = k") {
 					t.Fatalf("clean response refused:\n%s", out)
 				}
+				// Docker must wait for wg0 at boot or the WG port bind fails.
+				unit, _ := os.ReadFile(filepath.Join(unitDir, "docker.service.d", "hpg-wg0.conf"))
+				if !strings.Contains(string(unit), "After=wg-quick@wg0.service") {
+					t.Fatalf("docker is not ordered after wg0: %q", unit)
+				}
+				stack, _ := os.ReadFile(filepath.Join(nodeDir, "docker-compose.yml"))
+				for _, want := range []string{
+					"caddy-proxy-manager-edge:", "healthcheck:", "max-size:", "/caddy-logs:/var/log/caddy", "/geoip:/data/geoip:ro",
+					`"host.docker.internal:172.18.0.1"`,
+				} {
+					if !strings.Contains(string(stack), want) {
+						t.Errorf("node compose lacks %s", want)
+					}
+				}
 				return
 			}
 			if err == nil || !strings.Contains(string(out), "would alter the generated config") {
 				t.Fatalf("join was not refused: err=%v\n%s", err, out)
 			}
 		})
+	}
+}
+
+// Settings the panel reads that need no line in the compose files.
+var notPassedByCompose = map[string]string{
+	"SESSION_COOKIE_SECURE_STRICT": "always on in production",
+	"HPG_ENV_FILE":                 "doctor on the host only",
+	"HPG_PANEL_URL":                "doctor override",
+	// Parsed into the config but used by nothing: the panel owns these.
+	"SMTP_HOST": "", "SMTP_PORT": "", "SMTP_ENCRYPTION": "", "SMTP_USERNAME": "", "SMTP_PASSWORD": "",
+	"SMTP_FROM_EMAIL": "", "SMTP_FROM_NAME": "", "OIDC_ENABLED": "", "OIDC_ISSUER": "", "OIDC_CLIENT_ID": "",
+	"OIDC_CLIENT_SECRET": "", "OIDC_REDIRECT_URL": "", "SSO_JUMP_SHARED_SECRET": "", "CADDY_PUBLIC_HOSTNAME": "",
+	"CADDY_PUBLIC_IP": "", "CSRF_COOKIE_NAME": "", "RATE_LIMIT_LOGIN_PER_MIN": "", "INSTALLED": "",
+}
+
+// Compose passes only the variables it names, so a documented setting missing
+// from a stack is ignored without a word - an operator who set
+// REQUIRE_ADMIN_2FA=1 in .env had no enforcement.
+func TestComposePassesEveryPanelSetting(t *testing.T) {
+	names := map[string]bool{}
+	read := regexp.MustCompile(`(?:Getenv|LookupEnv|[eE]nv[A-Za-z]*)\("([A-Z][A-Z0-9_]+)"`)
+	for _, root := range []string{"cmd/server", "internal/config", "internal/alert", "internal/dns", "internal/jobs"} {
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			b, err := os.ReadFile(path)
+			for _, m := range read.FindAllStringSubmatch(string(b), -1) {
+				names[m[1]] = true
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	example, err := os.ReadFile(".env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(example), "\n") {
+		name, value, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(name, "#") {
+			continue
+		}
+		// Compose reads "KEY=   # note" as the value "# note".
+		if v := strings.TrimSpace(value); strings.HasPrefix(v, "#") {
+			t.Errorf(".env.example: the comment after %s= becomes its value", name)
+		}
+		if _, unused := notPassedByCompose[name]; unused {
+			t.Errorf(".env.example offers %s, which has no effect", name)
+		}
+		names[name] = true
+	}
+	if !names["REQUIRE_ADMIN_2FA"] || !names["ALERT_ADMIN_EMAIL"] {
+		t.Fatalf("scan found too little: %v", names)
+	}
+	for _, path := range []string{"deploy/docker-compose.yml", "deploy/docker-compose.lite.yml", "deploy/portainer-external-db.yml"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, app, _ := strings.Cut(string(b), "\n  app:\n")
+		_, env, _ := strings.Cut(app, "\n    environment:\n")
+		env, _, _ = strings.Cut(env, "\n    depends_on:")
+		env = "\n" + env
+		if strings.Contains(env, "MARIADB_ROOT_PASSWORD:") {
+			t.Errorf("%s: the app must not receive the database root password", path)
+		}
+		for name := range names {
+			if _, skip := notPassedByCompose[name]; skip || name == "MARIADB_ROOT_PASSWORD" || name == "APP_BIND_HOST" {
+				continue
+			}
+			if !strings.Contains(env, "\n      "+name+":") {
+				t.Errorf("%s: %s never reaches the panel", path, name)
+			}
+		}
+	}
+}
+
+func TestComposeServicesRotateLogs(t *testing.T) {
+	restart := regexp.MustCompile(`(?m)^    restart: `)
+	logging := regexp.MustCompile(`(?m)^    logging: \*logging$`)
+	for _, path := range []string{
+		"deploy/docker-compose.yml", "deploy/docker-compose.lite.yml", "deploy/portainer-external-db.yml",
+		"deploy/remote-node/docker-compose.yml", "deploy/node-agent/docker-compose.example.yml",
+	} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if services, rotated := len(restart.FindAll(b, -1)), len(logging.FindAll(b, -1)); services == 0 || services != rotated {
+			t.Errorf("%s: %d services, %d with log rotation", path, services, rotated)
+		}
+		// An empty value stops Caddy: "email" takes exactly one argument.
+		if strings.Contains(string(b), "      ACME_EMAIL: ${CADDY_ACME_EMAIL}\n") {
+			t.Errorf("%s: ACME_EMAIL needs a non-empty default", path)
+		}
 	}
 }

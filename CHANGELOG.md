@@ -309,6 +309,20 @@ startup and check SQLite integrations for 64-bit service IDs.
   fields) are shown again.
 - List filters, sorting and paging survive row and bulk actions.
 - The client portal remembers the chosen palette after a reload.
+- **Settings in `.env` that the compose files did not name never reached the
+  panel**, among them `REQUIRE_ADMIN_2FA`, `AUDIT_SIEM_WEBHOOK`, `CAPTCHA_*`,
+  `EXTERNAL_UPSTREAM_ALLOWLIST`, `CADDY_ACME_STAGING`, `APP_INTERNAL_HOST` and
+  `ALERT_*`. All stacks now pass them. `.env.example` no longer lists variables
+  that nothing reads (SMTP, OIDC and others are set in the panel).
+- ACME email and staging saved in the panel survive a restart.
+- The node join script checks for Docker Compose v2, a running Docker daemon
+  and free ports 80/443 before it uses the join token. Joined nodes run the
+  edge image and start Docker after `wg0` at boot.
+- The documented `app_data` backup command used a volume name that does not
+  exist by default and archived an empty volume.
+- Container logs are rotated, and the panel and databases get enough time to
+  stop. Optional memory limits: `APP_MEM_LIMIT` and others in `.env`.
+- Caddy starts when `CADDY_ACME_EMAIL` is not set.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
@@ -462,6 +476,12 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 #### Before starting the upgraded panel
 
+- **Review `.env` before using the new compose files.** Values that were
+  ignored so far take effect, for example `REQUIRE_ADMIN_2FA=1`,
+  `CADDY_ACME_STAGING=true` or `ENABLE_AUTO_FAILOVER=1`. Compare with
+  `docker compose -f deploy/docker-compose.yml --env-file .env config app`.
+- **Check your `app_data` backups** if you followed the old backup command:
+  list the archive with `tar tzf` and make sure it is not empty.
 - **Run the candidate image's `/app/server doctor` against the installed
   database.** Doctor reads database settings from the environment independently
   of the wizard's saved configuration. Verify the database and migration

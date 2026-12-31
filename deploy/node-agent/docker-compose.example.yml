@@ -9,11 +9,20 @@
 #      HPG_WG_LISTEN_PORT. Copy them into this env section.
 #   2. Open UDP <HPG_WG_LISTEN_PORT> on the node's public firewall.
 
-version: "3.9"
+# Docker keeps container logs without a size limit by default, which fills the
+# disk of a busy host sooner or later.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   hpg-node-agent:
     image: ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.2
     restart: unless-stopped
+    mem_limit: ${NODE_AGENT_MEM_LIMIT:-0}
+    logging: *logging
     network_mode: host                                # needed for wg-tun0 + nftables + UDP listen
     cap_add:
       - NET_ADMIN
