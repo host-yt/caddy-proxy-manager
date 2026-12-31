@@ -456,3 +456,10 @@ summary.hpg-brand:hover { background: rgb(var(--surface-2)); }
 }
 
 @tailwind utilities;
+
+/* ---- client portal ---- */
+@media (max-width: 767px) {
+  .r-table-stack tr.hidden { display: none; }
+  .r-table-stack td.r-cell-full { padding: 0 !important; }
+}
+/* ---- end client portal ---- */
