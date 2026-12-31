@@ -29,6 +29,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- Cloning a host now keeps its extra Basic Auth users, mTLS path rules and
+  path block rules. Check hosts cloned earlier.
+
 - The tunnel installer is not served when `APP_URL` holds characters a shell
   would interpret.
 - Without `INSTALL_TOKEN`, continuing past the **install wizard** welcome page

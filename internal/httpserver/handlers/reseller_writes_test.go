@@ -164,6 +164,21 @@ func TestCloneFiltersLegacyHeaders(t *testing.T) {
 	}
 }
 
+func TestCloneKeepsAccessPolicy(t *testing.T) {
+	h, _ := packageHandlers(t)
+	db := h.DB()
+	packageExec(t, db, `INSERT INTO route_basic_auth_users (route_id, username, bcrypt_hash) VALUES (7,'alice','x')`)
+	packageExec(t, db, `INSERT INTO mtls_path_rules (route_id, path_pattern, required_role_id) VALUES (7,'/admin/*',1)`)
+	packageExec(t, db, `INSERT INTO route_location_rules (route_id, sort_order, path_glob, action) VALUES (7,1,'/private/*','block')`)
+	rec := packagePost(h.HostsClone, &auth.Session{UserID: 1, Role: "super_admin"}, "7", nil)
+	for _, table := range []string{"route_basic_auth_users", "mtls_path_rules", "route_location_rules"} {
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE route_id<>7").Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s on clone=%d err=%v response=%s", table, n, err, rec.Header().Get("Location"))
+		}
+	}
+}
+
 func TestAdminCloneProofAndPort(t *testing.T) {
 	h, _ := packageHandlers(t)
 	db := h.DB()
