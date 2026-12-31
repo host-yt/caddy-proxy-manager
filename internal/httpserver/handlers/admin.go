@@ -113,6 +113,8 @@ type AdminHandlers struct {
 	// Enforce2FAEnv mirrors the REQUIRE_ADMIN_2FA env flag: when true the
 	// runtime DB toggle is locked-on (env wins) and the UI shows it disabled.
 	Enforce2FAEnv bool
+	// PanelRedisAddr is refused as a node certificate store.
+	PanelRedisAddr string
 
 	// MTLSRBACKey verifies the per-(node, route) token on /internal/mtls-rbac
 	// checks. Derived from APP_SECRET; empty means no token can be verified.
@@ -1101,6 +1103,9 @@ type nodeEditData struct {
 
 	// AllowUnauthAdmin: per-node migration-window allowance (see nodeRow).
 	AllowUnauthAdmin bool
+
+	// SharedCerts: the node uses the shared certificate store.
+	SharedCerts bool
 }
 
 // NodesEdit renders GET /admin/nodes/{id}/edit.
@@ -1124,7 +1129,7 @@ func (h *AdminHandlers) NodesEdit(w http.ResponseWriter, r *http.Request) {
 		        modules_probed_at IS NOT NULL, modules_probed_at IS NOT NULL AND has_rate_limit=1,
 		        COALESCE(CASE WHEN modules_probed_at IS NOT NULL THEN has_geoip      END, ?), COALESCE(caddy_version,''),
 		        proxy_protocol_in, proxy_protocol_allow, proxy_protocol_timeout_ms,
-		        COALESCE(allow_unauthenticated_admin,0)
+		        COALESCE(allow_unauthenticated_admin,0), shared_cert_storage
 		   FROM caddy_nodes WHERE id = ?`,
 		b2i(h.Routes != nil && h.Routes.WAFModuleAvailable),
 		b2i(h.Routes != nil && h.Routes.Layer4ModuleAvailable),
@@ -1133,7 +1138,7 @@ func (h *AdminHandlers) NodesEdit(w http.ResponseWriter, r *http.Request) {
 	).Scan(&d.Name, &d.APIURL, &d.PublicHostname, &d.PublicIP, &outboundIPsJSON,
 		&d.HasWAF, &d.HasL4, &d.HasDNSModule, &d.ModulesDeclared, &d.HasRateLimit, &d.HasGeoIP, &d.CaddyVersion,
 		&d.ProxyProtocolIn, &d.ProxyProtocolAllow, &d.ProxyProtocolTimeoutMs,
-		&d.AllowUnauthAdmin); err != nil {
+		&d.AllowUnauthAdmin, &d.SharedCerts); err != nil {
 		d.Error = "node not found"
 		h.render(w, "node_edit", d)
 		return
@@ -1216,6 +1221,14 @@ func (h *AdminHandlers) NodesUpdate(w http.ResponseWriter, r *http.Request) {
 	// routine save keeps it until the panel uses the proxy with a key.
 	allowUnauthAdmin := r.FormValue("allow_unauthenticated_admin") == "1"
 
+	// Opting a node in hands it every stored private key: super_admin only.
+	// Invalid (NULL) keeps the stored value for everyone else's saves.
+	var sharedCerts sql.NullBool
+	if sess := middleware.SessionFromContext(r.Context()); sess != nil && sess.Role == "super_admin" &&
+		r.PostFormValue("cert_storage_form") == "1" {
+		sharedCerts = sql.NullBool{Bool: r.PostFormValue("shared_cert_storage") == "1", Valid: true}
+	}
+
 	proxyProtocolTimeoutMs, err := strconv.Atoi(strings.TrimSpace(r.FormValue("proxy_protocol_timeout_ms")))
 	if err != nil || proxyProtocolTimeoutMs <= 0 {
 		proxyProtocolTimeoutMs = 5000
@@ -1230,12 +1243,12 @@ func (h *AdminHandlers) NodesUpdate(w http.ResponseWriter, r *http.Request) {
 		        has_dns_module = COALESCE(?, has_dns_module), has_rate_limit = COALESCE(?, has_rate_limit),
 		        has_geoip = COALESCE(?, has_geoip), caddy_version = ?,
 		        proxy_protocol_in = ?, proxy_protocol_allow = ?, proxy_protocol_timeout_ms = ?,
-		        allow_unauthenticated_admin = ?,
+		        allow_unauthenticated_admin = ?, shared_cert_storage = COALESCE(?, shared_cert_storage),
 		        modules_probed_at = CASE WHEN NOT ? THEN modules_probed_at WHEN ? THEN NOW() END
 		 WHERE id = ?`,
 		outboundIPsVal, apiURL, module("has_waf"), module("has_l4"), module("has_dns_module"),
 		module("has_rate_limit"), module("has_geoip"), caddyVersion,
-		proxyProtocolIn, proxyProtocolAllow, proxyProtocolTimeoutMs, allowUnauthAdmin, modulesForm, declare, id); err != nil {
+		proxyProtocolIn, proxyProtocolAllow, proxyProtocolTimeoutMs, allowUnauthAdmin, sharedCerts, modulesForm, declare, id); err != nil {
 		redirectWithFlash(w, r, editPath, "", "update failed: "+sanitizeErr(err)) // nosemgrep: go.lang.security.injection.tainted-sql-string.tainted-sql-string -- flash text, not SQL
 		return
 	}
@@ -1251,7 +1264,7 @@ func (h *AdminHandlers) NodesUpdate(w http.ResponseWriter, r *http.Request) {
 		UserID: actorUserID(middleware.SessionFromContext(r.Context())),
 		Action: "node.update", Entity: "node", EntityID: fmt.Sprintf("%d", id),
 		Meta: map[string]any{"outbound_ips": ips, "caddy_version": caddyVersion, "proxy_protocol_in": proxyProtocolIn,
-			"allow_unauthenticated_admin": allowUnauthAdmin},
+			"allow_unauthenticated_admin": allowUnauthAdmin, "shared_cert_storage": sharedCerts},
 	})
 	redirectWithFlash(w, r, "/admin/nodes", "Node updated", "")
 }
@@ -4781,6 +4794,7 @@ type settingsData struct {
 	Database        databaseView
 	SMTP            smtpView
 	ACME            acmeView
+	CertStore       certStoreView
 	GeoIP           geoipView
 	OIDC            oidcView
 	OAuthProviders  []oauthProviderView // social-login (GitHub, Google)
@@ -4926,6 +4940,9 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 			HasEABKey: kv["acme.eab_hmac"] != "",
 		}
 		d.GeoIP = h.loadGeoIPView(ctx, db)
+		if d.Role == "super_admin" {
+			d.CertStore = h.loadCertStoreView(ctx, db)
+		}
 		// Fall back to wizard state / env if settings rows missing.
 		if d.SMTP.Host == "" && h.State != nil {
 			if st := h.State.Get(); st.SMTP != nil {

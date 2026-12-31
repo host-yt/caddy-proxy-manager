@@ -540,6 +540,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 	)
 	var nodeHasWAF, nodeHasL4, nodeHasGeoIP, nodeHasRateLimit, nodeHasDNS, nodeGeoDB sql.NullBool
 	var nodeCaddyVersion string
+	var sharedCerts bool
 	if err := s.DB.QueryRowContext(ctx,
 		`SELECT api_url, tunnel_transport, tunnel_wstunnel_port, tunnel_endpoint, tunnel_enabled,
 		        tunnel_wstunnel_healthy,
@@ -551,13 +552,13 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		        CASE WHEN modules_probed_at IS NOT NULL THEN has_dns_module ELSE NULL END,
 		        geoip_db_present,
 		        proxy_protocol_in, proxy_protocol_allow, proxy_protocol_timeout_ms,
-		        COALESCE(caddy_version,''), COALESCE(wg_ip,'')
+		        COALESCE(caddy_version,''), COALESCE(wg_ip,''), shared_cert_storage
 		   FROM caddy_nodes WHERE id = ?`,
 		nodeID).Scan(&apiURL, &transport, &wstunnelPort, &tunnelEndpoint, &tunnelEnabled,
 		&wstHealthy, &wstFresh,
 		&nodeHasWAF, &nodeHasL4, &nodeHasGeoIP, &nodeHasRateLimit, &nodeHasDNS, &nodeGeoDB,
 		&proxyProtoIn, &proxyProtoAllow, &proxyProtoTimeoutMs,
-		&nodeCaddyVersion, &meshIP); err != nil {
+		&nodeCaddyVersion, &meshIP, &sharedCerts); err != nil {
 		return nil, err
 	}
 	// If the node has been probed, its per-node capability flags are authoritative.
@@ -624,6 +625,12 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errSnapshotRead, err)
 	}
+	var certStore *caddyapi.CertStore
+	if sharedCerts {
+		if certStore, err = s.loadCertStore(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", errSnapshotRead, err)
+		}
+	}
 	mtlsFailOpen := s.loadMTLSFailOpen(ctx)
 	trustCFIP := s.loadTrustCloudflareIP(ctx)
 	askURL := s.askURLFor(apiURL, meshIP)
@@ -657,6 +664,7 @@ func (s *Service) buildNodePush(ctx context.Context, nodeID int64) (*nodePush, e
 		ProxyProtocolAllow:       proxyProtoAllow,
 		ProxyProtocolTimeoutMs:   proxyProtoTimeoutMs,
 		ManualCerts:              manualCerts,
+		CertStore:                certStore,
 	}
 	np := &nodePush{built: built, routeIDs: routeIDs, apiURL: apiURL, settings: settings}
 	if unfinished {

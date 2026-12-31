@@ -28,9 +28,9 @@
 		# burst 5
 	}
 
-	# Storage: filesystem, per node. The image builds no shared-storage
-	# module (see deploy/caddy/Dockerfile), so do NOT uncomment a `storage`
-	# directive here - Caddy would reject the whole config at load.
+	# Storage: filesystem, per node. Shared certificate storage is switched on
+	# from the panel (docs/MULTI_NODE.md), which pushes it with the rest of the
+	# config, so no `storage` directive belongs here.
 
 	# Use staging while testing to avoid burning Let's Encrypt rate limit.
 	# acme_ca https://acme-staging-v02.api.letsencrypt.org/directory

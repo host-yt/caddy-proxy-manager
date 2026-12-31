@@ -154,6 +154,10 @@ type NodeSettings struct {
 	// decrypted. A loaded cert takes precedence over on-demand automation, so a
 	// domain with a manual cert never hits the ACME/ask path.
 	ManualCerts []ManualCertPEM
+
+	// CertStore, when non-nil, replaces the node's local certificate storage
+	// with a shared one. Nil omits the key, so other nodes see no change.
+	CertStore *CertStore
 }
 
 // ManualCertPEM is one operator-imported certificate for load_pem. CertPEM is
@@ -705,6 +709,9 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 			"listen": adminListenOr(s.AdminListen),
 		},
 		"apps": apps,
+	}
+	if s.CertStore != nil {
+		root["storage"] = s.CertStore.storageJSON()
 	}
 	// Top-level logging config: "hpg_access" writes structured JSON access logs
 	// to a rolling file on the node. Stock Caddy has no HTTP log writer, and the
