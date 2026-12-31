@@ -202,7 +202,7 @@
             <td class="px-4 py-2 text-xs font-mono" style="color:rgb(var(--muted))">{{.LatencyMS}}ms</td>
             <td class="px-4 py-2 text-xs font-mono" style="color:rgb(var(--muted))">{{if .BytesResp}}{{formatBytes .BytesResp}}{{else}}-{{end}}</td>
             <td class="px-4 py-2 text-xs font-mono" style="color:rgb(var(--muted))">{{.RemoteIP}}</td>
-            <td class="px-4 py-2 text-xs font-mono" style="color:rgb(var(--muted))">{{if .Country}}{{.Country}}{{else}}-{{end}}</td>
+            <td class="px-4 py-2 text-xs font-mono whitespace-nowrap" style="color:rgb(var(--muted))">{{if .Country}}{{flag .Country}} {{.Country}}{{else}}-{{end}}</td>
           </tr>
           {{end}}
         </tbody>
