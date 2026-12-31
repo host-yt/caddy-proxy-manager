@@ -1,13 +1,13 @@
 {{define "nodes"}}
 {{if .TunnelCreds}}
 <div id="hpg-creds-modal" class="r-scrim fixed inset-0 z-[60] flex items-center justify-center p-4">
-  <div class="r-dialog space-y-4 overflow-y-auto max-h-[90vh]" style="max-width:36rem" role="dialog" aria-modal="true" aria-label="Tunnel credentials">
+  <div class="r-dialog space-y-4 overflow-y-auto max-h-[90vh]" style="max-width:36rem" role="dialog" aria-modal="true" aria-label="{{T .Lang "nodesadm.creds_aria"}}">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <h3 class="t-h3">Tunnel credentials - shown once</h3>
-        <p class="t-caption mt-1">Copy into <code>hpg-node-agent</code> env. After you close this modal the values are gone (TTL 10 min, single-fetch). If lost, click <strong>Rotate</strong> in the tunnel modal - invalidates all existing customer installs.</p>
+        <h3 class="t-h3">{{T .Lang "nodesadm.creds_title"}}</h3>
+        <p class="t-caption mt-1">{{T .Lang "nodesadm.creds_1"}} <code>hpg-node-agent</code> {{T .Lang "nodesadm.creds_2"}} <strong>{{T .Lang "nodesadm.creds_rotate"}}</strong> {{T .Lang "nodesadm.creds_3"}}</p>
       </div>
-      <button type="button" data-creds-close class="r-btn-ghost r-btn-icon" aria-label="Close">{{icon "x"}}</button>
+      <button type="button" data-creds-close class="r-btn-ghost r-btn-icon" aria-label="{{T .Lang "nodesadm.close"}}">{{icon "x"}}</button>
     </div>
 
     <div class="space-y-3">
@@ -15,21 +15,21 @@
         <label class="r-label mb-1.5">HPG_NODE_TOKEN</label>
         <div class="flex gap-2">
           <input id="hpg-cred-token" readonly value="{{.TunnelCreds.Token}}" class="r-input flex-1 font-mono t-small">
-          <button type="button" data-copy-target="hpg-cred-token" class="r-btn-secondary r-btn-sm">Copy</button>
+          <button type="button" data-copy-target="hpg-cred-token" class="r-btn-secondary r-btn-sm">{{T .Lang "nodesadm.copy"}}</button>
         </div>
       </div>
       <div>
         <label class="r-label mb-1.5">HPG_WG_PRIVATE_KEY</label>
         <div class="flex gap-2">
           <input id="hpg-cred-priv" readonly value="{{.TunnelCreds.PrivateKey}}" class="r-input flex-1 font-mono t-small">
-          <button type="button" data-copy-target="hpg-cred-priv" class="r-btn-secondary r-btn-sm">Copy</button>
+          <button type="button" data-copy-target="hpg-cred-priv" class="r-btn-secondary r-btn-sm">{{T .Lang "nodesadm.copy"}}</button>
         </div>
       </div>
       <div>
         <label class="r-label mb-1.5">HPG_WG_LISTEN_PORT</label>
         <div class="flex gap-2">
           <input id="hpg-cred-port" readonly value="{{.TunnelCreds.ListenPort}}" class="r-input flex-1 font-mono t-small">
-          <button type="button" data-copy-target="hpg-cred-port" class="r-btn-secondary r-btn-sm">Copy</button>
+          <button type="button" data-copy-target="hpg-cred-port" class="r-btn-secondary r-btn-sm">{{T .Lang "nodesadm.copy"}}</button>
         </div>
       </div>
       {{if .TunnelCreds.AdminProxyKey}}
@@ -37,15 +37,15 @@
         <label class="r-label mb-1.5">HPG_ADMIN_PROXY_KEY</label>
         <div class="flex gap-2">
           <input id="hpg-cred-adminkey" readonly value="{{.TunnelCreds.AdminProxyKey}}" class="r-input flex-1 font-mono t-small">
-          <button type="button" data-copy-target="hpg-cred-adminkey" class="r-btn-secondary r-btn-sm">Copy</button>
+          <button type="button" data-copy-target="hpg-cred-adminkey" class="r-btn-secondary r-btn-sm">{{T .Lang "nodesadm.copy"}}</button>
         </div>
-        <p class="t-caption mt-1">For remote nodes, set this key and <code>HPG_ADMIN_PROXY_LISTEN</code> on the agent. Publish Caddy's admin port on host loopback only, then point the node's API URL at the running proxy. Issuing the key leaves the URL unchanged. See docs/MULTI_NODE.md.</p>
+        <p class="t-caption mt-1">{{T .Lang "nodesadm.adminkey_1"}} <code>HPG_ADMIN_PROXY_LISTEN</code> {{T .Lang "nodesadm.adminkey_2"}}</p>
       </div>
       {{end}}
     </div>
 
     <div>
-      <label class="r-label mb-1.5">.env block</label>
+      <label class="r-label mb-1.5">{{T .Lang "nodesadm.env_block"}}</label>
       <div class="flex gap-2">
         <textarea id="hpg-cred-all" readonly rows="{{if ne .TunnelCreds.Transport "udp"}}6{{else}}4{{end}}" class="r-input flex-1 font-mono t-small">HPG_NODE_TOKEN={{.TunnelCreds.Token}}
 HPG_WG_PRIVATE_KEY={{.TunnelCreds.PrivateKey}}
@@ -53,13 +53,13 @@ HPG_WG_LISTEN_PORT={{.TunnelCreds.ListenPort}}{{if ne .TunnelCreds.Transport "ud
 HPG_TUNNEL_TRANSPORT={{.TunnelCreds.Transport}}
 HPG_WSTUNNEL_PORT={{.TunnelCreds.WstunnelPort}}{{end}}{{if .TunnelCreds.AdminProxyKey}}
 HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
-        <button type="button" data-copy-target="hpg-cred-all" class="r-btn-primary r-btn-sm self-start">Copy all</button>
+        <button type="button" data-copy-target="hpg-cred-all" class="r-btn-primary r-btn-sm self-start">{{T .Lang "nodesadm.copy_all"}}</button>
       </div>
-      {{if ne .TunnelCreds.Transport "udp"}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">WSS node: the two extra vars are required or the agent stays UDP-only.</p>{{end}}
+      {{if ne .TunnelCreds.Transport "udp"}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">{{T .Lang "nodesadm.wss_warn"}}</p>{{end}}
     </div>
 
     <div class="flex justify-end pt-2 border-t border-[rgb(var(--border))]">
-      <button type="button" data-creds-close class="r-btn-primary cursor-pointer">I've copied - close</button>
+      <button type="button" data-creds-close class="r-btn-primary cursor-pointer">{{T .Lang "nodesadm.copied_close"}}</button>
     </div>
   </div>
 </div>
@@ -107,12 +107,12 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
 
 {{if .NewJoinToken}}
 <div class="r-card" style="border:1px solid rgb(var(--warning) / .4)">
-  <h2 class="t-h3 mb-1">Join command - copy now</h2>
-  <p class="t-caption mb-3">Valid for 30 minutes. The plaintext token won't be shown again. Run on the new VPS as root:</p>
+  <h2 class="t-h3 mb-1">{{T .Lang "nodesadm.join_title"}}</h2>
+  <p class="t-caption mb-3">{{T .Lang "nodesadm.join_valid"}}</p>
   <pre class="rounded-xl t-small font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--surface-2))">curl -fsSL {{.AppURL}}/install/node.sh | sudo bash -s -- --manager {{.AppURL}}</pre>
-  <p class="t-caption mt-2 mb-1">Paste this token when the script prompts for it (or save it to a root-only file and add <code>--token-file PATH</code>):</p>
+  <p class="t-caption mt-2 mb-1">{{T .Lang "nodesadm.join_paste_1"}} <code>--token-file PATH</code>{{T .Lang "nodesadm.join_paste_2"}}</p>
   <pre class="rounded-xl t-small font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--surface-2))">{{.NewJoinToken}}</pre>
-  <p class="t-caption mt-2" style="color:rgb(var(--warning))">Token expires at {{.NewJoinTTL}}.</p>
+  <p class="t-caption mt-2" style="color:rgb(var(--warning))">{{T .Lang "nodesadm.token_expires"}} {{.NewJoinTTL}}.</p>
 </div>
 {{end}}
 
@@ -131,15 +131,15 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
     {{end}}
     <!-- Bulk toolbar: shown only when checkboxes are checked. -->
     <div id="nodes-bulk-bar" class="r-bulk hidden">
-      <span class="r-label">Bulk action</span>
+      <span class="r-label">{{T .Lang "nodesadm.bulk"}}</span>
       <span id="nodes-bulk-count" class="t-caption tabular-nums"></span>
       <select id="nodes-bulk-select" class="r-select w-auto">
-        <option value="">- action -</option>
-        <option value="approve">Approve</option>
-        <option value="resync">Resync</option>
-        <option value="disable">Disable</option>
+        <option value="">{{T .Lang "nodesadm.pick_action"}}</option>
+        <option value="approve">{{T .Lang "nodesadm.approve"}}</option>
+        <option value="resync">{{T .Lang "nodesadm.resync"}}</option>
+        <option value="disable">{{T .Lang "nodesadm.disable"}}</option>
       </select>
-      <button type="button" id="nodes-bulk-apply" class="r-btn-secondary r-btn-sm">Apply</button>
+      <button type="button" id="nodes-bulk-apply" class="r-btn-secondary r-btn-sm">{{T .Lang "nodesadm.apply"}}</button>
     </div>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
@@ -162,7 +162,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
             <td class="r-cell-check"><input type="checkbox" name="ids" value="{{.ID}}" class="nodes-row-check"></td>
             <td class="r-cell-main"><span class="font-medium">{{.Name}}</span>
               <span class="r-sub"><code>{{.APIURL}}</code></span>
-              {{if .Fingerprint}}<span class="r-sub break-all" title="Fingerprint"><code>{{.Fingerprint}}</code></span>{{end}}
+              {{if .Fingerprint}}<span class="r-sub break-all" title="{{T .Lang "nodesadm.fingerprint"}}"><code>{{.Fingerprint}}</code></span>{{end}}
             </td>
             <td data-label="{{T $.Lang "nodes.col.public"}}"><span>
               {{.PublicHostname}}{{if .PublicIP}} <span class="t-caption">({{.PublicIP}})</span>{{end}}
@@ -180,7 +180,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 <span class="r-pill-dot"></span>
                 {{state $.Lang .Health}}
               </span>
-              {{if not .Enabled}}<span class="r-pill r-pill-warning ml-1">disabled</span>{{end}}</span>
+              {{if not .Enabled}}<span class="r-pill r-pill-warning ml-1">{{T .Lang "nodesadm.disabled"}}</span>{{end}}</span>
             </td>
             <td data-label="{{T $.Lang "nodes.col.caps"}}">
               <div class="flex flex-wrap gap-1">
@@ -188,34 +188,34 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 {{if .HasGeoIP}}<span class="r-tag">GeoIP</span>{{end}}
                 {{if .HasRateLimit}}<span class="r-tag">RL</span>{{end}}
                 {{if .HasL4}}<span class="r-tag">L4</span>{{end}}
-                {{if eq .PSKState "active"}}<span class="r-pill r-pill-success" title="Mesh WireGuard preshared key active">PSK</span>
-                {{else if eq .PSKState "pending"}}<span class="r-pill r-pill-warning" title="Preshared key staged, waiting for the node to confirm">PSK pending</span>{{end}}
-                {{if .AllowUnauthAdmin}}<span class="r-pill r-pill-danger" title="Direct admin API pushes are allowed during migration. The panel clears this allowance when it uses the proxy URL with a decryptable key.">
+                {{if eq .PSKState "active"}}<span class="r-pill r-pill-success" title="{{T .Lang "nodesadm.psk_active_title"}}">PSK</span>
+                {{else if eq .PSKState "pending"}}<span class="r-pill r-pill-warning" title="{{T .Lang "nodesadm.psk_pending_title"}}">{{T .Lang "nodesadm.psk_pending"}}</span>{{end}}
+                {{if .AllowUnauthAdmin}}<span class="r-pill r-pill-danger" title="{{T .Lang "nodesadm.unauth_title"}}">
                   {{icon "lock"}}
-                  unauthenticated admin API - legacy</span>{{end}}
+                  {{T .Lang "nodesadm.unauth_pill"}}</span>{{end}}
                 {{if .CaddyVersion}}<span class="t-caption">{{.CaddyVersion}}</span>{{end}}
                 {{if and (not .HasWAF) (not .HasGeoIP) (not .HasRateLimit) (not .HasL4) (not .CaddyVersion) (not .PSKState) (not .AllowUnauthAdmin)}}-{{end}}
               </div>
             </td>
             <td class="r-cell-end text-right whitespace-nowrap">
-              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="node-act-{{.ID}}">
+              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T .Lang "nodesadm.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="node-act-{{.ID}}">
                 {{icon "more"}}
               </button>
               <div id="node-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if not .Approved}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/approve" data-confirm="Approve {{.Name}}? Verify the fingerprint above matches the bootstrap script output.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">Approve</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.approve"}}</button>
                 </form>
                 {{end}}
-                <a href="/admin/nodes/{{.ID}}" class="hpg-act-item" role="menuitem">Detail</a>
-                <a href="/admin/nodes/{{.ID}}/edit" class="hpg-act-item" role="menuitem">Edit IPs</a>
-                <a href="/admin/nodes/{{.ID}}/preflight.json" target="_blank" rel="noopener" class="hpg-act-item" role="menuitem" title="Capability mismatch check">Preflight ↗</a>
-                <button type="button" data-tunnel-open="{{.ID}}" data-tunnel-name="{{.Name}}" data-tunnel-host="{{.PublicHostname}}" data-tunnel-transport="{{.Transport}}" data-tunnel-wstport="{{.WstunnelPort}}" class="hpg-act-item" role="menuitem">Tunnel</button>
+                <a href="/admin/nodes/{{.ID}}" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.detail"}}</a>
+                <a href="/admin/nodes/{{.ID}}/edit" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.edit_ips"}}</a>
+                <a href="/admin/nodes/{{.ID}}/preflight.json" target="_blank" rel="noopener" class="hpg-act-item" role="menuitem" title="{{T .Lang "nodesadm.preflight_title"}}">{{T .Lang "nodesadm.preflight"}} ↗</a>
+                <button type="button" data-tunnel-open="{{.ID}}" data-tunnel-name="{{.Name}}" data-tunnel-host="{{.PublicHostname}}" data-tunnel-transport="{{.Transport}}" data-tunnel-wstport="{{.WstunnelPort}}" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.tunnel"}}</button>
                 {{if .Approved}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/resync">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">Resync</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.resync"}}</button>
                 </form>
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/toggle">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -224,25 +224,25 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 {{else if .Enabled}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/toggle">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">Disable</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.disable"}}</button>
                 </form>
                 {{end}}
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/rekey" data-confirm="Rotate WG key for {{.Name}}? New private key will be stashed in settings encrypted; copy it to the node.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item" role="menuitem">Rekey</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{T .Lang "nodesadm.rekey"}}</button>
                 </form>
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/drain" data-confirm="Drain {{.Name}}? Routes will be moved to a healthy peer in the same group + node is disabled (maintenance mode). Re-enable later without re-approval.">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Drain</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T .Lang "nodesadm.drain"}}</button>
                 </form>
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/decommission" data-confirm="Decommission {{.Name}}? Routes will be migrated to a peer in the same group; then the node is removed." data-confirm-type="{{.Name}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Decommission</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T .Lang "nodesadm.decommission"}}</button>
                 </form>
                 <form class="contents" method="POST" action="/admin/nodes/{{.ID}}/decommission" data-confirm="Force-decommission {{.Name}}? Use only for an unreachable node: it is removed even if its Caddy config cannot be cleared, so stop Caddy on that server by hand." data-confirm-type="{{.Name}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <input type="hidden" name="force" value="1">
-                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Force decommission</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T .Lang "nodesadm.force_decommission"}}</button>
                 </form>
               </div>
             </td>
@@ -251,7 +251,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
           <tr data-filter-with="node-row-{{.ID}}" style="background:rgb(var(--surface-2) / .4)">
             <td colspan="9" class="r-cell-main">
               <div class="flex flex-wrap items-center gap-2 t-caption">
-                <span class="font-medium t-caption">WG tunnel:</span>
+                <span class="font-medium t-caption">{{T .Lang "nodesadm.wg_tunnel"}}</span>
                 {{if .TunnelMTU.Valid}}
                 <span class="r-pill r-pill-info">
                   MTU {{.TunnelMTU.Int32}}
@@ -266,8 +266,8 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
                 </span>
                 {{end}}
                 {{if .FwdPolicyDrop.Valid}}{{if .FwdPolicyDrop.Bool}}
-                <span class="r-pill r-pill-warning" title="Host firewall has a DROP forward policy - check nft/iptables">
-                  fwd policy DROP
+                <span class="r-pill r-pill-warning" title="{{T .Lang "nodesadm.fw_title"}}">
+                  {{T .Lang "nodesadm.fw_pill"}}
                 </span>
                 {{end}}{{end}}
                 {{if .FwdFirewallBackend.Valid}}
@@ -293,7 +293,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
           </tr>
           {{end}}
           {{else}}
-          <tr><td colspan="9" class="r-cell-main text-center t-caption">No nodes yet.</td></tr>
+          <tr><td colspan="9" class="r-cell-main text-center t-caption">{{T .Lang "nodesadm.empty"}}</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -342,45 +342,45 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
   <div id="hpg-node-tunnel-modal" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
     <form id="hpg-node-tunnel-form" method="POST" action="" class="r-dialog space-y-4 overflow-y-auto max-h-[90vh]" style="max-width:32rem" role="dialog" aria-modal="true" aria-labelledby="hpg-nt-name">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <h3 class="t-h3">Customer tunnel - <span id="hpg-nt-name"></span></h3>
-      <p class="t-caption">First save generates server-side keypair + agent token (popup with copy buttons). Subsequent saves only update metadata - use <strong>Rotate keys</strong> below to issue fresh credentials (invalidates existing customer installs).</p>
+      <h3 class="t-h3">{{T .Lang "nodesadm.cust_tunnel"}} - <span id="hpg-nt-name"></span></h3>
+      <p class="t-caption">{{T .Lang "nodesadm.first_save_1"}} <strong>{{T .Lang "nodesadm.rotate_keys"}}</strong> {{T .Lang "nodesadm.first_save_2"}}</p>
       <div>
-        <label class="r-label mb-1.5">Listen port (UDP)</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodesadm.listen_udp"}}</label>
         <input name="listen_port" type="number" min="1" max="65535" value="51821" class="r-input w-full font-mono">
-        <p class="t-caption mt-1">Pick whatever's free on this node's firewall. Customer's .conf will dial this port.</p>
+        <p class="t-caption mt-1">{{T .Lang "nodesadm.listen_hint"}}</p>
       </div>
       <div>
-        <label class="r-label mb-1.5">Public endpoint (host:port)</label>
-        <input id="hpg-nt-endpoint" name="endpoint" placeholder="leave blank to use node hostname + listen_port" class="r-input w-full font-mono">
+        <label class="r-label mb-1.5">{{T .Lang "nodesadm.endpoint"}}</label>
+        <input id="hpg-nt-endpoint" name="endpoint" placeholder="{{T .Lang "nodesadm.endpoint_ph"}}" class="r-input w-full font-mono">
       </div>
       <div>
-        <label class="r-label mb-1.5">Tenant /16 subnet</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodesadm.tenant_subnet"}}</label>
         <input name="subnet" value="100.96.0.0/16" class="r-input w-full font-mono">
-        <p class="t-caption mt-1">Default CGNAT range. ~65k tenant IPs per node. Don't overlap with operator mesh or customer LANs.</p>
+        <p class="t-caption mt-1">{{T .Lang "nodesadm.subnet_hint"}}</p>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="r-label mb-1.5">Transport</label>
+          <label class="r-label mb-1.5">{{T .Lang "nodesadm.transport"}}</label>
           <select id="hpg-nt-transport" name="transport" class="r-select w-full">
-            <option value="udp">UDP (default)</option>
-            <option value="auto">Auto (UDP, fall back to WSS)</option>
-            <option value="wss">WSS (force WebSocket-over-TLS)</option>
+            <option value="udp">{{T .Lang "nodesadm.tr_udp"}}</option>
+            <option value="auto">{{T .Lang "nodesadm.tr_auto"}}</option>
+            <option value="wss">{{T .Lang "nodesadm.tr_wss"}}</option>
           </select>
         </div>
         <div>
-          <label class="r-label mb-1.5">wstunnel port</label>
+          <label class="r-label mb-1.5">{{T .Lang "nodesadm.wst_port"}}</label>
           <input id="hpg-nt-wstport" name="wstunnel_port" type="number" min="1" max="65535" placeholder="e.g. 51823" class="r-input w-full font-mono">
         </div>
       </div>
-      <p class="t-caption -mt-2">Non-UDP requires a free loopback port for the wstunnel server. Set <code>HPG_TUNNEL_TRANSPORT</code> + <code>HPG_WSTUNNEL_PORT</code> on this node's agent to match, then redeploy.</p>
+      <p class="t-caption -mt-2">{{T .Lang "nodesadm.wst_1"}} <code>HPG_TUNNEL_TRANSPORT</code> + <code>HPG_WSTUNNEL_PORT</code> {{T .Lang "nodesadm.wst_2"}}</p>
       <div class="flex flex-wrap justify-between gap-2 pt-2 border-t border-[rgb(var(--border))]">
         <div class="flex gap-2">
-          <button type="button" id="hpg-nt-disable" class="r-btn-ghost cursor-pointer" style="color:rgb(var(--danger))">Disable tunnel</button>
-          <button type="button" id="hpg-nt-rotate" class="r-btn-ghost cursor-pointer" style="color:rgb(var(--warning))">Rotate keys</button>
+          <button type="button" id="hpg-nt-disable" class="r-btn-ghost cursor-pointer" style="color:rgb(var(--danger))">{{T .Lang "nodesadm.tunnel_disable"}}</button>
+          <button type="button" id="hpg-nt-rotate" class="r-btn-ghost cursor-pointer" style="color:rgb(var(--warning))">{{T .Lang "nodesadm.rotate_keys"}}</button>
         </div>
         <div class="flex gap-2">
-          <button type="button" data-tunnel-close class="r-btn-secondary">Cancel</button>
-          <button class="r-btn-primary cursor-pointer">Save &amp; enable</button>
+          <button type="button" data-tunnel-close class="r-btn-secondary">{{T .Lang "common.cancel"}}</button>
+          <button class="r-btn-primary cursor-pointer">{{T .Lang "nodesadm.save_enable"}}</button>
         </div>
       </div>
     </form>
@@ -423,14 +423,14 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
     disBtn && disBtn.addEventListener('click', function(){
       if (!disBtn.dataset.nodeId) return;
       var csrf = f.querySelector('input[name=csrf_token]').value;
-      window.hpgConfirm && window.hpgConfirm('Disable tunnel on this node? Peers stay in DB; re-enabling later restores everything.').then(function(ok){
+      window.hpgConfirm && window.hpgConfirm('{{T .Lang "nodesadm.confirm_disable"}}').then(function(ok){
         if (ok) submitAction(disBtn.dataset.nodeId, '/tunnel/disable', csrf);
       });
     });
     rotBtn && rotBtn.addEventListener('click', function(){
       if (!rotBtn.dataset.nodeId) return;
       var csrf = f.querySelector('input[name=csrf_token]').value;
-      window.hpgConfirm && window.hpgConfirm('Rotate tunnel keys? This invalidates ALL existing customer install URLs on this node - every peer must re-install with the new install.sh. Use only when the original credentials are lost.').then(function(ok){
+      window.hpgConfirm && window.hpgConfirm('{{T .Lang "nodesadm.confirm_rotate"}}').then(function(ok){
         if (ok) submitAction(rotBtn.dataset.nodeId, '/tunnel/rotate', csrf);
       });
     });
@@ -438,52 +438,52 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
   </script>
 
   <div id="hpg-add-node-modal" class="r-scrim fixed inset-0 z-50 hidden items-center justify-center p-4">
-    <form method="POST" action="/admin/nodes" class="r-dialog space-y-3 overflow-y-auto max-h-[90vh]" style="max-width:32rem" role="dialog" aria-modal="true" aria-label="Add Caddy node manually">
+    <form method="POST" action="/admin/nodes" class="r-dialog space-y-3 overflow-y-auto max-h-[90vh]" style="max-width:32rem" role="dialog" aria-modal="true" aria-label="{{T .Lang "nodesadm.add_manual_title"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h3 class="t-h3">Add Caddy node manually</h3>
-          <p class="t-caption mt-1">Use Auto-join above instead unless you already provisioned the node by hand. Admin API URL must be reachable from this app (typically over WireGuard).</p>
+          <h3 class="t-h3">{{T .Lang "nodesadm.add_manual_title"}}</h3>
+          <p class="t-caption mt-1">{{T .Lang "nodesadm.add_manual_hint"}}</p>
         </div>
-        <button type="button" data-add-node-close class="r-btn-ghost r-btn-icon" aria-label="Close">{{icon "x"}}</button>
+        <button type="button" data-add-node-close class="r-btn-ghost r-btn-icon" aria-label="{{T .Lang "nodesadm.close"}}">{{icon "x"}}</button>
       </div>
       <div>
-        <label class="r-label mb-1.5">Name</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodesadm.name"}}</label>
         <input name="name" required placeholder="node-fra-01" class="r-input w-full">
       </div>
       <div>
-        <label class="r-label mb-1.5">Admin API URL</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodesadm.admin_api"}}</label>
         <input name="api_url" required placeholder="http://10.66.0.2:2019" class="r-input w-full font-mono">
       </div>
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="r-label mb-1.5">Public hostname</label>
+          <label class="r-label mb-1.5">{{T .Lang "nodesadm.public_host"}}</label>
           <input name="public_hostname" required placeholder="fra.proxy.example.com" class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">Public IP (optional)</label>
+          <label class="r-label mb-1.5">{{T .Lang "nodesadm.public_ip"}}</label>
           <input name="public_ip" placeholder="203.0.113.10" class="r-input w-full font-mono">
         </div>
       </div>
       <div>
-        <label class="r-label mb-1.5">Node group</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodesadm.node_group"}}</label>
         <select name="node_group_id" required class="r-select w-full">
           {{range .Groups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
         </select>
       </div>
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="r-label mb-1.5">Max routes</label>
+          <label class="r-label mb-1.5">{{T .Lang "nodesadm.max_routes"}}</label>
           <input name="max_routes" type="number" min="1" value="1000" required class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">Priority</label>
+          <label class="r-label mb-1.5">{{T .Lang "nodesadm.priority"}}</label>
           <input name="priority" type="number" min="0" value="100" required class="r-input w-full">
         </div>
       </div>
       <div class="flex justify-end gap-2 pt-2 border-t border-[rgb(var(--border))]">
         <button type="button" data-add-node-close class="r-btn-secondary">Cancel</button>
-        <button class="r-btn-primary cursor-pointer">Add node</button>
+        <button class="r-btn-primary cursor-pointer">{{T .Lang "nodesadm.add_node"}}</button>
       </div>
     </form>
   </div>
@@ -515,9 +515,9 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
       applyBtn.addEventListener('click', function(){
         var sel = document.getElementById('nodes-bulk-select');
         var action = sel ? sel.value : '';
-        if (!action) { window.hpgToast && window.hpgToast('Pick an action.', 'warn'); return; }
+        if (!action) { window.hpgToast && window.hpgToast('{{T .Lang "nodesadm.pick_action_toast"}}', 'warn'); return; }
         var ids = rowChecks().filter(function(c){ return c.checked; }).map(function(c){ return c.value; });
-        if (ids.length === 0) { window.hpgToast && window.hpgToast('Select at least one node.', 'warn'); return; }
+        if (ids.length === 0) { window.hpgToast && window.hpgToast('{{T .Lang "nodesadm.select_one"}}', 'warn'); return; }
         var msg = action + ' ' + ids.length + ' node(s)?';
         var go = function(){
           document.getElementById('nodes-bulk-action').value = action;
