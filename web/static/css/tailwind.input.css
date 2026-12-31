@@ -461,5 +461,6 @@ summary.hpg-brand:hover { background: rgb(var(--surface-2)); }
 @media (max-width: 767px) {
   .r-table-stack tr.hidden { display: none; }
   .r-table-stack td.r-cell-full { padding: 0 !important; }
+  .r-table-stack tr:not(:has(.r-cell-check)) > td.r-cell-main { padding-inline-start: 16px !important; }
 }
 /* ---- end client portal ---- */
