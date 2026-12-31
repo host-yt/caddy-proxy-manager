@@ -75,6 +75,16 @@
     d.querySelector('summary').focus();
   });
 
+  // --- <span data-num="12345">: grouped digits in the page language ---
+  function formatNumbers() {
+    document.querySelectorAll('[data-num]').forEach(function (e) {
+      var n = Number(e.dataset.num);
+      if (!isNaN(n)) e.textContent = n.toLocaleString(root.lang || 'en');
+    });
+  }
+  formatNumbers();
+  document.addEventListener('hpg:swapped', formatNumbers);
+
   // --- Accent colour ---
   function remember(slug) {
     root.dataset.theme = slug;

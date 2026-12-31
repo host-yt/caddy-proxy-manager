@@ -1,60 +1,62 @@
 {{define "hosts_new"}}
-<div class="max-w-7xl space-y-6">
-  <div class="flex items-start gap-3">
-    <div class="icon-chip" style="background:rgb(var(--accent-weak));flex-shrink:0">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" style="color:rgb(var(--accent))"><path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"/></svg>
-    </div>
-    <div>
-      <p class="t-eyebrow">Hosts</p>
-      <h2 class="t-h2">Add host</h2>
-      <p class="t-caption">Point a public domain at a backend, or redirect it elsewhere. HTTPS certificates are issued automatically when SSL is on.</p>
-    </div>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">Add host</h1>
+    <p>Point a public domain at a backend, or redirect it elsewhere.</p>
   </div>
-
+</div>
+<div>
   {{if not .NodeGroups}}
   <!-- First-run: no eligible nodes yet - guide instead of a dead form. -->
-  <div class="r-card space-y-4">
-    <p class="t-body font-medium">No Caddy nodes are ready yet</p>
-    <p class="t-caption">A host needs at least one approved and enabled Caddy node to serve traffic. Three steps:</p>
-    <ol class="list-decimal ml-5 space-y-1 t-body">
-      <li>Add a node under <a href="/admin/nodes" class="underline" style="color:rgb(var(--accent))">Caddy nodes</a> and install the agent on your server</li>
+  <div class="r-card r-empty">
+    <span class="r-empty-icon">{{icon "server"}}</span>
+    <div><p class="t-h3">No Caddy nodes are ready yet</p><p class="t-small">A host needs at least one approved and enabled Caddy node to serve traffic.</p></div>
+    <ol class="ml-5 list-decimal space-y-1 text-left">
+      <li>Add a node under <a href="/admin/nodes" class="underline">Caddy nodes</a> and install the agent on your server</li>
       <li>Approve and enable the node once it connects</li>
       <li>Come back here and add your host</li>
     </ol>
-    <div class="pt-1">
-      <a href="/admin/nodes" class="r-btn-primary inline-flex items-center gap-1.5">Go to Caddy nodes</a>
-    </div>
+    <a href="/admin/nodes" class="r-btn-primary">Go to Caddy nodes</a>
   </div>
   {{else}}
-  <form method="POST" action="/admin/hosts/new" class="space-y-5 text-sm">
+  <form method="POST" action="/admin/hosts/new" class="space-y-8">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
-    <!-- CORE: the 90% path, always visible -->
-    <div class="r-card space-y-5">
-      <p class="t-eyebrow">Route</p>
-
+    <section class="r-section">
+      <div class="r-section-head"><h2>Domain</h2><p>The address people type.</p></div>
+      <div class="r-card space-y-5">
       <div>
-        <label class="t-eyebrow mb-1 block">Route kind</label>
+        <label class="r-label mb-1.5">Public domain</label>
+        <div class="flex flex-wrap gap-2 sm:flex-nowrap">
+          <input id="hpg-domain" name="domain" value="{{.Form.Domain}}" required placeholder="app.example.com"
+                 class="r-input flex-1">
+          <button type="button" id="hpg-dns-check" class="r-btn-secondary">Check DNS</button>
+        </div>
+        {{if hasPrefix .Form.Domain "."}}<p class="r-help mt-1.5">{{T .Lang "hosts.new_prefix_hint"}}</p>{{end}}
+        <p id="hpg-dns-result" class="t-caption mt-1">DNS A record for this domain must point at the serving node's public IP before Let's Encrypt will issue a cert. Pick a node group below to enable the check.</p>
+      </div>
+
+      <label class="r-toggle">
+        <input type="checkbox" name="ssl" value="1" {{if .Form.SSL}}checked{{end}}>
+        <span class="t-body">HTTPS certificate from Let's Encrypt<span class="r-sub">Visitors on HTTP are sent to HTTPS.</span></span>
+      </label>
+      </div>
+    </section>
+
+    <section class="r-section">
+      <div class="r-section-head"><h2>Destination</h2><p>Where Caddy sends the traffic.</p></div>
+      <div class="r-card space-y-5">
+      <div>
+        <label class="r-label mb-1.5">Route kind</label>
         <select id="hpg-kind" name="kind" class="r-select w-full">
           <option value="proxy" {{if ne .Form.Kind "redirect"}}selected{{end}}>Reverse proxy → backend</option>
           <option value="redirect" {{if eq .Form.Kind "redirect"}}selected{{end}}>Redirect → URL</option>
         </select>
       </div>
 
-      <div>
-        <label class="t-eyebrow mb-1 block">Public domain</label>
-        <div class="flex gap-2">
-          <input id="hpg-domain" name="domain" value="{{.Form.Domain}}" required placeholder="app.example.com"
-                 class="r-input flex-1">
-          <button type="button" id="hpg-dns-check" class="r-btn-secondary text-xs cursor-pointer">Check DNS</button>
-        </div>
-        {{if hasPrefix .Form.Domain "."}}<p class="t-caption mt-1">{{T .Lang "hosts.new_prefix_hint"}}</p>{{end}}
-        <p id="hpg-dns-result" class="t-caption mt-1">DNS A record for this domain must point at the serving node's public IP before Let's Encrypt will issue a cert. Pick a node group below to enable the check.</p>
-      </div>
-
       {{if .ClientTunnels}}
       <div id="hpg-tunnel-field">
-        <label class="t-eyebrow mb-1 block">Backend via</label>
+        <label class="r-label mb-1.5">Backend via</label>
         <select name="via_wg_peer_id" id="hpg-via-tunnel" class="r-select w-full">
           <option value="">Direct IP / hostname (default)</option>
           {{$sel := .Form.ViaWGPeerID}}
@@ -62,25 +64,25 @@
           <option value="{{.ID}}" {{if eq $sel (printf "%d" .ID)}}selected{{end}}>WG tunnel #{{.ID}} · {{.Name}} ({{.AssignedIP}})</option>
           {{end}}
         </select>
-        <p class="t-caption mt-1">With tunnel: leave host empty to dial the peer IP, or type an IP/container name. Names resolve via peer-side DNS to the peer - use the HOST-published port.</p>
+        <p class="r-help mt-1.5">With tunnel: leave host empty to dial the peer IP, or type an IP/container name. Names resolve via peer-side DNS to the peer - use the HOST-published port.</p>
       </div>
       {{end}}
 
-      <div id="hpg-proxy-fields" class="grid grid-cols-6 gap-3">
-        <div>
-          <label class="t-eyebrow mb-1 block">Scheme</label>
+      <div id="hpg-proxy-fields" class="grid grid-cols-6 gap-4">
+        <div class="col-span-3 sm:col-span-1">
+          <label class="r-label mb-1.5">Scheme</label>
           <select name="upstream_scheme" class="r-select w-full">
             <option value="http"  {{if ne .Form.UpstreamScheme "https"}}selected{{end}}>http</option>
             <option value="https" {{if eq .Form.UpstreamScheme "https"}}selected{{end}}>https</option>
           </select>
         </div>
-        <div class="col-span-3">
-          <label class="t-eyebrow mb-1 block">Backend host (IP or hostname)</label>
+        <div class="col-span-6 sm:col-span-3">
+          <label class="r-label mb-1.5">Backend host (IP or hostname)</label>
           <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="10.0.0.5 or backend.example.com"
                  class="r-input w-full">
         </div>
-        <div class="col-span-2">
-          <label class="t-eyebrow mb-1 block">Port</label>
+        <div class="col-span-3 sm:col-span-2">
+          <label class="r-label mb-1.5">Port</label>
           <input id="hpg-port" name="port" value="{{.Form.Port}}" type="number" min="1" max="65535" placeholder="8080"
                  class="r-input w-full">
         </div>
@@ -89,19 +91,19 @@
           <span></span>
           <div class="ml-2">
             <span class="t-caption font-medium cursor-pointer">Backend is resolved on the node</span>
-            <p class="t-caption text-muted mt-0.5">Tick only for names nothing but the node can look up (container names, tunnel peers). The panel then cannot verify where this backend points, so the node dials whatever the name gives it. A name the panel cannot resolve is refused unless this is ticked. The panel otherwise resolves the name itself and the node dials the address the panel screened. Requires super_admin.</p>
+            <p class="r-help">Tick only for names nothing but the node can look up (container names, tunnel peers). The panel then cannot verify where this backend points, so the node dials whatever the name gives it. A name the panel cannot resolve is refused unless this is ticked. The panel otherwise resolves the name itself and the node dials the address the panel screened. Requires super_admin.</p>
           </div>
         </label>
       </div>
 
       <div id="hpg-redirect-fields" class="grid grid-cols-4 gap-3 hidden">
         <div class="col-span-3">
-          <label class="t-eyebrow mb-1 block">Destination URL</label>
+          <label class="r-label mb-1.5">Destination URL</label>
           <input id="hpg-redirect-url" name="redirect_url" value="{{.Form.RedirectURL}}" placeholder="https://target.example.com"
                  class="r-input w-full">
         </div>
         <div>
-          <label class="t-eyebrow mb-1 block">Code</label>
+          <label class="r-label mb-1.5">Code</label>
           <select name="redirect_code" class="r-select w-full">
             <option value="308" {{if eq .Form.RedirectCode "308"}}selected{{end}}>308 Permanent</option>
             <option value="301" {{if eq .Form.RedirectCode "301"}}selected{{end}}>301 Permanent (legacy)</option>
@@ -111,56 +113,54 @@
         </div>
       </div>
 
+      </div>
+    </section>
+
+    <section class="r-section">
+      <div class="r-section-head"><h2>Placement</h2><p>Which nodes serve this host.</p></div>
+      <div class="r-card space-y-5">
       <div>
-        <label class="t-eyebrow mb-1 block">Node group</label>
+        <label class="r-label mb-1.5">Node group</label>
         <select id="hpg-node-group" name="node_group_id" required class="r-select w-full">
           <option value="">-- pick a node group --</option>
           {{range .NodeGroups}}
           <option value="{{.ID}}" data-mode="{{.Mode}}"
                   data-nodes="{{range $i, $n := .Nodes}}{{if $i}}, {{end}}{{$n.Name}}{{if $n.IP}} ({{$n.IP}}){{end}}{{end}}"
-                  {{if eq (printf "%d" .ID) $.Form.NodeGroupID}}selected{{end}}>{{.Name}} &mdash; {{.Mode}}, {{len .Nodes}} node{{if gt (len .Nodes) 1}}s{{end}}</option>
+                  {{if eq (printf "%d" .ID) $.Form.NodeGroupID}}selected{{end}}>{{.Name}} - {{.Mode}}, {{len .Nodes}} node{{if gt (len .Nodes) 1}}s{{end}}</option>
           {{end}}
         </select>
         <p id="hpg-group-hint" class="t-caption mt-1">Placement is decided by the group's mode, not by a single node.</p>
       </div>
 
-      <label class="flex items-center gap-2 t-body cursor-pointer">
-        <input type="checkbox" name="ssl" value="1" {{if .Form.SSL}}checked{{end}} class="rounded cursor-pointer">
-        Let's Encrypt SSL (also auto-redirects HTTP &rarr; HTTPS)
-      </label>
-    </div>
+      </div>
+    </section>
 
     <!-- ADVANCED: collapsed accordion groups, visually subordinate to the core -->
-    <div class="r-card space-y-3">
-      <p class="t-eyebrow">Advanced (optional)</p>
+    <section class="r-section">
+      <div class="r-section-head"><h2>Advanced</h2><p>Optional. A new host works without any of these.</p></div>
+      <div class="r-more-group">
 
       <!-- Protocols / WebSocket -->
-      <details class="hpg-adv group rounded-xl" style="border:1px solid rgb(var(--border))">
-        <summary class="cursor-pointer select-none px-4 py-3 t-small font-medium flex items-center justify-between rounded-xl transition-colors" style="color:rgb(var(--text))">
-          <span>Protocols</span>
-          <span style="color:rgb(var(--muted))" class="group-open:rotate-90 transition-transform">&#8250;</span>
-        </summary>
-        <div class="px-4 pb-4 pt-1 space-y-1">
-          <label id="hpg-ws-row" class="flex items-center gap-2 t-body cursor-pointer">
-            <input type="checkbox" name="websocket" value="1" {{if .Form.WebSocket}}checked{{end}} class="rounded cursor-pointer">
+      <details class="hpg-adv r-more">
+        <summary>Protocols</summary>
+        <div class="space-y-1">
+          <label id="hpg-ws-row" class="r-check">
+            <input type="checkbox" name="websocket" value="1" {{if .Form.WebSocket}}checked{{end}}>
             WebSocket passthrough
           </label>
         </div>
       </details>
 
       <!-- External HTTPS upstream -->
-      <details class="hpg-adv group rounded-xl" style="border:1px solid rgb(var(--border))">
-        <summary class="cursor-pointer select-none px-4 py-3 t-small font-medium flex items-center justify-between rounded-xl transition-colors" style="color:rgb(var(--text))">
-          <span>External HTTPS upstream</span>
-          <span style="color:rgb(var(--muted))" class="group-open:rotate-90 transition-transform">&#8250;</span>
-        </summary>
-        <div class="px-4 pb-4 pt-1">
-          <div class="rounded-xl p-4 space-y-3" style="border:1px solid rgb(var(--warning,245 158 11)/.4);background:rgb(var(--warning,245 158 11)/.06)">
-            <label class="flex items-center gap-2 t-body font-medium cursor-pointer">
-              <input type="checkbox" name="upstream_external" value="1" {{if .Form.External}}checked{{end}} class="rounded cursor-pointer">
+      <details class="hpg-adv r-more">
+        <summary>External HTTPS upstream</summary>
+        <div class="space-y-4">
+          <div class="space-y-4">
+            <label class="r-check font-medium">
+              <input type="checkbox" name="upstream_external" value="1" {{if .Form.External}}checked{{end}}>
               External HTTPS upstream (proxy to an allowlisted public API)
             </label>
-            <p class="t-caption">
+            <p class="r-help">
               Forwards <code>https://&lt;this domain&gt;/&lt;path&gt;</code> to the external origin over TLS
               (correct SNI + Host) from this node's egress IP. The host must be in
               <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>; a one-time bearer is generated on save and callers
@@ -168,12 +168,12 @@
             </p>
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="t-eyebrow mb-1 block">External host (FQDN)</label>
+                <label class="r-label mb-1.5">External host (FQDN)</label>
                 <input name="external_host" value="{{.Form.ExternalHost}}" placeholder="adm.tools"
                        class="r-input w-full">
               </div>
               <div>
-                <label class="t-eyebrow mb-1 block">Host / SNI override (optional)</label>
+                <label class="r-label mb-1.5">Host / SNI override (optional)</label>
                 <input name="upstream_host_header" value="{{.Form.UpstreamHostHeader}}" placeholder="defaults to external host"
                        class="r-input w-full">
               </div>
@@ -183,14 +183,11 @@
       </details>
 
       <!-- Wildcard cert (DNS-01) -->
-      <details class="hpg-adv group rounded-xl" style="border:1px solid rgb(var(--border))">
-        <summary class="cursor-pointer select-none px-4 py-3 t-small font-medium flex items-center justify-between rounded-xl transition-colors" style="color:rgb(var(--text))">
-          <span>Wildcard cert (DNS-01)</span>
-          <span style="color:rgb(var(--muted))" class="group-open:rotate-90 transition-transform">&#8250;</span>
-        </summary>
-        <div class="px-4 pb-4 pt-1 flex flex-wrap items-center gap-3">
-          <label class="flex items-center gap-2 t-body cursor-pointer">
-            <input type="checkbox" name="wildcard_enabled" value="1" {{if .Form.WildcardEnabled}}checked{{end}} class="rounded cursor-pointer">
+      <details class="hpg-adv r-more">
+        <summary>Wildcard cert (DNS-01)</summary>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="r-check">
+            <input type="checkbox" name="wildcard_enabled" value="1" {{if .Form.WildcardEnabled}}checked{{end}}>
             Wildcard cert (DNS-01)
           </label>
           <input name="wildcard_zone" value="{{.Form.WildcardZone}}" placeholder="zone e.g. customer.com" class="r-input">
@@ -200,73 +197,59 @@
       {{if .MTLSCAs}}
       <!-- Client certificates (mTLS). Only rendered when at least one active
            CA exists - otherwise the control could never be honoured. -->
-      <details class="hpg-adv group rounded-xl" {{if .Form.RequireClientCert}}open{{end}} style="border:1px solid rgb(var(--border))">
-        <summary class="cursor-pointer select-none px-4 py-3 t-small font-medium flex items-center justify-between rounded-xl transition-colors" style="color:rgb(var(--text))">
-          <span>Client certificates (mTLS)</span>
-          <span style="color:rgb(var(--muted))" class="group-open:rotate-90 transition-transform">&#8250;</span>
-        </summary>
-        <div class="px-4 pb-4 pt-1 space-y-3">
-          <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
-            <div class="flex items-start gap-2">
-              <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-              <span><strong>Client certificates require SSL.</strong> The check happens during the TLS handshake, so leave SSL enabled above - the host is refused otherwise.</span>
-            </div>
-          </div>
-          <label class="flex items-center gap-2 t-body cursor-pointer">
-            <input type="checkbox" name="require_client_cert" value="1" {{if .Form.RequireClientCert}}checked{{end}} class="rounded cursor-pointer">
+      <details class="hpg-adv r-more" {{if .Form.RequireClientCert}}open{{end}}>
+        <summary>Client certificates (mTLS)</summary>
+        <div class="space-y-4">
+          <div class="r-callout r-callout-warning">{{icon "alert"}}<span><strong>Client certificates require SSL.</strong> The check happens during the TLS handshake, so leave SSL enabled above - the host is refused otherwise.</span></div>
+          <label class="r-check">
+            <input type="checkbox" name="require_client_cert" value="1" {{if .Form.RequireClientCert}}checked{{end}}>
             Require a client certificate (mutual TLS)
           </label>
           <div>
-            <label class="t-eyebrow mb-1 block">Trust anchor (CA)</label>
+            <label class="r-label mb-1.5">Trust anchor (CA)</label>
             <select name="mtls_ca_id" class="r-select w-full cursor-pointer">
               <option value="0">- select a CA -</option>
               {{range .MTLSCAs}}<option value="{{.ID}}" {{if eq .ID $.Form.MTLSCAID}}selected{{end}}>{{.Label}}</option>{{end}}
             </select>
-            <p class="t-caption mt-1">Enforced from the first push, so the host is never briefly reachable without a client cert. A CA is mandatory when the box is ticked. Per-path role rules are set on the host's edit page.</p>
+            <p class="r-help mt-1.5">Enforced from the first push, so the host is never briefly reachable without a client cert. A CA is mandatory when the box is ticked. Per-path role rules are set on the host's edit page.</p>
           </div>
         </div>
       </details>
       {{end}}
 
       <!-- Routing metadata -->
-      <details class="hpg-adv group rounded-xl" style="border:1px solid rgb(var(--border))">
-        <summary class="cursor-pointer select-none px-4 py-3 t-small font-medium flex items-center justify-between rounded-xl transition-colors" style="color:rgb(var(--text))">
-          <span>Tag / group</span>
-          <span style="color:rgb(var(--muted))" class="group-open:rotate-90 transition-transform">&#8250;</span>
-        </summary>
-        <div class="px-4 pb-4 pt-1 space-y-3">
+      <details class="hpg-adv r-more">
+        <summary>Tag / group</summary>
+        <div class="space-y-4">
           <div>
-            <label class="t-eyebrow mb-1 block">Tag (optional)</label>
+            <label class="r-label mb-1.5">Tag (optional)</label>
             <input name="tag" value="{{.Form.Tag}}" placeholder="saas-customer-1" maxlength="64" class="r-input w-full">
           </div>
           <div>
-            <label class="t-eyebrow mb-1 block">Host group (label)</label>
+            <label class="r-label mb-1.5">Host group (label)</label>
             <select name="group_id" class="r-select w-full cursor-pointer">
               <option value="0">- none -</option>
               {{range .Groups}}
               <option value="{{.ID}}">{{.Name}}</option>
               {{end}}
             </select>
-            <p class="t-caption mt-1">Organizational label for filtering the hosts list. Does not affect routing or node placement.</p>
+            <p class="r-help mt-1.5">Organizational label for filtering the hosts list. Does not affect routing or node placement.</p>
           </div>
         </div>
       </details>
 
       {{if .CFViews}}
       <!-- Custom fields -->
-      <details class="hpg-adv group rounded-xl" style="border:1px solid rgb(var(--border))">
-        <summary class="cursor-pointer select-none px-4 py-3 t-small font-medium flex items-center justify-between rounded-xl transition-colors" style="color:rgb(var(--text))">
-          <span>Custom fields</span>
-          <span style="color:rgb(var(--muted))" class="group-open:rotate-90 transition-transform">&#8250;</span>
-        </summary>
-        <div class="px-4 pb-4 pt-1 space-y-3">
+      <details class="hpg-adv r-more">
+        <summary>Custom fields</summary>
+        <div class="space-y-4">
           {{range .CFViews}}
           {{$cfv := .Value}}
           <div>
-            <label class="t-eyebrow mb-1 block">{{.Def.Label}}{{if .Def.Required}}<span style="color:rgb(var(--danger,220 38 38))"> *</span>{{end}}</label>
+            <label class="r-label mb-1.5">{{.Def.Label}}{{if .Def.Required}}<span style="color:rgb(var(--danger,220 38 38))"> *</span>{{end}}</label>
             {{if eq .Def.Type "bool"}}
-            <label class="flex items-center gap-2 t-body cursor-pointer">
-              <input type="checkbox" name="cf_{{.Def.Key}}" value="1" {{if eq .Value "1"}}checked{{end}} class="rounded cursor-pointer">
+            <label class="r-check">
+              <input type="checkbox" name="cf_{{.Def.Key}}" value="1" {{if eq .Value "1"}}checked{{end}}>
               {{.Def.Label}}
             </label>
             {{else if eq .Def.Type "select"}}
@@ -285,9 +268,10 @@
       </details>
       {{end}}
     </div>
+    </section>
 
-    <div class="flex justify-end gap-3 pt-1">
-      <a href="/admin/hosts" class="r-btn-ghost">Cancel</a>
+    <div class="flex justify-end gap-2">
+      <a href="/admin/hosts" class="r-btn-secondary">Cancel</a>
       <button class="r-btn-primary cursor-pointer">Add host</button>
     </div>
   </form>
@@ -344,7 +328,7 @@
     var out    = document.getElementById('hpg-dns-result');
     var btn    = document.getElementById('hpg-dns-check');
     var seq = 0, timer = null;
-    function setPill(cls, text){ if (out){ out.textContent = text; out.className = 't-caption mt-1 ' + cls; } }
+    function setPill(cls, text){ if (out){ out.textContent = text; out.className = 'r-help mt-1.5 ' + cls; } }
     // A leading dot means the subdomain was not typed yet.
     function domainReady(){ var v = (domEl && domEl.value || '').trim(); return !!v && v[0] !== '.'; }
     function syncBtn(){
@@ -366,15 +350,15 @@
           if (my !== seq) return; // a newer check superseded this one
           if (j.error){
             var nx = /no such host|not found|nxdomain/i.test(j.error);
-            setPill('text-rose-600', nx ? 'x does not resolve (NXDOMAIN)' : ('x lookup error: '+j.error));
+            setPill('text-danger', nx ? 'x does not resolve (NXDOMAIN)' : ('x lookup error: '+j.error));
             return;
           }
           var got = (j.resolved && j.resolved.length) ? j.resolved.join(', ') : '(none)';
           var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || 'node IP');
-          if (j.match) setPill('text-emerald-600', 'resolves to a group node ('+got+')');
-          else         setPill('text-amber-600', 'mismatch: '+got+' != '+want);
+          if (j.match) setPill('text-success', 'resolves to a group node ('+got+')');
+          else         setPill('text-warning', 'mismatch: '+got+' != '+want);
         })
-        .catch(function(){ if (my === seq) setPill('text-rose-600', 'x lookup failed'); });
+        .catch(function(){ if (my === seq) setPill('text-danger', 'x lookup failed'); });
     }
     function schedule(){ clearTimeout(timer); timer = setTimeout(runDnsCheck, 250); }
     if (domEl)  domEl.addEventListener('blur', runDnsCheck);
