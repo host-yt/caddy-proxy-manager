@@ -15,30 +15,30 @@
 
   <div class="r-card r-auth-card">
     <div class="r-auth-head">
-      <h1 class="r-auth-title">Two-factor authentication</h1>
-      <p class="r-auth-sub">Verify your identity to continue.</p>
+      <h1 class="r-auth-title">{{T .Lang "auth.totp.title"}}</h1>
+      <p class="r-auth-sub">{{T .Lang "auth.totp.sub"}}</p>
     </div>
     {{if .Error}}
     <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
     {{end}}
 
     <div class="r-chips flex-wrap mb-5" id="methodTabs">
-      {{if .HasTOTP}}<button type="button" data-method="totp" class="method-tab r-chip cursor-pointer">Authenticator app</button>{{end}}
-      {{if .HasEmail}}<button type="button" data-method="email" class="method-tab r-chip cursor-pointer">Email</button>{{end}}
+      {{if .HasTOTP}}<button type="button" data-method="totp" class="method-tab r-chip cursor-pointer">{{T .Lang "auth.totp.method_app"}}</button>{{end}}
+      {{if .HasEmail}}<button type="button" data-method="email" class="method-tab r-chip cursor-pointer">{{T .Lang "login.email"}}</button>{{end}}
       {{if .HasSMS}}<button type="button" data-method="sms" class="method-tab r-chip cursor-pointer">SMS</button>{{end}}
-      {{if .HasRecovery}}<button type="button" data-method="recovery" class="method-tab r-chip cursor-pointer">Recovery code</button>{{end}}
+      {{if .HasRecovery}}<button type="button" data-method="recovery" class="method-tab r-chip cursor-pointer">{{T .Lang "auth.totp.method_recovery"}}</button>{{end}}
     </div>
 
     <form method="POST" action="/auth/2fa" class="r-auth-form">
       <input type="hidden" name="method" id="methodField" value="{{.DefaultMethod}}">
 
       <div id="sendRow" class="hidden space-y-2">
-        <button type="button" id="sendBtn" class="r-btn-secondary r-auth-btn">Send code</button>
+        <button type="button" id="sendBtn" class="r-btn-secondary r-auth-btn">{{T .Lang "auth.totp.send_code"}}</button>
         <p id="sendStatus" class="r-help"></p>
       </div>
 
       <div>
-        <label class="r-label mb-1.5" id="codeLabel">Code</label>
+        <label class="r-label mb-1.5" id="codeLabel">{{T .Lang "auth.totp.code"}}</label>
         <input name="code" id="codeInput" inputmode="numeric" autocomplete="one-time-code" required autofocus
                placeholder="123456"
                class="r-input r-auth-code font-mono">
@@ -46,14 +46,14 @@
 
       <label class="r-check select-none">
         <input type="checkbox" name="trust_device">
-        <span style="color:rgb(var(--muted))">Remember this browser for 30 days</span>
+        <span style="color:rgb(var(--muted))">{{T .Lang "auth.totp.trust"}}</span>
       </label>
 
-      <button class="r-btn-primary r-auth-btn">Verify</button>
+      <button class="r-btn-primary r-auth-btn">{{T .Lang "auth.totp.verify"}}</button>
     </form>
 
     <p class="r-auth-foot">
-      <a href="/auth/login" class="r-auth-link">Cancel and return to sign in</a>
+      <a href="/auth/login" class="r-auth-link">{{T .Lang "auth.totp.cancel"}}</a>
     </p>
   </div>
 
@@ -78,30 +78,30 @@
       sendRow.classList.remove('hidden');
       codeInput.placeholder = '••••••';
       codeInput.setAttribute('pattern', '[0-9]*');
-      codeLabel.textContent = (m === 'email' ? 'Email' : 'SMS') + ' code';
+      codeLabel.textContent = m === 'email' ? '{{T .Lang "auth.totp.code_email"}}' : '{{T .Lang "auth.totp.code_sms"}}';
       sendStatus.textContent = '';
     } else if (m === 'recovery') {
       sendRow.classList.add('hidden');
       codeInput.placeholder = 'recovery-code';
       codeInput.removeAttribute('pattern');
-      codeLabel.textContent = 'Recovery code';
+      codeLabel.textContent = '{{T .Lang "auth.totp.method_recovery"}}';
     } else {
       sendRow.classList.add('hidden');
       codeInput.placeholder = '123456';
       codeInput.setAttribute('pattern', '[0-9]*');
-      codeLabel.textContent = 'Authenticator code';
+      codeLabel.textContent = '{{T .Lang "auth.totp.code_app"}}';
     }
     codeInput.value = '';
   }
   tabs.forEach(function(t){ t.addEventListener('click', function(){ setActive(t.dataset.method); }); });
 
-  var sendBtnLabel = sendBtn ? sendBtn.textContent : 'Send code';
+  var sendBtnLabel = sendBtn ? sendBtn.textContent : '{{T .Lang "auth.totp.send_code"}}';
   var cooldownTimer = null;
   function startCooldown(sec) {
     if (cooldownTimer) clearInterval(cooldownTimer);
     var left = sec;
     sendBtn.disabled = true;
-    sendBtn.textContent = 'Resend in ' + left + 's';
+    sendBtn.textContent = '{{T .Lang "auth.totp.resend_in"}} ' + left + 's';
     cooldownTimer = setInterval(function(){
       left -= 1;
       if (left <= 0) {
@@ -111,14 +111,14 @@
         sendBtn.textContent = sendBtnLabel;
         return;
       }
-      sendBtn.textContent = 'Resend in ' + left + 's';
+      sendBtn.textContent = '{{T .Lang "auth.totp.resend_in"}} ' + left + 's';
     }, 1000);
   }
 
   if (sendBtn) {
     sendBtn.addEventListener('click', function(){
       sendBtn.disabled = true;
-      sendStatus.textContent = 'Sending…';
+      sendStatus.textContent = '{{T .Lang "auth.totp.sending"}}';
       var body = new URLSearchParams();
       body.append('method', methodField.value);
       fetch('/auth/2fa/send', {
@@ -129,7 +129,7 @@
       })
         .then(function(r){
           if (r.status === 204) {
-            sendStatus.textContent = 'Code sent. Check your ' + (methodField.value === 'email' ? 'inbox.' : 'phone.');
+            sendStatus.textContent = methodField.value === 'email' ? '{{T .Lang "auth.totp.sent_inbox"}}' : '{{T .Lang "auth.totp.sent_phone"}}';
             codeInput.focus();
             var after = parseInt(r.headers.get('X-Resend-After') || '60', 10);
             startCooldown(after);
@@ -138,14 +138,14 @@
           if (r.status === 429) {
             var retry = parseInt(r.headers.get('Retry-After') || '60', 10);
             return r.text().then(function(t){
-              sendStatus.textContent = t || ('Wait ' + retry + 's before resending.');
+              sendStatus.textContent = t || ('{{T .Lang "auth.totp.wait"}} ' + retry + 's {{T .Lang "auth.totp.before_resend"}}');
               startCooldown(retry);
             });
           }
           return r.text().then(function(t){ throw new Error(t || ('HTTP '+r.status)); });
         })
         .catch(function(e){
-          sendStatus.textContent = 'Send failed: ' + (e.message || e);
+          sendStatus.textContent = '{{T .Lang "auth.totp.send_failed"}}' + (e.message || e);
           sendBtn.disabled = false;
         });
     });
