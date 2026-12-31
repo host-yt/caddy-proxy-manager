@@ -220,7 +220,7 @@
         {{range .TopCountries}}
         <li class="flex items-center justify-between gap-2 py-1.5">
           <span class="t-small font-medium {{if not .Country}}opacity-50{{end}}">
-            {{if .Country}}{{.Country}}{{else}}Unknown{{end}}
+            {{if .Country}}{{flag .Country}} {{.Country}}{{else}}Unknown{{end}}
           </span>
           <span class="t-caption tabular-nums">{{.Count}}</span>
         </li>
@@ -333,18 +333,18 @@
 
   <!-- Filter form -->
   <form method="GET" action="/admin/hosts/{{.RouteID}}/logs"
-        id="log-filter-form"
+        id="log-filter-form" data-live="#log-results"
         class="r-card flex flex-wrap gap-3 items-end">
     <!-- Status range -->
     <div class="flex flex-col gap-1">
       <label class="t-caption font-medium">Status min</label>
-      <input type="number" name="status_min" min="100" max="599" placeholder="e.g. 400"
+      <input type="number" name="status_min" data-live-change min="100" max="599" placeholder="e.g. 400"
         value="{{if .Filter.StatusMin}}{{.Filter.StatusMin}}{{end}}"
         class="r-input w-24 font-mono tabular-nums">
     </div>
     <div class="flex flex-col gap-1">
       <label class="t-caption font-medium">Status max</label>
-      <input type="number" name="status_max" min="100" max="599" placeholder="e.g. 499"
+      <input type="number" name="status_max" data-live-change min="100" max="599" placeholder="e.g. 499"
         value="{{if .Filter.StatusMax}}{{.Filter.StatusMax}}{{end}}"
         class="r-input w-24 font-mono tabular-nums">
     </div>
@@ -361,7 +361,7 @@
     <!-- Remote IP -->
     <div class="flex flex-col gap-1">
       <label class="t-caption font-medium">Remote IP</label>
-      <input type="text" name="remote_ip" placeholder="1.2.3.4"
+      <input type="text" name="remote_ip" data-live-change placeholder="1.2.3.4"
         value="{{.Filter.RemoteIP}}"
         class="r-input w-32 font-mono">
     </div>
@@ -374,10 +374,13 @@
     </div>
     <!-- Country -->
     <div class="flex flex-col gap-1">
-      <label class="t-caption font-medium">Country (ISO2)</label>
-      <input type="text" name="country" maxlength="2" placeholder="e.g. US"
-        value="{{.Filter.Country}}"
-        class="r-input w-20 uppercase font-mono">
+      <label class="t-caption font-medium" for="log-country">{{T .Lang "countries.label"}}</label>
+      <select id="log-country" name="country" data-flags class="r-select cursor-pointer" style="max-width:13rem">
+        <option value="">{{T .Lang "countries.any"}}</option>
+        {{range .CountryOptions}}
+        <option value="{{.Code}}" {{if eq $.Filter.Country .Code}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
     </div>
     <!-- ASN org -->
     <div class="flex flex-col gap-1">
@@ -419,8 +422,10 @@
         Clear
       </a>
     </div>
+    <p id="tail-filter-hint" class="hidden w-full t-caption text-muted" role="status">{{T .Lang "countries.tail_filter"}}</p>
   </form>
 
+  <div id="log-results" class="space-y-4">
   {{if not .Entries}}
   <div class="r-card text-center py-12">
     <p class="t-small" style="color:rgb(var(--muted))">No log entries yet. Entries appear here once Caddy starts forwarding requests.</p>
@@ -464,7 +469,7 @@
             <td class="font-mono t-caption tabular-nums">{{if .BytesResp}}{{formatBytes .BytesResp}}{{else}}-{{end}}</td>
             <td class="font-mono t-caption tabular-nums">{{if .BytesReq}}{{formatBytes .BytesReq}}{{else}}-{{end}}</td>
             <td class="font-mono t-caption">{{.RemoteIP}}</td>
-            <td class="font-mono t-caption">{{if .Country}}{{.Country}}{{else}}-{{end}}</td>
+            <td class="font-mono t-caption whitespace-nowrap">{{if .Country}}{{flag .Country}} {{.Country}}{{else}}-{{end}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -474,6 +479,7 @@
       {{template "pagination" (dict "Total" .TotalRows "TotalPgs" .TotalPages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .PageSize)}}
     </div>
   </section>
+  </div>
 </div>
 
 <script nonce="{{.CSPNonce}}">
@@ -482,7 +488,8 @@
   var btn = document.getElementById('btn-tail');
   var dot = document.getElementById('tail-dot');
   var label = document.getElementById('tail-label');
-  var tbody = document.getElementById('log-body');
+  var form = document.getElementById('log-filter-form');
+  var hint = document.getElementById('tail-filter-hint');
   var es = null;
   var maxRows = 200;
 
@@ -510,9 +517,18 @@
     return (n/1024/1024/1024).toFixed(2) + ' GB';
   }
 
+  function countryCell(cc){
+    var td = cell('font-mono t-caption whitespace-nowrap', cc || '-');
+    var flag = cc && window.hpgFlag && window.hpgFlag(cc);
+    if(flag) td.prepend(flag, ' ');
+    return td;
+  }
+
   // Must emit exactly one cell per <th> in #log-table, in the same order as
   // the server-rendered rows, or live rows shift under the wrong headers.
   function prependRow(e){
+    // Looked up each time: a live filter swap replaces the table body.
+    var tbody = document.getElementById('log-body');
     var ts = e.ts_local || '';
     var tr = document.createElement('tr');
 
@@ -539,7 +555,7 @@
     tr.appendChild(cell('font-mono t-caption tabular-nums', e.bytes_resp ? formatBytes(e.bytes_resp) : '-'));
     tr.appendChild(cell('font-mono t-caption tabular-nums', e.bytes_req ? formatBytes(e.bytes_req) : '-'));
     tr.appendChild(cell('font-mono t-caption', e.remote_ip || ''));
-    tr.appendChild(cell('font-mono t-caption', e.country || '-'));
+    tr.appendChild(countryCell(e.country));
     tbody.insertBefore(tr, tbody.firstChild);
     // Trim to maxRows
     while(tbody.rows.length > maxRows) tbody.deleteRow(tbody.rows.length-1);
@@ -554,12 +570,32 @@
     es.onerror = function(){ stopTail(); };
     dot.style.background = 'rgb(var(--success))';
     label.textContent = 'Stop live tail';
+    hint.classList.remove('hidden');
   }
   function stopTail(){
     if(es){ es.close(); es=null; }
     dot.style.background = 'rgb(var(--muted))';
     label.textContent = 'Start live tail';
+    hint.classList.add('hidden');
   }
+
+  // A swap would drop the rows streamed so far, so while the tail runs the
+  // shared live filter never sees these events and Filter submits normally.
+  ['input','change','compositionend','submit'].forEach(function(type){
+    form.addEventListener(type, function(e){ if(es) e.stopPropagation(); });
+  });
+
+  // The server renders English country names; show them in the page language.
+  (function(){
+    var lang = document.documentElement.lang, sel = document.getElementById('log-country');
+    if(!lang || lang === 'en' || !window.Intl || !Intl.DisplayNames) return;
+    var names = new Intl.DisplayNames([lang], {type:'region'}), val = sel.value;
+    var opts = Array.from(sel.options).slice(1);
+    opts.forEach(function(o){ try{ o.textContent = names.of(o.value); }catch(e){} });
+    opts.sort(function(a,b){ return a.text.localeCompare(b.text, lang); });
+    sel.append.apply(sel, opts);
+    sel.value = val;
+  })();
 
   btn.addEventListener('click', function(){ es ? stopTail() : startTail(); });
 
