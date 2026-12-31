@@ -144,28 +144,17 @@ func (h *AdminHandlers) SettingsAI(w http.ResponseWriter, r *http.Request) {
 		}
 		plain[clientChatLimitKey] = strconv.Itoa(limit)
 	}
-	if err := h.saveSettings(ctx, db, plain, false); err != nil {
-		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+h.aiProviderErr(err))
-		return
-	}
-
 	// Per-provider selected model (plaintext, optional). Blank clears it so the
 	// adapter falls back to its default model.
 	for _, p := range aichat.SupportedProviders() {
-		model := strings.TrimSpace(r.FormValue("model_" + p))
-		if err := h.saveSettings(ctx, db, map[string]string{aiModelSetting[p]: model}, false); err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "model save failed")
-			return
-		}
+		plain[aiModelSetting[p]] = strings.TrimSpace(r.FormValue("model_" + p))
 	}
 
 	// Per-provider key writes. Blank = keep existing; "clear_<p>"=1 wipes it.
+	secret := make(map[string]string)
 	for _, p := range aichat.SupportedProviders() {
 		if r.FormValue("clear_"+p) == "1" {
-			if err := h.saveSettings(ctx, db, map[string]string{aiKeySetting[p]: ""}, true); err != nil {
-				redirectWithFlash(w, r, "/admin/settings", "", "clear failed")
-				return
-			}
+			secret[aiKeySetting[p]] = ""
 			continue
 		}
 		key := strings.TrimSpace(r.FormValue("key_" + p))
@@ -177,10 +166,11 @@ func (h *AdminHandlers) SettingsAI(w http.ResponseWriter, r *http.Request) {
 			redirectWithFlash(w, r, "/admin/settings", "", "encrypt failed")
 			return
 		}
-		if err := h.saveSettings(ctx, db, map[string]string{aiKeySetting[p]: ct}, true); err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "key save failed")
-			return
-		}
+		secret[aiKeySetting[p]] = ct
+	}
+	if err := saveSettingsTx(ctx, db, plain, secret); err != nil {
+		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+h.aiProviderErr(err))
+		return
 	}
 
 	sess := middleware.SessionFromContext(r.Context())

@@ -501,7 +501,11 @@ func (h *AdminHandlers) ClientsBulk(w http.ResponseWriter, r *http.Request) {
 		UserID: actorUserID(sess), Action: "admin.client.bulk", Entity: "client",
 		Meta: map[string]any{"action": action, "ok": ok, "fail": fail},
 	})
-	redirectWithFlash(w, r, "/admin/clients", strconv.Itoa(ok)+" client(s) "+action+"d", "")
+	var failure string
+	if fail > 0 {
+		failure = fmt.Sprintf("%d client action(s) failed", fail)
+	}
+	redirectWithFlash(w, r, "/admin/clients", fmt.Sprintf("%d client action(s) succeeded", ok), failure)
 }
 
 // ClientChangePlan updates plan_id for all services of a client.

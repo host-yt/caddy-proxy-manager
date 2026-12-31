@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
@@ -254,5 +255,26 @@ func TestNpmImport_ReportSizeBounded(t *testing.T) {
 		if len(it.Name) > npmMaxReportField+3 || len(it.Detail) > npmMaxReportField+3 {
 			t.Fatalf("report line not clipped: name %d bytes, detail %d bytes", len(it.Name), len(it.Detail))
 		}
+	}
+}
+
+func TestNpmImportMixedFlags(t *testing.T) {
+	var backup npmBackup
+	if err := json.Unmarshal([]byte(`{
+		"proxy_hosts":[{"enabled":true,"ssl_forced":1,"caching_enabled":0}],
+		"redirection_hosts":[{"enabled":false,"preserve_path":1}],
+		"streams":[{"enabled":1,"tcp_forwarding":1,"udp_forwarding":false}],
+		"access_lists":[{"satisfy_any":0}]
+	}`), &backup); err != nil {
+		t.Fatal(err)
+	}
+	ph, rh, stream := backup.ProxyHosts[0], backup.RedirectionHosts[0], backup.Streams[0]
+	if ph.Enabled != 1 || rh.Enabled != 0 || stream.Enabled != 1 ||
+		!bool(ph.SSLForced) || bool(ph.CachingEnabled) || !bool(rh.PreservePath) ||
+		!bool(stream.TCPForwarding) || bool(stream.UDPForwarding) || bool(backup.AccessLists[0].SatisfyAny) {
+		t.Fatalf("unexpected flags: %+v", backup)
+	}
+	if err := json.Unmarshal([]byte(`{"proxy_hosts":[{"enabled":2}]}`), &backup); err == nil {
+		t.Fatal("invalid flag accepted")
 	}
 }

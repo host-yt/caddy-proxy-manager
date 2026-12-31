@@ -315,7 +315,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	d.paginate(d.Total, hostsPageSize)
 
 	pageArgs := append(append([]any{}, args...), d.PageSize, (d.Page-1)*d.PageSize)
-	d.Hosts, err = h.loadHostRows(ctx, db, whereSQL+" ORDER BY r.updated_at DESC LIMIT ? OFFSET ?", pageArgs, seeAll)
+	d.Hosts, err = h.loadHostRows(ctx, db, whereSQL+" ORDER BY r.updated_at DESC, r.id DESC LIMIT ? OFFSET ?", pageArgs, seeAll)
 	if err != nil {
 		h.Logger.Error("hosts list query", "err", err)
 		d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list query'."
@@ -510,6 +510,10 @@ func (h *AdminHandlers) HostsExport(w http.ResponseWriter, r *http.Request) {
 		// filter on effective backend: override or service IP
 		where = append(where, "COALESCE(NULLIF(r.backend_ip_override,''), s.backend_ip) LIKE ?")
 		args = append(args, "%"+backendIP+"%")
+	}
+	if groupID, err := strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 64); err == nil && groupID > 0 {
+		where = append(where, "r.group_id = ?")
+		args = append(args, groupID)
 	}
 	// Scope: a non-super_admin exports only routes of its assigned clients (twin
 	// of the HostsList filter). Without this a scoped admin could CSV-dump every

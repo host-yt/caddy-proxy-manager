@@ -29,22 +29,48 @@ type npmBackup struct {
 	Certificates     []npmCertificate  `json:"certificates"`
 }
 
+// NPM exports can mix JSON booleans and database-style 0/1 flags.
+type npmBool bool
+
+func (b *npmBool) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "true", "1":
+		*b = true
+	case "false", "0", "null":
+		*b = false
+	default:
+		return errors.New("invalid NPM flag")
+	}
+	return nil
+}
+
+type npmEnabled int
+
+func (e *npmEnabled) UnmarshalJSON(raw []byte) error {
+	var enabled npmBool
+	if err := enabled.UnmarshalJSON(raw); err != nil {
+		return err
+	}
+	*e = npmEnabled(b2i(bool(enabled)))
+	return nil
+}
+
 type npmProxyHost struct {
 	DomainNames    []string      `json:"domain_names"`
 	ForwardScheme  string        `json:"forward_scheme"`
 	ForwardHost    string        `json:"forward_host"`
 	ForwardPort    int           `json:"forward_port"`
-	SSLForced      bool          `json:"ssl_forced"`
-	HTTP2Support   bool          `json:"http2_support"`
-	HSTSEnabled    bool          `json:"hsts_enabled"`
-	CachingEnabled bool          `json:"caching_enabled"`
-	BlockExploits  bool          `json:"block_exploits"`
-	AllowWebsocket bool          `json:"allow_websocket_upgrade"`
+	SSLForced      npmBool       `json:"ssl_forced"`
+	HTTP2Support   npmBool       `json:"http2_support"`
+	HSTSEnabled    npmBool       `json:"hsts_enabled"`
+	CachingEnabled npmBool       `json:"caching_enabled"`
+	BlockExploits  npmBool       `json:"block_exploits"`
+	AllowWebsocket npmBool       `json:"allow_websocket_upgrade"`
 	AccessListID   int64         `json:"access_list_id"`
 	CertificateID  json.Number   `json:"certificate_id"`
 	AdvancedConfig string        `json:"advanced_config"`
 	Locations      []npmLocation `json:"locations"`
-	Enabled        int           `json:"enabled"` // 0 or 1 in NPM JSON
+	Enabled        npmEnabled    `json:"enabled"`
 }
 
 type npmLocation struct {
@@ -56,33 +82,33 @@ type npmLocation struct {
 }
 
 type npmRedirectHost struct {
-	DomainNames       []string `json:"domain_names"`
-	ForwardScheme     string   `json:"forward_scheme"` // auto | http | https
-	ForwardDomainName string   `json:"forward_domain_name"`
-	ForwardHTTPCode   int      `json:"forward_http_code"`
-	PreservePath      bool     `json:"preserve_path"`
-	SSLForced         bool     `json:"ssl_forced"`
-	AdvancedConfig    string   `json:"advanced_config"`
-	Enabled           int      `json:"enabled"`
+	DomainNames       []string   `json:"domain_names"`
+	ForwardScheme     string     `json:"forward_scheme"` // auto | http | https
+	ForwardDomainName string     `json:"forward_domain_name"`
+	ForwardHTTPCode   int        `json:"forward_http_code"`
+	PreservePath      npmBool    `json:"preserve_path"`
+	SSLForced         npmBool    `json:"ssl_forced"`
+	AdvancedConfig    string     `json:"advanced_config"`
+	Enabled           npmEnabled `json:"enabled"`
 }
 
 type npmDeadHost struct {
-	DomainNames []string `json:"domain_names"`
-	Enabled     int      `json:"enabled"`
+	DomainNames []string   `json:"domain_names"`
+	Enabled     npmEnabled `json:"enabled"`
 }
 
 type npmStream struct {
-	IncomingPort   int    `json:"incoming_port"`
-	ForwardingHost string `json:"forwarding_host"`
-	ForwardingPort int    `json:"forwarding_port"`
-	TCPForwarding  bool   `json:"tcp_forwarding"`
-	UDPForwarding  bool   `json:"udp_forwarding"`
-	Enabled        int    `json:"enabled"`
+	IncomingPort   int        `json:"incoming_port"`
+	ForwardingHost string     `json:"forwarding_host"`
+	ForwardingPort int        `json:"forwarding_port"`
+	TCPForwarding  npmBool    `json:"tcp_forwarding"`
+	UDPForwarding  npmBool    `json:"udp_forwarding"`
+	Enabled        npmEnabled `json:"enabled"`
 }
 
 type npmAccessList struct {
-	Name       string `json:"name"`
-	SatisfyAny bool   `json:"satisfy_any"`
+	Name       string  `json:"name"`
+	SatisfyAny npmBool `json:"satisfy_any"`
 	Items      []struct {
 		Username string `json:"username"`
 	} `json:"items"`
@@ -376,8 +402,8 @@ func (h *AdminHandlers) importProxyHosts(ctx context.Context, db *sql.DB, result
 				Domain:         domain,
 				UpstreamScheme: scheme,
 				UpstreamPort:   ph.ForwardPort,
-				SSL:            ph.SSLForced,
-				ForceHTTPS:     ph.SSLForced,
+				SSL:            bool(ph.SSLForced),
+				ForceHTTPS:     bool(ph.SSLForced),
 				WebSocket:      true, // safe default; can be toggled later
 				Kind:           "proxy",
 				Tag:            "npm-import",
@@ -463,8 +489,8 @@ func (h *AdminHandlers) importRedirects(ctx context.Context, db *sql.DB, result 
 				Kind:         "redirect",
 				RedirectURL:  dest,
 				RedirectCode: code,
-				SSL:          rh.SSLForced,
-				ForceHTTPS:   rh.SSLForced,
+				SSL:          bool(rh.SSLForced),
+				ForceHTTPS:   bool(rh.SSLForced),
 				Tag:          "npm-import",
 			}
 			if dryRun {
