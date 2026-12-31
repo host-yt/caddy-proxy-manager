@@ -1,8 +1,8 @@
 {{define "hosts_new"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Add host</h1>
-    <p>Point a public domain at a backend, or redirect it elsewhere.</p>
+    <h1 class="t-h1">{{T .Lang "hosts.zone_add"}}</h1>
+    <p>{{T .Lang "hnew.sub"}}</p>
   </div>
 </div>
 <div>
@@ -10,16 +10,16 @@
   <!-- First-run: no eligible nodes yet - guide instead of a dead form. -->
   <div class="r-card r-empty">
     <span class="r-empty-icon">{{icon "server"}}</span>
-    <div><p class="t-h3">No Caddy nodes are ready yet</p><p class="t-small">A host needs at least one approved and enabled Caddy node to serve traffic.</p></div>
+    <div><p class="t-h3">{{T .Lang "hnew.no_nodes"}}</p><p class="t-small">{{T .Lang "hnew.no_nodes_sub"}}</p></div>
     {{if .Confined}}
-    <p class="t-small">Your account has no node to place hosts on. Ask the platform administrator to assign one.</p>
+    <p class="t-small">{{T .Lang "hnew.confined"}}</p>
     {{else}}
     <ol class="ml-5 list-decimal space-y-1 text-left">
-      <li>Add a node under <a href="/admin/nodes" class="underline">Caddy nodes</a> and install the agent on your server</li>
-      <li>Approve and enable the node once it connects</li>
-      <li>Come back here and add your host</li>
+      <li>{{T .Lang "hnew.step_1_a"}} <a href="/admin/nodes" class="underline">{{T .Lang "hnew.step_1_link"}}</a> {{T .Lang "hnew.step_1_b"}}</li>
+      <li>{{T .Lang "hnew.step_2"}}</li>
+      <li>{{T .Lang "hnew.step_3"}}</li>
     </ol>
-    <a href="/admin/nodes" class="r-btn-primary">Go to Caddy nodes</a>
+    <a href="/admin/nodes" class="r-btn-primary">{{T .Lang "hnew.go_nodes"}}</a>
     {{end}}
   </div>
   {{else}}
@@ -27,66 +27,74 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <section class="r-section">
-      <div class="r-section-head"><h2>Domain</h2><p>The address people type.</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "hosts.domain"}}</h2><p>{{T .Lang "hnew.sec_domain_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">Public domain</label>
+        <label class="r-label mb-1.5">{{T .Lang "hnew.public_domain"}}</label>
         <div class="flex flex-wrap gap-2 sm:flex-nowrap">
           <input id="hpg-domain" name="domain" value="{{.Form.Domain}}" required placeholder="app.example.com"
                  class="r-input flex-1">
-          <button type="button" id="hpg-dns-check" class="r-btn-secondary">Check DNS</button>
+          <button type="button" id="hpg-dns-check" class="r-btn-secondary" data-enter-first="{{T .Lang "hnew.enter_first"}}">{{T .Lang "hnew.check_dns"}}</button>
         </div>
         {{if hasPrefix .Form.Domain "."}}<p class="r-help mt-1.5">{{T .Lang "hosts.new_prefix_hint"}}</p>{{end}}
-        <p id="hpg-dns-result" class="t-caption mt-1">DNS A record for this domain must point at the serving node's public IP before Let's Encrypt will issue a cert. Pick a node group below to enable the check.</p>
+        <p id="hpg-dns-result" class="t-caption mt-1"
+           data-dns-checking="{{T .Lang "hnew.dns_checking"}}"
+           data-dns-nxdomain="{{T .Lang "hnew.dns_nxdomain"}}"
+           data-dns-lookup="{{T .Lang "hnew.dns_lookup"}}"
+           data-dns-match="{{T .Lang "hnew.dns_match"}}"
+           data-dns-mismatch="{{T .Lang "hnew.dns_mismatch"}}"
+           data-dns-failed="{{T .Lang "hnew.dns_failed"}}"
+           data-dns-none="{{T .Lang "hnew.dns_none"}}"
+           data-dns-node-ip="{{T .Lang "hnew.dns_node_ip"}}">{{T .Lang "hnew.dns_help"}}</p>
       </div>
 
       <label class="r-toggle">
         <input type="checkbox" name="ssl" value="1" {{if .Form.SSL}}checked{{end}}>
-        <span class="t-body">HTTPS certificate from Let's Encrypt<span class="r-sub">Visitors on HTTP are sent to HTTPS.</span></span>
+        <span class="t-body">{{T .Lang "hnew.ssl"}}<span class="r-sub">{{T .Lang "hnew.ssl_sub"}}</span></span>
       </label>
       </div>
     </section>
 
     <section class="r-section">
-      <div class="r-section-head"><h2>Destination</h2><p>Where Caddy sends the traffic.</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_dest"}}</h2><p>{{T .Lang "hnew.sec_dest_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">Route kind</label>
+        <label class="r-label mb-1.5">{{T .Lang "hnew.kind"}}</label>
         <select id="hpg-kind" name="kind" class="r-select w-full">
-          <option value="proxy" {{if ne .Form.Kind "redirect"}}selected{{end}}>Reverse proxy → backend</option>
-          <option value="redirect" {{if eq .Form.Kind "redirect"}}selected{{end}}>Redirect → URL</option>
+          <option value="proxy" {{if ne .Form.Kind "redirect"}}selected{{end}}>{{T .Lang "hnew.kind_proxy"}}</option>
+          <option value="redirect" {{if eq .Form.Kind "redirect"}}selected{{end}}>{{T .Lang "hnew.kind_redirect"}}</option>
         </select>
       </div>
 
       {{if .ClientTunnels}}
       <div id="hpg-tunnel-field">
-        <label class="r-label mb-1.5">Backend via</label>
+        <label class="r-label mb-1.5">{{T .Lang "hnew.via"}}</label>
         <select name="via_wg_peer_id" id="hpg-via-tunnel" class="r-select w-full">
-          <option value="">Direct IP / hostname (default)</option>
+          <option value="">{{T .Lang "hnew.via_direct"}}</option>
           {{$sel := .Form.ViaWGPeerID}}
           {{range .ClientTunnels}}
-          <option value="{{.ID}}" {{if eq $sel (printf "%d" .ID)}}selected{{end}}>WG tunnel #{{.ID}} · {{.Name}} ({{.AssignedIP}})</option>
+          <option value="{{.ID}}" {{if eq $sel (printf "%d" .ID)}}selected{{end}}>{{T $.Lang "hnew.via_tunnel"}} #{{.ID}} · {{.Name}} ({{.AssignedIP}})</option>
           {{end}}
         </select>
-        <p class="r-help mt-1.5">With tunnel: leave host empty to dial the peer IP, or type an IP/container name. Names resolve via peer-side DNS to the peer - use the HOST-published port.</p>
+        <p class="r-help mt-1.5">{{T .Lang "hnew.via_help"}}</p>
       </div>
       {{end}}
 
       <div id="hpg-proxy-fields" class="grid grid-cols-6 gap-4">
         <div class="col-span-3 sm:col-span-1">
-          <label class="r-label mb-1.5">Scheme</label>
+          <label class="r-label mb-1.5">{{T .Lang "hnew.scheme"}}</label>
           <select name="upstream_scheme" class="r-select w-full">
             <option value="http"  {{if ne .Form.UpstreamScheme "https"}}selected{{end}}>http</option>
             <option value="https" {{if eq .Form.UpstreamScheme "https"}}selected{{end}}>https</option>
           </select>
         </div>
         <div class="col-span-6 sm:col-span-3">
-          <label class="r-label mb-1.5">Backend host (IP or hostname)</label>
-          <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="10.0.0.5 or backend.example.com"
+          <label class="r-label mb-1.5">{{T .Lang "hnew.backend_host"}}</label>
+          <input id="hpg-backend" name="backend_ip" value="{{.Form.BackendIP}}" placeholder="{{T .Lang "hnew.backend_ph"}}"
                  class="r-input w-full">
         </div>
         <div class="col-span-3 sm:col-span-2">
-          <label class="r-label mb-1.5">Port</label>
+          <label class="r-label mb-1.5">{{T .Lang "portal.col.port"}}</label>
           <input id="hpg-port" name="port" value="{{.Form.Port}}" type="number" min="1" max="65535" placeholder="8080"
                  class="r-input w-full">
         </div>
@@ -94,24 +102,24 @@
           <input type="checkbox" name="backend_resolve_node_side" value="1" {{if .Form.ResolveNodeSide}}checked{{end}}>
           <span></span>
           <div class="ml-2">
-            <span class="t-caption font-medium cursor-pointer">Backend is resolved on the node</span>
-            <p class="r-help">Tick only for names nothing but the node can look up (container names, tunnel peers). The panel then cannot verify where this backend points, so the node dials whatever the name gives it. A name the panel cannot resolve is refused unless this is ticked. The panel otherwise resolves the name itself and the node dials the address the panel screened. Requires super_admin.</p>
+            <span class="t-caption font-medium cursor-pointer">{{T .Lang "hnew.resolve_node"}}</span>
+            <p class="r-help">{{T .Lang "hnew.resolve_node_help"}}</p>
           </div>
         </label>
       </div>
 
       <div id="hpg-redirect-fields" class="grid grid-cols-4 gap-3 hidden">
         <div class="col-span-3">
-          <label class="r-label mb-1.5">Destination URL</label>
+          <label class="r-label mb-1.5">{{T .Lang "hnew.redirect_url"}}</label>
           <input id="hpg-redirect-url" name="redirect_url" value="{{.Form.RedirectURL}}" placeholder="https://target.example.com"
                  class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">Code</label>
+          <label class="r-label mb-1.5">{{T .Lang "hnew.code"}}</label>
           <select name="redirect_code" class="r-select w-full">
-            <option value="308" {{if eq .Form.RedirectCode "308"}}selected{{end}}>308 Permanent</option>
-            <option value="301" {{if eq .Form.RedirectCode "301"}}selected{{end}}>301 Permanent (legacy)</option>
-            <option value="307" {{if eq .Form.RedirectCode "307"}}selected{{end}}>307 Temporary</option>
+            <option value="308" {{if eq .Form.RedirectCode "308"}}selected{{end}}>308 {{T .Lang "hnew.perm"}}</option>
+            <option value="301" {{if eq .Form.RedirectCode "301"}}selected{{end}}>301 {{T .Lang "hnew.perm_legacy"}}</option>
+            <option value="307" {{if eq .Form.RedirectCode "307"}}selected{{end}}>307 {{T .Lang "hnew.temp"}}</option>
             <option value="302" {{if eq .Form.RedirectCode "302"}}selected{{end}}>302 Found</option>
           </select>
         </div>
@@ -121,19 +129,23 @@
     </section>
 
     <section class="r-section">
-      <div class="r-section-head"><h2>Placement</h2><p>Which nodes serve this host.</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_place"}}</h2><p>{{T .Lang "hnew.sec_place_sub"}}</p></div>
       <div class="r-card space-y-5">
       <div>
-        <label class="r-label mb-1.5">Node group</label>
+        <label class="r-label mb-1.5">{{T .Lang "nodes.group"}}</label>
         <select id="hpg-node-group" name="node_group_id" required class="r-select w-full">
-          <option value="">-- pick a node group --</option>
+          <option value="">{{T .Lang "hnew.pick_group"}}</option>
           {{range .NodeGroups}}
           <option value="{{.ID}}" data-mode="{{.Mode}}"
                   data-nodes="{{range $i, $n := .Nodes}}{{if $i}}, {{end}}{{$n.Name}}{{if $n.IP}} ({{$n.IP}}){{end}}{{end}}"
-                  {{if eq (printf "%d" .ID) $.Form.NodeGroupID}}selected{{end}}>{{.Name}} - {{.Mode}}, {{len .Nodes}} node{{if gt (len .Nodes) 1}}s{{end}}</option>
+                  {{if eq (printf "%d" .ID) $.Form.NodeGroupID}}selected{{end}}>{{.Name}} - {{.Mode}}, {{T $.Lang "nodes.title"}}: {{len .Nodes}}</option>
           {{end}}
         </select>
-        <p id="hpg-group-hint" class="t-caption mt-1">Placement is decided by the group's mode, not by a single node.</p>
+        <p id="hpg-group-hint" class="t-caption mt-1"
+           data-hint-none="{{T .Lang "hnew.hint_none"}}"
+           data-hint-aa="{{T .Lang "hnew.hint_aa"}}"
+           data-hint-failover="{{T .Lang "hnew.hint_failover"}}"
+           data-hint-default="{{T .Lang "hnew.hint_default"}}">{{T .Lang "hnew.hint_none"}}</p>
       </div>
 
       </div>
@@ -141,44 +153,42 @@
 
     <!-- ADVANCED: collapsed accordion groups, visually subordinate to the core -->
     <section class="r-section">
-      <div class="r-section-head"><h2>Advanced</h2><p>Optional. A new host works without any of these.</p></div>
+      <div class="r-section-head"><h2>{{T .Lang "hnew.sec_adv"}}</h2><p>{{T .Lang "hnew.sec_adv_sub"}}</p></div>
       <div class="r-more-group">
 
       <!-- Protocols / WebSocket -->
       <details class="hpg-adv r-more">
-        <summary>Protocols</summary>
+        <summary>{{T .Lang "hnew.protocols"}}</summary>
         <div class="space-y-1">
           <label id="hpg-ws-row" class="r-check">
             <input type="checkbox" name="websocket" value="1" {{if .Form.WebSocket}}checked{{end}}>
-            WebSocket passthrough
+            {{T .Lang "hnew.ws"}}
           </label>
         </div>
       </details>
 
       <!-- External HTTPS upstream -->
       <details class="hpg-adv r-more">
-        <summary>External HTTPS upstream</summary>
+        <summary>{{T .Lang "hnew.ext_upstream"}}</summary>
         <div class="space-y-4">
           <div class="space-y-4">
             <label class="r-check font-medium">
               <input type="checkbox" name="upstream_external" value="1" {{if .Form.External}}checked{{end}}>
-              External HTTPS upstream (proxy to an allowlisted public API)
+              {{T .Lang "hnew.ext_upstream_check"}}
             </label>
             <p class="r-help">
-              Forwards <code>https://&lt;this domain&gt;/&lt;path&gt;</code> to the external origin over TLS
-              (correct SNI + Host) from this node's egress IP. The host must be in
-              <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>; a one-time bearer is generated on save and callers
-              must send <code>Authorization: Bearer ...</code>. When ticked, the Backend host/port above are ignored.
+              {{T .Lang "hnew.ext_help_1"}} <code>https://&lt;this domain&gt;/&lt;path&gt;</code> {{T .Lang "hnew.ext_help_2"}}
+              <code>EXTERNAL_UPSTREAM_ALLOWLIST</code>{{T .Lang "hnew.ext_help_3"}} <code>Authorization: Bearer ...</code>{{T .Lang "hnew.ext_help_4"}}
             </p>
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="r-label mb-1.5">External host (FQDN)</label>
+                <label class="r-label mb-1.5">{{T .Lang "hnew.ext_host"}}</label>
                 <input name="external_host" value="{{.Form.ExternalHost}}" placeholder="adm.tools"
                        class="r-input w-full">
               </div>
               <div>
-                <label class="r-label mb-1.5">Host / SNI override (optional)</label>
-                <input name="upstream_host_header" value="{{.Form.UpstreamHostHeader}}" placeholder="defaults to external host"
+                <label class="r-label mb-1.5">{{T .Lang "hnew.sni"}}</label>
+                <input name="upstream_host_header" value="{{.Form.UpstreamHostHeader}}" placeholder="{{T .Lang "hnew.sni_ph"}}"
                        class="r-input w-full">
               </div>
             </div>
@@ -188,13 +198,13 @@
 
       <!-- Wildcard cert (DNS-01) -->
       <details class="hpg-adv r-more">
-        <summary>Wildcard cert (DNS-01)</summary>
+        <summary>{{T .Lang "hnew.wildcard"}}</summary>
         <div class="flex flex-wrap items-center gap-3">
           <label class="r-check">
             <input type="checkbox" name="wildcard_enabled" value="1" {{if .Form.WildcardEnabled}}checked{{end}}>
-            Wildcard cert (DNS-01)
+            {{T .Lang "hnew.wildcard"}}
           </label>
-          <input name="wildcard_zone" value="{{.Form.WildcardZone}}" placeholder="zone e.g. customer.com" class="r-input">
+          <input name="wildcard_zone" value="{{.Form.WildcardZone}}" placeholder="{{T .Lang "hnew.wildcard_ph"}}" class="r-input">
         </div>
       </details>
 
@@ -202,20 +212,20 @@
       <!-- Client certificates (mTLS). Only rendered when at least one active
            CA exists - otherwise the control could never be honoured. -->
       <details class="hpg-adv r-more" {{if .Form.RequireClientCert}}open{{end}}>
-        <summary>Client certificates (mTLS)</summary>
+        <summary>{{T .Lang "hnew.mtls"}}</summary>
         <div class="space-y-4">
-          <div class="r-callout r-callout-warning">{{icon "alert"}}<span><strong>Client certificates require SSL.</strong> The check happens during the TLS handshake, so leave SSL enabled above - the host is refused otherwise.</span></div>
+          <div class="r-callout r-callout-warning">{{icon "alert"}}<span><strong>{{T .Lang "hnew.mtls_warn_b"}}</strong> {{T .Lang "hnew.mtls_warn"}}</span></div>
           <label class="r-check">
             <input type="checkbox" name="require_client_cert" value="1" {{if .Form.RequireClientCert}}checked{{end}}>
-            Require a client certificate (mutual TLS)
+            {{T .Lang "hnew.mtls_require"}}
           </label>
           <div>
-            <label class="r-label mb-1.5">Trust anchor (CA)</label>
+            <label class="r-label mb-1.5">{{T .Lang "hnew.mtls_ca"}}</label>
             <select name="mtls_ca_id" class="r-select w-full cursor-pointer">
-              <option value="0">- select a CA -</option>
+              <option value="0">{{T .Lang "hnew.mtls_ca_none"}}</option>
               {{range .MTLSCAs}}<option value="{{.ID}}" {{if eq .ID $.Form.MTLSCAID}}selected{{end}}>{{.Label}}</option>{{end}}
             </select>
-            <p class="r-help mt-1.5">Enforced from the first push, so the host is never briefly reachable without a client cert. A CA is mandatory when the box is ticked. Per-path role rules are set on the host's edit page.</p>
+            <p class="r-help mt-1.5">{{T .Lang "hnew.mtls_help"}}</p>
           </div>
         </div>
       </details>
@@ -223,21 +233,21 @@
 
       <!-- Routing metadata -->
       <details class="hpg-adv r-more">
-        <summary>Tag / group</summary>
+        <summary>{{T .Lang "hnew.tag_group"}}</summary>
         <div class="space-y-4">
           <div>
-            <label class="r-label mb-1.5">Tag (optional)</label>
+            <label class="r-label mb-1.5">{{T .Lang "hnew.tag_opt"}}</label>
             <input name="tag" value="{{.Form.Tag}}" placeholder="saas-customer-1" maxlength="64" class="r-input w-full">
           </div>
           <div>
-            <label class="r-label mb-1.5">Host group (label)</label>
+            <label class="r-label mb-1.5">{{T .Lang "hnew.host_group"}}</label>
             <select name="group_id" class="r-select w-full cursor-pointer">
-              <option value="0">- none -</option>
+              <option value="0">{{T .Lang "hnew.none"}}</option>
               {{range .Groups}}
               <option value="{{.ID}}">{{.Name}}</option>
               {{end}}
             </select>
-            <p class="r-help mt-1.5">Organizational label for filtering the hosts list. Does not affect routing or node placement.</p>
+            <p class="r-help mt-1.5">{{T .Lang "hnew.group_help"}}</p>
           </div>
         </div>
       </details>
@@ -245,7 +255,7 @@
       {{if .CFViews}}
       <!-- Custom fields -->
       <details class="hpg-adv r-more">
-        <summary>Custom fields</summary>
+        <summary>{{T .Lang "hnew.custom_fields"}}</summary>
         <div class="space-y-4">
           {{range .CFViews}}
           {{$cfv := .Value}}
@@ -258,7 +268,7 @@
             </label>
             {{else if eq .Def.Type "select"}}
             <select name="cf_{{.Def.Key}}" class="r-select w-full cursor-pointer">
-              <option value="">- select -</option>
+              <option value="">{{T $.Lang "hnew.select_dash"}}</option>
               {{range .Def.Options}}<option value="{{.}}" {{if eq . $cfv}}selected{{end}}>{{.}}</option>{{end}}
             </select>
             {{else if eq .Def.Type "number"}}
@@ -275,8 +285,8 @@
     </section>
 
     <div class="flex justify-end gap-2">
-      <a href="/admin/hosts" class="r-btn-secondary">Cancel</a>
-      <button class="r-btn-primary cursor-pointer">Add host</button>
+      <a href="/admin/hosts" class="r-btn-secondary">{{T .Lang "common.cancel"}}</a>
+      <button class="r-btn-primary cursor-pointer">{{T .Lang "hosts.zone_add"}}</button>
     </div>
   </form>
   <script nonce="{{.CSPNonce}}">
@@ -308,20 +318,21 @@
     // so picking a group never reads as picking a single node.
     var grpEl   = document.getElementById('hpg-node-group');
     var grpHint = document.getElementById('hpg-group-hint');
+    var HM = grpHint ? grpHint.dataset : {};
     function syncGroupHint(){
       if (!grpEl || !grpHint) return;
       var opt = grpEl.options[grpEl.selectedIndex];
-      if (!opt || !opt.value) { grpHint.textContent = 'Placement is decided by the group’s mode, not by a single node.'; return; }
+      if (!opt || !opt.value) { grpHint.textContent = HM.hintNone; return; }
       var nodes = opt.getAttribute('data-nodes') || '';
       switch (opt.getAttribute('data-mode')) {
         case 'active_active':
-          grpHint.textContent = 'Served by ALL nodes in this group: ' + nodes + '. Point the domain’s DNS at every node IP (or use DNS load balancing).';
+          grpHint.textContent = HM.hintAa.replace('{nodes}', nodes);
           break;
         case 'failover':
-          grpHint.textContent = 'Primary + warm standby picked by priority from: ' + nodes + '.';
+          grpHint.textContent = HM.hintFailover.replace('{nodes}', nodes);
           break;
         default:
-          grpHint.textContent = 'One node is auto-picked by current load from: ' + nodes + '.';
+          grpHint.textContent = HM.hintDefault.replace('{nodes}', nodes);
       }
     }
 
@@ -332,6 +343,7 @@
     var domEl  = document.getElementById('hpg-domain');
     var out    = document.getElementById('hpg-dns-result');
     var btn    = document.getElementById('hpg-dns-check');
+    var M = out ? out.dataset : {};
     var seq = 0, timer = null;
     function setPill(cls, text){ if (out){ out.textContent = text; out.className = 'r-help mt-1.5 ' + cls; } }
     // A leading dot means the subdomain was not typed yet.
@@ -341,25 +353,25 @@
       var ready = !!(domainReady() && (grpEl && grpEl.value));
       btn.disabled = !ready;
       btn.classList.toggle('opacity-50', !ready);
-      btn.title = ready ? '' : 'Enter a domain and pick a node group first';
+      btn.title = ready ? '' : btn.dataset.enterFirst;
     }
     function runDnsCheck(){
       var dom = (domEl && domEl.value || '').trim();
       var grp = grpEl ? grpEl.value : '';
       if (!domainReady() || !grp) return;
       var my = ++seq;
-      setPill('', 'checking DNS...');
+      setPill('', M.dnsChecking);
       fetch('/admin/hosts/check-dns?domain='+encodeURIComponent(dom)+'&group_id='+grp)
         .then(function(r){ return r.json(); })
         .then(function(j){
           if (my !== seq) return; // a newer check superseded this one
           if (j.error){
             var nx = /no such host|not found|nxdomain/i.test(j.error);
-            setPill('text-danger', nx ? 'x does not resolve (NXDOMAIN)' : ('x lookup error: '+j.error));
+            setPill('text-danger', nx ? M.dnsNxdomain : (M.dnsLookup + ' ' + j.error));
             return;
           }
-          var got = (j.resolved && j.resolved.length) ? j.resolved.join(', ') : '(none)';
-          var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || 'node IP');
+          var got = (j.resolved && j.resolved.length) ? j.resolved.join(', ') : M.dnsNone;
+          var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || M.dnsNodeIp);
           if (j.proxied){
             setPill(j.cf_trusted ? 'text-success' : 'text-warning', cfText.badge+'. '+cfText.ssl+(j.cf_trusted ? '' : ' '+cfText.off+' '));
             if (!j.cf_trusted && out && {{not .Confined}}){
@@ -368,10 +380,10 @@
               out.appendChild(a);
             }
           }
-          else if (j.match) setPill('text-success', 'resolves to a group node ('+got+')');
-          else         setPill('text-warning', 'mismatch: '+got+' != '+want);
+          else if (j.match) setPill('text-success', M.dnsMatch + ' ('+got+')');
+          else         setPill('text-warning', M.dnsMismatch + ' '+got+' != '+want);
         })
-        .catch(function(){ if (my === seq) setPill('text-danger', 'x lookup failed'); });
+        .catch(function(){ if (my === seq) setPill('text-danger', M.dnsFailed); });
     }
     function schedule(){ clearTimeout(timer); timer = setTimeout(runDnsCheck, 250); }
     if (domEl)  domEl.addEventListener('blur', runDnsCheck);

@@ -164,7 +164,7 @@
     <div class="space-y-5">
       <form method="POST" action="/admin/hosts/groups" class="flex flex-wrap items-end gap-3">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <div class="r-field min-w-[160px] flex-1"><label for="hg-name">{{T $lang "hosts.group_new"}}</label><input id="hg-name" name="name" required maxlength="128" placeholder="Production" class="r-input"></div>
+        <div class="r-field min-w-[160px] flex-1"><label for="hg-name">{{T $lang "hosts.group_new"}}</label><input id="hg-name" name="name" required maxlength="128" placeholder="{{T $lang "hosts.ph_group"}}" class="r-input"></div>
         <div class="r-field"><label for="hg-color">{{T $lang "hosts.colour"}}</label><input id="hg-color" type="color" name="color" value="#6366f1" class="h-9 w-12 cursor-pointer rounded-lg bg-transparent"></div>
         <button type="submit" class="r-btn-primary">{{T $lang "hosts.group_add"}}</button>
       </form>
@@ -356,10 +356,10 @@
           <td class="r-cell-main">
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
               <a href="/admin/hosts/{{.RouteID}}/edit" class="font-medium hover:underline">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</a>
-              {{if eq .Kind "redirect"}}<span class="r-tag">redirect</span>{{else if .External}}<span class="r-tag">external</span>{{end}}
-              {{if .SSOProviderURL}}<span class="r-tag" title="SSO protected">SSO</span>{{end}}
-              {{if .RequireClientCert}}{{if .MTLSCAActive}}<span class="r-tag" title="mTLS: {{.MTLSCAName}}">mTLS</span>{{else}}<span class="r-tag is-warning" title="mTLS requires CA: {{.MTLSCAName}} (inactive)">mTLS!</span>{{end}}{{else if .MTLSCAName}}<span class="r-tag" title="CA configured, not enforced">mTLS-off</span>{{end}}
-              {{if eq .GeoMode "allow"}}<span class="r-tag" title="Geo: allow-list active">geo&#8203;✓</span>{{end}}{{if eq .GeoMode "deny"}}<span class="r-tag" title="Geo: deny-list active">geo&#8203;✗</span>{{end}}
+              {{if eq .Kind "redirect"}}<span class="r-tag">{{T $.Lang "hosts.t_redirect"}}</span>{{else if .External}}<span class="r-tag">{{T $.Lang "hosts.t_external"}}</span>{{end}}
+              {{if .SSOProviderURL}}<span class="r-tag" title="{{T $.Lang "hosts.t_sso"}}">SSO</span>{{end}}
+              {{if .RequireClientCert}}{{if .MTLSCAActive}}<span class="r-tag" title="mTLS: {{.MTLSCAName}}">mTLS</span>{{else}}<span class="r-tag is-warning" title="{{T $.Lang "hosts.mtls_need_ca"}}: {{.MTLSCAName}} ({{T $.Lang "hosts.c_inactive"}})">mTLS!</span>{{end}}{{else if .MTLSCAName}}<span class="r-tag" title="{{T $.Lang "hosts.mtls_not_enforced"}}">mTLS-off</span>{{end}}
+              {{if eq .GeoMode "allow"}}<span class="r-tag" title="{{T $.Lang "hosts.geo_allow"}}">geo&#8203;✓</span>{{end}}{{if eq .GeoMode "deny"}}<span class="r-tag" title="{{T $.Lang "hosts.geo_deny"}}">geo&#8203;✗</span>{{end}}
               {{if .Tag}}<a href="/admin/hosts?tag={{.Tag}}{{if $.Flat}}&amp;view=flat{{end}}" class="r-tag">{{.Tag}}</a>{{end}}
               {{if .GroupName}}<a href="/admin/hosts?group_id={{.GroupID.Int64}}{{if $.Flat}}&amp;view=flat{{end}}" class="r-tag"><span class="h-2 w-2 flex-none rounded-full" style="background:{{.GroupColor}}"></span>{{.GroupName}}</a>{{end}}
             </div>
@@ -374,10 +374,10 @@
                 <dt>{{T $.Lang "hosts.d_health"}}</dt>
                 <dd>{{.Health}}{{if .MaintenanceMode}} · {{T $.Lang "hosts.s_maintenance"}}{{end}}{{if .LastError}}<span class="r-sub" style="color:rgb(var(--danger))">{{.LastError}}</span>{{end}}</dd>
                 <dt>{{T $.Lang "hosts.d_config"}}</dt>
-                <dd>{{if eq .CompileStatus "ok"}}{{if eq .ApplyState "applied"}}published {{.ApplyOK}}/{{.ApplyTotal}}{{else if eq .ApplyState "failed"}}push failed {{.ApplyOK}}/{{.ApplyTotal}}{{else if eq .ApplyState "pending"}}pending {{.ApplyOK}}/{{.ApplyTotal}}{{else if eq .ApplyState "unknown"}}unconfirmed {{.ApplyOK}}/{{.ApplyTotal}}{{else}}compiled<span class="r-sub">Compiled, but no enabled node serves this route</span>{{end}}{{if .ApplyDetails}}<span class="r-sub whitespace-pre-line">{{.ApplyDetails}}</span>{{end}}
-                  {{else if eq .CompileStatus "quarantined"}}quarantined{{else if eq .CompileStatus "denied"}}rejected{{else if eq .CompileStatus "target_rejected"}}target rejected{{else if eq .CompileStatus "not_emitted"}}not emitted{{else}}unchecked<span class="r-sub">Never compiled since upgrade</span>{{end}}{{if .CompileReason}}<span class="r-sub">{{.CompileReason}}</span>{{end}}</dd>
+                <dd>{{if eq .CompileStatus "ok"}}{{if eq .ApplyState "applied"}}{{T $.Lang "hosts.c_published"}} {{.ApplyOK}}/{{.ApplyTotal}}{{else if eq .ApplyState "failed"}}{{T $.Lang "hosts.c_push_failed"}} {{.ApplyOK}}/{{.ApplyTotal}}{{else if eq .ApplyState "pending"}}{{T $.Lang "hosts.c_pending"}} {{.ApplyOK}}/{{.ApplyTotal}}{{else if eq .ApplyState "unknown"}}{{T $.Lang "hosts.c_unconfirmed"}} {{.ApplyOK}}/{{.ApplyTotal}}{{else}}{{T $.Lang "hosts.c_compiled"}}<span class="r-sub">{{T $.Lang "hosts.c_no_node"}}</span>{{end}}{{if .ApplyDetails}}<span class="r-sub whitespace-pre-line">{{.ApplyDetails}}</span>{{end}}
+                  {{else if eq .CompileStatus "quarantined"}}{{T $.Lang "hosts.c_quarantined"}}{{else if eq .CompileStatus "denied"}}{{T $.Lang "hosts.c_rejected"}}{{else if eq .CompileStatus "target_rejected"}}{{T $.Lang "hosts.c_target_rejected"}}{{else if eq .CompileStatus "not_emitted"}}{{T $.Lang "hosts.c_not_emitted"}}{{else}}{{T $.Lang "hosts.c_unchecked"}}<span class="r-sub">{{T $.Lang "hosts.c_never"}}</span>{{end}}{{if .CompileReason}}<span class="r-sub">{{.CompileReason}}</span>{{end}}</dd>
                 <dt>{{T $.Lang "hosts.d_cert"}}</dt>
-                <dd>{{if eq .CertStatus "active"}}active{{else if eq .CertStatus "pending"}}pending{{else}}off{{end}}{{if ge .CertDaysLeft 0}} · exp {{.CertDaysLeft}}d{{end}}{{if .IssuedAt}}<span class="r-sub">{{T $.Lang "hosts.d_issued"}} {{.IssuedAt}}</span>{{end}}</dd>
+                <dd>{{if eq .CertStatus "active"}}{{T $.Lang "hosts.c_active"}}{{else if eq .CertStatus "pending"}}{{T $.Lang "hosts.c_pending"}}{{else}}{{T $.Lang "hosts.c_off"}}{{end}}{{if ge .CertDaysLeft 0}} · {{T $.Lang "hosts.c_exp"}} {{.CertDaysLeft}}d{{end}}{{if .IssuedAt}}<span class="r-sub">{{T $.Lang "hosts.d_issued"}} {{.IssuedAt}}</span>{{end}}</dd>
                 <dt>{{T $.Lang "hosts.node"}}</dt>
                 <dd>{{.NodeName}}<span class="r-sub">{{.NodeHostname}}</span></dd>
               </dl>
@@ -405,7 +405,7 @@
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                 {{T $.Lang "hosts.open_site"}}
               </a>
-              <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" class="contents" title="Re-run DNS check + re-push to Caddy">
+              <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" class="contents" title="{{T $.Lang "hosts.retry_title"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button type="submit" class="hpg-act-item" role="menuitem">
                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.85"/></svg>
@@ -431,7 +431,7 @@
                   {{if .MaintenanceMode}}{{T $.Lang "hosts.b_maintenance_off"}}{{else}}{{T $.Lang "hosts.b_maintenance_on"}}{{end}}
                 </button>
               </form>
-              <form method="POST" action="/admin/hosts/{{.RouteID}}/clone" class="contents" data-confirm="Clone this route? It will be created as inactive.">
+              <form method="POST" action="/admin/hosts/{{.RouteID}}/clone" class="contents" data-confirm="{{T $.Lang "hosts.clone_confirm"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button type="submit" class="hpg-act-item" role="menuitem">
                   <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" width="14" height="14" aria-hidden="true">
