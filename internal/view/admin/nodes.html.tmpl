@@ -284,7 +284,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
           </tr>
           {{if .TunnelEnabled}}
           <tr data-filter-with="node-row-{{.ID}}" style="background:rgb(var(--surface-2)/0.4)">
-            <td colspan="11" class="px-4 pb-2 pt-1">
+            <td colspan="12" class="px-4 pb-2 pt-1">
               <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="font-medium t-caption">WG tunnel:</span>
                 {{if .TunnelMTU.Valid}}
@@ -335,7 +335,7 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
           </tr>
           {{end}}
           {{else}}
-          <tr><td colspan="11" class="px-4 py-8 text-center t-caption">No nodes yet.</td></tr>
+          <tr><td colspan="12" class="px-4 py-8 text-center t-caption">No nodes yet.</td></tr>
           {{end}}
         </tbody>
       </table>
