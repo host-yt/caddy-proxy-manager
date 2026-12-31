@@ -719,7 +719,7 @@ func buildNodeConfig(routes []Route, s NodeSettings) map[string]any {
 						"output":         "file",
 						"filename":       AccessLogFilePath,
 						"roll":           true,
-						"roll_compress":  false,
+						"roll_gzip":      false,
 						"roll_size_mb":   20,
 						"roll_keep":      3,
 						"roll_keep_days": 7,

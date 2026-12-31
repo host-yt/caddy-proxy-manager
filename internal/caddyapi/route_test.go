@@ -768,7 +768,7 @@ func TestBuildNodeConfigKeepsAccessLogRotationsUncompressed(t *testing.T) {
 	cfg := BuildNodeConfig(nil, NodeSettings{AccessLogURL: "https://panel.example/internal/access-log"})
 	logs := cfg["logging"].(map[string]any)["logs"].(map[string]any)
 	writer := logs["hpg_access"].(map[string]any)["writer"].(map[string]any)
-	if writer["roll"] != true || writer["roll_compress"] != false {
+	if writer["roll"] != true || writer["roll_gzip"] != false {
 		t.Fatalf("expected uncompressed access log rotations, got %v", writer)
 	}
 }
