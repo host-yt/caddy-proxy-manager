@@ -1,91 +1,86 @@
 {{define "api_keys"}}
-<div class="space-y-4">
-  <p class="text-sm text-muted">API tokens authenticate programmatic access to your account. Use them with the customer REST API; the panel never asks for them in the browser flow.</p>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">API tokens</h1>
+    <p>API tokens authenticate programmatic access to your account. Use them with the customer REST API; the panel never asks for them in the browser flow.</p>
+  </div>
+</div>
+<div class="r-stack">
 
   {{if .NewPlain}}
-  <section class="r-card" style="background:rgb(var(--accent-weak)/.15);border-color:rgb(var(--accent)/.3)">
-    <h3 class="font-semibold mb-1" style="color:rgb(var(--accent))">Save this token now - it will not be shown again</h3>
-    <code class="block p-3 rounded-md font-mono text-xs break-all r-card" style="border-color:rgb(var(--accent)/.3)">{{.NewPlain}}</code>
-    <p class="text-xs text-muted mt-2">Send it as <code>Authorization: Bearer &lt;token&gt;</code> on customer endpoints.</p>
+  <section class="r-card space-y-3">
+    <div class="r-callout r-callout-warning">{{icon "alert"}}<strong>Save this token now - it will not be shown again</strong></div>
+    <code class="block break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewPlain}}</code>
+    <p class="t-caption">Send it as <code>Authorization: Bearer &lt;token&gt;</code> on customer endpoints.</p>
   </section>
   {{end}}
 
+  <section class="r-table-card">
   {{if gt (len .Keys) 1}}
-  <div class="hpg-toolbar">
-    <label for="key-filter" class="sr-only">{{T .Lang "portal.keys.filter"}}</label>
-    <input type="search" id="key-filter" data-filter-rows="#key-rows" data-filter-count="#key-filter-count" placeholder="{{T .Lang "portal.keys.filter"}}" autocomplete="off" class="r-input">
-    <span class="hpg-toolbar-end text-xs tabular-nums" style="color:rgb(var(--muted))">{{T .Lang "portal.shown"}} <span id="key-filter-count">{{len .Keys}}/{{len .Keys}}</span></span>
+  <div class="r-toolbar">
+    <label class="r-search">
+      <span class="sr-only">{{T .Lang "portal.keys.filter"}}</span>
+      {{icon "search"}}
+      <input type="search" id="key-filter" data-filter-rows="#key-rows" data-filter-count="#key-filter-count" placeholder="{{T .Lang "portal.keys.filter"}}" autocomplete="off" class="r-input">
+    </label>
+    <span class="r-toolbar-end t-caption tnum">{{T .Lang "portal.shown"}} <span id="key-filter-count">{{len .Keys}}/{{len .Keys}}</span></span>
   </div>
   {{end}}
-
-  <section class="r-card p-0 overflow-hidden">
-    <div class="overflow-x-auto"><table class="r-table w-full text-sm">
+    <div class="overflow-x-auto"><table class="r-table r-table-stack">
       <thead>
-        <tr><th>Name</th><th>Scopes</th><th>Prefix</th><th>Created</th><th>Expires</th><th>Last used</th><th>Last IP</th><th>Requests</th><th></th></tr>
+        <tr><th>Name</th><th>Scopes</th><th>Prefix</th><th>Created</th><th>Expires</th><th>Last used</th><th>Last IP</th><th class="num">Requests</th><th><span class="sr-only">Actions</span></th></tr>
       </thead>
       <tbody id="key-rows">
       {{range .Keys}}
         <tr data-filter-text="{{.Name}} {{.Prefix}} {{.Scopes}} {{.LastUsedIP}}{{if .Revoked}} revoked{{end}}">
-          <td class="font-medium text-text">{{.Name}}{{if .Revoked}} <span class="r-pill r-pill-danger text-xs">(revoked)</span>{{end}}</td>
-          <td>
+          <td class="r-cell-main"><span class="break-all font-medium">{{.Name}}</span>{{if .Revoked}} <span class="r-pill r-pill-dot r-pill-neutral">revoked</span>{{end}}</td>
+          <td data-label="Scopes"><span class="flex flex-wrap gap-1">
             {{range splitStr .Scopes ","}}{{$s := trimStr .}}
-            {{if eq $s "client:read"}}<span class="r-pill r-pill-info mr-1">read</span>
-            {{else if eq $s "client:write"}}<span class="r-pill r-pill-warning mr-1">write</span>
-            {{else if $s}}<span class="r-pill r-pill-neutral mr-1">{{$s}}</span>
+            {{if eq $s "client:read"}}<span class="r-tag">read</span>
+            {{else if eq $s "client:write"}}<span class="r-tag is-warning">write</span>
+            {{else if $s}}<span class="r-tag">{{$s}}</span>
             {{end}}{{end}}
-          </td>
-          <td class="font-mono text-xs text-muted">{{.Prefix}}…</td>
-          <td class="text-xs text-muted">{{.CreatedAt}}</td>
-          <td class="text-xs text-muted">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}never{{end}}</td>
-          <td class="text-xs text-muted">{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}-{{end}}</td>
-          <td class="text-xs text-muted font-mono">{{if .LastUsedIP}}{{.LastUsedIP}}{{else}}-{{end}}</td>
-          <td class="text-xs text-muted">{{.UseCount}}</td>
-          <td class="text-right">
+          </span></td>
+          <td class="font-mono t-caption" data-label="Prefix">{{.Prefix}}…</td>
+          <td class="t-caption" data-label="Created">{{.CreatedAt}}</td>
+          <td class="t-caption" data-label="Expires">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}never{{end}}</td>
+          <td class="t-caption" data-label="Last used">{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}-{{end}}</td>
+          <td class="t-caption font-mono" data-label="Last IP">{{if .LastUsedIP}}{{.LastUsedIP}}{{else}}-{{end}}</td>
+          <td class="num t-caption" data-label="Requests">{{.UseCount}}</td>
+          <td class="r-cell-end">
             {{if not .Revoked}}
             <form method="POST" action="/app/api-keys/{{.ID}}/revoke" data-confirm="Revoke {{.Name}}?">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-              <button class="r-btn-ghost text-xs" style="color:rgb(var(--danger,239 68 68))">revoke</button>
+              <button class="r-btn-danger r-btn-sm">revoke</button>
             </form>
             {{end}}
           </td>
         </tr>
       {{else}}
-        <tr><td colspan="9" class="r-empty px-4 py-6 text-center text-muted">No tokens yet.</td></tr>
+        <tr><td colspan="9" class="r-cell-full"><div class="r-empty"><span class="r-empty-icon">{{icon "key"}}</span><p class="t-small">No tokens yet.</p></div></td></tr>
       {{end}}
       </tbody>
     </table></div>
   </section>
 
-  <section class="r-card">
-    <h3 class="font-semibold text-text mb-3">New token</h3>
-    <form method="POST" action="/app/api-keys" class="space-y-3 text-sm">
+  <section class="r-section">
+    <div class="r-section-head"><h2>New token</h2></div>
+    <form method="POST" action="/app/api-keys" class="r-card space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div class="sm:col-span-2">
-          <label for="key-name" class="block text-xs text-muted mb-1">Name (e.g. "ci-deploy", "monitoring")</label>
-          <input id="key-name" name="name" required class="r-input w-full">
-        </div>
-        <div>
-          <label for="key-expires" class="block text-xs text-muted mb-1">Expires in (days, 0 = never)</label>
-          <input id="key-expires" name="expires_days" type="number" min="0" max="3650" value="365" class="r-input w-full">
-        </div>
-        <fieldset>
-          <legend class="block text-xs text-muted mb-2">Scopes</legend>
-          <div class="space-y-1">
-            <label class="flex items-center gap-2 cursor-pointer text-xs text-text">
-              <input type="checkbox" name="scope_client_read" value="1" checked class="rounded border-slate-300 dark:border-zinc-600 text-[rgb(var(--accent))] focus:ring-[rgb(var(--accent))]">
-              client:read
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer text-xs text-text">
-              <input type="checkbox" name="scope_client_write" value="1" checked class="rounded border-slate-300 dark:border-zinc-600 text-[rgb(var(--accent))] focus:ring-[rgb(var(--accent))]">
-              client:write
-            </label>
-          </div>
-        </fieldset>
+      <div class="r-field">
+        <label for="key-name">Name (e.g. "ci-deploy", "monitoring")</label>
+        <input id="key-name" name="name" required class="r-input w-full">
       </div>
-      <div>
-        <button class="r-btn-primary">Create token</button>
+      <div class="r-field">
+        <label for="key-expires">Expires in (days, 0 = never)</label>
+        <input id="key-expires" name="expires_days" type="number" min="0" max="3650" value="365" class="r-input w-full">
       </div>
+      <fieldset class="space-y-2">
+        <legend class="r-label mb-1.5">Scopes</legend>
+        <label class="r-check"><input type="checkbox" name="scope_client_read" value="1" checked> <span>client:read</span></label>
+        <label class="r-check"><input type="checkbox" name="scope_client_write" value="1" checked> <span>client:write</span></label>
+      </fieldset>
+      <button class="r-btn-primary">Create token</button>
     </form>
   </section>
 </div>

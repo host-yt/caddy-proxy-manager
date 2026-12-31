@@ -1,136 +1,124 @@
 {{define "routes_list"}}
-<div class="space-y-4">
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-    <div>
-      <p class="t-eyebrow">Domain mappings</p>
-      <h2 class="text-lg font-semibold" style="color:rgb(var(--text))">Public routes</h2>
-      <p class="mt-1 text-sm" style="color:rgb(var(--muted))">Track domain, path, service target, and DNS/SSL state in one place.</p>
-    </div>
-    <div class="flex items-center gap-3">
-      <a href="/app/routes/export.csv"
-         class="inline-flex items-center gap-1 text-xs transition-colors"
-         style="color:rgb(var(--muted))"
-         download>
-        <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3v10m0 0-3-3m3 3 3-3M4 16h12"/></svg>
-        Export CSV
-      </a>
-      <a href="/app/routes/new" class="r-btn-primary">New route</a>
-    </div>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">Public routes</h1>
+    <p>Track domain, path, service target, and DNS/SSL state in one place.</p>
   </div>
+  <div class="r-page-actions">
+    <a href="/app/routes/export.csv" class="r-btn-secondary" download>{{icon "download"}}Export CSV</a>
+    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}New route</a>
+  </div>
+</div>
 
-  <form method="GET" action="/app/routes" data-live="#routes-region" class="hpg-toolbar">
-    <label for="routes-q" class="sr-only">{{T .Lang "portal.routes.search"}}</label>
-    <input type="search" id="routes-q" name="q" value="{{.Q}}" placeholder="{{T .Lang "portal.routes.search"}}" autocomplete="off" class="r-input">
-    <noscript><button type="submit" class="r-btn-primary">{{T .Lang "portal.search"}}</button></noscript>
-  </form>
-
-  <div id="routes-region" class="space-y-4">
-  {{if .Routes}}
-  <p class="text-xs tabular-nums" style="color:rgb(var(--muted))">{{T .Lang "portal.routes.count"}} {{len .Routes}}</p>
-  {{end}}
-
+<div class="r-stack">
   {{if .HasSuspendedService}}
-  <div class="flex items-start gap-2 p-3 rounded-lg border" style="background:rgb(var(--accent-weak)/.15);border-color:rgb(var(--border))">
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 flex-shrink-0 mt-0.5 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-      <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-    </svg>
-    <p class="text-xs font-semibold text-amber-700 dark:text-amber-300">Some services are suspended - routes may be offline until the suspension is lifted.</p>
+  <div class="r-callout r-callout-warning">
+    {{icon "alert"}}
+    <span>Some services are suspended - routes may be offline until the suspension is lifted.</span>
   </div>
   {{end}}
 
-  <section class="r-card !p-0 overflow-hidden">
+  <section class="r-table-card">
+    <form method="GET" action="/app/routes" data-live="#routes-region" class="r-toolbar" role="search">
+      <label class="r-search">
+        <span class="sr-only">{{T .Lang "portal.routes.search"}}</span>
+        {{icon "search"}}
+        <input type="search" id="routes-q" name="q" value="{{.Q}}" placeholder="{{T .Lang "portal.routes.search"}}" autocomplete="off" class="r-input">
+      </label>
+      <noscript><button type="submit" class="r-btn-primary">{{T .Lang "portal.search"}}</button></noscript>
+    </form>
+
+    <div id="routes-region">
     <div class="overflow-x-auto">
-      <table class="r-table w-full text-sm">
-        <thead class="t-eyebrow text-left" style="background:rgb(var(--surface-raised,var(--surface)))">
+      <table class="r-table r-table-stack">
+        <thead>
           <tr>
-            <th class="px-4 py-3">Route</th>
-            <th class="px-4 py-3">Target</th>
-            <th class="px-4 py-3">Service</th>
-            <th class="px-4 py-3">DNS / SSL</th>
-            <th class="px-4 py-3 text-right">Actions</th>
+            <th>Route</th>
+            <th>Target</th>
+            <th>Service</th>
+            <th>DNS / SSL</th>
+            <th><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
-        <tbody class="divide-y" style="border-color:rgb(var(--border))">
+        <tbody>
         {{range .Routes}}
-          <tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition-colors">
-            <td class="px-4 py-3">
-              <div class="font-medium break-all" style="color:rgb(var(--text));min-width:11rem"><code>{{.Domain}}</code></div>
-              <div class="mt-1 text-xs break-all" style="color:rgb(var(--muted))">path {{if .PathPrefix}}{{.PathPrefix}}{{else}}/{{end}}</div>
+          <tr>
+            <td class="r-cell-main">
+              <a href="/app/routes/{{.ID}}/edit" class="break-all font-medium">{{.Domain}}</a>
+              <span class="r-sub font-mono break-all">{{if .PathPrefix}}{{.PathPrefix}}{{else}}/{{end}}</span>
             </td>
-            <td class="px-4 py-3">
-              <span class="r-pill r-pill-neutral font-mono">:{{.UpstreamPort}}</span>
-            </td>
-            <td class="px-4 py-3" style="color:rgb(var(--muted))"><span class="block max-w-[12rem] truncate" title="{{.ServiceName}}">{{.ServiceName}}</span></td>
-            <td class="px-4 py-3">
-              {{if eq .Status "active"}}<span class="r-pill r-pill-success">active</span>
-              {{else if eq .Status "failed"}}<span class="r-pill r-pill-danger">failed</span>
-              {{else if eq .Status "dns_ok"}}<span class="r-pill r-pill-info">DNS ok</span>
-              {{else}}<span class="r-pill r-pill-warning">{{.Status}}</span>{{end}}
-              {{if ge .CertDaysLeft 0}}{{if le .CertDaysLeft 30}}
-              {{if le .CertDaysLeft 7}}
-              <span class="r-pill r-pill-danger text-[10px] font-bold" title="Manual cert expires in {{.CertDaysLeft}} days">cert {{.CertDaysLeft}}d</span>
-              {{else}}
-              <span class="r-pill r-pill-warning text-[10px] font-bold" title="Manual cert expires in {{.CertDaysLeft}} days">cert {{.CertDaysLeft}}d</span>
-              {{end}}
-              {{end}}{{end}}
-              {{if not .DomainVerified}}
-              <div class="mt-2 text-xs rounded-lg border p-2" style="border-color:rgb(var(--border));background:rgb(var(--accent-weak)/.12);min-width:14rem">
-                <div class="font-semibold" style="color:rgb(var(--text))">Verify domain ownership</div>
-                <div class="mt-1" style="color:rgb(var(--muted))">Add this DNS TXT record, then press Re-check. Until verified this route will not serve traffic or get a certificate.</div>
-                <div class="mt-1 font-mono break-all" style="color:rgb(var(--text))">_hpg-verify.{{.Domain}}</div>
-                <div class="font-mono break-all" style="color:rgb(var(--text))">TXT "{{.VerifyToken}}"</div>
+            <td data-label="Target"><span class="font-mono tnum">:{{.UpstreamPort}}</span></td>
+            <td data-label="Service"><span class="block max-w-[12rem] truncate" title="{{.ServiceName}}">{{.ServiceName}}</span></td>
+            <td data-label="DNS / SSL">
+              <div class="min-w-0">
+                {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">active</span>
+                {{else if eq .Status "failed"}}<span class="r-pill r-pill-dot r-pill-danger">failed</span>
+                {{else if eq .Status "dns_ok"}}<span class="r-pill r-pill-dot r-pill-info">DNS ok</span>
+                {{else}}<span class="r-pill r-pill-dot r-pill-warning">{{.Status}}</span>{{end}}
+                {{if .MaintenanceMode}}<span class="r-tag is-warning">{{T $.Lang "hosts.s_maintenance"}}</span>{{end}}
+                {{if ge .CertDaysLeft 0}}{{if le .CertDaysLeft 30}}
+                <span class="r-pill {{if le .CertDaysLeft 7}}r-pill-danger{{else}}r-pill-warning{{end}}" title="Manual cert expires in {{.CertDaysLeft}} days">cert {{.CertDaysLeft}}d</span>
+                {{end}}{{end}}
+                {{if not .DomainVerified}}
+                <div class="r-callout r-callout-info mt-2 block max-w-sm text-start">
+                  <strong>Verify domain ownership</strong>
+                  <p>Add this DNS TXT record, then press Re-check. Until verified this route will not serve traffic or get a certificate.</p>
+                  <p class="mt-1 font-mono break-all">_hpg-verify.{{.Domain}}</p>
+                  <p class="font-mono break-all">TXT "{{.VerifyToken}}"</p>
+                  <form method="POST" action="/app/routes/{{.ID}}/verify-dns" class="mt-2">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                    <button class="r-btn-secondary r-btn-sm">Re-check</button>
+                  </form>
+                </div>
+                {{end}}
+                {{if .LastError}}<span class="r-sub max-w-sm truncate" style="color:rgb(var(--danger))" title="{{.LastError}}">{{.LastError}}</span>{{end}}
               </div>
-              {{end}}
-              {{if .LastError}}<div class="text-xs text-rose-600 dark:text-rose-400 mt-1 max-w-sm truncate" title="{{.LastError}}">{{.LastError}}</div>{{end}}
             </td>
-            <td class="px-4 py-3 text-right">
-              <div class="flex justify-end gap-2 whitespace-nowrap">
-                <a href="/app/routes/{{.ID}}/edit" title="Edit" class="r-btn-ghost p-1" style="color:rgb(var(--muted))">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                          d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
-                  </svg>
-                </a>
-                <a href="/app/routes/{{.ID}}/logs" class="r-btn-secondary px-2.5 py-1.5 text-xs cursor-pointer">Logs</a>
-                <form method="POST" action="/app/routes/{{.ID}}/verify-dns">
+            <td class="r-cell-end">
+              <button type="button" class="hpg-act-toggle" aria-label="Actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="route-act-{{.ID}}">{{icon "more"}}</button>
+              <div id="route-act-{{.ID}}" class="hpg-act-menu" role="menu">
+                <a href="/app/routes/{{.ID}}/edit" class="hpg-act-item" role="menuitem">Edit</a>
+                <a href="/app/routes/{{.ID}}/logs" class="hpg-act-item" role="menuitem">Logs</a>
+                {{if .DomainVerified}}
+                <form method="POST" action="/app/routes/{{.ID}}/verify-dns" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button class="r-btn-secondary px-2.5 py-1.5 text-xs font-medium cursor-pointer">Re-check</button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">Re-check</button>
                 </form>
-                <form method="POST" action="/app/routes/{{.ID}}/toggle-maintenance">
+                {{end}}
+                <form method="POST" action="/app/routes/{{.ID}}/toggle-maintenance" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button type="submit" title="{{if .MaintenanceMode}}Disable maintenance mode{{else}}Enable maintenance mode{{end}}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors {{if .MaintenanceMode}}text-amber-700 dark:text-amber-300 ring-1 ring-amber-300 dark:ring-amber-500/40 bg-amber-50 dark:bg-amber-500/10{{else}}r-btn-ghost hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10{{end}}">
-                    <svg class="inline-block h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-                  </button>
+                  <button type="submit" class="hpg-act-item" role="menuitem">{{if .MaintenanceMode}}Disable maintenance mode{{else}}Enable maintenance mode{{end}}</button>
                 </form>
-                <form method="POST" action="/app/routes/{{.ID}}/delete" data-confirm="Delete {{.Domain}}?">
+                <form method="POST" action="/app/routes/{{.ID}}/delete" class="contents" data-confirm="Delete {{.Domain}}?">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-700 dark:text-rose-300 ring-1 ring-rose-200 dark:ring-rose-500/30 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer transition-colors">Delete</button>
+                  <button type="submit" class="hpg-act-item is-danger" role="menuitem">Delete</button>
                 </form>
               </div>
             </td>
           </tr>
         {{else}}
           <tr>
-            <td colspan="5" class="px-4 py-14 text-center">
+            <td colspan="5" class="r-cell-full">
+              <div class="r-empty">
               {{if .Q}}
-              <h3 class="font-semibold" style="color:rgb(var(--text))">{{T .Lang "portal.routes.no_match"}}</h3>
-              <p class="mx-auto mt-1 max-w-md text-sm leading-6 break-all" style="color:rgb(var(--muted))">"{{.Q}}"</p>
-              <a href="/app/routes" class="r-btn-secondary mt-4 inline-flex items-center justify-center">{{T .Lang "portal.routes.show_all"}}</a>
+                <h2 class="t-h3">{{T .Lang "portal.routes.no_match"}}</h2>
+                <p class="t-small break-all">"{{.Q}}"</p>
+                <a href="/app/routes" class="r-btn-secondary">{{T .Lang "portal.routes.show_all"}}</a>
               {{else}}
-              <div class="mx-auto h-12 w-12 rounded-2xl grid place-items-center" style="background:rgb(var(--surface-raised,var(--surface)));color:rgb(var(--muted))">
-                <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20"/></svg>
-              </div>
-              <h3 class="mt-4 font-semibold" style="color:rgb(var(--text))">No routes mapped</h3>
-              <p class="mx-auto mt-1 max-w-md text-sm leading-6" style="color:rgb(var(--muted))">Create a route when you know the service and backend port. DNS can be verified from this table after the record is changed.</p>
-              <a href="/app/routes/new" class="r-btn-primary mt-4 inline-flex items-center justify-center">Create route</a>
+                <span class="r-empty-icon">{{icon "globe"}}</span>
+                <h2 class="t-h3">No routes mapped</h2>
+                <p class="t-small">Create a route when you know the service and backend port. DNS can be verified from this table after the record is changed.</p>
+                <a href="/app/routes/new" class="r-btn-primary">Create route</a>
               {{end}}
+              </div>
             </td>
           </tr>
         {{end}}
         </tbody>
       </table>
     </div>
+    {{if .Routes}}<div class="r-table-foot tnum">{{T .Lang "portal.routes.count"}} {{len .Routes}}</div>{{end}}
+    </div>
   </section>
-  </div>
 </div>
 {{end}}
