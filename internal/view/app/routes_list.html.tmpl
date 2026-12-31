@@ -54,7 +54,7 @@
         {{range .Routes}}
           <tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition-colors">
             <td class="px-4 py-3">
-              <div class="font-medium break-all" style="color:rgb(var(--text))"><code>{{.Domain}}</code></div>
+              <div class="font-medium break-all" style="color:rgb(var(--text));min-width:11rem"><code>{{.Domain}}</code></div>
               <div class="mt-1 text-xs break-all" style="color:rgb(var(--muted))">path {{if .PathPrefix}}{{.PathPrefix}}{{else}}/{{end}}</div>
             </td>
             <td class="px-4 py-3">
