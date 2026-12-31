@@ -19,10 +19,15 @@ func TestAdvanceRouteBehindCloudflare(t *testing.T) {
 		check    error
 		pending  bool
 		proxied  int
+		claim    bool // unreviewed legacy claim
+		token    string
 	}{
-		{"proxied and verified goes live", 1, dns.ErrProxied, false, 1},
-		{"proxied and unverified is held", 0, dns.ErrProxied, true, 0},
-		{"foreign address is held", 1, dns.ErrDNSMismatch, true, 0},
+		{"proxied and verified goes live", 1, dns.ErrProxied, false, 1, false, ""},
+		{"proxied and unverified is held", 0, dns.ErrProxied, true, 0, false, ""},
+		{"foreign address is held", 1, dns.ErrDNSMismatch, true, 0, false, ""},
+		{"proxied legacy claim is held", 1, dns.ErrProxied, true, 0, true, ""},
+		{"direct legacy claim goes live", 1, nil, false, 0, true, ""},
+		{"re-proven legacy claim goes live", 1, dns.ErrProxied, false, 1, true, "tok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prev := dnsCheck
@@ -38,6 +43,15 @@ func TestAdvanceRouteBehindCloudflare(t *testing.T) {
 			}
 			if _, err := db.Exec("UPDATE routes SET status='pending_dns', domain_verified=? WHERE id=?", tc.verified, routeID); err != nil {
 				t.Fatal(err)
+			}
+			if tc.claim {
+				if _, err := db.Exec("UPDATE routes SET verify_token=? WHERE id=?", tc.token, routeID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`INSERT INTO route_domain_legacy_claims (route_id, prior_status, proof_reset, review_required)
+					VALUES (?, 'pending_dns', 0, 1)`, routeID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			svc := &Service{DB: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			svc.advanceRoute(t.Context(), routeID)

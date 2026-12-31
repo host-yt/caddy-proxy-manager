@@ -1424,6 +1424,10 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 	// already proven above, so that alone lets the route go live.
 	err = dnsCheck(ctx, domain, nodeHostname.String, nodeIP.String)
 	proxied := errors.Is(err, dns.ErrProxied)
+	// An unreviewed legacy claim was never proven: direct DNS was its only check.
+	if proxied && status == "pending_dns" && s.legacyClaimUnproven(ctx, routeID) {
+		proxied, err = false, errLegacyClaimReview
+	}
 	if err != nil && !proxied {
 		_, _ = s.DB.ExecContext(ctx,
 			"UPDATE routes SET status='pending_dns', dns_proxied=0, last_error=?, dns_checked_at=NOW(), updated_at=NOW() WHERE id=? AND status <> 'disabled'",
@@ -1482,6 +1486,23 @@ func (s *Service) advanceRoute(ctx context.Context, routeID int64) {
 			"route_id": routeID, "domain": domain, "node_id": nodeID,
 		})
 	}
+}
+
+var errLegacyClaimReview = errors.New("domain ownership needs operator review before it can go live behind Cloudflare")
+
+// legacyClaimUnproven fails closed. A verify token means the claim was reset
+// and can only be verified again by TXT.
+func (s *Service) legacyClaimUnproven(ctx context.Context, routeID int64) bool {
+	var n int
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM route_domain_legacy_claims l JOIN routes r ON r.id = l.route_id
+		  WHERE l.route_id = ? AND l.review_required = 1 AND COALESCE(r.verify_token,'') = ''`,
+		routeID).Scan(&n)
+	if err != nil {
+		s.Logger.Warn("advance: legacy claim lookup", "id", routeID, "err", err)
+		return true
+	}
+	return n > 0
 }
 
 // rowChanged reports whether a guarded UPDATE matched a row.

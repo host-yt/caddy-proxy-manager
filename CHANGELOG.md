@@ -324,7 +324,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 - A host proxied by Cloudflare (orange cloud) no longer stays in pending DNS:
   if its ownership is already proven it goes live and is marked "Behind
-  Cloudflare", with SSL mode and client IP advice.
+  Cloudflare", with SSL mode and client IP advice. Unreviewed legacy domain
+  claims (`review_required=1`) stay held. The badge refreshes only when the DNS
+  check runs again.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is
