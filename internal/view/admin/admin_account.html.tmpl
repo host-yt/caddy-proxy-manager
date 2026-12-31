@@ -1,12 +1,13 @@
 {{define "admin_account"}}
 <div class="space-y-4 max-w-2xl">
+  <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.account"}}</h1></div></div>
   {{template "admin_account_tabs" "general"}}
 
   <form method="POST" action="/admin/account" class="r-card space-y-5 text-sm">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <div class="flex items-center gap-4 pb-4 border-b border-[rgb(var(--border))]">
-      <div class="r-avatar text-xl w-14 h-14 rounded-2xl">{{printf "%.1s" .Email}}</div>
+      <div class="r-avatar text-xl w-14 h-14">{{printf "%.1s" .Email}}</div>
       <div>
         <p class="font-semibold text-[rgb(var(--text))]">{{.Email}}</p>
         <p class="t-caption text-[rgb(var(--muted))] mt-0.5">Account settings</p>
@@ -14,13 +15,13 @@
     </div>
 
     <div>
-      <label class="t-eyebrow block mb-1">Email</label>
+      <label class="r-label mb-1.5">Email</label>
       <input value="{{.Email}}" disabled class="r-input w-full opacity-60 cursor-not-allowed">
       <p class="t-caption text-[rgb(var(--muted))] mt-1">Email is managed under Users; change there.</p>
     </div>
 
     <div>
-      <label class="t-eyebrow block mb-1">Phone (E.164)</label>
+      <label class="r-label mb-1.5">Phone (E.164)</label>
       <input name="phone_e164" value="{{.Phone}}" placeholder="+48555111222" pattern="^\+[1-9]\d{1,14}$" class="r-input w-full font-mono">
       <p class="t-caption text-[rgb(var(--muted))] mt-1">Used for SMS 2FA + outage alerts. Tab "Security (2FA)" enables the SMS factor once phone is set.</p>
     </div>
@@ -98,9 +99,9 @@
 {{end}}
 
 {{define "admin_account_tabs"}}
-<nav class="flex gap-1 border-b border-[rgb(var(--border))] text-sm">
-  <a href="/admin/account" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq . "general"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">General</a>
-  <a href="/admin/2fa" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq . "twofa"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">Security (2FA)</a>
-  <a href="/admin/api-keys" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq . "api_keys"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">API keys</a>
+<nav class="r-tabs">
+  <a href="/admin/account" class="r-tab{{if eq . "general"}} is-active{{end}}">General</a>
+  <a href="/admin/2fa" class="r-tab{{if eq . "twofa"}} is-active{{end}}">Security (2FA)</a>
+  <a href="/admin/api-keys" class="r-tab{{if eq . "api_keys"}} is-active{{end}}">API keys</a>
 </nav>
 {{end}}
