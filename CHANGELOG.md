@@ -27,11 +27,6 @@ is deliberately left as published.
 before replacing any containers. Run the candidate panel's doctor before
 startup and check SQLite integrations for 64-bit service IDs.
 
-### Added
-
-- The certificate alert now also fires when a served certificate is close to
-  expiry and has not been renewed.
-
 ### Security
 
 - Manual certificate import refuses expired certificates and ones that do not
@@ -241,6 +236,14 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- SMTP, AI and branding settings save completely or not at all. A failed write
+  now reports an error.
+- Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.
+- Client export works on SQLite, and host export respects the group filter.
+- Access log retention deletes in batches and runs at startup, then hourly.
+- Webhooks retry after 1, 5 and 25 minutes and survive a brief database error.
+- The database pool alert counts only connections in use.
+- Sign-in, password reset and verification messages follow the chosen language.
 - UDP streams now reach their upstream over UDP. The generated node config
   did not name the network, so the proxy dialed the upstream over TCP.
 - Automatic failover in an `active_active` node group no longer drops the down
@@ -421,6 +424,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- The certificate alert now also fires when a served certificate is close to
+  expiry and has not been renewed.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped
   by domain, lists filter while you type, dropdowns are searchable, countries
   show flags, and the tables fit phone screens better.
