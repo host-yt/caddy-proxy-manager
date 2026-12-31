@@ -224,6 +224,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- UDP streams now reach their upstream over UDP. The generated node config
+  did not name the network, so the proxy dialed the upstream over TCP.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save

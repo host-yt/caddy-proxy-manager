@@ -163,7 +163,7 @@ func buildSharedPortWrapper(routes []StreamRoute) map[string]any {
 			if r.TargetRejected {
 				handler = map[string]any{"handler": "close"}
 			} else {
-				inner := append(buildL4ACLRoutes(r), map[string]any{"handle": []any{buildProxyHandler(r)}})
+				inner := append(buildL4ACLRoutes(r), map[string]any{"handle": []any{buildProxyHandler("tcp", r)}})
 				handler = map[string]any{"handler": "subroute", "routes": inner}
 			}
 			out = append(out, map[string]any{
@@ -213,7 +213,7 @@ func buildL4Server(proto string, r StreamRoute) map[string]any {
 	// Inner routes: CIDR ACL (terminal "close") first so denied/non-allowed
 	// sources never reach an upstream, then the proxy route.
 	inner := buildL4ACLRoutes(r)
-	proxyRoute := map[string]any{"handle": []any{buildProxyHandler(r)}}
+	proxyRoute := map[string]any{"handle": []any{buildProxyHandler(proto, r)}}
 	if m := buildL4Matcher(r); m != nil {
 		proxyRoute["match"] = []any{m}
 	}
@@ -312,8 +312,8 @@ func buildL4Matcher(r StreamRoute) map[string]any {
 }
 
 // buildProxyHandler emits the proxy handler with upstreams and optional LB.
-func buildProxyHandler(r StreamRoute) map[string]any {
-	upstreams := buildUpstreamList(r)
+func buildProxyHandler(proto string, r StreamRoute) map[string]any {
+	upstreams := buildUpstreamList(proto, r)
 	h := map[string]any{
 		"handler":   "proxy",
 		"upstreams": upstreams,
@@ -336,17 +336,23 @@ func buildProxyHandler(r StreamRoute) map[string]any {
 }
 
 // buildUpstreamList converts StreamRoute upstreams into caddy-l4 dial entries.
-func buildUpstreamList(r StreamRoute) []any {
+func buildUpstreamList(proto string, r StreamRoute) []any {
+	// caddy-l4 dials tcp unless the address names a network, so a udp server
+	// has to say so or its datagrams go to a TCP port.
+	network := ""
+	if proto == "udp" {
+		network = "udp/"
+	}
 	if len(r.Upstreams) > 0 {
 		out := make([]any, 0, len(r.Upstreams))
 		for _, u := range r.Upstreams {
 			// No weight: caddy-l4 v0.1.1 rejects it and a stored one would fail the whole /load.
-			out = append(out, map[string]any{"dial": []string{u.Address}})
+			out = append(out, map[string]any{"dial": []string{network + u.Address}})
 		}
 		return out
 	}
 	// Legacy single-upstream path.
-	return []any{map[string]any{"dial": []string{dial(r.UpstreamIP, r.UpstreamPort)}}}
+	return []any{map[string]any{"dial": []string{network + dial(r.UpstreamIP, r.UpstreamPort)}}}
 }
 
 // normLBPolicy normalises empty / unknown values to the caddy-l4 default.
