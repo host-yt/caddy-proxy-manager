@@ -224,6 +224,11 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- **Restored backups kept wrong timestamps.** On SQLite every date column came
+  back in a form SQLite cannot parse or compare; on MariaDB `TIMESTAMP` values
+  moved when the dump was replayed from a session outside UTC. Archives made
+  before this fix still carry the problem: take a new backup after upgrading.
+
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save

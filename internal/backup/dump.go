@@ -75,6 +75,16 @@ func dumpMySQL(ctx context.Context, conn *sql.Conn, w io.Writer) (err error) {
 	if _, serr := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); serr != nil {
 		return fmt.Errorf("dump: start snapshot: %w", serr)
 	}
+	// TIMESTAMP values are rendered in the session zone, so pin it to the one
+	// the header declares. The connection goes back to the pool afterwards.
+	var zone string
+	if err := conn.QueryRowContext(ctx, "SELECT @@SESSION.time_zone").Scan(&zone); err != nil {
+		return fmt.Errorf("dump: read time_zone: %w", err)
+	}
+	if _, serr := conn.ExecContext(ctx, "SET time_zone = '+00:00'"); serr != nil {
+		return fmt.Errorf("dump: set time_zone: %w", serr)
+	}
+	defer func() { _, _ = conn.ExecContext(context.Background(), "SET time_zone = ?", zone) }()
 	// Read-only: nothing to commit, and rolling back releases the snapshot
 	// promptly instead of leaving it to connection-close cleanup.
 	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }()
@@ -90,6 +100,7 @@ func dumpMySQL(ctx context.Context, conn *sql.Conn, w io.Writer) (err error) {
 
 	header := `-- Hostyt Proxy Gateway logical dump
 SET NAMES utf8mb4;
+SET time_zone = '+00:00';
 SET FOREIGN_KEY_CHECKS = 0;
 SET UNIQUE_CHECKS = 0;
 SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';
@@ -307,6 +318,16 @@ func writeValue(w io.Writer, v any, ct *sql.ColumnType) error {
 		return writeQuoted(w, string(x))
 	case string:
 		return writeQuoted(w, x)
+	case time.Time:
+		// parseTime=true: Go's default rendering is not a valid SQL literal.
+		layout, zero := "2006-01-02 15:04:05.999999", "0000-00-00 00:00:00"
+		if ct != nil && ct.DatabaseTypeName() == "DATE" {
+			layout, zero = "2006-01-02", "0000-00-00"
+		}
+		if x.IsZero() {
+			return writeQuoted(w, zero)
+		}
+		return writeQuoted(w, x.Format(layout))
 	case int64:
 		_, err := fmt.Fprintf(w, "%d", x)
 		return err
