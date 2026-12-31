@@ -13,7 +13,7 @@ type Config struct {
 	WGStaleSeconds int // ALERT_WG_STALE_SEC, default 300
 	// Cert stuck in pending_ssl longer than this is "failing".
 	CertStuckMinutes int // ALERT_CERT_STUCK_MIN, default 30
-	// DB pool: ratio open/MaxOpenConns at/above this triggers.
+	// DB pool: ratio in use/MaxOpenConns at/above this triggers.
 	DBPoolSaturationPct float64 // ALERT_DB_POOL_PCT, default 0.90
 	// Minimum seconds between repeated fires of the same rule+label.
 	CooldownSeconds int // ALERT_COOLDOWN_SEC, default 1800

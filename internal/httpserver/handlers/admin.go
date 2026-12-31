@@ -4915,20 +4915,19 @@ func (h *AdminHandlers) SettingsSMTP(w http.ResponseWriter, r *http.Request) {
 		"smtp.from_email": fromEmail,
 		"smtp.from_name":  fromName,
 	}
-	if err := h.saveSettings(ctx, db, pairs, false); err != nil {
-		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+sanitizeErr(err))
-		return
-	}
+	// Publish the server and its replacement password together to live senders.
+	var secret map[string]string
 	if password != "" {
 		ct, err := h.encryptSetting(password)
 		if err != nil {
 			redirectWithFlash(w, r, "/admin/settings", "", "encrypt failed")
 			return
 		}
-		if err := h.saveSettings(ctx, db, map[string]string{"smtp.password": ct}, true); err != nil {
-			redirectWithFlash(w, r, "/admin/settings", "", "password save failed")
-			return
-		}
+		secret = map[string]string{"smtp.password": ct}
+	}
+	if err := saveSettingsTx(ctx, db, pairs, secret); err != nil {
+		redirectWithFlash(w, r, "/admin/settings", "", "save failed: "+sanitizeErr(err))
+		return
 	}
 	sess := middleware.SessionFromContext(r.Context())
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{

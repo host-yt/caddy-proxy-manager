@@ -1,9 +1,38 @@
 package accesslog
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 	"time"
 )
+
+func TestBandwidthDaysFromStoredRollups(t *testing.T) {
+	db := openResolveTestDB(t)
+	s := New(func() *sql.DB { return db }, 100)
+	ctx := context.Background()
+	start := time.Date(2026, 6, 25, 22, 0, 0, 0, time.UTC)
+	if err := s.InsertBatch(ctx, "", []Entry{
+		{RouteID: 1, TS: start, BytesResp: 10},
+		{RouteID: 1, TS: start.Add(time.Hour), BytesResp: 20},
+		{RouteID: 1, TS: start.Add(2 * time.Hour), BytesResp: 40},
+		{RouteID: 2, TS: start, BytesResp: 80},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	days, err := s.BandwidthDaySeries(ctx, 1, start, start.Add(2*time.Hour))
+	if err != nil || len(days) != 2 || days[0].Bytes != 30 || days[1].Bytes != 40 {
+		t.Fatalf("daily totals = %+v, err = %v, want 30 then 40", days, err)
+	}
+}
+
+func TestLogTimestampUsesUTCForRangeQueries(t *testing.T) {
+	line := caddyLogLine{TS: 1700000000, Request: caddyLogReq{Host: "own.example", URI: "/"}}
+	e, ok := toEntry(nil, line)
+	if !ok || e.TS.Location() != time.UTC || e.TS.Unix() != 1700000000 {
+		t.Fatalf("entry timestamp = %v, ok = %v", e.TS, ok)
+	}
+}
 
 func TestNormalizeAnalyticsLimit(t *testing.T) {
 	tests := []struct {

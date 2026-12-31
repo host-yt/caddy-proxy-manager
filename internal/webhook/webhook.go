@@ -150,7 +150,7 @@ func (s *Service) Dispatch(ctx context.Context) {
 	}
 	rows.Close()
 	for _, j := range jobs {
-		if s.claim(ctx, db, j.id) {
+		if s.claim(ctx, db, j.id, j.attempts) {
 			s.attempt(ctx, j.id, j.epID, j.payload, j.attempts)
 		}
 	}
@@ -161,11 +161,12 @@ const claimLease = 2 * time.Minute
 
 // claim leases a due row by compare-and-set on next_retry_at, so overlapping
 // dispatchers never POST it twice; a crashed holder's lease just expires.
-func (s *Service) claim(ctx context.Context, db *sql.DB, id int64) bool {
+// A slow batch may still hold a snapshot from before another worker's retry.
+func (s *Service) claim(ctx context.Context, db *sql.DB, id int64, attempts int) bool {
 	res, err := db.ExecContext(ctx,
 		"UPDATE webhook_deliveries SET next_retry_at = "+store.DateAddSecondsParam()+
-			" WHERE id = ? AND status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())",
-		int(claimLease.Seconds()), id)
+			" WHERE id = ? AND attempts = ? AND status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())",
+		int(claimLease.Seconds()), id, attempts)
 	if err != nil {
 		return false
 	}
@@ -193,6 +194,11 @@ func (s *Service) attempt(ctx context.Context, deliveryID, epID int64, body stri
 		"SELECT url, COALESCE(secret_enc,'') FROM webhook_endpoints WHERE id = ? AND is_enabled = 1",
 		epID,
 	).Scan(&endpointURL, &secretEnc); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			// A temporary read failure says nothing about endpoint availability.
+			s.markFail(ctx, deliveryID, attempts, 0, "endpoint lookup failed")
+			return
+		}
 		s.update(ctx, db, deliveryID,
 			"UPDATE webhook_deliveries SET status='failed', last_error=? WHERE id = ?",
 			"endpoint missing or disabled", deliveryID)
@@ -266,23 +272,20 @@ func (s *Service) markFail(ctx context.Context, deliveryID int64, attempts, http
 		return
 	}
 	nextAttempts := attempts + 1
-	// Exponential backoff: 1m, 5m, 25m, 2h. After 4 attempts, give up.
-	if nextAttempts >= 4 {
+	// Three retries after the initial attempt.
+	delays := [...]int{60, 5 * 60, 25 * 60}
+	if attempts < 0 || attempts >= len(delays) {
 		s.update(ctx, db, deliveryID,
 			"UPDATE webhook_deliveries SET status='failed', attempts=?, http_code=?, last_error=? WHERE id = ?",
 			nextAttempts, httpCode, truncateErr(msg), deliveryID)
 		return
-	}
-	backoff := time.Duration(1<<uint(nextAttempts-1)) * time.Minute * 5
-	if backoff < time.Minute {
-		backoff = time.Minute
 	}
 	s.update(ctx, db, deliveryID,
 		"UPDATE webhook_deliveries"+
 			" SET status='pending', attempts=?, http_code=?, last_error=?,"+
 			"     next_retry_at = "+store.DateAddSecondsParam()+
 			" WHERE id = ?",
-		nextAttempts, httpCode, truncateErr(msg), int(backoff.Seconds()), deliveryID)
+		nextAttempts, httpCode, truncateErr(msg), delays[attempts], deliveryID)
 }
 
 // SaveEndpoint upserts an endpoint by name. The secret is encrypted at

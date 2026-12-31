@@ -2,16 +2,51 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/config"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/handlers"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
+
+func TestRetentionRunsOnLeadershipAndWaitsForCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		go runRetention(ctx, func(context.Context) {
+			calls++
+			time.Sleep(70 * time.Minute)
+		})
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatalf("initial sweeps = %d, want 1", calls)
+		}
+		time.Sleep(129 * time.Minute)
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatalf("early repeat after slow sweep, calls = %d", calls)
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("hourly sweeps = %d, want 2", calls)
+		}
+		cancel()
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("swept after leadership ended, calls = %d", calls)
+		}
+	})
+}
 
 func TestStartupMessages(t *testing.T) {
 	cfg := &config.Config{}

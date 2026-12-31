@@ -155,13 +155,13 @@ func wgTunnelStale(ctx context.Context, db *sql.DB, cfg Config) []Alert {
 }
 
 // dbPoolSaturated uses sql.DB.Stats() introspection - no query needed.
-// Fires if open/max connections is at or above the configured ratio.
+// Idle connections are available capacity, including SQLite's one warm connection.
 func dbPoolSaturated(_ context.Context, db *sql.DB, cfg Config) []Alert {
 	s := db.Stats()
 	if s.MaxOpenConnections == 0 {
 		return nil // unlimited pool - nothing to saturate
 	}
-	pct := float64(s.OpenConnections) / float64(s.MaxOpenConnections)
+	pct := float64(s.InUse) / float64(s.MaxOpenConnections)
 	if pct < cfg.DBPoolSaturationPct {
 		return nil
 	}
@@ -169,7 +169,7 @@ func dbPoolSaturated(_ context.Context, db *sql.DB, cfg Config) []Alert {
 		RuleID:   "db_pool_saturated",
 		Severity: SeverityWarning,
 		Title:    "DB connection pool near saturation",
-		Detail:   fmt.Sprintf("%.0f%% of pool used (%d/%d)", pct*100, s.OpenConnections, s.MaxOpenConnections),
+		Detail:   fmt.Sprintf("%.0f%% of pool used (%d/%d)", pct*100, s.InUse, s.MaxOpenConnections),
 		Labels:   map[string]string{"pct": fmt.Sprintf("%.2f", pct)},
 	}}
 }
