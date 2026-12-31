@@ -29,6 +29,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- mTLS path rules also apply regardless of letter case and to the directory
+  itself; new rules must start with `/`.
+
 - Cloning a host now keeps its extra Basic Auth users, mTLS path rules and
   path block rules. Check hosts cloned earlier.
 

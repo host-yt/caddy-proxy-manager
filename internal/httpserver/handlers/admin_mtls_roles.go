@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -172,11 +173,15 @@ func (h *AdminHandlers) MTLSPathRuleCreate(w http.ResponseWriter, r *http.Reques
 		redirectWithFlash(w, r, page, "", "form parse error")
 		return
 	}
-	pattern := r.FormValue("path_pattern")
+	pattern := strings.TrimSpace(r.FormValue("path_pattern"))
 	roleIDStr := r.FormValue("role_id")
 	roleID, err := strconv.ParseInt(roleIDStr, 10, 64)
 	if err != nil || roleID <= 0 || pattern == "" {
 		redirectWithFlash(w, r, page, "", "path and role required")
+		return
+	}
+	if !validMTLSPathPattern(pattern) {
+		redirectWithFlash(w, r, page, "", "path must start with / and may only end with *")
 		return
 	}
 	db := h.DB()

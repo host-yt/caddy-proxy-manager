@@ -222,11 +222,17 @@ func rbacPathForms(origURI string) ([]string, bool) {
 
 // mostSpecificRoles returns the roles of the most specific rules matching p:
 // exact beats wildcard, longer prefix beats shorter, equal ties all apply.
+// Backends may ignore case or serve a directory without its slash, so the
+// loose reading is added to the strict one: it can only require more roles.
 func mostSpecificRoles(p string, rules []pathRule) []string {
+	return append(bestRoles(p, rules, pathMatchesPattern), bestRoles(p, rules, pathMatchesLoosely)...)
+}
+
+func bestRoles(p string, rules []pathRule, matches func(path, pattern string) bool) []string {
 	best := -1
 	var roles []string
 	for _, rule := range rules {
-		if !pathMatchesPattern(p, rule.Pattern) {
+		if !matches(p, rule.Pattern) {
 			continue
 		}
 		score := len(rule.Pattern)
@@ -251,4 +257,24 @@ func pathMatchesPattern(path, pattern string) bool {
 		return strings.HasPrefix(path, prefix)
 	}
 	return path == pattern
+}
+
+// pathMatchesLoosely ignores case, lets "/x/*" cover "/x", and reads stored
+// patterns such as "x/*" or "/x*" as the author most likely meant them.
+func pathMatchesLoosely(path, pattern string) bool {
+	path, pattern = strings.ToLower(path), strings.ToLower(strings.TrimSpace(pattern))
+	if !strings.HasPrefix(pattern, "/") {
+		pattern = "/" + pattern
+	}
+	prefix, wild := strings.CutSuffix(pattern, "*")
+	if !wild {
+		return path == pattern
+	}
+	return strings.HasPrefix(path, prefix) || path+"/" == prefix
+}
+
+// validMTLSPathPattern accepts an absolute path with at most a trailing "*".
+func validMTLSPathPattern(pattern string) bool {
+	return strings.HasPrefix(pattern, "/") && len(pattern) <= 255 &&
+		!strings.Contains(strings.TrimSuffix(pattern, "*"), "*")
 }
