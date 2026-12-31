@@ -37,12 +37,12 @@
   {{end}}
 
   <!-- Only the rule ID is a "contains" match; exact fields apply on change. -->
-  <section class="r-table-card">
+  <section class="r-table-card !overflow-visible">
   <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-toolbar" role="search" data-live="#waf-clear,#waf-list">
     <label class="r-search">{{icon "search"}}<input type="search" name="rule_id" placeholder="{{T .Lang "list.rule_id_contains"}}" aria-label="{{T .Lang "list.rule_id_contains"}}" value="{{.Filter.RuleID}}" class="r-input"></label>
     <div class="r-toolbar-end">
       <details class="r-filters" data-menu>
-        <summary class="r-btn-ghost">{{icon "filter"}}{{T .Lang "hosts.filters"}}</summary>
+        <summary class="r-btn-ghost">{{icon "filter"}}{{T .Lang "hosts.filters"}}{{if or .Filter.Severity .Filter.Action .Filter.Host .Filter.RemoteIP (gt .Filter.RouteID 0) (not .Filter.From.IsZero) (not .Filter.To.IsZero)}} <span class="r-pill-dot"></span>{{end}}</summary>
         <div class="r-filters-panel max-h-[70vh] overflow-y-auto">
     <select name="severity" aria-label="{{T .Lang "list.severity"}}" class="r-select cursor-pointer">
       <option value="">{{T .Lang "list.all_severities"}}</option>
