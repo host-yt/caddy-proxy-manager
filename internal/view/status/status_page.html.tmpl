@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>Service Status - {{.ClientName}}</title>
+<title>{{T $.Lang "ux.status_page.service_status"}} - {{.ClientName}}</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 </head>
@@ -16,17 +16,17 @@
     <div>
       {{if .Brand.LogoURLLight}}<img src="{{.Brand.LogoURLLight}}" alt="" class="h-7 mb-2">{{end}}
       <h1 class="t-h1">{{.ClientName}}</h1>
-      <p>{{if .Brand.BrandName}}{{.Brand.BrandName}} - {{end}}Service status</p>
+      <p>{{if .Brand.BrandName}}{{.Brand.BrandName}} - {{end}}{{T $.Lang "ux.status_page.service_status_2"}}</p>
     </div>
     <span class="r-pill r-pill-dot {{if .AllUp}}r-pill-success{{else}}r-pill-danger{{end}}">
-      {{if .AllUp}}All systems operational{{else}}Degraded{{end}}
+      {{if .AllUp}}{{T $.Lang "ux.status_page.all_systems_operational"}}{{else}}{{T $.Lang "ux.status_page.degraded"}}{{end}}
     </span>
   </div>
 
   <!-- Hosts -->
   {{if .Routes}}
   <section>
-    <h2 class="t-h3 mb-3">Hosts</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "ux.status_page.hosts"}}</h2>
     <div class="r-card r-card-flush">
       <div class="r-list">
       {{range .Routes}}
@@ -37,7 +37,7 @@
           </p>
           <p class="t-caption" style="color:rgb(var(--muted));">
             {{if .SSL}}HTTPS{{else}}HTTP{{end}}
-            {{if eq .NodeHealth "down"}} &middot; <span style="color:rgb(var(--danger));">node down</span>{{end}}
+            {{if eq .NodeHealth "down"}} &middot; <span style="color:rgb(var(--danger));">{{T $.Lang "ux.status_page.node_down"}}</span>{{end}}
           </p>
         </div>
         <span class="r-pill r-pill-dot shrink-0 {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending_ssl"}}r-pill-info{{else if eq .Status "dns_ok"}}r-pill-warning{{else}}r-pill-danger{{end}}">
@@ -53,7 +53,7 @@
   <!-- Tunnels -->
   {{if .Tunnels}}
   <section>
-    <h2 class="t-h3 mb-3">Tunnels (WireGuard)</h2>
+    <h2 class="t-h3 mb-3">{{T $.Lang "ux.status_page.tunnels_wireguard"}}</h2>
     <div class="r-card r-card-flush">
       <div class="r-list">
       {{range .Tunnels}}
@@ -63,12 +63,12 @@
           <p class="t-caption tnum" style="color:rgb(var(--muted));">
             {{.AssignedIP}}
             {{if .LastHandshakeAt}}
-              &middot; last seen {{.LastHandshakeAt.Format "Jan 2 15:04 UTC"}}
+              &middot; {{T $.Lang "ux.status_page.last_seen"}} {{.LastHandshakeAt.Format "Jan 2 15:04 UTC"}}
             {{else}}
-              &middot; never connected
+              &middot; {{T $.Lang "ux.status_page.never_connected"}}
             {{end}}
             {{if $.ShowTraffic}}
-              &middot; {{humanBytes .RxBytes}} in / {{humanBytes .TxBytes}} out
+              &middot; {{humanBytes .RxBytes}} {{T $.Lang "ux.status_page.in"}} / {{humanBytes .TxBytes}} out
             {{end}}
           </p>
         </div>

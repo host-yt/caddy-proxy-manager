@@ -34,22 +34,22 @@
       {{range .Keys}}
         <tr data-filter-text="{{.Name}} {{.Prefix}} {{.Scopes}} {{.LastUsedIP}}{{if .Revoked}} revoked{{end}}">
           <td class="r-cell-main"><span class="break-all font-medium">{{.Name}}</span>{{if .Revoked}} <span class="r-pill r-pill-dot r-pill-neutral">{{T $.Lang "clientui.keys.revoked"}}</span>{{end}}</td>
-          <td data-label="Scopes"><span class="flex flex-wrap gap-1">
+          <td data-label="{{T $.Lang "ux.api_keys.scopes"}}"><span class="flex flex-wrap gap-1">
             {{range splitStr .Scopes ","}}{{$s := trimStr .}}
             {{if eq $s "client:read"}}<span class="r-tag">{{T $.Lang "clientui.keys.scope_read"}}</span>
             {{else if eq $s "client:write"}}<span class="r-tag is-warning">{{T $.Lang "clientui.keys.scope_write"}}</span>
             {{else if $s}}<span class="r-tag">{{$s}}</span>
             {{end}}{{end}}
           </span></td>
-          <td class="font-mono t-caption" data-label="Prefix">{{.Prefix}}…</td>
-          <td class="t-caption" data-label="Created">{{.CreatedAt}}</td>
-          <td class="t-caption" data-label="Expires">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}{{T $.Lang "clientui.keys.never"}}{{end}}</td>
-          <td class="t-caption" data-label="Last used">{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}-{{end}}</td>
-          <td class="t-caption font-mono" data-label="Last IP">{{if .LastUsedIP}}{{.LastUsedIP}}{{else}}-{{end}}</td>
-          <td class="num t-caption" data-label="Requests">{{.UseCount}}</td>
+          <td class="font-mono t-caption" data-label="{{T $.Lang "ux.api_keys.prefix"}}">{{.Prefix}}…</td>
+          <td class="t-caption" data-label="{{T $.Lang "ux.waf_events.created"}}">{{.CreatedAt}}</td>
+          <td class="t-caption" data-label="{{T $.Lang "ux.certs.expires"}}">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}{{T $.Lang "clientui.keys.never"}}{{end}}</td>
+          <td class="t-caption" data-label="{{T $.Lang "ux.api_keys.last_used"}}">{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}-{{end}}</td>
+          <td class="t-caption font-mono" data-label="{{T $.Lang "ux.api_keys.last_ip"}}">{{if .LastUsedIP}}{{.LastUsedIP}}{{else}}-{{end}}</td>
+          <td class="num t-caption" data-label="{{T $.Lang "ux.host_logs.requests"}}">{{.UseCount}}</td>
           <td class="r-cell-end">
             {{if not .Revoked}}
-            <form method="POST" action="/app/api-keys/{{.ID}}/revoke" data-confirm="Revoke {{.Name}}?">
+            <form method="POST" action="/app/api-keys/{{.ID}}/revoke" data-confirm="{{T $.Lang "ux.api_keys.revoke"}} {{.Name}}?">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
               <button class="r-btn-danger r-btn-sm">{{T $.Lang "clientui.keys.revoke_btn"}}</button>
             </form>

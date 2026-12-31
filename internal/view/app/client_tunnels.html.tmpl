@@ -67,9 +67,9 @@
               <span class="break-all font-medium">{{.Name}}</span>
               {{if .PeerGroupID}}<span class="r-tag">HA</span>{{end}}
             </td>
-            <td data-label="Node"><span class="block max-w-[12rem] truncate" title="{{.NodeName}}">{{.NodeName}}</span></td>
-            <td data-label="Private IP"><span class="font-mono">{{.AssignedIP}}</span></td>
-            <td data-label="State">
+            <td data-label="{{T $.Lang "ux.certs.node"}}"><span class="block max-w-[12rem] truncate" title="{{.NodeName}}">{{.NodeName}}</span></td>
+            <td data-label="{{T $.Lang "ux.client_tunnels.private_ip"}}"><span class="font-mono">{{.AssignedIP}}</span></td>
+            <td data-label="{{T $.Lang "ux.client_tunnels.state"}}">
               <span class="flex flex-wrap gap-1.5">
                 {{if eq .Status "active"}}{{if .Healthy}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "connected"}}</span>{{else}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "stale"}}</span>{{end}}{{end}}
                 {{if eq .Status "pending"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "pending_install"}}</span>{{end}}
@@ -77,18 +77,18 @@
                 {{if and .Healthy (ne .Status "active")}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "connected"}}</span>{{end}}
               </span>
             </td>
-            <td class="font-mono t-caption" data-label="Handshake">{{.LastHandshake}}</td>
-            <td class="t-caption tnum" data-label="Traffic"><span>↓ {{.RxHuman}}<br>↑ {{.TxHuman}}</span></td>
+            <td class="font-mono t-caption" data-label="{{T $.Lang "ux.client_tunnels.handshake"}}">{{.LastHandshake}}</td>
+            <td class="t-caption tnum" data-label="{{T $.Lang "ux.tunnels.traffic"}}"><span>↓ {{.RxHuman}}<br>↑ {{.TxHuman}}</span></td>
             <td class="r-cell-end">
               <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "clientui.tunnels.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="ctun-act-{{.ID}}">{{icon "more"}}</button>
               <div id="ctun-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if ne .Status "revoked"}}
                 <button type="button" data-cln-bw-toggle="{{.ID}}" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.charts"}}</button>
-                <form method="POST" action="/app/tunnels/{{.ID}}/reissue" class="contents" data-confirm="Get a new install link for {{.Name}}? Your keys stay the same.">
+                <form method="POST" action="/app/tunnels/{{.ID}}/reissue" class="contents" data-confirm="{{T $.Lang "ux.client_tunnels.get_a_new_install_link_for"}} {{.Name}}{{T $.Lang "ux.client_tunnels.your_keys_stay_the_same"}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "clientui.tunnels.reissue"}}</button>
                 </form>
-                <form method="POST" action="/app/tunnels/{{.ID}}/revoke" class="contents" data-confirm="Revoke {{.Name}}? Your tunnel will stop within about 30 seconds.">
+                <form method="POST" action="/app/tunnels/{{.ID}}/revoke" class="contents" data-confirm="{{T $.Lang "ux.api_keys.revoke"}} {{.Name}}{{T $.Lang "ux.client_tunnels.your_tunnel_will_stop_within_abo"}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "clientui.tunnels.revoke"}}</button>
                 </form>

@@ -11,7 +11,7 @@
   <div class="r-page-actions">
     <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary">{{icon "file"}}{{T $.Lang "hedit.access_logs"}}</a>
     {{if .CacheEnabled}}
-    <form method="POST" action="/admin/hosts/{{.RouteID}}/purge-cache" data-confirm="Flush cache on the node serving {{.Domain}}?">
+    <form method="POST" action="/admin/hosts/{{.RouteID}}/purge-cache" data-confirm="{{T $.Lang "ux.hosts_edit.flush_cache_on_the_node_serving"}} {{.Domain}}?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button class="r-btn-secondary">{{T $.Lang "hedit.purge_cache"}}</button>
     </form>
@@ -270,7 +270,7 @@
         <div class="pt-1 space-y-2">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <span class="r-pill {{if .HasProxySecret}}r-pill-success{{else}}r-pill-danger{{end}}">
-              Inbound bearer: {{if .HasProxySecret}}set{{else}}none{{end}}
+              Inbound bearer: {{if .HasProxySecret}}{{T $.Lang "ux.hosts_edit.set"}}{{else}}{{T $.Lang "ux.hosts_edit.none"}}{{end}}
             </span>
             <div class="flex items-center gap-2">
               {{if .HasProxySecret}}
@@ -354,8 +354,8 @@
             {{T $.Lang "hedit.post_quantum_only_saved_not_active"}}
           </span>
           <span class="t-caption text-muted">
-            {{if not .SSL}}SSL is off for this host, so no TLS connection policy is emitted.
-            {{else}}Node {{if .PQBlockingNode}}{{.PQBlockingNode}}{{else}}{{.NodeName}}{{end}} declares Caddy {{if .PQBlockingVersion}}{{.PQBlockingVersion}}{{else}}an unknown version{{end}}; 2.10+ is required on every node serving this host. Set it on the node page.{{end}}
+            {{if not .SSL}}{{T $.Lang "ux.hosts_edit.ssl_is_off_for_this_host_so_no_t"}}
+            {{else}}{{T $.Lang "ux.certs.node"}} {{if .PQBlockingNode}}{{.PQBlockingNode}}{{else}}{{.NodeName}}{{end}} {{T $.Lang "ux.hosts_edit.declares_caddy"}} {{if .PQBlockingVersion}}{{.PQBlockingVersion}}{{else}}{{T $.Lang "ux.hosts_edit.an_unknown_version"}}{{end}}{{T $.Lang "ux.hosts_edit.2_10_is_required_on_every_node_s"}}{{end}}
           </span>
           {{else}}
           <span class="r-pill r-pill-neutral inline-flex items-center gap-1">
@@ -371,25 +371,25 @@
         </label>
         <div class="r-callout r-callout-warning">{{icon "alert"}}
             <span>
-              <strong>{{T $.Lang "hedit.breaks_old_clients_on_purpose"}}</strong> Pins this host to
-              <code>curves=x25519mlkem768</code> and TLS 1.3, so anything without hybrid ML-KEM
+              <strong>{{T $.Lang "hedit.breaks_old_clients_on_purpose"}}</strong> {{T $.Lang "ux.hosts_edit.pins_this_host_to"}}
+              <code>curves=x25519mlkem768</code> {{T $.Lang "ux.hosts_edit.and_tls_1_3_so_anything_without"}}
               {{T $.Lang "hedit.fails_the_handshake_chrome_131_firef"}}
               {{T $.Lang "hedit.curl_without_openssl_3_5_and_most_mo"}}
               <br>
-              <strong>{{T $.Lang "hedit.certificate_renewals"}}</strong> TLS-ALPN-01 is disabled for this host - the CA
+              <strong>{{T $.Lang "hedit.certificate_renewals"}}</strong> {{T $.Lang "ux.hosts_edit.tls_alpn_01_is_disabled_for_this"}}
               {{T $.Lang "hedit.validator_would_have_to_speak_ml_kem"}}
               {{T $.Lang "hedit.quietly_stop_renewing_issuance_must_"}}
               {{T $.Lang "hedit.internet_or_dns_01_if_neither_works_"}}
               <br>
-              <strong>{{T $.Lang "hedit.behind_cloudflare"}}</strong> the CF edge does offer post-quantum key exchange to the
+              <strong>{{T $.Lang "hedit.behind_cloudflare"}}</strong> {{T $.Lang "ux.hosts_edit.the_cf_edge_does_offer_post_quan"}}
               {{T $.Lang "hedit.origin_but_verify_it_on_this_exact_h"}}
               {{T $.Lang "hedit.negotiate_goes_fully_dark"}}
               <br>
-              <strong>{{T $.Lang "hedit.requires_ssl_and_caddy_2_10_on_every"}}</strong> Declare the
+              <strong>{{T $.Lang "hedit.requires_ssl_and_caddy_2_10_on_every"}}</strong> {{T $.Lang "ux.hosts_edit.declare_the"}}
               {{T $.Lang "hedit.version_on_the_node_page_an_undeclar"}}
               {{T $.Lang "hedit.exchange_because_an_unknown_curve_wo"}}
               <br>
-              <strong>{{T $.Lang "hedit.shared_hostname"}}</strong> a connection policy is matched by SNI before the path is
+              <strong>{{T $.Lang "hedit.shared_hostname"}}</strong> {{T $.Lang "ux.hosts_edit.a_connection_policy_is_matched_b"}}
               {{T $.Lang "hedit.known_so_enabling_this_on_one_path_e"}}
             </span></div>
       </div>
@@ -478,7 +478,7 @@
       <div id="cache-auth-warn" class="hidden r-callout r-callout-warning">
         <div class="flex items-center gap-2">
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          Detected <code class="text-xs">Authorization</code> / <code class="text-xs">{{T $.Lang "hedit.cookie"}}</code> in custom headers. Caching auth-aware responses risks serving one user's data to another.
+          {{T $.Lang "ux.hosts_edit.detected"}} <code class="text-xs">Authorization</code> / <code class="text-xs">{{T $.Lang "hedit.cookie"}}</code> {{T $.Lang "ux.hosts_edit.in_custom_headers_caching_auth_a"}}
         </div>
       </div>
       {{if .CacheEnabled}}
@@ -513,10 +513,10 @@
           {{with index .FieldErrors "access_deny"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
       </div>
-      <p class="t-caption text-muted">One IP/CIDR per line, IPv4 + IPv6 supported. Bare IPs auto-expand to /32 or /128. Three common setups:
-        <br>- <em>{{T $.Lang "hedit.open"}}</em>: leave everything empty.
-        <br>- <em>{{T $.Lang "hedit.blacklist"}}</em>: list bad IPs in Deny, leave the rest as-is.
-        <br>- <em>{{T $.Lang "hedit.whitelist"}}</em>: tick "Block all" + list good IPs in Allow.
+      <p class="t-caption text-muted">{{T $.Lang "ux.hosts_edit.one_ip_cidr_per_line_ipv4_ipv6_s"}}:
+        <br>- <em>{{T $.Lang "hedit.open"}}</em>: {{T $.Lang "ux.hosts_edit.leave_everything_empty"}}
+        <br>- <em>{{T $.Lang "hedit.blacklist"}}</em>: {{T $.Lang "ux.hosts_edit.list_bad_ips_in_deny_leave_the_r"}}
+        <br>- <em>{{T $.Lang "hedit.whitelist"}}</em>: {{T $.Lang "ux.hosts_edit.tick_block_all_list_good_ips_in"}}
       </p>
 
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
@@ -595,7 +595,7 @@
         </div>
       </label>
       <p id="sso-permissive-warn" class="t-caption rounded-lg border border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200 px-3 py-2" {{if .SSOStrictMode}}hidden{{end}}>
-        <strong>{{T $.Lang "hedit.permissive_mode_does_not_authenticat"}}</strong> {{T $.Lang "hedit.covered_get_and_head_requests_outsid"}} <strong>{{T $.Lang "hedit.not_covered"}}</strong> POST, PUT, PATCH and DELETE, and static assets - those reach the backend with no auth check at all. Choose it only when the backend authenticates everything except the initial page load. The choice is written to the audit log.
+        <strong>{{T $.Lang "hedit.permissive_mode_does_not_authenticat"}}</strong> {{T $.Lang "hedit.covered_get_and_head_requests_outsid"}} <strong>{{T $.Lang "hedit.not_covered"}}</strong> {{T $.Lang "ux.hosts_edit.post_put_patch_and_delete_and_st"}}
       </p>
       <script nonce="{{.CSPNonce}}">
       // CSP forbids inline onchange; wire the strict-mode toggle here instead.
@@ -608,7 +608,7 @@
       <div>
         <label class="r-label mb-1.5" for="f-sso_copy_headers">{{T $.Lang "hedit.copy_headers_one_per_line"}}</label>
         <textarea id="f-sso_copy_headers" aria-describedby="f-sso_copy_headers-help" name="sso_copy_headers" rows="6" placeholder="X-Authentik-Username&#10;X-Authentik-Email&#10;X-Authentik-Groups" class="r-input w-full font-mono text-xs">{{.SSOCopyHeaders}}</textarea>
-        <p id="f-sso_copy_headers-help" class="r-help mt-1">The proxy removes incoming copies even on ungated requests, except for Cookie and Authorization. A successful auth response supplies the configured headers. Authentik examples include
+        <p id="f-sso_copy_headers-help" class="r-help mt-1">{{T $.Lang "ux.hosts_edit.the_proxy_removes_incoming_copie"}}
           <code>X-Authentik-Username</code>, <code>X-Authentik-Groups</code>, <code>X-Authentik-Email</code>, <code>X-Authentik-Name</code>, <code>X-Authentik-Uid</code>, <code>X-Authentik-Jwt</code>.
         </p>
       </div>
@@ -759,7 +759,7 @@ X-Authentik-Meta-Version</pre>
               <input type="number" name="upstream_max_requests[]" value="{{.MaxRequests}}" title="{{T $.Lang "hedit.max_concurrent_requests_0_unlimited"}}" min="0" max="100000" placeholder="0" class="r-input w-24 text-sm">
               <input type="hidden" name="upstream_enabled[]" value="{{if .Enabled}}1{{else}}0{{end}}">
               <label class="flex items-center gap-1 t-caption cursor-pointer">
-                <input type="checkbox" class="hpg-upstream-enabled cursor-pointer" {{if .Enabled}}checked{{end}}> on
+                <input type="checkbox" class="hpg-upstream-enabled cursor-pointer" {{if .Enabled}}checked{{end}}> {{T $.Lang "ux.hosts_edit.on"}}
               </label>
               <button type="button" class="hpg-upstream-del r-btn-ghost t-small text-danger cursor-pointer">{{T $.Lang "hedit.remove"}}</button>
             </div>
@@ -806,7 +806,7 @@ X-Authentik-Meta-Version</pre>
         </label>
         <label class="block">
           <span class="r-label mb-1.5">{{T $.Lang "hedit.cookie_hmac_secret_optional"}}</span>
-          <input type="password" name="lb_cookie_secret" autocomplete="new-password" placeholder="{{if .HasLBCookieSecret}}Leave blank to keep the saved secret{{else}}Leave blank to disable signing{{end}}" class="r-input w-full text-sm">
+          <input type="password" name="lb_cookie_secret" autocomplete="new-password" placeholder="{{if .HasLBCookieSecret}}{{T $.Lang "ux.hosts_edit.leave_blank_to_keep_the_saved_se"}}{{else}}{{T $.Lang "ux.hosts_edit.leave_blank_to_disable_signing"}}{{end}}" class="r-input w-full text-sm">
         </label>
         {{if .FieldErrors}}<p class="t-caption text-muted">{{T $.Lang "hedit.if_you_entered_a_new_secret_enter_it"}}</p>{{end}}
         {{if .HasLBCookieSecret}}
@@ -976,7 +976,7 @@ X-Authentik-Meta-Version</pre>
         {{else if ne .GeoMode "off"}}
         <div class="mt-2 r-callout r-callout-warning">
           <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          GeoIP database not configured - geo filtering will have no effect. Configure in {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="underline font-medium">{{T $.Lang "hedit.settings_geoip"}}</a>{{else}}{{T $.Lang "hedit.settings_geoip"}}{{end}}.
+          {{T $.Lang "ux.hosts_edit.geoip_database_not_configured_ge"}} {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="underline font-medium">{{T $.Lang "hedit.settings_geoip"}}</a>{{else}}{{T $.Lang "hedit.settings_geoip"}}{{end}}.
         </div>
         {{else}}
         <span class="block mt-1 t-caption text-muted">{{T $.Lang "hedit.geoip_not_configured"}}</span>
@@ -1087,7 +1087,7 @@ X-Authentik-Meta-Version</pre>
         }
         function draw(){
           var n = selected.length;
-          summary.textContent = n ? (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', n) : root.dataset.none;
+          summary.textContent = n ? (document.body.dataset.uiSelected || '{{T $.Lang "ux.js.selected_n"}}').replace('{n}', n) : root.dataset.none;
           summary.classList.toggle('text-muted', !n);
           clear.classList.toggle('hidden', !n);
           chips.textContent = '';
@@ -1155,7 +1155,7 @@ X-Authentik-Meta-Version</pre>
               rows.push({it:it, el:d});
             });
           });
-          if (!rows.length) list.appendChild(span('hpg-popover-empty', document.body.dataset.uiNoResults || 'No results'));
+          if (!rows.length) list.appendChild(span('hpg-popover-empty', document.body.dataset.uiNoResults || '{{T $.Lang "ux.js.no_results"}}'));
           list.scrollTop = 0;
           setActive(rows.length ? 0 : -1);
         }
@@ -1483,7 +1483,7 @@ X-Authentik-Meta-Version</pre>
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   </form>
   {{range .BasicAuthUsers}}
-  <form id="del-ba-{{.ID}}" method="POST" action="/admin/hosts/{{$.RouteID}}/basic-auth/{{.ID}}/delete" data-confirm="Remove user {{.Username}}?">
+  <form id="del-ba-{{.ID}}" method="POST" action="/admin/hosts/{{$.RouteID}}/basic-auth/{{.ID}}/delete" data-confirm="{{T $.Lang "ux.hosts_edit.remove_user"}} {{.Username}}?">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
   </form>
   {{end}}
@@ -1493,7 +1493,7 @@ X-Authentik-Meta-Version</pre>
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   </form>
   {{range .MTLSPathRules}}
-  <form id="del-mpr-{{.ID}}" method="POST" action="/admin/hosts/{{$.RouteID}}/mtls-path-rules/{{.ID}}/delete" data-confirm="Remove this path rule?">
+  <form id="del-mpr-{{.ID}}" method="POST" action="/admin/hosts/{{$.RouteID}}/mtls-path-rules/{{.ID}}/delete" data-confirm="{{T $.Lang "ux.hosts_edit.remove_this_path_rule"}}">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
   </form>
   {{end}}

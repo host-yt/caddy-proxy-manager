@@ -5,7 +5,7 @@
     <div>
       <h1 class="t-h1">{{T $.Lang "nodegroups.title"}} <span class="t-small tnum" style="color:rgb(var(--muted))">({{len .Groups}})</span></h1>
     </div>
-    <div class="r-page-actions"><a class="r-btn-primary" href="#node-group-new">{{icon "plus"}}New node group</a></div>
+    <div class="r-page-actions"><a class="r-btn-primary" href="#node-group-new">{{icon "plus"}}{{T $.Lang "ux.node_groups.new_node_group"}}</a></div>
   </div>
 
   {{if .Error}}
@@ -34,7 +34,7 @@
           {{range .Groups}}
           <tr id="ng-row-{{.ID}}" data-filter-text="{{.Name}} {{if eq .Mode "active_active"}}active-active{{else}}{{.Mode}}{{end}}">
             <td class="r-cell-main font-medium">{{.Name}}</td>
-            <td data-label="Mode">
+            <td data-label="{{T $.Lang "ux.node_groups.mode"}}">
               {{if eq .Mode "failover"}}
               <span class="r-pill r-pill-info">{{T $.Lang "nodegroups.mode_failover"}}</span>
               {{else if eq .Mode "active_active"}}
@@ -43,14 +43,14 @@
               <span class="r-pill r-pill-neutral">{{T $.Lang "nodegroups.mode_single"}}</span>
               {{end}}
             </td>
-            <td data-label="Nodes" class="num">{{.NodeCount}}</td>
-            <td data-label="Plans" class="num">{{.PlanCount}}</td>
+            <td data-label="{{T $.Lang "ux.node_groups.nodes"}}" class="num">{{.NodeCount}}</td>
+            <td data-label="{{T $.Lang "ux.node_groups.plans"}}" class="num">{{.PlanCount}}</td>
             <td class="r-cell-end text-right">
               <button type="button"
                 class="ng-edit-btn r-btn-ghost r-btn-sm"
                 data-id="{{.ID}}" data-name="{{.Name}}" data-mode="{{.Mode}}">
                 {{icon "edit"}}
-                Edit
+                {{T $.Lang "ux.node_groups.edit"}}
               </button>
             </td>
           </tr>

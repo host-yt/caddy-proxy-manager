@@ -361,27 +361,27 @@
 
         <div>
           <label class="r-label mb-1.5" for="f-tagline">{{T $.Lang "brand.tagline"}}</label>
-          <input id="f-tagline" name="tagline" value="{{.Branding.Tagline}}" maxlength="128" placeholder="Self-hosted reverse-proxy panel" class="r-input">
+          <input id="f-tagline" name="tagline" value="{{.Branding.Tagline}}" maxlength="128" placeholder="{{T $.Lang "ux.branding.self_hosted_reverse_proxy_panel"}}" class="r-input">
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="r-label mb-1.5" for="f-logo_url_light">{{T $.Lang "brand.logo_light"}}</label>
-            <input id="f-logo_url_light" name="logo_url_light" value="{{.Branding.LogoURLLight}}" placeholder="https://cdn.example.com/logo-dark.svg" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-            {{if .Branding.LogoURLLight}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLLight}}" alt="light preview" class="h-8"></div>{{end}}
+            <input id="f-logo_url_light" name="logo_url_light" value="{{.Branding.LogoURLLight}}" placeholder="https://cdn.example.com/logo-dark.svg" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
+            {{if .Branding.LogoURLLight}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLLight}}" alt="{{T $.Lang "ux.branding.light_preview"}}" class="h-8"></div>{{end}}
             <p class="t-caption mt-1">{{T $.Lang "brand.logo_light_hint"}}</p>
           </div>
           <div>
             <label class="r-label mb-1.5" for="f-logo_url_dark">{{T $.Lang "brand.logo_dark"}}</label>
-            <input id="f-logo_url_dark" name="logo_url_dark" value="{{.Branding.LogoURLDark}}" placeholder="https://cdn.example.com/logo-light.svg" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-            {{if .Branding.LogoURLDark}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLDark}}" alt="dark preview" class="h-8"></div>{{end}}
+            <input id="f-logo_url_dark" name="logo_url_dark" value="{{.Branding.LogoURLDark}}" placeholder="https://cdn.example.com/logo-light.svg" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
+            {{if .Branding.LogoURLDark}}<div class="mt-2 inline-block p-2 rounded-lg r-card"><img src="{{.Branding.LogoURLDark}}" alt="{{T $.Lang "ux.branding.dark_preview"}}" class="h-8"></div>{{end}}
             <p class="t-caption mt-1">{{T $.Lang "brand.logo_dark_hint"}}</p>
           </div>
         </div>
 
         <div>
           <label class="r-label mb-1.5" for="f-favicon_url">{{T $.Lang "brand.favicon"}}</label>
-          <input id="f-favicon_url" name="favicon_url" value="{{.Branding.FaviconURL}}" placeholder="https://cdn.example.com/favicon.ico" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
+          <input id="f-favicon_url" name="favicon_url" value="{{.Branding.FaviconURL}}" placeholder="https://cdn.example.com/favicon.ico" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
           <p class="t-caption mt-1">{{T $.Lang "brand.favicon_hint"}}</p>
         </div>
 
@@ -392,18 +392,18 @@
           <div class="space-y-3">
             <div>
               <label class="r-label mb-1.5" for="f-error_logo_url">{{T $.Lang "brand.error_logo"}}</label>
-              <input id="f-error_logo_url" name="error_logo_url" value="{{.Branding.ErrorLogoURL}}" placeholder="https://cdn.example.com/logo-error.svg" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-              {{if .Branding.ErrorLogoURL}}<div class="mt-2 inline-block p-2 rounded-lg" style="background: {{if .Branding.ErrorBgColor}}{{.Branding.ErrorBgColor}}{{else}}#1f2937{{end}}"><img src="{{.Branding.ErrorLogoURL}}" alt="error logo preview" class="h-8"></div>{{end}}
+              <input id="f-error_logo_url" name="error_logo_url" value="{{.Branding.ErrorLogoURL}}" placeholder="https://cdn.example.com/logo-error.svg" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path"}}">
+              {{if .Branding.ErrorLogoURL}}<div class="mt-2 inline-block p-2 rounded-lg" style="background: {{if .Branding.ErrorBgColor}}{{.Branding.ErrorBgColor}}{{else}}#1f2937{{end}}"><img src="{{.Branding.ErrorLogoURL}}" alt="{{T $.Lang "ux.branding.error_logo_preview"}}" class="h-8"></div>{{end}}
             </div>
             <div>
               <label class="r-label mb-1.5" for="f-error_logo_link">{{T $.Lang "brand.error_logo_link"}}</label>
-              <input id="f-error_logo_link" name="error_logo_link" value="{{.Branding.ErrorLogoLink}}" placeholder="https://www.your-brand.com/" class="r-input" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path - never javascript:/data:">
+              <input id="f-error_logo_link" name="error_logo_link" value="{{.Branding.ErrorLogoLink}}" placeholder="https://www.your-brand.com/" class="r-input" pattern="https?://.+|[^:]*" title="{{T $.Lang "ux.settings.http_s_url_or_a_scheme_less_path_2"}}:">
               <p class="t-caption mt-1">{{T $.Lang "brand.error_logo_link_hint"}}</p>
             </div>
             <div>
               <label class="r-label mb-1.5" for="f-error_bg_color">{{T $.Lang "brand.bg_color"}}</label>
               <div class="flex gap-2 items-center">
-                <input id="f-error_bg_color" name="error_bg_color" value="{{.Branding.ErrorBgColor}}" placeholder="#1f2937" class="r-input font-mono flex-1" maxlength="64" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="CSS color: hex, rgb()/rgba(), or a named color">
+                <input id="f-error_bg_color" name="error_bg_color" value="{{.Branding.ErrorBgColor}}" placeholder="#1f2937" class="r-input font-mono flex-1" maxlength="64" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="{{T $.Lang "ux.settings.css_color_hex_rgb_rgba_or_a_name"}}">
                 <span class="inline-block w-8 h-8 rounded-lg shrink-0" style="background: {{if .Branding.ErrorBgColor}}{{.Branding.ErrorBgColor}}{{else}}#1f2937{{end}};border:1px solid rgb(var(--border))"></span>
               </div>
               <p class="t-caption mt-1">{{T $.Lang "brand.bg_color_hint"}}</p>
@@ -443,7 +443,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Midnight</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.midnight"}}</span>
           {{if eq "midnight" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -455,7 +455,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Ocean</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.ocean"}}</span>
           {{if eq "ocean" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -467,7 +467,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Forest</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.forest"}}</span>
           {{if eq "forest" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -479,7 +479,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Violet</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.violet"}}</span>
           {{if eq "violet" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -491,7 +491,7 @@
           <span class="w-5 h-5 rounded-full ring-1 ring-black/10 bg-emerald-500"></span>
         </div>
         <div class="flex items-center justify-between gap-1">
-          <span class="t-small font-medium text-[rgb(var(--text))]">Sunset</span>
+          <span class="t-small font-medium text-[rgb(var(--text))]">{{T $.Lang "ux.layout.sunset"}}</span>
           {{if eq "sunset" $cur}}<span data-palette-active-pill class="r-pill r-pill-info" style="font-size:.6rem;padding:.15rem .4rem">{{T $.Lang "deploy.active"}}</span>{{end}}
         </div>
       </a>
@@ -892,7 +892,7 @@
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4 text-[rgb(var(--accent))]"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
       </span>
     </div>
-    <h2 class="t-h3 mb-2">AI assistant</h2>
+    <h2 class="t-h3 mb-2">{{T $.Lang "ux.ai_bubble.ai_assistant"}}</h2>
     <p class="t-small mb-4">{{T $.Lang "st.ai_intro_a"}} <strong>{{T $.Lang "st.test"}}</strong> {{T $.Lang "st.ai_intro_b"}}</p>
     <form autocomplete="off" method="POST" action="/admin/settings/ai" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">

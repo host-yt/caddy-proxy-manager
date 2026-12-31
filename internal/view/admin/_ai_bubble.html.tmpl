@@ -5,7 +5,7 @@
 <script src="/static/js/mdlite.js" nonce="{{.Data.CSPNonce}}"></script>
 
 <!-- AI chat bubble: fixed bottom-right toggle button -->
-<button id="hpg-ai-btn" type="button" aria-label="AI assistant" title="AI assistant"
+<button id="hpg-ai-btn" type="button" aria-label="{{T $.Data.Lang "ux.ai_bubble.ai_assistant"}}" title="{{T $.Data.Lang "ux.ai_bubble.ai_assistant"}}"
   style="background:rgb(var(--ink));color:rgb(var(--on-ink));"
   class="fixed bottom-6 right-6 z-[36] w-12 h-12 rounded-full shadow-lg flex items-center justify-center cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
   <svg id="hpg-ai-icon-chat" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -26,7 +26,7 @@
   <div class="flex items-center justify-between px-4 py-3 shrink-0" style="border-bottom:1px solid rgb(var(--border));">
     <div class="flex items-center gap-2 min-w-0">
       <!-- Back to conversation list: only shown inside an open conversation -->
-      <button id="hpg-ai-back" type="button" title="All conversations"
+      <button id="hpg-ai-back" type="button" title="{{T $.Data.Lang "ux.ai_bubble.all_conversations"}}"
         class="hidden p-1.5 -ml-1.5 rounded-md transition-colors cursor-pointer shrink-0" style="color:rgb(var(--muted));">
         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
       </button>
@@ -36,7 +36,7 @@
           <path d="M18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z"/>
         </svg>
       </div>
-      <span id="hpg-ai-title" class="text-sm font-medium truncate" style="color:rgb(var(--text));">AI assistant</span>
+      <span id="hpg-ai-title" class="text-sm font-medium truncate" style="color:rgb(var(--text));">{{T $.Data.Lang "ux.ai_bubble.ai_assistant"}}</span>
     </div>
   </div>
 
@@ -49,8 +49,8 @@
       </svg>
     </div>
     <div>
-      <p class="text-sm font-medium" style="color:rgb(var(--text));">AI assistant not configured</p>
-      <p class="mt-0.5 text-xs" style="color:rgb(var(--muted));">Add an API key in Settings to enable AI chat.</p>
+      <p class="text-sm font-medium" style="color:rgb(var(--text));">{{T $.Data.Lang "ux.ai_bubble.ai_assistant_not_configured"}}</p>
+      <p class="mt-0.5 text-xs" style="color:rgb(var(--muted));">{{T $.Data.Lang "ux.ai_bubble.add_an_api_key_in_settings_to_en"}}</p>
     </div>
     <div id="hpg-ai-settings-link"></div>
   </div>
@@ -59,9 +59,9 @@
   <div id="hpg-ai-thread" class="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
     <!-- Home view: recent conversations + start hint. Shown when no conversation is open. -->
     <div id="hpg-ai-home" class="flex flex-col h-full">
-      <p class="t-eyebrow px-1 pt-0.5 pb-2" style="color:rgb(var(--muted));">Recent conversations</p>
+      <p class="t-eyebrow px-1 pt-0.5 pb-2" style="color:rgb(var(--muted));">{{T $.Data.Lang "ux.ai_bubble.recent_conversations"}}</p>
       <div id="hpg-ai-session-list" class="space-y-1">
-        <p id="hpg-ai-sessions-empty" class="px-1 py-2 text-xs" style="color:rgb(var(--muted));">No conversations yet. Just type below to start one.</p>
+        <p id="hpg-ai-sessions-empty" class="px-1 py-2 text-xs" style="color:rgb(var(--muted));">{{T $.Data.Lang "ux.ai_bubble.no_conversations_yet_just_type_b"}}</p>
       </div>
     </div>
   </div>
@@ -72,7 +72,7 @@
   <!-- Composer -->
   <div class="px-3 py-3 shrink-0" style="border-top:1px solid rgb(var(--border));">
     <div class="flex gap-2 items-end">
-      <textarea id="hpg-ai-composer" rows="2" placeholder="Type a message to start a new chat..."
+      <textarea id="hpg-ai-composer" rows="2" placeholder="{{T $.Data.Lang "ux.ai_bubble.type_a_message_to_start_a_new_ch"}}"
         class="r-input flex-1 resize-none"></textarea>
       <button id="hpg-ai-send" type="button"
         style="background:rgb(var(--accent));color:rgb(var(--accent-text-on));"
@@ -226,13 +226,13 @@
       var label = document.createElement('span');
       label.className = 'flex-1 min-w-0 truncate text-xs';
       label.style.color = 'rgb(var(--text))';
-      label.textContent = s.title || 'Untitled';
+      label.textContent = s.title || '{{T $.Data.Lang "ux.js.untitled"}}';
       item.appendChild(label);
 
       var trashSVG = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
       var del = document.createElement('button');
       del.type = 'button';
-      del.title = 'Delete';
+      del.title = '{{T $.Data.Lang "ux.js.delete"}}';
       del.className = 'shrink-0 opacity-0 group-hover:opacity-100 transition-all p-0.5 rounded cursor-pointer text-xs';
       del.style.color = 'rgb(var(--muted))';
       del.innerHTML = trashSVG;
@@ -244,10 +244,10 @@
           deleteSession(s.id);
         } else {
           del.dataset.confirming = '1';
-          del.innerHTML = 'Confirm';
+          del.innerHTML = '{{T $.Data.Lang "ux.js.confirm"}}';
           del.style.color = 'rgb(var(--danger))';
           del.style.fontWeight = '600';
-          del.title = 'Confirm delete';
+          del.title = '{{T $.Data.Lang "ux.js.confirm_delete"}}';
           del.style.opacity = '1';
           setTimeout(function(){
             if (!del.dataset.confirming) return;
@@ -256,7 +256,7 @@
             del.style.color = 'rgb(var(--muted))';
             del.style.fontWeight = '';
             del.style.opacity = '';
-            del.title = 'Delete';
+            del.title = '{{T $.Data.Lang "ux.js.delete"}}';
           }, 3000);
         }
       });
@@ -298,7 +298,7 @@
         setComposer(true);
         composer.focus();
       })
-      .catch(function(e){ showErr('Could not load conversation: ' + e.message); setComposer(true); });
+      .catch(function(e){ showErr('{{T $.Data.Lang "ux.js.could_not_load_conversation"}}' + e.message); setComposer(true); });
   }
 
   // ---- Delete a session ----
@@ -361,7 +361,7 @@
       a.href = '/admin/settings#ai';
       a.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors';
       a.style.cssText = 'background:rgb(var(--accent));color:rgb(var(--accent-text-on));';
-      a.textContent = 'Open Settings - AI tab';
+      a.textContent = '{{T $.Data.Lang "ux.js.open_settings_ai_tab"}}';
       settingsLink.appendChild(a);
     }
   }
@@ -382,10 +382,10 @@
     if (!activeID){
       setComposer(false);
       createSession().then(function(id){
-        if (!id){ setComposer(true); showErr('Could not start a conversation.'); return; }
+        if (!id){ setComposer(true); showErr('{{T $.Data.Lang "ux.js.could_not_start_a_conversation"}}'); return; }
         activeID = id;
         showConversation();
-        if (titleEl) titleEl.textContent = 'New conversation';
+        if (titleEl) titleEl.textContent = '{{T $.Data.Lang "ux.js.new_conversation"}}';
         doSend(content);
       });
       return;
@@ -413,7 +413,7 @@
     })
     .then(function(r){
       if (r.status === 409){
-        return r.json().then(function(body){ throw {type:'not_configured', msg: body.error || 'AI provider not configured.'}; });
+        return r.json().then(function(body){ throw {type:'not_configured', msg: body.error || '{{T $.Data.Lang "ux.js.ai_provider_not_configured"}}'}; });
       }
       if (!r.ok) throw {type:'http', msg:'HTTP ' + r.status};
       return readSSE(r.body, aiBubble, function(chunk){ accText += chunk; });
@@ -433,7 +433,7 @@
         showUnconfigured();
         return;
       }
-      var msg = (e && e.msg) ? e.msg : (e && e.message) ? e.message : 'Streaming error.';
+      var msg = (e && e.msg) ? e.msg : (e && e.message) ? e.message : '{{T $.Data.Lang "ux.js.streaming_error"}}';
       showErr(msg);
       if (aiBubble && !accText){ var pa = aiBubble.parentElement; if (pa) pa.remove(); }
       setComposer(true);
@@ -462,7 +462,7 @@
               try {
                 var obj = JSON.parse(raw);
                 if (currentEvent === 'done'){ resolve(); return; }
-                if (currentEvent === 'error'){ reject({msg: obj.error || 'Stream error.'}); return; }
+                if (currentEvent === 'error'){ reject({msg: obj.error || '{{T $.Data.Lang "ux.js.stream_error"}}'}); return; }
                 if (obj.text){
                   acc += obj.text;
                   if (onChunk) onChunk(obj.text);
@@ -476,7 +476,7 @@
             }
           });
           pump();
-        }).catch(function(e){ reject({msg: e.message || 'Read error.'}); });
+        }).catch(function(e){ reject({msg: e.message || '{{T $.Data.Lang "ux.js.read_error"}}'}); });
       }
       pump();
     });

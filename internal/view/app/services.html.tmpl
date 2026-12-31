@@ -58,10 +58,10 @@
 
     {{if or .SSLEnabled .WebsocketEnabled .PathRouting (gt .RateLimitRPM 0)}}
     <div class="flex flex-wrap gap-1.5">
-      {{if .SSLEnabled}}<span class="r-tag">SSL</span>{{end}}
+      {{if .SSLEnabled}}<span class="r-tag">{{T $.Lang "ux.certs.ssl"}}</span>{{end}}
       {{if .WebsocketEnabled}}<span class="r-tag">WebSocket</span>{{end}}
       {{if .PathRouting}}<span class="r-tag">{{T $.Lang "portal.svc.path_routing"}}</span>{{end}}
-      {{if gt .RateLimitRPM 0}}<span class="r-tag">{{.RateLimitRPM}} req/min</span>{{end}}
+      {{if gt .RateLimitRPM 0}}<span class="r-tag">{{.RateLimitRPM}} {{T $.Lang "ux.services.req_min"}}</span>{{end}}
     </div>
     {{end}}
 

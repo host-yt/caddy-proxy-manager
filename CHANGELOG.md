@@ -244,6 +244,9 @@ startup and check SQLite integrations for 64-bit service IDs.
   settings, global access groups, test alert, impersonate); they can now name
   the owning client when creating an access group, and must link a manual
   certificate to a route.
+- With the panel set to Polish, the rest of the hardcoded English in the page
+  templates and inline scripts (mTLS, access logs, manual certificates, two-factor
+  setup, NPM import, confirm dialogs and more) is now translated.
 - With the panel set to Polish, page titles in the top bar, the dashboard
   "needs attention" list and the node detail header and summary cards are now
   translated.

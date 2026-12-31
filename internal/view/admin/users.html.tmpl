@@ -111,7 +111,7 @@
         </tbody>
       </table>
     </div>
-    {{if .Users}}{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}{{end}}
+    {{if .Users}}{{template "pagination" (dict "Lang" $.Lang "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}{{end}}
     </div>
   </section>
 </div>
@@ -131,7 +131,7 @@
           <input name="full_name" required class="r-input w-full">
         </div>
         <div>
-          <label class="r-label mb-1.5">Email</label>
+          <label class="r-label mb-1.5">{{T $.Lang "ux.admin_account.email"}}</label>
           <input name="email" type="email" required class="r-input w-full">
         </div>
         <div>

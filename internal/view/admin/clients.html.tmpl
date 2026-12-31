@@ -119,7 +119,7 @@
       </tbody>
     </table>
   </div>
-  <div id="cli-pages">{{if .Clients}}{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}{{end}}</div>
+  <div id="cli-pages">{{if .Clients}}{{template "pagination" (dict "Lang" $.Lang "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}{{end}}</div>
 </section>
 
 <!-- Create/Edit modal -->
@@ -326,7 +326,7 @@
   function updateBulkBar() {
     var checked = document.querySelectorAll("tbody input.cli-row-chk:checked");
     if (bar) bar.classList.toggle("hidden", checked.length === 0);
-    if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || "Selected: {n}").replace("{n}", checked.length);
+    if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || "{{T $.Lang "ux.js.selected_n"}}").replace("{n}", checked.length);
   }
 
   document.addEventListener("change", function (e) {
@@ -339,7 +339,7 @@
     bulkApply.addEventListener("click", function () {
       var action = bulkSel ? bulkSel.value : "";
       var ids = Array.from(document.querySelectorAll("tbody input.cli-row-chk:checked")).map(function (c) { return c.value; });
-      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || "Select at least one row.", "warn"); return; }
+      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || "{{T $.Lang "ux.js.select_at_least_one_row"}}", "warn"); return; }
       var msg = action === "suspend" ? {{T $.Lang "list.suspend_clients"}} : {{T $.Lang "list.enable_clients"}};
       window.hpgConfirm(msg.replace("{n}", ids.length)).then(function (ok) {
         if (!ok) return;

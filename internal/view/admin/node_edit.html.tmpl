@@ -2,7 +2,7 @@
 <div class="r-stack">
   <div class="r-page-head">
     <div>
-      <h1 class="t-h1">Edit node: {{.Name}}</h1>
+      <h1 class="t-h1">{{T $.Lang "ux.node_edit.edit_node"}}: {{.Name}}</h1>
       <p>{{.PublicHostname}}{{if .PublicIP}} &middot; {{.PublicIP}}{{end}}</p>
     </div>
     <div class="r-page-actions"><a href="/admin/nodes" class="r-btn-secondary">{{T $.Lang "nodeedit.all"}}</a></div>
@@ -64,7 +64,7 @@
           </label>
           <label class="flex items-center gap-2 cursor-pointer t-body">
             <input type="checkbox" name="has_dns_module" value="1" {{if .HasDNSModule}}checked{{end}}>
-            DNS-01 (cert challenges)
+            {{T $.Lang "ux.node_edit.dns_01_cert_challenges"}}
           </label>
           <label class="flex items-center gap-2 cursor-pointer t-body">
             <input type="checkbox" name="has_rate_limit" value="1" {{if .HasRateLimit}}checked{{end}}>
@@ -91,7 +91,7 @@
         <label class="flex items-center gap-2 cursor-pointer t-body">
           <input type="checkbox" id="allow_unauth_admin" name="allow_unauthenticated_admin" value="1"
             {{if .AllowUnauthAdmin}}checked{{end}}>
-          Allow pushing to this node over an unauthenticated admin API (migration window)
+          {{T $.Lang "ux.node_edit.allow_pushing_to_this_node_over"}}
         </label>
         <p class="t-caption -mt-1">{{T $.Lang "nodeedit.transport_1"}} <a href="https://github.com/host-yt/caddy-proxy-manager/blob/main/docs/MULTI_NODE.md" target="_blank" rel="noopener" class="underline hover:no-underline transition-all">MULTI_NODE.md &sect;12</a>{{T $.Lang "nodeedit.transport_2"}}</p>
       </div>
@@ -104,7 +104,7 @@
         <div class="space-y-3">
         <label class="flex items-center gap-2 cursor-pointer t-body">
           <input type="checkbox" id="pp_in" name="proxy_protocol_in" value="1" {{if .ProxyProtocolIn}}checked{{end}}>
-          Behind L4 load balancer (PROXY protocol)
+          {{T $.Lang "ux.node_edit.behind_l4_load_balancer_proxy_pr"}}
         </label>
         <p class="t-caption -mt-1">{{T $.Lang "nodeedit.proxy_hint"}}</p>
         <div id="pp_fields" class="space-y-3 {{if not .ProxyProtocolIn}}hidden{{end}}">

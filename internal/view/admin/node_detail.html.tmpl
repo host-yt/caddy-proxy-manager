@@ -144,7 +144,7 @@
       {{if .Node.HasRateLimit}}
         <span class="r-pill r-pill-success">
           {{icon "check"}}
-          Rate limit
+          {{T $.Lang "ux.node_detail.rate_limit"}}
         </span>
       {{else}}
         <span class="r-pill r-pill-neutral">{{T $.Lang "nodeedit.rate_limit"}}</span>
@@ -196,7 +196,7 @@
   <section class="r-card" style="border:1px solid rgb(var(--warning) / .4)">
     <div class="flex items-start gap-2 mb-3">
       <div>
-        <p class="t-h3" style="color:rgb(var(--warning))">Module mismatch - {{len .ModuleMismatches}} route{{if gt (len .ModuleMismatches) 1}}s{{end}}</p>
+        <p class="t-h3" style="color:rgb(var(--warning))">{{T $.Lang "ux.node_detail.module_mismatch"}} - {{len .ModuleMismatches}} {{T $.Lang "ux.node_detail.route"}}{{if gt (len .ModuleMismatches) 1}}s{{end}}</p>
         <p class="t-caption mt-0.5">{{T $.Lang "nodedet.mismatch_hint"}}</p>
       </div>
     </div>
@@ -230,7 +230,7 @@
       <li class="flex items-center gap-2">
         <a href="/admin/hosts/{{.RouteID}}/logs" class="t-small font-medium hover:text-[rgb(var(--accent))] truncate flex-1 transition-colors">{{.Domain}}</a>
         <span class="t-caption tabular-nums flex-shrink-0">{{formatBytes .BytesResp}}</span>
-        <span class="t-caption tabular-nums flex-shrink-0">{{.Requests}} req</span>
+        <span class="t-caption tabular-nums flex-shrink-0">{{.Requests}} {{T $.Lang "ux.host_logs.req"}}</span>
       </li>
       {{end}}
     </ul>
@@ -279,7 +279,7 @@
       {{end}}
       {{if or .PSK.Active .PSK.Pending}}
       <form method="POST" action="/admin/nodes/{{.Node.ID}}/psk/clear"
-        data-confirm="Clear the PSK on the panel only? The node keeps its own PresharedKey line, so the mesh stays down until you remove it there too. Emergency use only.">
+        data-confirm="{{T $.Lang "ux.node_detail.clear_the_psk_on_the_panel_only"}}">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="r-btn-ghost" style="color:rgb(var(--danger))">{{T $.Lang "nodedet.clear_psk"}}</button>
       </form>
@@ -300,13 +300,13 @@
         <tbody>
           {{range .NodeAlerts}}
           <tr>
-            <td data-label="Severity">
+            <td data-label="{{T $.Lang "ux.node_detail.severity"}}">
               {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">{{T $.Lang "alerts.sev_critical"}}</span>
               {{else if eq .Severity "warning"}}<span class="r-pill r-pill-warning">{{T $.Lang "alerts.sev_warning"}}</span>
               {{else}}<span class="r-pill r-pill-neutral">{{.Severity}}</span>{{end}}
             </td>
-            <td data-label="Title">{{.Title}}</td>
-            <td data-label="Time" class="t-small tnum">{{.FiredAt}}</td>
+            <td data-label="{{T $.Lang "ux.node_detail.title"}}">{{.Title}}</td>
+            <td data-label="{{T $.Lang "ux.host_logs.time"}}" class="t-small tnum">{{.FiredAt}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -321,18 +321,18 @@
       {{T $.Lang "nodedet.preview_failover"}}
     </button>
     <form method="POST" action="/admin/nodes/{{.Node.ID}}/drain"
-      data-confirm="Drain node? All active routes will be moved to a healthy peer in the same group. This disables the node.">
+      data-confirm="{{T $.Lang "ux.node_detail.drain_node_all_active_routes_wil"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button class="r-btn-ghost" style="color:rgb(var(--danger))">
         {{T $.Lang "nodedet.drain_node"}}
       </button>
     </form>
-    {{if .Node.Approved}}<span class="t-caption">Rebuild the full Caddy config from the database and POST /load on this node.</span>{{end}}
+    {{if .Node.Approved}}<span class="t-caption">{{T $.Lang "ux.node_detail.rebuild_the_full_caddy_config_fr"}}</span>{{end}}
   </div>
 
   <!-- Failover preview modal -->
   <div id="hpg-failover-modal" class="r-scrim hidden fixed inset-0 z-[60] flex items-center justify-center p-4">
-    <div class="r-dialog relative max-h-[90vh] overflow-y-auto" style="max-width:42rem" role="dialog" aria-modal="true" aria-label="Failover preview">
+    <div class="r-dialog relative max-h-[90vh] overflow-y-auto" style="max-width:42rem" role="dialog" aria-modal="true" aria-label="{{T $.Lang "ux.node_detail.failover_preview"}}">
       <div class="flex items-center justify-between mb-4">
         <h3 class="t-h3">{{T $.Lang "nodedet.preview_title"}}</h3>
         <button type="button" data-action="close-failover-modal"
@@ -341,7 +341,7 @@
         </button>
       </div>
       <div id="hpg-failover-modal-body" class="t-small">
-        Loading...
+        {{T $.Lang "ux.host_logs.loading"}}
       </div>
     </div>
   </div>
@@ -359,9 +359,9 @@
           {{range .RecentRoutes}}
           <tr>
             <td class="r-cell-main font-mono t-small">{{.Domain}}</td>
-            <td data-label="Upstream" class="font-mono t-small">{{.BackendIP}}:{{.UpstreamPort}}</td>
-            <td data-label="Client" class="t-small">{{.ClientEmail}}</td>
-            <td data-label="Status" class="t-small">{{state $.Lang .Status}}{{if .LastError}}<span class="ml-1 inline-flex align-middle" style="color:rgb(var(--danger))" title="{{.LastError}}">
+            <td data-label="{{T $.Lang "ux.node_detail.upstream"}}" class="font-mono t-small">{{.BackendIP}}:{{.UpstreamPort}}</td>
+            <td data-label="{{T $.Lang "ux.certs.client"}}" class="t-small">{{.ClientEmail}}</td>
+            <td data-label="{{T $.Lang "ux.certs.status"}}" class="t-small">{{state $.Lang .Status}}{{if .LastError}}<span class="ml-1 inline-flex align-middle" style="color:rgb(var(--danger))" title="{{.LastError}}">
               {{icon "alert"}}
             </span>{{end}}</td>
           </tr>
@@ -385,10 +385,10 @@
         <tbody>
           {{range .RecentAudit}}
           <tr>
-            <td data-label="When" class="t-small tnum">{{.When}}</td>
-            <td data-label="Actor">{{.Email}}</td>
-            <td data-label="Action" class="font-mono t-small">{{.Action}}</td>
-            <td data-label="Meta" class="font-mono t-caption truncate max-w-md">{{.Meta}}</td>
+            <td data-label="{{T $.Lang "ux.node_detail.when"}}" class="t-small tnum">{{.When}}</td>
+            <td data-label="{{T $.Lang "ux.audit.actor"}}">{{.Email}}</td>
+            <td data-label="{{T $.Lang "ux.audit.action"}}" class="font-mono t-small">{{.Action}}</td>
+            <td data-label="{{T $.Lang "ux.node_detail.meta"}}" class="font-mono t-caption truncate max-w-md">{{.Meta}}</td>
           </tr>
           {{else}}
           <tr><td colspan="4" class="r-cell-main text-center t-caption">{{T $.Lang "nodedet.no_audit"}}</td></tr>
@@ -504,7 +504,7 @@
         }
       });
     })
-    .catch(function(e){ console.warn('rtt fetch failed', e); });
+    .catch(function(e){ console.warn('{{T $.Lang "ux.js.rtt_fetch_failed"}}', e); });
 })();
 </script>
 {{end}}

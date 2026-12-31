@@ -47,7 +47,7 @@
             <th>{{T $.Lang "portal.col.domain"}}</th>
             <th>{{T $.Lang "portal.col.status"}}</th>
             <th class="num">{{T $.Lang "portal.col.port"}}</th>
-            <th>SSL</th>
+            <th>{{T $.Lang "ux.certs.ssl"}}</th>
             <th><span class="sr-only">{{T $.Lang "portal.col.actions"}}</span></th>
           </tr>
         </thead>
@@ -62,7 +62,7 @@
               {{else}}<span class="r-pill r-pill-dot r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
             </td>
             <td class="num" data-label="{{T $.Lang "portal.col.port"}}">{{.Port}}</td>
-            <td data-label="SSL">{{if .SSL}}<span class="r-tag">SSL</span>{{else}}<span>-</span>{{end}}</td>
+            <td data-label="{{T $.Lang "ux.certs.ssl"}}">{{if .SSL}}<span class="r-tag">{{T $.Lang "ux.certs.ssl"}}</span>{{else}}<span>-</span>{{end}}</td>
             <td class="r-cell-end">
               <a href="/app/routes/{{.RouteID}}/edit" class="r-btn-ghost r-btn-icon" title="{{T $.Lang "portal.menu.edit"}}" aria-label="{{T $.Lang "portal.menu.edit"}}">{{icon "edit"}}</a>
             </td>

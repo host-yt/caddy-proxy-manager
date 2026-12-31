@@ -8,7 +8,7 @@
       <input type="hidden" name="slug" value="{{.Slug}}">
       <div class="flex items-center justify-between">
         <h2 class="t-h3">
-          /legal/{{.Slug}}
+          /{{T $.Lang "ux.legal.legal"}}/{{.Slug}}
           {{if .Body}}<a href="/legal/{{.Slug}}" target="_blank" class="t-small ml-2 hover:underline text-[rgb(var(--accent))]">{{T $.Lang "legal.view_public"}} →</a>{{end}}
         </h2>
         {{if .UpdatedAt}}<span class="r-pill r-pill-neutral">{{T $.Lang "legal.updated"}} {{.UpdatedAt}}</span>{{end}}

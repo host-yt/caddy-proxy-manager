@@ -13,20 +13,20 @@
 
     <div>
       <label class="r-label mb-1.5">{{T $.Lang "brand.tagline"}}</label>
-      <input name="tagline" value="{{.Tagline}}" maxlength="128" placeholder="Self-hosted reverse-proxy panel" class="r-input w-full">
+      <input name="tagline" value="{{.Tagline}}" maxlength="128" placeholder="{{T $.Lang "ux.branding.self_hosted_reverse_proxy_panel"}}" class="r-input w-full">
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div>
         <label class="r-label mb-1.5">{{T $.Lang "brand.logo_light"}}</label>
         <input name="logo_url_light" value="{{.LogoURLLight}}" placeholder="https://cdn.example.com/logo-dark.svg" class="r-input w-full">
-        {{if .LogoURLLight}}<div class="mt-2 inline-block p-2 rounded-xl" style="background:rgb(var(--surface));border:1px solid rgb(var(--border))"><img src="{{.LogoURLLight}}" alt="light preview" class="h-8"></div>{{end}}
+        {{if .LogoURLLight}}<div class="mt-2 inline-block p-2 rounded-xl" style="background:rgb(var(--surface));border:1px solid rgb(var(--border))"><img src="{{.LogoURLLight}}" alt="{{T $.Lang "ux.branding.light_preview"}}" class="h-8"></div>{{end}}
         <p class="t-caption mt-1">{{T $.Lang "brand.logo_light_hint"}}</p>
       </div>
       <div>
         <label class="r-label mb-1.5">{{T $.Lang "brand.logo_dark"}}</label>
         <input name="logo_url_dark" value="{{.LogoURLDark}}" placeholder="https://cdn.example.com/logo-light.svg" class="r-input w-full">
-        {{if .LogoURLDark}}<div class="mt-2 inline-block p-2 rounded-xl" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))"><img src="{{.LogoURLDark}}" alt="dark preview" class="h-8"></div>{{end}}
+        {{if .LogoURLDark}}<div class="mt-2 inline-block p-2 rounded-xl" style="background:rgb(var(--surface-2));border:1px solid rgb(var(--border))"><img src="{{.LogoURLDark}}" alt="{{T $.Lang "ux.branding.dark_preview"}}" class="h-8"></div>{{end}}
         <p class="t-caption mt-1">{{T $.Lang "brand.logo_dark_hint"}}</p>
       </div>
     </div>
@@ -43,7 +43,7 @@
       <div>
         <label class="r-label mb-1.5">{{T $.Lang "brand.error_logo"}}</label>
         <input name="error_logo_url" value="{{.ErrorLogoURL}}" placeholder="https://cdn.example.com/logo-error.svg" class="r-input w-full">
-        {{if .ErrorLogoURL}}<div class="mt-2 inline-block p-2 rounded-xl" style="background: {{if .ErrorBgColor}}{{.ErrorBgColor}}{{else}}#1f2937{{end}};"><img src="{{.ErrorLogoURL}}" alt="error logo preview" class="h-8"></div>{{end}}
+        {{if .ErrorLogoURL}}<div class="mt-2 inline-block p-2 rounded-xl" style="background: {{if .ErrorBgColor}}{{.ErrorBgColor}}{{else}}#1f2937{{end}};"><img src="{{.ErrorLogoURL}}" alt="{{T $.Lang "ux.branding.error_logo_preview"}}" class="h-8"></div>{{end}}
       </div>
       <div>
         <label class="r-label mb-1.5">{{T $.Lang "brand.error_logo_link"}}</label>
