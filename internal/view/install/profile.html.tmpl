@@ -1,27 +1,26 @@
 {{define "profile"}}
-<p class="t-eyebrow" style="margin-bottom:0.25rem;">Step 2</p>
-<h2 class="t-h2" style="margin-bottom:0.375rem;">Deployment profile</h2>
-<p class="t-small" style="color:rgb(var(--muted));margin-bottom:1.25rem;">
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">Step 2</p>
+<h2 class="r-auth-title mb-2">Deployment profile</h2>
+<p class="r-auth-sub mb-6">
   Choose the profile that best describes your use-case. Controls visible modules
   and menu items after install. Changeable later in Settings.
 </p>
-<form method="POST" action="/install/profile" style="display:flex;flex-direction:column;gap:0.625rem;">
+<form method="POST" action="/install/profile" class="r-auth-form">
   {{range .Form.Options}}
-  <label style="display:flex;align-items:flex-start;gap:0.875rem;padding:1rem;border-radius:0.75rem;border:1px solid {{if eq $.Form.Selected .Value}}rgb(var(--accent)){{else}}rgb(var(--border)){{end}};background:{{if eq $.Form.Selected .Value}}rgb(var(--accent) / .06){{else}}transparent{{end}};cursor:pointer;transition:border-color .15s,background .15s;">
+  <label class="r-choice flex items-start gap-3">
     <input type="radio" name="profile" value="{{.Value}}"
-           {{if eq $.Form.Selected .Value}}checked{{end}}
-           style="margin-top:0.125rem;accent-color:rgb(var(--accent));cursor:pointer;flex-shrink:0;">
-    <div style="flex:1;min-width:0;">
-      <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.25rem;">
-        <span class="t-small" style="font-weight:600;">{{.Label}}</span>
-        <span class="r-pill r-pill-neutral" style="font-size:0.7rem;">DB: {{.RecommendDB}}</span>
+           {{if eq $.Form.Selected .Value}}checked{{end}} class="mt-0.5">
+    <div class="flex-1 min-w-0">
+      <div class="flex items-center gap-2 mb-1">
+        <span class="t-small font-semibold">{{.Label}}</span>
+        <span class="r-pill r-pill-neutral">DB: {{.RecommendDB}}</span>
       </div>
-      <p class="t-caption" style="color:rgb(var(--muted));">{{.Description}}</p>
+      <p class="r-help">{{.Description}}</p>
     </div>
   </label>
   {{end}}
-  <div style="display:flex;justify-content:flex-end;padding-top:0.5rem;">
-    <button class="r-btn-primary" type="submit" style="cursor:pointer;">Continue &rarr;</button>
+  <div>
+    <button class="r-btn-primary r-auth-btn" type="submit">Continue</button>
   </div>
 </form>
 {{end}}

@@ -476,6 +476,8 @@ summary.hpg-brand:hover { background: rgb(var(--surface-2)); }
 .r-auth-foot { margin-top: 16px; text-align: center; font-size: 14px; line-height: 20px; color: rgb(var(--muted)); }
 .r-auth-link { color: rgb(var(--accent)); }
 .r-auth-link:hover { text-decoration: underline; }
+.r-choice { padding: 16px; border-radius: 12px; border: 1.5px solid rgb(var(--border)); cursor: pointer; transition: border-color var(--t-fast); }
+.r-choice:has(input:checked) { border-color: rgb(var(--ink)); }
 .r-auth .method-tab.active { background: rgb(var(--ink)); color: rgb(var(--on-ink)); }
 
 @tailwind utilities;
