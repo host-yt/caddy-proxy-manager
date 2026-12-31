@@ -239,7 +239,7 @@ startup and check SQLite integrations for 64-bit service IDs.
 - SMTP, AI and branding settings save completely or not at all. A failed write
   now reports an error.
 - Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.
-- Client export works on SQLite, and host export respects the group filter.
+- Host export respects the group filter.
 - Access log retention deletes in batches and runs at startup, then hourly.
 - Webhooks retry after 1, 5 and 25 minutes and survive a brief database error.
 - The database pool alert counts only connections in use.
@@ -261,8 +261,6 @@ startup and check SQLite integrations for 64-bit service IDs.
   about 30 seconds instead of at the next 5-minute drift check.
 - DNS steering matches IPv6 addresses regardless of how they were typed.
 
-- UDP streams (and the UDP half of `both`) connected to the backend over TCP.
-  They now dial UDP.
 - TCP streams with several backends now retry another one, and unreachable
   backends are taken out of rotation.
 - WireGuard over 443: the `.env` block and agent compose example now set
