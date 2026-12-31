@@ -24,6 +24,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/portal"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
@@ -328,7 +329,7 @@ func (h *PortalHandlers) checkPortalPassword(ctx context.Context, email, ip, has
 		limit = portalStrictIPLimit
 	}
 	if h.Auth.emailIPFailCount(ctx, email, ip) >= limit {
-		return http.StatusTooManyRequests, "Too many failed attempts. Try again in a few minutes."
+		return http.StatusTooManyRequests, "err.too_many"
 	}
 	return h.Auth.verifyLoginPassword(ctx, auth.PortalPasswords, email, ip, hash, password, slow)
 }
@@ -337,13 +338,14 @@ func (h *PortalHandlers) checkPortalPassword(ctx context.Context, email, ip, has
 // creates a portal session, and redirects back to the originally-requested URL
 // (validated same-host) or "/".
 func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.LangFromRequest(r)
 	if !parseLoginForm(w, r) {
 		return
 	}
 	host := portalRequestHost(r)
 	if !h.verifyPortalCSRF(r) {
 		back := portalSafeBack(r.FormValue("back"), host)
-		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Session expired. Please try again.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: i18n.T(lang, "portal.expired"), Back: back, Host: host})
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
@@ -354,11 +356,11 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	db := h.DB()
 	if db == nil || h.Auth == nil {
-		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: i18n.T(lang, "err.unavailable"), Back: back, Host: host})
 		return
 	}
 	if email == "" || password == "" {
-		h.renderLogin(w, r, http.StatusBadRequest, portalViewData{Error: "Email and password are required.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusBadRequest, portalViewData{Error: i18n.T(lang, "login.required"), Back: back, Host: host})
 		return
 	}
 
@@ -381,17 +383,17 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		Scan(&userID, &identity, &hash, &role, &isActive, &fullName, &totpEnabled, &smsEnabled, &mailEnabled, &proofEpoch)
 	unknown := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !unknown {
-		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Server error.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: i18n.T(lang, "err.server"), Back: back, Host: host})
 		return
 	}
 	// An accent-insensitive database match must behave like a missing row.
 	if strings.ToLower(identity) != email {
 		unknown, identity, hash = true, email, ""
 	}
-	status, msg := h.checkPortalPassword(ctx, identity, ip, hash, password)
+	status, msgKey := h.checkPortalPassword(ctx, identity, ip, hash, password)
 	if status == 0 && !isActive {
 		h.Auth.recordFail(ctx, identity, ip)
-		status, msg = http.StatusUnauthorized, "Invalid email or password."
+		status, msgKey = http.StatusUnauthorized, "err.bad_login"
 	}
 	if status != 0 {
 		if status == http.StatusUnauthorized {
@@ -401,16 +403,16 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 			}
 			h.auditPortalLogin(ctx, r, uid, "portal.login.fail", email, host, reason)
 		}
-		h.renderLogin(w, r, status, portalViewData{Error: msg, Back: back, Host: host})
+		h.renderLogin(w, r, status, portalViewData{Error: i18n.T(lang, msgKey), Back: back, Host: host})
 		return
 	}
 	email = identity
 	if allowed, err := portalPasswordAllowed(ctx, db, role, h.OAuth2X); err != nil {
-		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: i18n.T(lang, "err.unavailable"), Back: back, Host: host})
 		return
 	} else if !allowed {
 		h.auditPortalLogin(ctx, r, &userID, "portal.login.fail", email, host, "password_login_disabled")
-		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Password login disabled - use SSO.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: i18n.T(lang, "login.sso"), Back: back, Host: host})
 		return
 	}
 
@@ -422,12 +424,12 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if target == nil {
 		h.auditPortalLogin(ctx, r, &userID, "portal.access.deny", email, host, "not_member")
-		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: "Your account is not authorized for this application.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusForbidden, portalViewData{Error: i18n.T(lang, "portal.denied"), Back: back, Host: host})
 		return
 	}
 
 	if h.RDB == nil {
-		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: "Service unavailable.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusServiceUnavailable, portalViewData{Error: i18n.T(lang, "err.unavailable"), Back: back, Host: host})
 		return
 	}
 	rememberMe := r.FormValue("remember_me") == "1"
@@ -435,7 +437,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	// Any enrolled factor gates the session, same rule as the panel login.
 	if totpEnabled || smsEnabled || mailEnabled {
 		if err := h.startPortal2FA(ctx, w, r, userID, proofEpoch, email, fullName.String, back, host, gate, rememberMe); err != nil {
-			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not start 2FA challenge.", Back: back, Host: host})
+			h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: i18n.T(lang, "login.challenge"), Back: back, Host: host})
 			return
 		}
 		h.Auth.clearFails(ctx, email, ip)
@@ -445,7 +447,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	h.Auth.clearFails(ctx, email, ip)
 	if err := h.createPortalSession(ctx, w, *target, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
-		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: "Could not create session.", Back: back, Host: host})
+		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: i18n.T(lang, "login.session"), Back: back, Host: host})
 		return
 	}
 	h.auditPortalLogin(ctx, r, &userID, "portal.login.success", email, host, "")

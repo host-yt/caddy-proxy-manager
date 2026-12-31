@@ -54,8 +54,8 @@ func (h *ClientHandlers) EmailOTPStart(w http.ResponseWriter, r *http.Request) {
 		name = fullName.String
 	}
 	if err := sendOTPEmail(ctx, h.Mailer, db, r, email, name, code,
-		"Email 2FA setup code",
-		"To activate Email two-factor authentication, enter this code in the panel.",
+		"otp.setup_title",
+		"otp.setup_intro",
 		10); err != nil {
 		redirectWithFlash(w, r, "/app/2fa", "", "Failed to send email: "+sanitizeErr(err))
 		return

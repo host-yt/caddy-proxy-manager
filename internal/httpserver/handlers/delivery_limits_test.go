@@ -241,3 +241,40 @@ func TestResetMailDetachedAndBounded(t *testing.T) {
 		t.Fatalf("issued a token at capacity: %d, %v", n, err)
 	}
 }
+
+func TestPolishResetFlashAndEmail(t *testing.T) {
+	db := portalVerifyDB(t)
+	_, email, cleanup := insertEpochTestUser(t, db, "client")
+	defer cleanup()
+	h := newLoginCSRFHandlers(t, "a")
+	h.DB = func() *sql.DB { return db }
+	var log bytes.Buffer
+	h.Mailer = &mail.Mailer{Logger: slog.New(slog.NewTextHandler(&log, nil))}
+	for _, address := range []string{email, "unknown@example.com"} {
+		r := portalPost("/auth/forgot", url.Values{"email": {address}}, &http.Cookie{Name: "hpg_lang", Value: "pl"})
+		w := httptest.NewRecorder()
+		h.ForgotSubmit(w, r)
+		waitForResetMail(t)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Jeśli istnieje konto z tym adresem e-mail") {
+			t.Errorf("missing Polish reset notice for %s", address)
+		}
+	}
+	if strings.Count(log.String(), "Zresetuj hasło do Hostyt Proxy") != 1 {
+		t.Error("expected one Polish reset email subject")
+	}
+}
+
+func TestOTPEmailSubjectLanguage(t *testing.T) {
+	for lang, want := range map[string]string{
+		"pl": "Hostyt Proxy - Twój kod weryfikacyjny: 012345",
+		"en": "Hostyt Proxy - your verification code: 012345",
+	} {
+		var log bytes.Buffer
+		m := &mail.Mailer{Logger: slog.New(slog.NewTextHandler(&log, nil))}
+		r := httptest.NewRequest(http.MethodPost, "/?lang="+lang, nil)
+		_ = sendOTPEmail(r.Context(), m, nil, r, "user@example.com", "", "012345", "otp.login_title", "otp.login_intro", 10)
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %s OTP subject", lang)
+		}
+	}
+}
