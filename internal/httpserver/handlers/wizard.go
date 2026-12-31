@@ -19,6 +19,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/deployment"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -112,6 +113,7 @@ type wizardView struct {
 	Form      any
 	Error     string
 	CSPNonce  string
+	Lang      string
 }
 
 func (v wizardView) IsDone(step string) bool { return v.Completed[step] }
@@ -146,6 +148,7 @@ func (w *Wizard) view(step string, form any, errMsg string) wizardView {
 // renderR is like render but also injects the per-request CSP nonce into v.
 func (w *Wizard) renderR(rw http.ResponseWriter, r *http.Request, step string, v wizardView) {
 	v.CSPNonce = middleware.CSPNonce(r.Context())
+	v.Lang = i18n.LangFromRequest(r)
 	w.render(rw, step, v)
 }
 
