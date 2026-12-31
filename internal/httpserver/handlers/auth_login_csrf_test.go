@@ -110,3 +110,29 @@ func TestLoginCSRFRejectsUnsignedAndForeignTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthFormLanguage(t *testing.T) {
+	h := newLoginCSRFHandlers(t, "a")
+	for _, tc := range []struct {
+		path   string
+		submit http.HandlerFunc
+		form   url.Values
+		status int
+		want   string
+	}{
+		{"/auth/login", h.LoginSubmit, url.Values{}, http.StatusForbidden, "Formularz logowania wygasł."},
+		{"/auth/forgot", h.ForgotSubmit, url.Values{}, http.StatusBadRequest, "Podaj adres e-mail."},
+		{"/auth/reset", h.ResetSubmit, url.Values{"token": {"t"}, "password": {"a"}, "password_confirm": {"b"}}, http.StatusBadRequest, "Hasła nie są takie same."},
+	} {
+		r := portalPost(tc.path, tc.form, &http.Cookie{Name: "hpg_lang", Value: "pl"})
+		r.Header.Set("Accept-Language", "en")
+		w := httptest.NewRecorder()
+		tc.submit(w, r)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s returned %d, want %d with %q", tc.path, w.Code, tc.status, tc.want)
+		}
+	}
+	if w := postLogin(h, "", nil); !strings.Contains(w.Body.String(), "Your login form expired.") {
+		t.Error("missing default English login error")
+	}
+}

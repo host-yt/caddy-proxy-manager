@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
@@ -15,14 +17,12 @@ import (
 // branding.LogoURLDark / email_logo_url setting to show a logo image.
 const otpLogoURL = ""
 
-// sendOTPEmail renders + sends the otp_code template. `purpose` is the H1
-// (e.g. "Sign-in verification code"); `intro` is one sentence shown above
-// the code. ttlMin is rendered as "expires in N minutes".
+// sendOTPEmail translates the heading and introduction for the otp_code template.
 //
 // Nil-safe: returns nil if mailer is nil so callers can choose how to react
 // (the login path should refuse the attempt; enrollment paths should flash).
 func sendOTPEmail(ctx context.Context, m *mail.Mailer, db *sql.DB, r *http.Request,
-	toEmail, name, code, purpose, intro string, ttlMin int) error {
+	toEmail, name, code, purposeKey, introKey string, ttlMin int) error {
 	if m == nil {
 		return errEmailNotConfigured
 	}
@@ -49,15 +49,16 @@ func sendOTPEmail(ctx context.Context, m *mail.Mailer, db *sql.DB, r *http.Reque
 	if r != nil {
 		ip = security.ClientIP(r)
 	}
-	subject := appName + " - your verification code: " + code
+	lang := i18n.LangFromRequest(r)
+	subject := fmt.Sprintf(i18n.T(lang, "otp.subject"), appName, code)
 	return m.Send(ctx, toEmail, subject, "otp_code", map[string]any{
 		"AppName":    appName,
 		"LogoURL":    logoURL,
 		"PanelURL":   panelURL,
 		"Name":       name,
 		"Code":       code,
-		"Purpose":    purpose,
-		"Intro":      intro,
+		"Purpose":    i18n.T(lang, purposeKey),
+		"Intro":      i18n.T(lang, introKey),
 		"ExpiresMin": ttlMin,
 		"IP":         ip,
 		"UserAgent":  ua,

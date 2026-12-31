@@ -525,3 +525,16 @@ func TestPortal2FARestartAndLogoutProtectedPrefix(t *testing.T) {
 		t.Fatalf("logout: session exists = %d, err = %v", n, err)
 	}
 }
+
+func TestPortalLoginPolishCredentialError(t *testing.T) {
+	f := newSMSPortalFixture(t, "polish-login@example.com")
+	for _, email := range []string{f.email, "unknown@example.com"} {
+		r := portalPost("/hpg-portal/login", url.Values{"email": {email}, "password": {"wrong"}})
+		r.Header.Set("Accept-Language", "pl-PL")
+		w := httptest.NewRecorder()
+		f.h.LoginSubmit(w, r)
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "Nieprawidłowy email lub hasło.") {
+			t.Errorf("login for %s returned %d without the expected Polish error", email, w.Code)
+		}
+	}
+}
