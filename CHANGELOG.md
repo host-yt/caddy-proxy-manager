@@ -224,6 +224,12 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- UDP streams (and the UDP half of `both`) connected to the backend over TCP.
+  They now dial UDP.
+- TCP streams with several backends now retry another one, and unreachable
+  backends are taken out of rotation.
+- WireGuard over 443: the `.env` block and agent compose example now set
+  `HPG_WSTUNNEL_BIND_ADDR`. Without it Caddy could not reach wstunnel.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
