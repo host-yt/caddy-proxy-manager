@@ -104,7 +104,7 @@
   <div class="space-y-2">
     {{range .Countries}}
     <div class="flex items-center gap-3">
-      {{flag .Code}}
+      <span class="shrink-0" style="width:18px">{{flag .Code}}</span>
       <span class="shrink-0 w-9 px-1 py-0.5 rounded-md t-caption font-mono font-bold text-center tabular-nums" style="background:rgb(var(--accent)/.15);color:rgb(var(--accent))">{{.Code}}</span>
       <span class="shrink-0 w-40 truncate t-small font-medium" style="color:rgb(var(--text))">{{.Name}}</span>
       <div class="flex-1 h-2 rounded-full overflow-hidden" style="background:rgb(var(--surface-2))">

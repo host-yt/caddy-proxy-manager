@@ -12,6 +12,13 @@ func init() {
 		"countries.search":          "Search by name or code...",
 		"countries.clear":           "Clear all",
 		"countries.remove":          "Remove {name}",
+		"countries.continent_af":    "Africa",
+		"countries.continent_as":    "Asia",
+		"countries.continent_eu":    "Europe",
+		"countries.continent_na":    "North America",
+		"countries.continent_sa":    "South America",
+		"countries.continent_oc":    "Oceania",
+		"countries.continent_an":    "Antarctica",
 		"countries.tail_filter":     "Filters do not apply on their own during live tail. Click Filter to stop it and apply them.",
 	}, map[string]string{
 		"countries.label":           "Kraj",
@@ -23,6 +30,13 @@ func init() {
 		"countries.search":          "Szukaj po nazwie lub kodzie...",
 		"countries.clear":           "Wyczyść wszystko",
 		"countries.remove":          "Usuń: {name}",
+		"countries.continent_af":    "Afryka",
+		"countries.continent_as":    "Azja",
+		"countries.continent_eu":    "Europa",
+		"countries.continent_na":    "Ameryka Północna",
+		"countries.continent_sa":    "Ameryka Południowa",
+		"countries.continent_oc":    "Oceania",
+		"countries.continent_an":    "Antarktyda",
 		"countries.tail_filter":     "Podczas podglądu na żywo filtry nie działają od razu. Kliknij Filter, aby go zatrzymać i je zastosować.",
 	})
 }

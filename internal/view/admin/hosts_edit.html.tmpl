@@ -1084,13 +1084,11 @@ X-Authentik-Meta-Version</pre>
     <script nonce="{{.CSPNonce}}">
     (function(){
       var CC = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" ");
-      // UN M49 numbers let the browser translate continent names too.
-      var CONTS = [["AF","Africa","002"],["AS","Asia","142"],["EU","Europe","150"],["NA","North America","003"],["SA","South America","005"],["OC","Oceania","009"],["AN","Antarctica","AQ"]];
+      var CONTS = [["AF",{{T .Lang "countries.continent_af"}}],["AS",{{T .Lang "countries.continent_as"}}],["EU",{{T .Lang "countries.continent_eu"}}],["NA",{{T .Lang "countries.continent_na"}}],["SA",{{T .Lang "countries.continent_sa"}}],["OC",{{T .Lang "countries.continent_oc"}}],["AN",{{T .Lang "countries.continent_an"}}]];
       var lang = document.documentElement.lang || 'en', regionNames = null;
       try { regionNames = new Intl.DisplayNames([lang], {type:'region'}); } catch(e){}
-      function rname(code, fallback){
-        try { var n = regionNames && regionNames.of(code); if (n && n !== code) return n; } catch(e){}
-        return fallback;
+      function rname(code){
+        try { return regionNames && regionNames.of(code) || code; } catch(e){ return code; }
       }
       // NFD does not split the Polish l with stroke.
       function norm(s){ return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\u0142/g,'l'); }
@@ -1105,10 +1103,10 @@ X-Authentik-Meta-Version</pre>
         input.value.toUpperCase().split(/[\s,;]+/).forEach(function(c){ if (c && selected.indexOf(c) < 0) selected.push(c); });
 
         var items = country
-          ? CC.map(function(c){ return {code:c, label:rname(c, c)}; })
-          : CONTS.map(function(c){ return {code:c[0], label:rname(c[2], c[1])}; });
+          ? CC.map(function(c){ return {code:c, label:rname(c)}; })
+          : CONTS.map(function(c){ return {code:c[0], label:c[1]}; });
         // A saved code outside the list must stay visible and removable.
-        selected.forEach(function(c){ if (!items.some(function(it){ return it.code === c; })) items.push({code:c, label:country ? rname(c, c) : c}); });
+        selected.forEach(function(c){ if (!items.some(function(it){ return it.code === c; })) items.push({code:c, label:country ? rname(c) : c}); });
         if (country) items.sort(function(a,b){ return a.label.localeCompare(b.label, lang); });
 
         function on(it){ return selected.indexOf(it.code) >= 0; }
@@ -1167,13 +1165,13 @@ X-Authentik-Meta-Version</pre>
         }
         function rank(it, s){
           var l = norm(it.label), c = it.code.toLowerCase();
-          return !s || c === s || l.indexOf(s) === 0 ? 0 : l.indexOf(s) > 0 || c.indexOf(s) === 0 ? 1 : -1;
+          return !s || c === s ? 0 : l.indexOf(s) === 0 ? 1 : l.indexOf(s) > 0 || c.indexOf(s) === 0 ? 2 : -1;
         }
         function render(){
           var s = search ? norm(search.value.trim()) : '';
           list.textContent = '';
           rows = [];
-          [0, 1].forEach(function(want){
+          [0, 1, 2].forEach(function(want){
             order.forEach(function(it){
               if (rank(it, s) !== want) return;
               var d = document.createElement('div'), f = flag(it);
@@ -1183,7 +1181,10 @@ X-Authentik-Meta-Version</pre>
               d.setAttribute('aria-selected', on(it));
               if (f) d.appendChild(f);
               d.appendChild(span('hpg-option-label', it.label));
-              if (country) d.appendChild(span('hpg-option-sub', it.code));
+              if (country) {
+                var code = d.appendChild(span('hpg-option-sub', it.code));
+                code.style.cssText = 'flex:1;text-align:right'; // the check mark's auto margin would centre it
+              }
               list.appendChild(d);
               rows.push({it:it, el:d});
             });
