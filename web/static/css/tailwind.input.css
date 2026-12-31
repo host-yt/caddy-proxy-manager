@@ -329,6 +329,7 @@ th[aria-sort="ascending"] > .r-sort::after { transform: translateY(1px) rotate(2
   .r-table-stack tr[hidden] { display: none; }
   .r-table-stack td[data-label] { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   .r-table-stack td[data-label]::before { content: attr(data-label); flex: none; font-size: 13px; color: rgb(var(--muted)); }
+  .r-table-stack td[data-label] > * { text-align: end; }
 }
 
 /* === "Filters" button: <details class="r-filters" data-menu><summary>..</summary><div class="r-filters-panel"> === */

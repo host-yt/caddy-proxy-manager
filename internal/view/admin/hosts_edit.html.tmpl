@@ -1740,8 +1740,8 @@ X-Authentik-Meta-Version</pre>
           .then(function(j) {
             var ok = j.reachable === true;
             res.className = ok
-              ? 'rounded-xl p-3 t-caption font-mono space-y-1 bg-[rgb(var(--success-weak),0.15)] text-success'
-              : 'rounded-xl p-3 t-caption font-mono space-y-1 bg-[rgb(var(--danger-weak),0.15)] text-danger';
+              ? 'r-callout r-callout-success block font-mono text-xs space-y-1'
+              : 'r-callout r-callout-danger block font-mono text-xs space-y-1';
             var lines = [ok ? 'reachable' : 'not reachable'];
             if (j.host) lines.push('host: ' + j.host);
             if (j.port) lines.push('port: ' + j.port);
@@ -1750,7 +1750,7 @@ X-Authentik-Meta-Version</pre>
             res.textContent = lines.join('\n');
           })
           .catch(function(err) {
-            res.className = 'rounded-xl p-3 t-caption font-mono bg-[rgb(var(--danger-weak),0.15)] text-danger';
+            res.className = 'r-callout r-callout-danger block font-mono text-xs';
             res.textContent = 'request failed: ' + err;
           });
       });
@@ -1771,8 +1771,8 @@ X-Authentik-Meta-Version</pre>
           .then(function(j) {
             var ok = j.ok === true;
             dnsTestResult.className = ok
-              ? 'rounded-xl p-3 t-caption font-mono space-y-1 bg-[rgb(var(--success-weak),0.15)] text-success'
-              : 'rounded-xl p-3 t-caption font-mono space-y-1 bg-[rgb(var(--danger-weak),0.15)] text-danger';
+              ? 'r-callout r-callout-success block font-mono text-xs space-y-1'
+              : 'r-callout r-callout-danger block font-mono text-xs space-y-1';
             var lines = [];
             if (j.host) lines.push('host: ' + j.host);
             if (j.resolver) lines.push('resolver: ' + j.resolver);
@@ -1784,7 +1784,7 @@ X-Authentik-Meta-Version</pre>
             dnsTestResult.textContent = lines.join('\n');
           })
           .catch(function(err) {
-            dnsTestResult.className = 'rounded-xl p-3 t-caption font-mono bg-[rgb(var(--danger-weak),0.15)] text-danger';
+            dnsTestResult.className = 'r-callout r-callout-danger block font-mono text-xs';
             dnsTestResult.textContent = 'request failed: ' + err;
           });
       });
