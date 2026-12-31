@@ -336,6 +336,9 @@ func TestPushSelectsAskByNode(t *testing.T) {
 		if np.settings.AskURL != want {
 			t.Fatalf("ask endpoint = %q, want %q", np.settings.AskURL, want)
 		}
+		if len(np.built) != 1 || np.built[0].PanelBaseURL != panelBaseURL(want) {
+			t.Fatalf("route callbacks do not use %q", want)
+		}
 	}
 	check(svc.RemoteAskURL) // Manual registration omits wg_ip.
 	for _, tc := range []struct{ apiURL, meshIP, want string }{

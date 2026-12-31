@@ -36,6 +36,15 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 - Manual certificate import refuses expired certificates and ones that do not
   cover the linked host, and stores certificate blocks only.
+- The access portal now sets `X-Forwarded-User` and `X-Forwarded-Email` for
+  the backend and removes client-supplied copies.
+- mTLS path rules call the panel at the address each node can reach.
+
+- mTLS path rules also apply regardless of letter case and to the directory
+  itself; new rules must start with `/`.
+
+- Cloning a host now keeps its extra Basic Auth users, mTLS path rules and
+  path block rules. Check hosts cloned earlier.
 
 - The tunnel installer is not served when `APP_URL` holds characters a shell
   would interpret.
