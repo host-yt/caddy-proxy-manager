@@ -9,7 +9,7 @@
     <div class="mb-4"><span class="r-pill r-pill-success">TOTP is active on your account</span></div>
     <form method="POST" action="/admin/2fa/disable" data-confirm="Disable TOTP?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <label class="block text-xs text-muted mb-2">Current password or email code
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
       </label>
       <button class="r-btn-danger cursor-pointer">Disable TOTP</button>
@@ -36,7 +36,7 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Add a second factor so that even a stolen password can't open your account.</p>
     <form method="POST" action="/admin/2fa/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <label class="block text-xs text-muted mb-2">Current password or email code
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
       </label>
       <button class="r-btn-primary cursor-pointer">Set up TOTP</button>
@@ -69,7 +69,7 @@
     <div class="mb-4"><span class="r-pill r-pill-success">SMS 2FA is active</span></div>
     <form method="POST" action="/admin/2fa/sms/disable" data-confirm="Disable SMS 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <label class="block text-xs text-muted mb-2">Current password or email code
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
       </label>
       <button class="r-btn-danger cursor-pointer">Disable SMS 2FA</button>
@@ -80,7 +80,7 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by SMS during sign-in.</p>
     <form method="POST" action="/admin/2fa/sms/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <label class="block text-xs text-muted mb-2">Current password or email code
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
       </label>
       <button class="r-btn-primary cursor-pointer">Set up SMS 2FA</button>
@@ -105,7 +105,7 @@
     <div class="mb-4"><span class="r-pill r-pill-success">Email 2FA is active</span></div>
     <form method="POST" action="/admin/2fa/email/disable" data-confirm="Disable Email 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <label class="block text-xs text-muted mb-2">Current password or email code
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
       </label>
       <button class="r-btn-danger cursor-pointer">Disable Email 2FA</button>
@@ -116,7 +116,7 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by email during sign-in.</p>
     <form method="POST" action="/admin/2fa/email/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <label class="block text-xs text-muted mb-2">Current password or email code
+      <label class="block text-xs text-muted mb-2">{{T $.Lang "clientui.twofa.confirm_label"}}
         <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
       </label>
       <button class="r-btn-primary cursor-pointer">Set up Email 2FA</button>
@@ -130,7 +130,7 @@
       <button id="passkey-add-btn" data-scope="admin" class="r-btn-secondary">{{icon "plus"}}Add passkey</button>
     </div>
     <p class="t-small text-[rgb(var(--muted))] mb-3">Use Touch ID / Windows Hello / a security key. Passkeys can replace your password - pick one on the login page.</p>
-    <label class="text-sm">Current password or email code
+    <label class="text-sm">{{T $.Lang "clientui.twofa.confirm_label"}}
       <input id="passkey-confirmation" type="password" autocomplete="current-password" class="r-input">
     </label>
     <p class="text-xs">For passwordless sign-in, leave this blank and choose Add passkey to request a code.</p>

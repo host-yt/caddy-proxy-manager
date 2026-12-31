@@ -38,7 +38,7 @@
       {{if or .OIDCEnabled .GitHubEnabled .GoogleEnabled}}
       <form method="POST" class="flex items-center gap-2 flex-wrap">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <label>Current password or email code
+        <label>{{T $.Lang "clientui.twofa.confirm_label"}}
           <input type="password" name="confirmation" autocomplete="current-password" class="r-input">
         </label>
         <p class="text-xs">For passwordless sign-in, leave this blank and select a provider to request a code.</p>
