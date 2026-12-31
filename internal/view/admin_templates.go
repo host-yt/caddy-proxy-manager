@@ -39,8 +39,12 @@ func CommonFuncs() template.FuncMap {
 		},
 		"flag": flag,
 		// state turns a stored status value into a label; unknown values pass through.
-		"state": func(lang any, v string) string {
+		"state": func(lang, value any) string {
 			l, _ := lang.(string)
+			if value == nil {
+				return ""
+			}
+			v := fmt.Sprint(value) // named string types too
 			if label := i18n.T(l, "state."+v); label != "state."+v {
 				return label
 			}
