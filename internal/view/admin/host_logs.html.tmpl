@@ -2,9 +2,9 @@
 <div class="space-y-4">
   <div class="flex items-center justify-between gap-4">
     <div>
-      <a href="/admin/hosts/{{.RouteID}}/edit" class="t-caption" style="color:rgb(var(--muted))">
+      <a href="{{if .ReadOnly}}/admin/map{{else}}/admin/hosts/{{.RouteID}}/edit{{end}}" class="t-caption" style="color:rgb(var(--muted))">
         <svg class="inline h-3 w-3 mr-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
-        edit host
+        {{if .ReadOnly}}infrastructure map{{else}}edit host{{end}}
       </a>
       <h2 class="t-h2 mt-0.5">
         Access logs

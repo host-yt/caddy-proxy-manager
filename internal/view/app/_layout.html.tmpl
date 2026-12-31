@@ -369,7 +369,7 @@ document.addEventListener('DOMContentLoaded', function(){
         document.documentElement.dataset.theme = p;
         try { localStorage.setItem('ui_theme', p); } catch(e){}
         paletteDrop.classList.add('hidden');
-        fetch('/app/settings/theme', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content}, body:'theme='+encodeURIComponent(p)}).catch(function(){});
+        fetch('/theme/'+encodeURIComponent(p), {credentials:'same-origin', redirect:'manual'}).catch(function(){});
       });
     });
   }

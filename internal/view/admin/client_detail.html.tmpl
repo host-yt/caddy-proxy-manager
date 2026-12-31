@@ -88,7 +88,7 @@
         <p class="t-small">{{.Email}}</p>
         <p class="t-caption">ID: {{.ID}}</p>
       </div>
-      {{if .UserID}}
+      {{if and .UserID (eq .Role "super_admin")}}
       <form method="POST" action="/admin/users/{{.UserID}}/impersonate">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button type="submit"

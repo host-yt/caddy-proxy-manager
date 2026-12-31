@@ -122,7 +122,7 @@
           <div class="hpg-map-stack">
             {{range .Services}}
               {{range .Routes}}
-              <a href="/admin/hosts/{{.ID}}/edit" class="hpg-map-node hpg-map-node-route" data-service-id="{{.ServiceID}}" data-map-card data-map-type="Route" data-map-title="{{.Domain}}" data-map-status="{{.Status}}" data-map-meta="{{if .PathPrefix}}{{.PathPrefix}}{{else}}root path{{end}} -> :{{.UpstreamPort}}" data-map-href="/admin/hosts/{{.ID}}/edit">
+              <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" class="hpg-map-node hpg-map-node-route" data-service-id="{{.ServiceID}}" data-map-card data-map-type="Route" data-map-title="{{.Domain}}" data-map-status="{{.Status}}" data-map-meta="{{if .PathPrefix}}{{.PathPrefix}}{{else}}root path{{end}} -> :{{.UpstreamPort}}" data-map-href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}">
                 <div class="hpg-map-row">
                   <strong>{{.Domain}}</strong>
                   <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}is-warn{{else}}is-err{{end}}">{{.Status}}</span>
@@ -146,7 +146,7 @@
           <div class="hpg-map-stack">
             {{range .Services}}
               {{range .Routes}}
-              <a href="/admin/nodes/{{.NodeID}}" class="hpg-map-node hpg-map-node-edge" data-map-card data-map-type="Edge node" data-map-title="{{.NodeName}}" data-map-status="{{.NodeHealth}}" data-map-meta="{{if .WGPeerID}}via WG {{.WGPeerIP}}{{else}}direct upstream{{end}}" data-map-href="/admin/nodes/{{.NodeID}}">
+              <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.NodeID}}"{{end}} class="hpg-map-node hpg-map-node-edge" data-map-card data-map-type="Edge node" data-map-title="{{.NodeName}}" data-map-status="{{.NodeHealth}}" data-map-meta="{{if .WGPeerID}}via WG {{.WGPeerIP}}{{else}}direct upstream{{end}}" data-map-href="{{if $.Can "/admin/nodes"}}/admin/nodes/{{.NodeID}}{{end}}">
                 <div class="hpg-map-row">
                   <strong>{{.NodeName}}</strong>
                   <span class="hpg-state {{if and .NodeEnabled (eq .NodeHealth "healthy")}}is-ok{{else if eq .NodeHealth "down"}}is-err{{else}}is-warn{{end}}">{{.NodeHealth}}</span>
@@ -270,14 +270,14 @@
                     <div class="min-w-0">
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
-                        <a href="/admin/hosts/{{.ID}}/edit" class="min-w-0 break-all t-small font-medium" style="color:rgb(var(--accent))">{{.Domain}}</a>
+                        <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" class="min-w-0 break-all t-small font-medium" style="color:rgb(var(--accent))">{{.Domain}}</a>
                         {{if .PathPrefix}}<code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">{{.PathPrefix}}</code>{{end}}
                       </div>
                       <p class="mt-1 t-caption">upstream <span class="font-mono">:{{.UpstreamPort}}</span></p>
                     </div>
                     <div class="min-w-0 pt-2 lg:pl-3 lg:pt-0" style="border-top:1px solid rgb(var(--border));border-left:none">
                       <div class="flex min-w-0 items-center justify-between gap-2">
-                        <a href="/admin/nodes/{{.NodeID}}" class="min-w-0 truncate t-small font-medium" style="color:rgb(var(--text))">{{.NodeName}}</a>
+                        <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.NodeID}}"{{end}} class="min-w-0 truncate t-small font-medium" style="color:rgb(var(--text))">{{.NodeName}}</a>
                         <span class="r-pill {{if and .NodeEnabled (eq .NodeHealth "healthy")}}r-pill-success{{else if eq .NodeHealth "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.NodeHealth}}</span>
                       </div>
                       {{if .WGPeerID}}
@@ -294,14 +294,14 @@
                         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
                       </button>
                       <div class="hpg-row-actions-menu hidden" role="menu">
-                        <a href="/admin/hosts/{{.ID}}/edit" role="menuitem" class="flex cursor-pointer items-center gap-2 px-3 py-2 t-small transition-colors">
+                        <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" role="menuitem" class="flex cursor-pointer items-center gap-2 px-3 py-2 t-small transition-colors">
                           <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                          Edit host
+                          {{if $.ReadOnly}}Access logs{{else}}Edit host{{end}}
                         </a>
-                        <a href="/admin/nodes/{{.NodeID}}" role="menuitem" class="flex cursor-pointer items-center gap-2 px-3 py-2 t-small transition-colors">
+                        {{if $.Can "/admin/nodes"}}<a href="/admin/nodes/{{.NodeID}}" role="menuitem" class="flex cursor-pointer items-center gap-2 px-3 py-2 t-small transition-colors">
                           <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/></svg>
                           View node
-                        </a>
+                        </a>{{end}}
                       </div>
                     </div>
                   </div>
@@ -370,7 +370,7 @@
           <div class="p-4" style="border-bottom:1px solid rgb(var(--border))">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
-                <a href="/admin/nodes/{{.ID}}" class="block truncate t-body font-medium" style="color:rgb(var(--text))">{{.Name}}</a>
+                <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.ID}}"{{end}} class="block truncate t-body font-medium" style="color:rgb(var(--text))">{{.Name}}</a>
                 <p class="mt-1 break-all t-caption">{{if .PublicHostname}}{{.PublicHostname}}{{else if .PublicIP}}{{.PublicIP}}{{else}}no public endpoint{{end}}</p>
               </div>
               <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.HealthStatus}}</span>

@@ -355,7 +355,7 @@
     errEl.classList.add('hidden');
     composer.closest('.px-3').classList.add('hidden');
     backBtn.classList.add('hidden');
-    if (IS_ADMIN && settingsLink){
+    if (IS_ADMIN && settingsLink && document.querySelector('#admin-sidebar a[href="/admin/settings"]')){
       settingsLink.innerHTML = '';
       var a = document.createElement('a');
       a.href = '/admin/settings#ai';

@@ -15,6 +15,9 @@
   <!-- First-run: no eligible nodes yet - guide instead of a dead form. -->
   <div class="r-card space-y-4">
     <p class="t-body font-medium">No Caddy nodes are ready yet</p>
+    {{if not (.Can "/admin/nodes")}}
+    <p class="t-caption">Your account has no node to place hosts on. Ask the platform administrator to assign one.</p>
+    {{else}}
     <p class="t-caption">A host needs at least one approved and enabled Caddy node to serve traffic. Three steps:</p>
     <ol class="list-decimal ml-5 space-y-1 t-body">
       <li>Add a node under <a href="/admin/nodes" class="underline" style="color:rgb(var(--accent))">Caddy nodes</a> and install the agent on your server</li>
@@ -24,6 +27,7 @@
     <div class="pt-1">
       <a href="/admin/nodes" class="r-btn-primary inline-flex items-center gap-1.5">Go to Caddy nodes</a>
     </div>
+    {{end}}
   </div>
   {{else}}
   <form method="POST" action="/admin/hosts/new" class="space-y-5 text-sm">

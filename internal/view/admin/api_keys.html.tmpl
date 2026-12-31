@@ -1,6 +1,6 @@
 {{define "api_keys"}}
 <div class="space-y-4">
-{{template "admin_account_tabs" "api_keys"}}
+{{template "admin_account_tabs" (dict "Tab" "api_keys" "Keys" (.Can "/admin/api-keys"))}}
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
   <section class="lg:col-span-2 r-card !p-0 overflow-hidden">
     {{if .NewPlain}}

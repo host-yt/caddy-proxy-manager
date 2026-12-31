@@ -106,7 +106,7 @@
       headers: { 'Accept': 'application/json' },
       signal: ac ? ac.signal : undefined
     })
-      .then(function (res) { if (!res.ok) throw new Error('http ' + res.status); return res.json(); })
+      .then(function (res) { if (res.status === 403) return { results: [] }; if (!res.ok) throw new Error('http ' + res.status); return res.json(); })
       .then(function (data) {
         if (seq !== reqSeq) return; // stale response, a newer search superseded it
         render(local.concat(data.results || []));

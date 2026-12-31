@@ -1,6 +1,6 @@
 {{define "twofa"}}
 <div class="space-y-4">
-{{template "admin_account_tabs" "twofa"}}
+{{template "admin_account_tabs" (dict "Tab" "twofa" "Keys" (.Can "/admin/api-keys"))}}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
   <section class="r-card">
     <h2 class="t-h3 mb-3">Authenticator app (TOTP)</h2>
@@ -65,7 +65,7 @@
       <button class="r-btn-danger cursor-pointer">Disable SMS 2FA</button>
     </form>
     {{else if not .HasSMS}}
-    <p class="t-small text-[rgb(var(--muted))]">SMS provider not configured. Wire it under <a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMS</a> first.</p>
+    <p class="t-small text-[rgb(var(--muted))]">SMS provider not configured. Wire it under {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMS</a>{{else}}Settings &rarr; SMS{{end}} first.</p>
     {{else if .HasPhone}}
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by SMS during sign-in.</p>
     <form method="POST" action="/admin/2fa/sms/start">
@@ -95,7 +95,7 @@
       <button class="r-btn-danger cursor-pointer">Disable Email 2FA</button>
     </form>
     {{else if not .HasMailer}}
-    <p class="t-small text-[rgb(var(--muted))]">SMTP not configured. Wire it under <a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMTP</a> first.</p>
+    <p class="t-small text-[rgb(var(--muted))]">SMTP not configured. Wire it under {{if $.Can "/admin/settings"}}<a href="/admin/settings" class="text-[rgb(var(--accent))] hover:underline">Settings &rarr; SMTP</a>{{else}}Settings &rarr; SMTP{{end}} first.</p>
     {{else}}
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by email during sign-in.</p>
     <form method="POST" action="/admin/2fa/email/start">

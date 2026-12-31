@@ -1,6 +1,6 @@
 {{define "admin_account"}}
 <div class="space-y-4 max-w-2xl">
-  {{template "admin_account_tabs" "general"}}
+  {{template "admin_account_tabs" (dict "Tab" "general" "Keys" (.Can "/admin/api-keys"))}}
 
   <form method="POST" action="/admin/account" class="r-card space-y-5 text-sm">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -99,8 +99,8 @@
 
 {{define "admin_account_tabs"}}
 <nav class="flex gap-1 border-b border-[rgb(var(--border))] text-sm">
-  <a href="/admin/account" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq . "general"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">General</a>
-  <a href="/admin/2fa" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq . "twofa"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">Security (2FA)</a>
-  <a href="/admin/api-keys" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq . "api_keys"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">API keys</a>
+  <a href="/admin/account" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq .Tab "general"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">General</a>
+  <a href="/admin/2fa" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq .Tab "twofa"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">Security (2FA)</a>
+  {{if .Keys}}<a href="/admin/api-keys" class="px-3 py-2 -mb-px border-b-2 transition-colors {{if eq .Tab "api_keys"}}border-[rgb(var(--accent))] text-[rgb(var(--accent))] font-medium{{else}}border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--text))]{{end}}">API keys</a>{{end}}
 </nav>
 {{end}}

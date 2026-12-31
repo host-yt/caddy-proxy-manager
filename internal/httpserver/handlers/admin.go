@@ -197,6 +197,42 @@ type baseAdminData struct {
 	SystemBannerType      string // "info" | "warning" | "error"
 	SystemBannerLink      string // optional CTA URL
 	SystemBannerLinkLabel string // optional CTA label; defaults to "Learn more"
+	// Confined marks a reseller or client-scoped admin.
+	Confined bool
+}
+
+// Can reports whether the router lets this user open path. Templates use it so
+// a role is never shown a link that ends in a 403.
+func (d baseAdminData) Can(path string) bool {
+	return middleware.PanelPathVisible(d.Role, d.Confined, path)
+}
+
+// ReadOnly reports whether the user cannot change panel data.
+func (d baseAdminData) ReadOnly() bool { return d.Role == "support" }
+
+// visibleFeatures narrows the profile's modules to those the role can open.
+func (d baseAdminData) visibleFeatures(f deployment.Features) deployment.Features {
+	f.Hosts = f.Hosts && d.Can("/admin/hosts")
+	f.Streams = f.Streams && d.Can("/admin/streams")
+	f.Certs = f.Certs && d.Can("/admin/certs")
+	f.Map = f.Map && d.Can("/admin/map")
+	f.Nodes = f.Nodes && d.Can("/admin/nodes")
+	f.Tunnels = f.Tunnels && d.Can("/admin/tunnels")
+	f.Clients = f.Clients && d.Can("/admin/clients")
+	f.Plans = f.Plans && d.Can("/admin/plans")
+	f.Services = f.Services && d.Can("/admin/services")
+	f.Users = f.Users && d.Can("/admin/users")
+	f.Audit = f.Audit && d.Can("/admin/audit")
+	f.APITokens = f.APITokens && d.Can("/admin/api-keys")
+	f.WAF = f.WAF && d.Can("/admin/waf")
+	f.ExternalAllowlist = f.ExternalAllowlist && d.Can("/admin/settings/external-allowlist")
+	f.Stats = f.Stats && d.Can("/admin/stats")
+	f.Alerts = f.Alerts && d.Can("/admin/alerts")
+	f.Backups = f.Backups && d.Can("/admin/backups")
+	f.DNSProviders = f.DNSProviders && d.Can("/admin/settings/dns-providers")
+	f.NPMImport = f.NPMImport && d.Can("/admin/tools/npm-import")
+	f.Settings = f.Settings && d.Can("/admin/settings")
+	return f
 }
 
 // pageBreadcrumbs maps a page key to its breadcrumb trail (section + leaf).
@@ -259,6 +295,7 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		d.AdminName = greetingName(sess.Email)
 		d.Role = sess.Role
 		d.CSRF = sess.CSRFToken
+		d.Confined = middleware.ConfinedAdmin(sess)
 		// Reseller-admin sees their reseller's brand overlaid on global.
 		if sess.ResellerID > 0 {
 			d.Brand = LoadBrandingFor(r.Context(), h.DB(), sess.ResellerID)
@@ -275,7 +312,7 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 		prof = deployment.Parse(h.State.Get().Profile)
 	}
 	d.Profile = string(prof)
-	d.Features = prof.Features()
+	d.Features = d.visibleFeatures(prof.Features())
 	// Load system announcement banner from DB.
 	if db := h.DB(); db != nil {
 		var text, btype, link, linkLabel string
@@ -363,6 +400,43 @@ func (h *AdminHandlers) render(w http.ResponseWriter, page string, data any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+// maxKeptQuery bounds the filter query carried through a redirect.
+const maxKeptQuery = 1024
+
+// keepListQuery carries filters, sorting and paging across a form post that
+// returns to the page it was sent from. Keys set by path win.
+func keepListQuery(r *http.Request, path string) string {
+	if r.Method != http.MethodPost {
+		return path
+	}
+	ref, err := url.Parse(r.Referer())
+	if err != nil || ref.Host != r.Host || len(ref.RawQuery) > maxKeptQuery {
+		return path
+	}
+	base, rawQuery, _ := strings.Cut(path, "?")
+	if strings.TrimSuffix(ref.Path, "/") != base {
+		return path
+	}
+	own, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return path
+	}
+	kept := ref.Query()
+	for key := range kept {
+		// Messages, one-time reveals and open edit forms belong to one view.
+		if key == "flash" || key == "err" || key == "edit" || strings.HasPrefix(key, "show_") || own.Has(key) {
+			kept.Del(key)
+		}
+	}
+	if len(kept) == 0 {
+		return path
+	}
+	if rawQuery != "" {
+		return path + "&" + kept.Encode()
+	}
+	return base + "?" + kept.Encode()
+}
+
 func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errMsg string) {
 	u, err := url.Parse(path)
 	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(path, "/") ||
@@ -370,6 +444,10 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 		strings.Contains(u.Path, "\\") || strings.ContainsFunc(u.Path, unicode.IsControl) {
 		path = "/admin"
 	}
+	// A query placed after "#" never reaches the server, so the message would
+	// be lost.
+	path, fragment, hasFragment := strings.Cut(path, "#")
+	path = keepListQuery(r, path)
 	var parts []string
 	if flash != "" {
 		parts = append(parts, "flash="+escapeQuery(flash))
@@ -383,6 +461,9 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, flash, errM
 			sep = "&"
 		}
 		path += sep + strings.Join(parts, "&")
+	}
+	if hasFragment {
+		path += "#" + fragment
 	}
 	http.Redirect(w, r, path, http.StatusSeeOther) //nolint:gosec // The destination is restricted to local paths above.
 }
