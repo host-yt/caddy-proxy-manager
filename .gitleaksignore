@@ -1,2 +1,7 @@
 # False positive: public sample Cloudflare token from caddy-dns/cloudflare tests, replaced in the next commit.
 b611701cade4a34c555b82b385af1bd105e812c4:internal/caddyapi/wildcard_automate_test.go:generic-api-key:17
+# False positive: UI translation entries whose key contains "api_key" or "2fa".
+6d3458e0dadf13028dab8dd64a872131d07e6239:internal/i18n/catalog_tr_settings.go:generic-api-key:316
+643105828aa4938e1c7e9d6903b1ea3ec9738f61:internal/i18n/catalog_tr_settings.go:generic-api-key:316
+8055d4d42979fbcfdb3a0796d2675dec600da949:internal/i18n/catalog_tr_admin_a.go:generic-api-key:208
+8055d4d42979fbcfdb3a0796d2675dec600da949:internal/i18n/catalog_tr_admin_a.go:generic-api-key:242
