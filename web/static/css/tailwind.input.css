@@ -456,3 +456,7 @@ summary.hpg-brand:hover { background: rgb(var(--surface-2)); }
 }
 
 @tailwind utilities;
+
+/* === P5 customer pages === */
+.r-search > [role="status"] { position: absolute; top: 50%; inset-inline-end: 32px; transform: translateY(-50%); pointer-events: none; }
+/* === end P5 === */
