@@ -31,7 +31,9 @@ services:
       # Only override when equivalent isolation is enforced outside the agent.
       HPG_ALLOW_UNFILTERED_TUNNELS: "${HPG_ALLOW_UNFILTERED_TUNNELS:-0}"
       HPG_TUNNEL_TRANSPORT: "udp"             # udp|wss|auto — wss/auto starts wstunnel
-      HPG_WSTUNNEL_PORT: ""                    # loopback port for wstunnel server (e.g. 51823)
+      HPG_WSTUNNEL_PORT: ""                    # port for wstunnel server (e.g. 51823)
+      # Required for wss/auto: the address Caddy reaches as host.docker.internal.
+      HPG_WSTUNNEL_BIND_ADDR: "172.18.0.1"
       # Access-log forwarding: tail Caddy's access log and POST to the panel's
       # authenticated /internal/access-log. Requires the same host path mounted
       # into the caddy service at /var/log/caddy (see remote-node compose).
