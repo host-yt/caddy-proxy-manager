@@ -18,6 +18,11 @@
       New server
     </button>{{end}}
   </div>
+  {{if .Servers}}
+  <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+    {{template "local_filter" (dict "Lang" $.Lang "ID" "servers" "Label" "locallist.servers")}}
+  </div>
+  {{end}}
   <div class="overflow-x-auto">
     <table class="r-table">
       <thead>
@@ -30,9 +35,9 @@
           <th class="text-right">Actions</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="servers-rows">
         {{range .Servers}}
-        <tr>
+        <tr data-filter-text="{{.Name}} {{.IP}} {{.ExternalRef}} {{if .ResellerID}}{{.ResellerName}}{{else}}global{{end}} {{.Notes}}">
           <td class="font-medium whitespace-nowrap">{{.Name}}</td>
           <td><code class="font-mono text-xs bg-[rgb(var(--surface-2))] rounded px-1.5 py-0.5">{{.IP}}</code></td>
           <td class="whitespace-nowrap">{{if .ExternalRef}}{{.ExternalRef}}{{else}}<span class="text-[rgb(var(--muted))]">-</span>{{end}}</td>
