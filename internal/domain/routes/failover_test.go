@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -142,6 +143,36 @@ func TestAutoFailover_ActiveActiveKeepsTheDownMember(t *testing.T) {
 	if built, _, err := svc.buildRoutesForNode(t.Context(), anchor); err != nil || len(built) != 1 {
 		t.Fatalf("returning member routes=%d err=%v", len(built), err)
 	}
+}
+
+// A node restarted between two probes is never seen down, only empty.
+func TestHealthProbeResyncsAQuicklyRestartedNode(t *testing.T) {
+	db := newPushTestDB(t)
+	node := seedCapacityFixture(t, db, 2)
+	var live atomic.Value
+	live.Store(`{"@id":"route_1"}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, live.Load().(string))
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?", srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	svc.HealthProbe(t.Context())
+	if _, pending := readPending(t, db, node); pending {
+		t.Fatal("push queued for an untouched node")
+	}
+	live.Store(`{}`)
+	svc.HealthProbe(t.Context())
+	// The background context is cancelled, so the queued push stays visible.
+	for range 100 {
+		if _, pending := readPending(t, db, node); pending {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no resync after the config was lost")
 }
 
 func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {

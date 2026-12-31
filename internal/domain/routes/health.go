@@ -2,6 +2,7 @@
 package routes
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -72,7 +73,7 @@ func (s *Service) HealthProbe(ctx context.Context) {
 			status := "down"
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			probeStart := time.Now()
-			_, probeErr := client.GetRaw(probeCtx, "/config/")
+			live, probeErr := client.GetRaw(probeCtx, "/config/")
 			rttMs := int(time.Since(probeStart).Milliseconds())
 			if probeErr == nil {
 				status = "healthy"
@@ -94,9 +95,24 @@ func (s *Service) HealthProbe(ctx context.Context) {
 				s.recordRTT(ctx, p.id, rttMs, probeStart)
 			}
 
+			// A restart shorter than the probe interval never looks "down":
+			// detect it by the panel routes vanishing from the config.
+			lost := false
+			if probeErr == nil {
+				has := bytes.Contains(live, []byte(`"@id"`))
+				had, _ := s.hadRoutes.Swap(p.id, has)
+				lost = had == true && !has
+				if lost {
+					// Durable, so a failed push is retried.
+					if err := s.markPushPending(ctx, s.DB, p.id); err != nil {
+						s.Logger.Warn("health: mark push", "node_id", p.id, "err", err)
+					}
+				}
+			}
+
 			// Auto-resync: node came back online (was down/unknown, now healthy).
 			// Caddy may have lost its config on restart, so re-push from DB.
-			if status == "healthy" && s.markHealthAndChanged(p.id, status) {
+			if status == "healthy" && (s.markHealthAndChanged(p.id, status) || lost) {
 				recovered <- p.id
 			} else {
 				s.markHealth(p.id, status)
