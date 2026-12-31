@@ -198,7 +198,8 @@ func (h *AdminHandlers) loadHostZones(ctx context.Context, db *sql.DB, d *hostsD
 // zoneCond is a SQL superset of hostZone(domain) == zone; the exact match
 // stays in Go.
 func zoneCond(zone string) (string, []any) {
-	p := strings.TrimPrefix(store.LikeContains(zone), "%")
+	// The pattern must end at the zone: lookalikes would eat into the cap.
+	p := strings.TrimSuffix(strings.TrimPrefix(store.LikeContains(zone), "%"), "%")
 	like := "r.domain LIKE ? " + store.LikeEscapeBackslash()
 	return "(" + like + " OR " + like + ")", []any{p, "%." + p}
 }

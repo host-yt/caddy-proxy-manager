@@ -311,3 +311,19 @@ func TestHostsList_LoadErrorIsInsideTheLiveRegion(t *testing.T) {
 		}
 	}
 }
+
+// Lookalike domains must not use up the cap of a domain page.
+func TestHostsList_ZonePageIgnoresLookalikes(t *testing.T) {
+	prev := hostZoneScanCap
+	hostZoneScanCap = 3
+	t.Cleanup(func() { hostZoneScanCap = prev })
+
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	seedHosts(t, db, 1, "acme.co", "a.acme.com", "b.acme.com", "c.acme.com", "d.acme.com")
+
+	body := hostsPage(t, h, superSess, "?zone=acme.co")
+	if strings.Contains(body, "Too many hosts to group") || hostRowCount(body) != 1 {
+		t.Errorf("zone page rows = %d, want 1 and no cap notice", hostRowCount(body))
+	}
+}
