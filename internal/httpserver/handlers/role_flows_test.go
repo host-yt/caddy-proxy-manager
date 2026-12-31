@@ -15,6 +15,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/adminscope"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/deployment"
+	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 	"github.com/host-yt/caddy-proxy-manager/internal/wafevents"
 )
@@ -37,6 +38,7 @@ func TestRolesSeeOnlyLinksTheyCanOpen(t *testing.T) {
 		{"scoped admin", "admin", true},
 		{"reseller", "reseller", true},
 		{"support", "support", false},
+		{"scoped support", "support", true},
 	} {
 		base := baseAdminData{Role: tc.role, Confined: tc.confined, CSRF: "csrf", CSPNonce: "nonce"}
 		base.Features = base.visibleFeatures(deployment.ProfileProvider.Features())
@@ -119,5 +121,44 @@ func TestWafReadScopeWithoutRoute(t *testing.T) {
 	other := wafevents.Filter{RouteID: -1}
 	if h.wafReadScope(context.Background(), &auth.Session{UserID: 0, Role: "support"}, &other) {
 		t.Error("negative route id accepted")
+	}
+}
+
+func TestWafPageWithoutRouteIsScoped(t *testing.T) {
+	db := wafAPIDB(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role, is_restricted) VALUES (30, 's@b.c', 'x', 'admin', 1), (31, 'a@b.c', 'x', 'admin', 0)`,
+		`INSERT INTO admin_client_scope (admin_user_id, client_id) SELECT 30, s.client_id FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = 7`,
+		`INSERT INTO waf_events (id, route_id, ts, severity, rule_id, action, host, uri)
+		   VALUES (4, NULL, '2026-11-02 10:00:00', 'low', '942100', 'detected', 'nohost.example', '/d')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := editFormHandlers(t, db)
+	h.WAFEvents = wafevents.New(func() *sql.DB { return db })
+	h.AdminScope = adminscope.New(func() *sql.DB { return db })
+	page := func(uid int64, restricted bool) string {
+		r := httptest.NewRequest(http.MethodGet, "/admin/waf", nil)
+		rec := httptest.NewRecorder()
+		h.WafEvents(rec, r.WithContext(middleware.ContextWithSession(r.Context(),
+			&auth.Session{UserID: uid, Role: "admin", Restricted: restricted})))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("user %d: status %d", uid, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	own := page(30, true)
+	if !strings.Contains(own, "locked.example") || strings.Contains(own, "x.example") || strings.Contains(own, "nohost.example") {
+		t.Error("scoped admin does not see exactly the events of assigned clients")
+	}
+	all := page(31, false)
+	if !strings.Contains(all, "x.example") || !strings.Contains(all, "nohost.example") {
+		t.Error("unrestricted admin misses events")
+	}
+	// Only a super admin may act on an event without a host.
+	if strings.Contains(all, "/admin/waf/events/4/ack") || !strings.Contains(all, "/admin/waf/events/1/ack") {
+		t.Error("wrong row actions for an admin")
 	}
 }

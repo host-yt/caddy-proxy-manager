@@ -189,7 +189,7 @@
               <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="waf-act-{{.ID}}">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01"/></svg>
               </button>
-              <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">{{if $.ReadOnly}}<span class="hpg-act-item t-muted">Read-only access</span>{{else}}
+              <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">{{if $.ReadOnly}}<span class="hpg-act-item t-muted">Read-only access</span>{{else if not (or .RouteID.Valid (eq $.Role "super_admin"))}}<span class="hpg-act-item t-muted">Super admin only: no host</span>{{else}}
                 {{if not .AcknowledgedAt.Valid}}
                 <form method="POST" action="/admin/waf/events/{{.ID}}/ack" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
