@@ -375,7 +375,7 @@
 <div data-pane="hosts" hidden>
 {{with .Hosts}}
 <section class="r-card mb-6">
-  <form method="GET" action="/admin/stats#hosts" class="flex flex-wrap items-end gap-3" role="search">
+  <form method="GET" action="/admin/stats#hosts" data-live="#stats-hosts-period,#stats-hosts-results" class="flex flex-wrap items-end gap-3" role="search">
     <input type="hidden" name="sort" value="{{.Sort}}">
     <input type="hidden" name="dir" value="{{.Dir}}">
     <label class="flex flex-col gap-1">
@@ -409,13 +409,15 @@
     </label>
     <button type="submit" class="r-btn-primary">Apply</button>
   </form>
-  <p class="t-caption mt-3">
+  <p id="stats-hosts-period" class="t-caption mt-3">
     {{.From}}{{if ne .From .To}} &ndash; {{.To}}{{end}} ({{.TZ}}), from hourly rollups{{if .TZHalfHr}}; this zone is not on a whole-hour UTC offset, so day edges snap to the UTC hour{{end}}.
     From/To apply when the period is "Custom range" (max 366 days).
     {{if .MultiNode}}A node filter lists the hosts assigned to that node; traffic is per host and not split per node.{{end}}
   </p>
 </section>
 
+<!-- The totals follow the filter, so they are swapped together with the table. -->
+<div id="stats-hosts-results">
 <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
   <div class="r-card"><div class="t-eyebrow">Hosts</div><div class="t-display mt-1 tabular-nums">{{.Matching}}</div></div>
   <div class="r-card"><div class="t-eyebrow">Requests</div><div class="t-display mt-1 tabular-nums">{{.Requests}}</div></div>
@@ -455,6 +457,7 @@
   {{template "pagination" (dict "Total" .Matching "TotalPgs" .Pages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" 50)}}
   <p class="t-caption mt-3">Sent = response bytes, Received = request bytes, Bandwidth = both. A host with no logged traffic in the period shows 0. Deleted hosts are not listed.</p>
 </section>
+</div>
 {{end}}
 </div><!-- /Hosts -->
 
