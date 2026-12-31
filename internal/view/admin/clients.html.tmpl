@@ -75,7 +75,7 @@
     <table class="r-table">
       <thead>
         <tr>
-          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" data-check-all="ids" class="rounded cursor-pointer"></th>
+          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" data-check-all="ids" aria-label="{{T (or .Lang "en") "locallist.select_all"}}" class="rounded cursor-pointer"></th>
           <th class="px-5 py-3">
             <a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=display_name&dir={{if and (eq .Sort "display_name") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
               Name

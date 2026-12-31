@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 // admin_hosts_zones.go packs the Hosts list by registrable domain. Zones are
@@ -22,6 +23,10 @@ const (
 	// the zone's own page.
 	hostZonePreview = 10
 )
+
+// hostZoneScanCap bounds the routes grouped per request, so a large install
+// cannot grow memory without limit or run into the query timeout.
+var hostZoneScanCap = 5000
 
 // hostZone returns the registrable domain a host belongs to, or the cleaned
 // host itself when it has none (IP, localhost, a bare public suffix).
@@ -113,9 +118,20 @@ func groupHostZones(hosts []hostLite) []hostZoneGroup {
 // loadHostZones fills d with the grouped list, or with the single zone in
 // d.Zone. whereSQL must already carry the caller's client scope.
 func (h *AdminHandlers) loadHostZones(ctx context.Context, db *sql.DB, d *hostsData, whereSQL string, args []any, seeAll bool) error {
-	lites, err := loadHostLites(ctx, db, whereSQL, args)
+	liteSQL, liteArgs := whereSQL, args
+	if d.Zone != "" {
+		// Narrow before the cap, or this zone's hosts could fall past it.
+		cond, condArgs := zoneCond(d.Zone)
+		liteSQL += " AND " + cond
+		liteArgs = append(append([]any{}, args...), condArgs...)
+	}
+	lites, err := loadHostLites(ctx, db, liteSQL, liteArgs, hostZoneScanCap+1)
 	if err != nil {
 		return err
+	}
+	if len(lites) > hostZoneScanCap {
+		d.Truncated, d.ScanCap = true, hostZoneScanCap
+		lites = lites[:hostZoneScanCap]
 	}
 	zones := groupHostZones(lites)
 	if d.Zone != "" {
@@ -135,6 +151,11 @@ func (h *AdminHandlers) loadHostZones(ctx context.Context, db *sql.DB, d *hostsD
 		}
 	} else {
 		d.Total = len(lites)
+		if d.Truncated {
+			if err := db.QueryRowContext(ctx, `SELECT COUNT(*) `+hostsFromSQL+` WHERE `+whereSQL, args...).Scan(&d.Total); err != nil {
+				return err
+			}
+		}
 		d.ZoneTotal = len(zones)
 		d.paginate(len(zones), hostZonesPerPage)
 		zones = pageOf(zones, d.Page, d.PageSize)
@@ -174,9 +195,19 @@ func (h *AdminHandlers) loadHostZones(ctx context.Context, db *sql.DB, d *hostsD
 	return nil
 }
 
-func loadHostLites(ctx context.Context, db *sql.DB, whereSQL string, args []any) ([]hostLite, error) {
+// zoneCond is a SQL superset of hostZone(domain) == zone; the exact match
+// stays in Go.
+func zoneCond(zone string) (string, []any) {
+	p := strings.TrimPrefix(store.LikeContains(zone), "%")
+	like := "r.domain LIKE ? " + store.LikeEscapeBackslash()
+	return "(" + like + " OR " + like + ")", []any{p, "%." + p}
+}
+
+// loadHostLites returns at most limit routes, most recently changed first.
+func loadHostLites(ctx context.Context, db *sql.DB, whereSQL string, args []any, limit int) ([]hostLite, error) {
 	rows, err := db.QueryContext(ctx,
-		`SELECT r.id, r.domain, COALESCE(r.path_prefix,''), r.status `+hostsFromSQL+` WHERE `+whereSQL, args...)
+		`SELECT r.id, r.domain, COALESCE(r.path_prefix,''), r.status `+hostsFromSQL+` WHERE `+whereSQL+
+			` ORDER BY r.updated_at DESC, r.id DESC LIMIT ?`, append(append([]any{}, args...), limit)...)
 	if err != nil {
 		return nil, err
 	}

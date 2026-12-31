@@ -53,14 +53,14 @@
 
   <!-- Only the rule ID is a "contains" match; exact fields apply on change. -->
   <form method="GET" action="/admin/waf" id="waf-filter-form" class="r-card hpg-toolbar" role="search" data-live="#waf-clear,#waf-list">
-    <input type="search" name="rule_id" placeholder="Rule ID contains" aria-label="Rule ID contains" value="{{.Filter.RuleID}}" class="r-input">
-    <select name="severity" aria-label="Severity" class="r-select cursor-pointer">
+    <input type="search" name="rule_id" placeholder="{{T .Lang "list.rule_id_contains"}}" aria-label="{{T .Lang "list.rule_id_contains"}}" value="{{.Filter.RuleID}}" class="r-input">
+    <select name="severity" aria-label="{{T .Lang "list.severity"}}" class="r-select cursor-pointer">
       <option value="">{{T .Lang "list.all_severities"}}</option>
       {{range $s := (slice "low" "medium" "high" "critical")}}
       <option value="{{$s}}" {{if eq $.Filter.Severity $s}}selected{{end}}>{{$s}}</option>
       {{end}}
     </select>
-    <select name="action" aria-label="Action" class="r-select cursor-pointer">
+    <select name="action" aria-label="{{T .Lang "list.action"}}" class="r-select cursor-pointer">
       <option value="">{{T .Lang "list.all_actions"}}</option>
       {{range $a := (slice "blocked" "detected")}}
       <option value="{{$a}}" {{if eq $.Filter.Action $a}}selected{{end}}>{{$a}}</option>
@@ -68,17 +68,17 @@
     </select>
     <input type="text" name="host" placeholder="{{T .Lang "list.host_exact"}}" aria-label="{{T .Lang "list.host_exact"}}" value="{{.Filter.Host}}" class="r-input" data-live-change>
     <input type="text" name="remote_ip" placeholder="{{T .Lang "list.ip_exact"}}" aria-label="{{T .Lang "list.ip_exact"}}" value="{{.Filter.RemoteIP}}" class="r-input" data-live-change>
-    <input type="number" name="route_id" placeholder="Route ID" aria-label="Route ID" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input" data-live-change>
-    <label class="t-caption flex items-center gap-2">From <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
-    <label class="t-caption flex items-center gap-2">To <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
-    <select name="limit" aria-label="Per page" class="r-select cursor-pointer">
+    <input type="number" name="route_id" placeholder="{{T .Lang "list.route_id"}}" aria-label="{{T .Lang "list.route_id"}}" min="0" value="{{if gt .Filter.RouteID 0}}{{.Filter.RouteID}}{{end}}" class="r-input" data-live-change>
+    <label class="t-caption flex items-center gap-2">{{T .Lang "list.from"}} <input type="date" name="from" value="{{if not .Filter.From.IsZero}}{{.Filter.From.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <label class="t-caption flex items-center gap-2">{{T .Lang "list.to"}} <input type="date" name="to" value="{{if not .Filter.To.IsZero}}{{.Filter.To.Format "2006-01-02"}}{{end}}" class="r-input"></label>
+    <select name="limit" aria-label="{{T .Lang "list.per_page_label"}}" class="r-select cursor-pointer">
       {{range $n := (slice 25 50 100 200 500)}}
       <option value="{{$n}}" {{if eq $.Filter.Limit $n}}selected{{end}}>{{$n}} {{T $.Lang "list.per_page"}}</option>
       {{end}}
     </select>
     <div class="hpg-toolbar-end flex items-center gap-2">
-      <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
-      <a href="/admin/waf" class="r-btn-ghost">Clear</a>
+      <button type="submit" class="r-btn-secondary cursor-pointer">{{T .Lang "list.filter"}}</button>
+      <a href="/admin/waf" class="r-btn-ghost">{{T .Lang "list.clear"}}</a>
     </div>
   </form>
 

@@ -16,11 +16,11 @@
   {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
   <input type="hidden" name="entity" value="{{.Filter}}">
   <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_audit"}}" aria-label="{{T .Lang "list.search_audit"}}" class="r-input">
-  <input name="action" value="{{.ActionLike}}" placeholder="Action contains" aria-label="Action contains" class="r-input">
-  <input name="actor" value="{{.ActorLike}}" placeholder="Actor (email or system)" aria-label="Actor (email or system)" class="r-input">
-  <label class="t-caption flex items-center gap-2">Since <input name="since" type="date" value="{{.Since}}" class="r-input"></label>
-  <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
-  <a href="/admin/audit{{if .Filter}}?entity={{.Filter}}{{end}}" class="r-btn-ghost">Reset</a>
+  <input name="action" value="{{.ActionLike}}" placeholder="{{T .Lang "list.action_contains"}}" aria-label="{{T .Lang "list.action_contains"}}" class="r-input">
+  <input name="actor" value="{{.ActorLike}}" placeholder="{{T .Lang "list.actor"}}" aria-label="{{T .Lang "list.actor"}}" class="r-input">
+  <label class="t-caption flex items-center gap-2">{{T .Lang "list.since"}} <input name="since" type="date" value="{{.Since}}" class="r-input"></label>
+  <button type="submit" class="r-btn-secondary cursor-pointer">{{T .Lang "list.filter"}}</button>
+  <a href="/admin/audit{{if .Filter}}?entity={{.Filter}}{{end}}" class="r-btn-ghost">{{T .Lang "list.reset"}}</a>
 </form>
 
 {{if .SavedFilters}}

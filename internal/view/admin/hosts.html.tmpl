@@ -156,6 +156,12 @@
     </div>
     </div>
     <div id="hosts-list">
+    {{/* Inside the region: a live refresh swaps only this. */}}
+    {{if .Error}}
+    <div role="alert" class="px-5 py-3 text-sm" style="color:rgb(var(--danger))">{{.Error}}</div>
+    {{else if .Truncated}}
+    <p role="status" class="px-5 py-3 text-sm" style="color:rgb(var(--muted))">{{T .Lang "hosts.scan_capped"}}: {{.ScanCap}}. {{T .Lang "hosts.scan_capped_hint"}}</p>
+    {{end}}
     {{if .Zone}}
     <div class="hpg-group-head">
       <span class="t-eyebrow">{{T .Lang "hosts.domain"}}</span>
@@ -172,7 +178,7 @@
       <!-- sticky header stays visible while scrolling tall tables -->
       <thead class="sticky top-0 z-10" style="background:rgb(var(--surface)/0.97);backdrop-filter:blur(4px)">
         <tr>
-          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" data-check-all="ids" class="rounded cursor-pointer"></th>
+          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" data-check-all="ids" aria-label="{{T (or .Lang "en") "locallist.select_all"}}" class="rounded cursor-pointer"></th>
           <th class="min-w-[280px]">Host</th>
           <th class="w-36">Status</th>
           <th class="w-44">Owner</th>
@@ -180,7 +186,7 @@
           <th class="text-right w-px pr-5">Actions</th>
         </tr>
       </thead>
-      {{if not .Hosts}}
+      {{if .Error}}{{else if not .Hosts}}
       <tbody>
         <!-- centered empty state with icon and primary CTA -->
         <tr><td colspan="6" class="px-4 py-16 text-center">
@@ -236,7 +242,7 @@
     {{if .Hosts}}
     <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style="border-top:1px solid rgb(var(--border));color:rgb(var(--muted))">
       {{if .Flat}}<span>Showing page {{.Page}} of {{.TotalPages}} · {{.Total}} host{{if ne .Total 1}}s{{end}} total</span>
-      {{else}}<span>{{T .Lang "hosts.page"}} {{.Page}}/{{.TotalPages}}{{if not .Zone}} · {{T .Lang "hosts.domains_total"}}: {{.ZoneTotal}}{{end}} · {{T .Lang "hosts.zone_hosts"}}: {{.Total}}</span>{{end}}
+      {{else}}<span>{{T .Lang "hosts.page"}} {{.Page}}/{{.TotalPages}}{{if not (or .Zone .Truncated)}} · {{T .Lang "hosts.domains_total"}}: {{.ZoneTotal}}{{end}} · {{T .Lang "hosts.zone_hosts"}}: {{.Total}}</span>{{end}}
       <div class="flex items-center gap-1.5">
         {{if .HasPrev}}<a href="/admin/hosts?page={{.PrevPage}}{{.FilterQS}}" class="r-btn-ghost px-3 py-1.5 text-xs">&#8249; Prev</a>
         {{else}}<span class="r-btn-ghost px-3 py-1.5 text-xs opacity-40 cursor-not-allowed">&#8249; Prev</span>{{end}}

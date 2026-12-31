@@ -122,7 +122,10 @@ type hostsData struct {
 	Zones     []hostZoneGroup
 	ZoneTotal int    // zones matching the filters, across all pages
 	Zone      string // set = only this zone, paged by host
-	Flat      bool   // view=flat: the plain list
+	// Truncated: only ScanCap routes were grouped, so zone counts are partial.
+	Truncated bool
+	ScanCap   int
+	Flat      bool // view=flat: the plain list
 
 	// Pagination. Page links must preserve active filters via FilterQS.
 	Page       int

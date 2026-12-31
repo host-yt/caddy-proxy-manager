@@ -272,3 +272,42 @@ func TestHostsNew_ZonePrefill(t *testing.T) {
 		t.Error("the user's own value must survive a validation error")
 	}
 }
+
+func TestHostsList_GroupingIsCapped(t *testing.T) {
+	prev := hostZoneScanCap
+	hostZoneScanCap = 3
+	t.Cleanup(func() { hostZoneScanCap = prev })
+
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	// old.test is the least recently changed, so it falls past the cap.
+	seedHosts(t, db, 1, "old.test", "app.old.test", "a.new.test", "b.new.test", "c.new.test", "xold.test")
+
+	body := hostsPage(t, h, superSess, "")
+	if !strings.Contains(body, "Too many hosts to group") || strings.Contains(body, `data-zone="old.test"`) {
+		t.Error("capped list must say so and skip the oldest zone")
+	}
+	body = hostsPage(t, h, superSess, "?zone=old.test")
+	if strings.Contains(body, "Too many hosts to group") || hostRowCount(body) != 2 {
+		t.Errorf("zone page must find its own hosts past the cap, rows = %d", hostRowCount(body))
+	}
+}
+
+// Live filtering swaps only #hosts-list, so a load error has to be inside it.
+func TestHostsList_LoadErrorIsInsideTheLiveRegion(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	h := editFormHandlers(t, db)
+	if _, err := db.Exec(`DROP TABLE log_rollups`); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "?view=flat"} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/hosts"+query, nil)
+		rec := httptest.NewRecorder()
+		h.HostsList(rec, req.WithContext(middleware.ContextWithSession(req.Context(), &superSess)))
+		_, list, ok := strings.Cut(rec.Body.String(), `<div id="hosts-list">`)
+		list, _, _ = strings.Cut(list, "</table>")
+		if !ok || !strings.Contains(list, "Could not load the hosts list") || strings.Contains(list, "No hosts found") {
+			t.Errorf("%q: error missing from the list or shown as empty", query)
+		}
+	}
+}
