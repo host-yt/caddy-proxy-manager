@@ -9,42 +9,39 @@
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
 {{if .Brand.FaviconURL}}<link rel="icon" href="{{.Brand.FaviconURL}}">{{end}}
 </head>
-<body style="background:rgb(var(--bg));color:rgb(var(--text))" class="min-h-screen flex items-center justify-center p-4">
-<div class="w-full max-w-sm mx-auto">
+<body class="r-auth">
+<main class="r-auth-col">
 
-  <header class="text-center mb-6">
-    {{if .Brand.LogoURLLight}}<img src="{{.Brand.LogoURLLight}}" alt="" class="h-12 mx-auto mb-3 dark:hidden">{{end}}
-    {{if .Brand.LogoURLDark}}<img src="{{.Brand.LogoURLDark}}" alt="" class="h-12 mx-auto mb-3 hidden dark:inline-block">{{end}}
-    <h1 class="t-h2">{{if .Brand.BrandName}}{{.Brand.BrandName}}{{else}}Hostyt Proxy Gateway{{end}}</h1>
-    {{if .Brand.Tagline}}<p class="t-caption mt-1" style="color:rgb(var(--muted))">{{.Brand.Tagline}}</p>{{end}}
-    <p class="t-small mt-1" style="color:rgb(var(--muted))">Create a new account</p>
-  </header>
+  {{template "authBrand" .}}
 
-  <div class="r-card">
+  <div class="r-card r-auth-card">
+    <div class="r-auth-head">
+      <h1 class="r-auth-title">Create a new account</h1>
+    </div>
     {{if .Flash}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--success)/.12);border:1px solid rgb(var(--success)/.3);color:rgb(var(--success))">{{.Flash}}</div>
+    <div class="r-callout r-callout-success block" role="status">{{.Flash}}</div>
     {{end}}
     {{if .Error}}
-    <div class="mb-4 p-3 rounded-lg t-small" style="background:rgb(var(--danger)/.12);border:1px solid rgb(var(--danger)/.3);color:rgb(var(--danger))">{{.Error}}</div>
+    <div class="r-callout r-callout-danger block" role="alert">{{.Error}}</div>
     {{end}}
 
-    <form method="POST" action="/auth/register" class="space-y-4">
+    <form method="POST" action="/auth/register" class="r-auth-form">
       <div>
-        <label class="block t-caption font-medium mb-1" style="color:rgb(var(--text))">Email</label>
+        <label class="r-label mb-1.5">Email</label>
         <input name="email" type="email" required autofocus autocomplete="username"
                class="r-input w-full">
       </div>
-      <p class="t-caption" style="color:rgb(var(--muted))">We'll email you a link to set your password.</p>
-      <button class="r-btn-primary w-full cursor-pointer">Send verification link</button>
+      <p class="r-help">We'll email you a link to set your password.</p>
+      <button class="r-btn-primary r-auth-btn">Send verification link</button>
     </form>
 
-    <p class="mt-4 text-center t-small" style="color:rgb(var(--muted))">
+    <p class="r-auth-foot">
       Already have an account?
-      <a href="/auth/login" class="hover:underline" style="color:rgb(var(--accent))">Sign in</a>
+      <a href="/auth/login" class="r-auth-link">Sign in</a>
     </p>
   </div>
 
-</div>
+</main>
 </body>
 </html>
 {{end}}
