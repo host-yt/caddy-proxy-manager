@@ -1,36 +1,36 @@
 {{define "worldmap_app"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Visitor traffic</h1>
-    <p>Requests to your hosts by country.</p>
+    <h1 class="t-h1">{{T $.Lang "ux.worldmap.visitor_traffic"}}</h1>
+    <p>{{T $.Lang "ux.worldmap.requests_to_your_hosts_by_countr"}}</p>
   </div>
 </div>
 <div class="r-stack">
 
 {{if .DBUnavailable}}
-<div class="r-callout r-callout-danger block">Database is not available - traffic by country cannot be built right now.</div>
+<div class="r-callout r-callout-danger block">{{T $.Lang "ux.worldmap.database_is_not_available_traffi"}}</div>
 {{else}}
 
 {{if not .GeoIPAvailable}}
 <div class="r-callout r-callout-warning">
   {{icon "alert"}}
-  <span>GeoIP database is not configured - visitor countries are unavailable. All requests fall into the unknown bucket below.</span>
+  <span>{{T $.Lang "ux.worldmap.geoip_database_is_not_configured"}}</span>
 </div>
 {{end}}
 
 <!-- Filters -->
 <div class="r-card flex flex-wrap items-end gap-4">
   <div class="min-w-[220px] flex-1">
-    <label for="wm-host" class="r-label mb-1.5">Host</label>
+    <label for="wm-host" class="r-label mb-1.5">{{T $.Lang "ux.external_allowlist.host"}}</label>
     <select id="wm-host" class="r-select w-full cursor-pointer">
-      <option value="0" {{if eq .SelectedRoute 0}}selected{{end}}>All my hosts</option>
+      <option value="0" {{if eq .SelectedRoute 0}}selected{{end}}>{{T $.Lang "ux.worldmap.all_my_hosts"}}</option>
       {{range .Hosts}}
       <option value="{{.RouteID}}" {{if eq $.SelectedRoute .RouteID}}selected{{end}}>{{.Label}}</option>
       {{end}}
     </select>
   </div>
   <div>
-    <label class="r-label mb-1.5">Time range</label>
+    <label class="r-label mb-1.5">{{T $.Lang "ux.worldmap.time_range"}}</label>
     <div id="wm-range" class="r-segment" role="group">
       <button type="button" data-range="24h" class="r-segment-item cursor-pointer {{if eq .Range "24h"}}is-active{{end}}">24h</button>
       <button type="button" data-range="7d" class="r-segment-item cursor-pointer {{if eq .Range "7d"}}is-active{{end}}">7d</button>
@@ -43,20 +43,20 @@
 <div class="r-card r-card-flush">
   <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3" style="border-bottom:1px solid rgb(var(--border))">
     <div>
-      <h2 class="t-h3">Map</h2>
+      <h2 class="t-h3">{{T $.Lang "ux.worldmap.map"}}</h2>
       <p class="t-small mt-0.5" style="color:rgb(var(--muted))">
-        {{if .SelectedHost}}{{.SelectedHost}}{{else}}All my hosts{{end}}
-        &middot; {{len .Countries}} countr{{if eq (len .Countries) 1}}y{{else}}ies{{end}}
+        {{if .SelectedHost}}{{.SelectedHost}}{{else}}{{T $.Lang "ux.worldmap.all_my_hosts"}}{{end}}
+        &middot; {{T $.Lang "ux.worldmap.countries"}}: {{len .Countries}}
       </p>
     </div>
     <div class="flex items-center gap-2 t-caption">
-      <span style="color:rgb(var(--muted))">Fewer</span>
+      <span style="color:rgb(var(--muted))">{{T $.Lang "ux.worldmap.fewer"}}</span>
       <span class="inline-block w-4 h-3 rounded-sm" style="background:rgb(var(--accent)/.15)"></span>
       <span class="inline-block w-4 h-3 rounded-sm" style="background:rgb(var(--accent)/.40)"></span>
       <span class="inline-block w-4 h-3 rounded-sm" style="background:rgb(var(--accent)/.65)"></span>
       <span class="inline-block w-4 h-3 rounded-sm" style="background:rgb(var(--accent)/.85)"></span>
       <span class="inline-block w-4 h-3 rounded-sm" style="background:rgb(var(--accent))"></span>
-      <span style="color:rgb(var(--muted))">More</span>
+      <span style="color:rgb(var(--muted))">{{T $.Lang "ux.worldmap.more"}}</span>
     </div>
   </div>
 
@@ -64,15 +64,15 @@
     {{if .WorldSVG}}
     <div id="worldmap-inner" class="w-full">{{.WorldSVG}}</div>
     {{else}}
-    <div class="py-16 text-center t-small" style="color:rgb(var(--muted))">World map asset not available.</div>
+    <div class="py-16 text-center t-small" style="color:rgb(var(--muted))">{{T $.Lang "ux.worldmap.world_map_asset_not_available"}}</div>
     {{end}}
     <!-- Reset zoom button -->
     <button id="wm-zoom-reset" style="display:none"
       class="absolute top-3 right-3 z-10 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 r-btn-ghost t-caption cursor-pointer">
       <svg class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"/><path d="m15 9-6 6M9 9l6 6"/></svg>
-      Reset zoom
+      {{T $.Lang "ux.worldmap.reset_zoom"}}
     </button>
-    <p class="absolute bottom-2 left-0 right-0 text-center t-caption pointer-events-none select-none" style="color:rgb(var(--muted)/.60)">Scroll to zoom &middot; Drag to pan &middot; Double-click to reset</p>
+    <p class="absolute bottom-2 left-0 right-0 text-center t-caption pointer-events-none select-none" style="color:rgb(var(--muted)/.60)">{{T $.Lang "ux.worldmap.scroll_to_zoom_drag_to_pan_doubl"}}</p>
     <div id="wm-tooltip"
          class="pointer-events-none absolute z-20 hidden rounded-xl px-3 py-2 t-small min-w-[140px]"
          style="background:rgb(var(--surface));border:1px solid rgb(var(--border));box-shadow:var(--shadow-overlay)">
@@ -86,9 +86,9 @@
 <!-- Ranked country list -->
 <div class="r-card">
   <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-    <h2 class="t-h3">Countries by request volume</h2>
+    <h2 class="t-h3">{{T $.Lang "ux.worldmap.countries_by_request_volume"}}</h2>
     <p class="t-small" style="color:rgb(var(--muted))">
-      <span class="font-semibold tabular-nums" style="color:rgb(var(--text))">{{.TotalRequests}}</span> total requests
+      <span class="font-semibold tabular-nums" style="color:rgb(var(--text))">{{.TotalRequests}}</span> {{T $.Lang "ux.worldmap.total_requests"}}
     </p>
   </div>
 
@@ -112,7 +112,7 @@
   {{if .UnknownCount}}
   <div class="{{if .Countries}}mt-4 pt-4{{end}} flex items-center gap-2 sm:gap-3" style="{{if .Countries}}border-top:1px solid rgb(var(--border)){{end}}">
     <span class="shrink-0 w-9 px-1 py-0.5 rounded-md t-caption font-mono font-bold text-center" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">?</span>
-    <span class="shrink-0 w-24 sm:w-36 truncate t-small font-medium" style="color:rgb(var(--muted))">Unknown location</span>
+    <span class="shrink-0 w-24 sm:w-36 truncate t-small font-medium" style="color:rgb(var(--muted))">{{T $.Lang "ux.worldmap.unknown_location"}}</span>
     <div class="flex-1"></div>
     <span class="shrink-0 w-20 text-right t-small tabular-nums" style="color:rgb(var(--muted))">{{.UnknownCount}}</span>
     <span class="shrink-0 w-14 text-right t-caption tabular-nums" style="color:rgb(var(--muted))">{{printf "%.1f" .UnknownPercent}}%</span>
@@ -120,7 +120,7 @@
   {{end}}
 
   {{if and (not .Countries) (not .UnknownCount)}}
-  <p class="t-small py-6 text-center" style="color:rgb(var(--muted))">No traffic recorded in this window.</p>
+  <p class="t-small py-6 text-center" style="color:rgb(var(--muted))">{{T $.Lang "ux.worldmap.no_traffic_recorded_in_this_wind"}}</p>
   {{end}}
 </div>
 
@@ -149,6 +149,12 @@
   });
 
   var countryNames = {"AE":"UAE","AF":"Afghanistan","AL":"Albania","AM":"Armenia","AO":"Angola","AR":"Argentina","AT":"Austria","AU":"Australia","AZ":"Azerbaijan","BA":"Bosnia","BD":"Bangladesh","BE":"Belgium","BF":"Burkina Faso","BG":"Bulgaria","BI":"Burundi","BJ":"Benin","BN":"Brunei","BO":"Bolivia","BR":"Brazil","BT":"Bhutan","BW":"Botswana","BY":"Belarus","BZ":"Belize","CA":"Canada","CD":"DR Congo","CF":"CAR","CG":"Congo","CH":"Switzerland","CI":"Ivory Coast","CL":"Chile","CM":"Cameroon","CN":"China","CO":"Colombia","CR":"Costa Rica","CU":"Cuba","CY":"Cyprus","CZ":"Czech Republic","DE":"Germany","DJ":"Djibouti","DK":"Denmark","DO":"Dominican Rep.","DZ":"Algeria","EC":"Ecuador","EE":"Estonia","EG":"Egypt","EH":"W. Sahara","ER":"Eritrea","ES":"Spain","ET":"Ethiopia","FI":"Finland","FJ":"Fiji","FR":"France","GA":"Gabon","GB":"United Kingdom","GE":"Georgia","GH":"Ghana","GL":"Greenland","GN":"Guinea","GQ":"Eq. Guinea","GR":"Greece","GT":"Guatemala","GW":"Guinea-Bissau","GY":"Guyana","HN":"Honduras","HR":"Croatia","HT":"Haiti","HU":"Hungary","ID":"Indonesia","IE":"Ireland","IL":"Israel","IN":"India","IQ":"Iraq","IR":"Iran","IS":"Iceland","IT":"Italy","JO":"Jordan","JP":"Japan","KE":"Kenya","KG":"Kyrgyzstan","KH":"Cambodia","KP":"North Korea","KR":"South Korea","KW":"Kuwait","KZ":"Kazakhstan","LA":"Laos","LB":"Lebanon","LK":"Sri Lanka","LR":"Liberia","LS":"Lesotho","LT":"Lithuania","LV":"Latvia","LY":"Libya","MA":"Morocco","MD":"Moldova","ME":"Montenegro","MG":"Madagascar","MK":"North Macedonia","ML":"Mali","MM":"Myanmar","MN":"Mongolia","MR":"Mauritania","MW":"Malawi","MX":"Mexico","MY":"Malaysia","MZ":"Mozambique","NA":"Namibia","NC":"New Caledonia","NE":"Niger","NG":"Nigeria","NI":"Nicaragua","NL":"Netherlands","NO":"Norway","NP":"Nepal","NZ":"New Zealand","OM":"Oman","PA":"Panama","PE":"Peru","PG":"Papua New Guinea","PH":"Philippines","PK":"Pakistan","PL":"Poland","PR":"Puerto Rico","PS":"Palestine","PT":"Portugal","PY":"Paraguay","QA":"Qatar","RO":"Romania","RS":"Serbia","RU":"Russia","RW":"Rwanda","SA":"Saudi Arabia","SD":"Sudan","SE":"Sweden","SI":"Slovenia","SK":"Slovakia","SL":"Sierra Leone","SN":"Senegal","SO":"Somalia","SR":"Suriname","SS":"South Sudan","SV":"El Salvador","SY":"Syria","SZ":"Eswatini","TD":"Chad","TF":"Fr. South Territories","TG":"Togo","TH":"Thailand","TJ":"Tajikistan","TL":"Timor-Leste","TM":"Turkmenistan","TN":"Tunisia","TR":"Turkey","TW":"Taiwan","TZ":"Tanzania","UA":"Ukraine","UG":"Uganda","US":"United States","UY":"Uruguay","UZ":"Uzbekistan","VE":"Venezuela","VN":"Vietnam","YE":"Yemen","ZA":"South Africa","ZM":"Zambia","ZW":"Zimbabwe","SG":"Singapore","HK":"Hong Kong","LU":"Luxembourg"};
+  var regionNames = null;
+  try { if ('{{.Lang}}' === 'pl') regionNames = new Intl.DisplayNames(['pl'], {type: 'region'}); } catch (e) {}
+  function countryName(code) {
+    try { if (regionNames) return regionNames.of(code); } catch (e) {}
+    return countryNames[code] || code;
+  }
 
   var ramp = [.15, .4, .65, .85, 1];
   var max = 0;
@@ -324,7 +330,7 @@
 
   function onEnter(e, code, v) {
     var pct = total > 0 ? (v / total * 100) : 0;
-    ttName.textContent  = countryNames[code] || code;
+    ttName.textContent  = countryName(code);
     var flag = window.hpgFlag && window.hpgFlag(code);
     if (flag) ttName.prepend(flag, ' ');
     ttCount.textContent = v.toLocaleString() + ' request' + (v !== 1 ? 's' : '');

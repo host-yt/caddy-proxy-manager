@@ -239,6 +239,17 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- Admins who are not super admins no longer see forms and buttons the panel
+  refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
+  settings, global access groups, test alert, impersonate, deployment mode); they can now name
+  the owning client when creating an access group, and must link a manual
+  certificate to a route.
+- With the panel set to Polish, much more of the English left in the page
+  templates and inline scripts (mTLS, access logs, manual certificates, two-factor
+  setup, NPM import, confirm dialogs and more) is now translated.
+- With the panel set to Polish, page titles in the top bar, the dashboard
+  "needs attention" list and the node detail header and summary cards are now
+  translated.
 - SMTP, AI and branding settings save completely or not at all. A failed write
   now reports an error.
 - Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.

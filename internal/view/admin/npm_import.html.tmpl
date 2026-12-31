@@ -4,14 +4,9 @@
 
   <div class="r-card">
     <p class="t-small mb-5">
-      Upload your own NPM JSON backup (<code>Full Backup</code> export).
-      Enabled <strong>proxy hosts</strong> and <strong>redirection hosts</strong> are imported.
-      Proxy hosts behind an NPM access list are imported <strong>disabled</strong>:
-      recreate the protection, then enable them.
-      Streams, access lists, custom certificates, 404 hosts, location rules and
-      <code>advanced_config</code> blocks cannot be reproduced automatically - they are listed
-      as <em>manual</em> so you can carry them over yourself.
-      Run <strong>Preview</strong> first: it reports exactly what a real import would do and writes nothing.
+      {{T $.Lang "ux.npm_import.upload_your_own_npm_json_backup"}} (<code>Full Backup</code> {{T $.Lang "ux.npm_import.export_enabled"}} <strong>{{T $.Lang "ux.npm_import.proxy_hosts"}}</strong> {{T $.Lang "ux.npm_import.and"}} <strong>{{T $.Lang "ux.npm_import.redirection_hosts"}}</strong> {{T $.Lang "ux.npm_import.are_imported_proxy_hosts_behind"}} <strong>{{T $.Lang "ux.npm_import.disabled"}}</strong>:
+      {{T $.Lang "ux.npm_import.recreate_the_protection_then_ena"}}
+      <code>advanced_config</code> {{T $.Lang "ux.npm_import.blocks_cannot_be_reproduced_auto"}} <em>{{T $.Lang "ux.npm_import.manual"}}</em> {{T $.Lang "ux.npm_import.so_you_can_carry_them_over_yours"}} <strong>{{T $.Lang "ux.npm_import.preview"}}</strong> {{T $.Lang "ux.npm_import.first_it_reports_exactly_what_a"}}
     </p>
 
     <form id="npm-import-form" enctype="multipart/form-data" class="space-y-4">
@@ -25,8 +20,8 @@
           </svg>
         </span>
         <div class="text-center">
-          <p class="t-body font-medium">Drop NPM backup file here</p>
-          <p class="t-small mt-0.5">or click to browse (.json)</p>
+          <p class="t-body font-medium">{{T $.Lang "ux.npm_import.drop_npm_backup_file_here"}}</p>
+          <p class="t-small mt-0.5">{{T $.Lang "ux.npm_import.or_click_to_browse_json"}}</p>
         </div>
         <input id="npm-file" type="file" name="file" accept=".json" class="sr-only">
       </div>
@@ -34,10 +29,10 @@
 
       <div class="flex gap-3">
         <button type="button" id="npm-preview-btn" class="r-btn-secondary cursor-pointer transition-colors disabled:opacity-60">
-          Preview (dry run)
+          {{T $.Lang "ux.npm_import.preview_dry_run"}}
         </button>
         <button type="submit" id="npm-import-btn" class="r-btn-primary cursor-pointer transition-colors disabled:opacity-60">
-          Import
+          {{T $.Lang "ux.npm_import.import"}}
         </button>
       </div>
     </form>
@@ -45,40 +40,40 @@
 
   <!-- result card - hidden until submission -->
   <div id="npm-result" class="r-card hidden">
-    <h2 id="npm-result-title" class="t-h2 mb-3">Import result</h2>
+    <h2 id="npm-result-title" class="t-h2 mb-3">{{T $.Lang "ux.npm_import.import_result"}}</h2>
     <div class="flex gap-6 mb-4">
       <div class="text-center">
         <div id="npm-imported" class="t-display tabular-nums text-[rgb(var(--success))]">0</div>
-        <div id="npm-imported-label" class="t-small mt-0.5">imported</div>
+        <div id="npm-imported-label" class="t-small mt-0.5">{{T $.Lang "ux.npm_import.imported"}}</div>
       </div>
       <div class="text-center">
         <div id="npm-skipped" class="t-display tabular-nums text-[rgb(var(--warning))]">0</div>
-        <div class="t-small mt-0.5">skipped</div>
+        <div class="t-small mt-0.5">{{T $.Lang "ux.npm_import.skipped"}}</div>
       </div>
       <div class="text-center">
         <div id="npm-manual" class="t-display tabular-nums text-[rgb(var(--accent))]">0</div>
-        <div class="t-small mt-0.5">manual action</div>
+        <div class="t-small mt-0.5">{{T $.Lang "ux.npm_import.manual_action"}}</div>
       </div>
     </div>
     <div id="npm-items-wrap" class="hidden mb-4" style="max-height:22rem;overflow:auto">
       <table class="w-full t-small">
         <thead>
           <tr class="text-[rgb(var(--muted))]">
-            <th class="text-left pb-1 pr-3">Kind</th>
-            <th class="text-left pb-1 pr-3">Name</th>
-            <th class="text-left pb-1 pr-3">Action</th>
-            <th class="text-left pb-1">Detail</th>
+            <th class="text-left pb-1 pr-3">{{T $.Lang "ux.npm_import.kind"}}</th>
+            <th class="text-left pb-1 pr-3">{{T $.Lang "ux.npm_import.name"}}</th>
+            <th class="text-left pb-1 pr-3">{{T $.Lang "ux.audit.action"}}</th>
+            <th class="text-left pb-1">{{T $.Lang "ux.npm_import.detail"}}</th>
           </tr>
         </thead>
         <tbody id="npm-items"></tbody>
       </table>
     </div>
     <div id="npm-errors-wrap" class="hidden">
-      <p class="t-small font-medium mb-1 text-[rgb(var(--text))]">Errors</p>
+      <p class="t-small font-medium mb-1 text-[rgb(var(--text))]">{{T $.Lang "ux.npm_import.errors"}}</p>
       <ul id="npm-errors" class="t-small space-y-1 list-disc pl-4 text-[rgb(var(--danger))]"></ul>
     </div>
     <a href="/admin/hosts" class="mt-4 inline-block t-small hover:underline cursor-pointer text-[rgb(var(--accent))]">
-      View hosts &rarr;
+      {{T $.Lang "ux.npm_import.view_hosts"}} &rarr;
     </a>
   </div>
 
@@ -150,13 +145,13 @@
 
   function submitImport(dryRun) {
     if (!fileInput.files.length) {
-      alert('Please select a JSON file.');
+      alert('{{T $.Lang "ux.js.please_select_a_json_file"}}');
       return;
     }
     var active = dryRun ? previewBtn : btn;
     btn.disabled = true;
     previewBtn.disabled = true;
-    active.textContent = dryRun ? 'Analysing…' : 'Importing…';
+    active.textContent = dryRun ? '{{T $.Lang "ux.js.analysing"}}' : '{{T $.Lang "ux.js.importing"}}';
 
     var fd = new FormData(form);
     if (dryRun) { fd.append('dry_run', '1'); }
@@ -164,15 +159,15 @@
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data.error) {
-          alert('Error: ' + data.error);
+          alert('{{T $.Lang "ux.js.error"}}' + data.error);
           btn.disabled = false;
           previewBtn.disabled = false;
-          btn.textContent = 'Import';
-          previewBtn.textContent = 'Preview (dry run)';
+          btn.textContent = '{{T $.Lang "ux.js.import"}}';
+          previewBtn.textContent = '{{T $.Lang "ux.js.preview_dry_run"}}';
           return;
         }
         document.getElementById('npm-result-title').textContent =
-          data.dry_run ? 'Preview - nothing was written' : 'Import result';
+          data.dry_run ? '{{T $.Lang "ux.js.preview_nothing_was_written"}}' : '{{T $.Lang "ux.js.import_result"}}';
         document.getElementById('npm-imported-label').textContent =
           data.dry_run ? 'would import' : 'imported';
         document.getElementById('npm-imported').textContent = data.imported || 0;
@@ -195,17 +190,17 @@
         }
 
         resultCard.classList.remove('hidden');
-        btn.textContent = data.dry_run ? 'Import' : 'Import again';
-        previewBtn.textContent = 'Preview (dry run)';
+        btn.textContent = data.dry_run ? '{{T $.Lang "ux.js.import"}}' : '{{T $.Lang "ux.js.import_again"}}';
+        previewBtn.textContent = '{{T $.Lang "ux.js.preview_dry_run"}}';
         btn.disabled = false;
         previewBtn.disabled = false;
       })
       .catch(function (err) {
-        alert('Request failed: ' + err);
+        alert('{{T $.Lang "ux.js.request_failed"}}' + err);
         btn.disabled = false;
         previewBtn.disabled = false;
-        btn.textContent = 'Import';
-        previewBtn.textContent = 'Preview (dry run)';
+        btn.textContent = '{{T $.Lang "ux.js.import"}}';
+        previewBtn.textContent = '{{T $.Lang "ux.js.preview_dry_run"}}';
       });
   }
 

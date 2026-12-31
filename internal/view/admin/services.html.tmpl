@@ -194,7 +194,7 @@
     if (!bar) return;
     if (checked.length > 0) {
       bar.classList.remove('hidden');
-      if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', checked.length);
+      if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || '{{T $.Lang "ux.js.selected_n"}}').replace('{n}', checked.length);
     } else {
       bar.classList.add('hidden');
     }
@@ -211,7 +211,7 @@
     bulkApply.addEventListener('click', function () {
       var action = bulkSel ? bulkSel.value : '';
       var ids = Array.from(document.querySelectorAll('tbody input.svc-row-chk:checked')).map(function(c) { return c.value; });
-      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || 'Select at least one row.', 'warn'); return; }
+      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || '{{T $.Lang "ux.js.select_at_least_one_row"}}', 'warn'); return; }
       var tpl = bar.dataset[action === 'delete' ? 'msgDelete' : (action === 'resume' ? 'msgResume' : 'msgSuspend')] || '';
       var msg = tpl.replace('{n}', ids.length);
       var go = function () {

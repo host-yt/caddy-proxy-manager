@@ -71,7 +71,7 @@
         <tr>
           <th>{{T $.Lang "hosts.domain"}}</th>
           <th>{{T $.Lang "list.status"}}</th>
-          <th>SSL</th>
+          <th>{{T $.Lang "ux.certs.ssl"}}</th>
           <th>{{T $.Lang "hosts.node"}}</th>
           <th>{{T $.Lang "cd.h_tag"}}</th>
           <th class="w-px"></th>
@@ -82,7 +82,7 @@
       <tr>
         <td class="r-cell-main"><code class="text-[13px] break-all">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</code></td>
         <td data-label="{{T $.Lang "list.status"}}"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
-        <td data-label="SSL">{{if .SSL}}<span aria-label="{{T $.Lang "cd.yes"}}">{{icon "check"}}</span>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
+        <td data-label="{{T $.Lang "ux.certs.ssl"}}">{{if .SSL}}<span aria-label="{{T $.Lang "cd.yes"}}">{{icon "check"}}</span>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
         <td data-label="{{T $.Lang "hosts.node"}}">{{.NodeName}}</td>
         <td data-label="{{T $.Lang "cd.h_tag"}}">{{if .Tag}}<span class="r-tag">{{.Tag}}</span>{{end}}</td>
         <td class="r-cell-end"><a href="/admin/hosts/{{.RouteID}}/edit" class="r-btn-ghost r-btn-sm">{{T $.Lang "cd.edit"}}</a></td>

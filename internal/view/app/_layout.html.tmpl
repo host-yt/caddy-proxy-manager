@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="{{.Data.CSRF}}">
-<title>{{.Data.Title}} - Hostyt Proxy</title>
+<title>{{pageTitle .Data.Lang .Data.Title}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <link rel="stylesheet" href="/static/css/enhance.css">
@@ -58,7 +58,7 @@
   {{end}}
 
   <header class="hpg-topbar">
-    <div class="hpg-topbar-title"><span class="truncate">{{.Data.Title}}</span></div>
+    <div class="hpg-topbar-title"><span class="truncate">{{pageTitle .Data.Lang .Data.Title}}</span></div>
     <button type="button" class="hpg-topbar-search" id="cmd-palette-btn" data-palette-open>{{icon "search"}}<span>{{T .Data.Lang "shell.search"}}</span><kbd class="r-kbd">⌘K</kbd></button>
     <button type="button" class="r-btn-ghost r-btn-icon hpg-search-icon" data-palette-open aria-label="{{T .Data.Lang "shell.search"}}">{{icon "search"}}</button>
     <button type="button" data-theme-toggle class="r-btn-ghost r-btn-icon" title="{{T .Data.Lang "shell.theme"}}" aria-label="{{T .Data.Lang "shell.theme"}}"><span class="dark:hidden">{{icon "moon"}}</span><span class="hidden dark:block">{{icon "sun"}}</span></button>
@@ -72,7 +72,7 @@
         <a href="/app/2fa" class="r-menu-item">{{icon "shield"}}{{T $lang "shell.twofa"}}</a>
         <div class="r-menu-sep"></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.accent"}}</div>
-        <div class="hpg-swatches"><button type="button" data-palette="default" data-sw="default" class="hpg-swatch" title="Blue" aria-label="Blue"></button><button type="button" data-palette="midnight" data-sw="midnight" class="hpg-swatch" title="Midnight" aria-label="Midnight"></button><button type="button" data-palette="ocean" data-sw="ocean" class="hpg-swatch" title="Ocean" aria-label="Ocean"></button><button type="button" data-palette="forest" data-sw="forest" class="hpg-swatch" title="Forest" aria-label="Forest"></button><button type="button" data-palette="violet" data-sw="violet" class="hpg-swatch" title="Violet" aria-label="Violet"></button><button type="button" data-palette="sunset" data-sw="sunset" class="hpg-swatch" title="Sunset" aria-label="Sunset"></button><button type="button" data-palette="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></button><button type="button" data-palette="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></button></div>
+        <div class="hpg-swatches"><button type="button" data-palette="default" data-sw="default" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.blue"}}" aria-label="{{T $.Data.Lang "ux.layout.blue"}}"></button><button type="button" data-palette="midnight" data-sw="midnight" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.midnight"}}" aria-label="{{T $.Data.Lang "ux.layout.midnight"}}"></button><button type="button" data-palette="ocean" data-sw="ocean" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.ocean"}}" aria-label="{{T $.Data.Lang "ux.layout.ocean"}}"></button><button type="button" data-palette="forest" data-sw="forest" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.forest"}}" aria-label="{{T $.Data.Lang "ux.layout.forest"}}"></button><button type="button" data-palette="violet" data-sw="violet" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.violet"}}" aria-label="{{T $.Data.Lang "ux.layout.violet"}}"></button><button type="button" data-palette="sunset" data-sw="sunset" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.sunset"}}" aria-label="{{T $.Data.Lang "ux.layout.sunset"}}"></button><button type="button" data-palette="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></button><button type="button" data-palette="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></button></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.language"}}</div>
         <div class="flex gap-1.5 px-2 pb-1.5"><a href="/lang/en" class="r-chip{{if ne .Data.Lang "pl"}} is-active{{end}}" lang="en">English</a><a href="/lang/pl" class="r-chip{{if eq .Data.Lang "pl"}} is-active{{end}}" lang="pl">Polski</a></div>
         <div class="r-menu-sep"></div>
@@ -104,7 +104,7 @@
     {{if eq .Page "worldmap"}}{{template "worldmap_app" .Data}}{{end}}
     {{if eq .Page "client_route_logs"}}{{template "client_route_logs" .Data}}{{end}}
   </main>
-  <footer class="hpg-foot">Made with ❤️ in 🇺🇦 &amp; 🇵🇱</footer>
+  <footer class="hpg-foot">{{T $.Data.Lang "ux.layout.made_with_in"}}</footer>
 </div>
 
 <nav class="hpg-tabbar" aria-label="{{T $lang "shell.main_nav"}}">
@@ -166,7 +166,7 @@ window.hpgToast = function(msg, kind){
 window.hpgConfirm = function(msg){
   return new Promise(function(resolve){
     var m = document.getElementById('hpg-modal');
-    document.getElementById('hpg-modal-msg').textContent = msg || 'Are you sure?';
+    document.getElementById('hpg-modal-msg').textContent = msg || '{{T $.Data.Lang "ux.js.are_you_sure"}}';
     m.classList.remove('hidden'); m.classList.add('flex');
     var release = window.hpgDialog(m, document.getElementById('hpg-modal-cancel'), function(){ done(false); });
     function done(ok){
@@ -263,7 +263,7 @@ document.addEventListener('DOMContentLoaded', function(){
       var label = a.textContent.trim();
       if (label) items.push({ label: label, href: a.getAttribute('href') });
     });
-    items.push({ label: 'New route', href: '/app/routes/new' });
+    items.push({ label: '{{T $.Data.Lang "ux.js.new_route"}}', href: '/app/routes/new' });
   }
 
   function fuzzy(text, q){

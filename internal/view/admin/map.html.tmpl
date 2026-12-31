@@ -36,7 +36,7 @@
       <p class="r-stat-label">{{T $.Lang "map.routes_hosts"}}</p>
       <div class="mt-2 flex items-end justify-between gap-3">
         <p class="r-stat-value">{{.Counts.Routes}}</p>
-        <span class="r-pill r-pill-success shrink-0">{{.Counts.ActiveRoutes}} active</span>
+        <span class="r-pill r-pill-success shrink-0">{{.Counts.ActiveRoutes}} {{T $.Lang "ux.map.active"}}</span>
       </div>
       <p class="r-stat-note">{{T $.Lang "map.routes_note"}}</p>
     </div>
@@ -122,7 +122,7 @@
                   <strong>{{.Name}}</strong>
                   <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if eq .Status "suspended"}}is-warn{{else}}is-err{{end}}">{{state $.Lang .Status}}</span>
                 </div>
-                <p><span class="font-mono">{{.BackendIP}}</span> ports {{.PortStart}}-{{.PortEnd}}</p>
+                <p><span class="font-mono">{{.BackendIP}}</span> {{T $.Lang "ux.map.ports"}} {{.PortStart}}-{{.PortEnd}}</p>
               </div>
             </div>
             {{else}}
@@ -138,7 +138,7 @@
                   <strong>{{.Domain}}</strong>
                   <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}is-warn{{else}}is-err{{end}}">{{state $.Lang .Status}}</span>
                 </div>
-                <p>{{if .PathPrefix}}<span class="font-mono">{{.PathPrefix}}</span>{{else}}root path{{end}} -> :{{.UpstreamPort}}</p>
+                <p>{{if .PathPrefix}}<span class="font-mono">{{.PathPrefix}}</span>{{else}}{{T $.Lang "ux.map.root_path"}}{{end}} -> :{{.UpstreamPort}}</p>
               </a>
               {{end}}
             {{end}}
@@ -163,7 +163,7 @@
                   <span class="hpg-state {{if and .NodeEnabled (eq .NodeHealth "healthy")}}is-ok{{else if eq .NodeHealth "down"}}is-err{{else}}is-warn{{end}}">{{state $.Lang .NodeHealth}}</span>
                 </div>
                 {{if .WGPeerID}}
-                <p>via WG <span class="font-mono">{{.WGPeerIP}}</span></p>
+                <p>{{T $.Lang "ux.map.via_wg"}} <span class="font-mono">{{.WGPeerIP}}</span></p>
                 {{else}}
                 <p>{{T $.Lang "map.direct_upstream"}}</p>
                 {{end}}
@@ -177,7 +177,7 @@
     </div>
     {{if gt .TotalPages 1}}
     <div class="px-5 pb-3">
-      {{template "pagination" (dict "Total" .Matching "TotalPgs" .TotalPages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Limits.Clients)}}
+      {{template "pagination" (dict "Lang" $.Lang "Total" .Matching "TotalPgs" .TotalPages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Limits.Clients)}}
     </div>
     {{end}}
     <div class="hpg-topology-inspector" id="hpg-topology-inspector">
@@ -187,7 +187,7 @@
         <span id="hpg-inspector-meta">{{T $.Lang "map.inspector_meta"}}</span>
       </div>
       <div class="hpg-inspector-actions">
-        <span id="hpg-visible-count">{{len .Clients}} clients visible</span>
+        <span id="hpg-visible-count">{{len .Clients}} {{T $.Lang "ux.map.clients_visible"}}</span>
         {{if .Query}}<a href="/admin/map" class="t-small hover:underline">{{T $.Lang "map.clear_search"}}</a>{{end}}
         <a id="hpg-inspector-link" href="#" class="hidden">{{T $.Lang "map.open"}}</a>
       </div>
@@ -217,7 +217,7 @@
             <h2 class="t-h3">{{T $.Lang "map.legend_title"}}</h2>
           </div>
           <div class="flex flex-wrap gap-2">
-            <span class="r-pill r-pill-neutral">{{if gt .TotalPages 1}}page {{.Page}} of {{.TotalPages}} &middot; {{end}}{{.Matching}} {{if .Query}}matching {{end}}clients</span>
+            <span class="r-pill r-pill-neutral">{{if gt .TotalPages 1}}{{T $.Lang "ux.pagination.page"}} {{.Page}} {{T $.Lang "ux.pagination.of"}} {{.TotalPages}} &middot; {{end}}{{.Matching}} {{if .Query}}{{T $.Lang "ux.map.matching"}} {{end}}{{T $.Lang "ux.map.clients"}}</span>
           </div>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
@@ -267,10 +267,10 @@
                   </div>
                   <div class="mt-2 flex flex-wrap items-center gap-2">
                     <code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface))">{{.BackendIP}}</code>
-                    <span class="font-mono t-small">ports {{.PortStart}}-{{.PortEnd}}</span>
+                    <span class="font-mono t-small">{{T $.Lang "ux.map.ports"}} {{.PortStart}}-{{.PortEnd}}</span>
                   </div>
                 </div>
-                <span class="r-pill r-pill-neutral shrink-0 font-mono">svc #{{.ID}}</span>
+                <span class="r-pill r-pill-neutral shrink-0 font-mono">{{T $.Lang "ux.map.svc"}} #{{.ID}}</span>
               </div>
 
               <div class="mt-3 overflow-hidden rounded-lg" style="background:rgb(var(--surface))">
@@ -284,7 +284,7 @@
                         <a href="{{if $.ReadOnly}}/admin/hosts/{{.ID}}/logs{{else}}/admin/hosts/{{.ID}}/edit{{end}}" class="min-w-0 break-all t-small font-medium" style="color:rgb(var(--accent))">{{.Domain}}</a>
                         {{if .PathPrefix}}<code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">{{.PathPrefix}}</code>{{end}}
                       </div>
-                      <p class="mt-1 t-caption">upstream <span class="font-mono">:{{.UpstreamPort}}</span></p>
+                      <p class="mt-1 t-caption">{{T $.Lang "ux.map.upstream"}} <span class="font-mono">:{{.UpstreamPort}}</span></p>
                     </div>
                     <div class="min-w-0 pt-2 lg:pl-3 lg:pt-0" style="border-top:1px solid rgb(var(--border));border-left:none">
                       <div class="flex min-w-0 items-center justify-between gap-2">
@@ -292,7 +292,7 @@
                         <span class="r-pill {{if and .NodeEnabled (eq .NodeHealth "healthy")}}r-pill-success{{else if eq .NodeHealth "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{state $.Lang .NodeHealth}}</span>
                       </div>
                       {{if .WGPeerID}}
-                      <p class="mt-1 min-w-0 break-words t-caption">via WG <span class="font-medium">{{.WGPeerName}}</span> <span class="font-mono">{{.WGPeerIP}}</span></p>
+                      <p class="mt-1 min-w-0 break-words t-caption">{{T $.Lang "ux.map.via_wg"}} <span class="font-medium">{{.WGPeerName}}</span> <span class="font-mono">{{.WGPeerIP}}</span></p>
                       {{else}}
                       <p class="mt-1 t-caption">{{T $.Lang "map.direct_node"}}</p>
                       {{end}}
@@ -331,14 +331,14 @@
               {{range .Tunnels}}
               <span class="group inline-flex max-w-full cursor-default flex-col gap-0.5 rounded-xl px-3 py-1.5 t-small transition-shadow" style="background:rgb(var(--success)/.10);color:rgb(var(--success));border:1px solid rgb(var(--success)/.25)">
                 <span class="flex items-center gap-1.5">
-                  <span class="h-1.5 w-1.5 shrink-0 rounded-full {{if .Healthy}}bg-[rgb(var(--success))]{{else}}bg-[rgb(var(--warning))]{{end}}" title="{{if .Healthy}}handshake fresh{{else}}stale or no handshake{{end}}"></span>
+                  <span class="h-1.5 w-1.5 shrink-0 rounded-full {{if .Healthy}}bg-[rgb(var(--success))]{{else}}bg-[rgb(var(--warning))]{{end}}" title="{{if .Healthy}}{{T $.Lang "ux.map.handshake_fresh"}}{{else}}{{T $.Lang "ux.map.stale_or_no_handshake"}}{{end}}"></span>
                   <span class="min-w-0 truncate font-medium">{{.Name}}</span>
                   <span class="shrink-0 font-mono tabular-nums">{{.AssignedIP}}</span>
                 </span>
                 <span class="flex flex-wrap items-center gap-2 pl-3 t-caption opacity-75">
                   <span class="min-w-0 truncate">{{.NodeName}}</span>
                   {{if .LastHandshakeAt}}<span title="{{T $.Lang "map.last_handshake"}}">{{.LastHandshakeAt}}</span>{{end}}
-                  {{if .KeyAgeHuman}}<span title="{{T $.Lang "map.key_age"}}" class="font-mono">key {{.KeyAgeHuman}}</span>{{end}}
+                  {{if .KeyAgeHuman}}<span title="{{T $.Lang "map.key_age"}}" class="font-mono">{{T $.Lang "ux.map.key"}} {{.KeyAgeHuman}}</span>{{end}}
                 </span>
               </span>
               {{end}}
@@ -349,7 +349,7 @@
         {{else}}
         <div class="px-5 py-16 text-center">
           <p class="t-body font-medium">{{T $.Lang "map.no_data"}}</p>
-          <p class="mx-auto mt-1 max-w-md t-small">{{if .Query}}{{T $.Lang "list.no_match_hint"}}{{else if .ScopeLimited}}No clients are currently assigned to your admin scope.{{else}}Create a client, service, and host to populate the map.{{end}}</p>
+          <p class="mx-auto mt-1 max-w-md t-small">{{if .Query}}{{T $.Lang "list.no_match_hint"}}{{else if .ScopeLimited}}{{T $.Lang "ux.map.no_clients_are_currently_assigne"}}{{else}}{{T $.Lang "ux.map.create_a_client_service_and_host"}}{{end}}</p>
         </div>
         {{end}}
       </div>
@@ -371,7 +371,7 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <a {{if $.Can "/admin/nodes"}}href="/admin/nodes/{{.ID}}"{{end}} class="block truncate t-body font-medium" style="color:rgb(var(--text))">{{.Name}}</a>
-                <p class="mt-1 break-all t-caption">{{if .PublicHostname}}{{.PublicHostname}}{{else if .PublicIP}}{{.PublicIP}}{{else}}no public endpoint{{end}}</p>
+                <p class="mt-1 break-all t-caption">{{if .PublicHostname}}{{.PublicHostname}}{{else if .PublicIP}}{{.PublicIP}}{{else}}{{T $.Lang "ux.map.no_public_endpoint"}}{{end}}</p>
               </div>
               <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{state $.Lang .HealthStatus}}</span>
             </div>
@@ -413,7 +413,7 @@
                   <div class="mt-0.5 flex flex-wrap gap-x-2 pl-3 t-caption">
                     <span class="font-mono tabular-nums">{{.AssignedIP}}</span>
                     {{if .LastHandshakeAt}}<span>{{.LastHandshakeAt}}</span>{{end}}
-                    {{if .KeyAgeHuman}}<span>key {{.KeyAgeHuman}}</span>{{end}}
+                    {{if .KeyAgeHuman}}<span>{{T $.Lang "ux.map.key"}} {{.KeyAgeHuman}}</span>{{end}}
                   </div>
                 </div>
                 <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
@@ -501,7 +501,7 @@
       if (lane) lane.classList.add('is-selected');
       selectedLane = lane;
     }
-    if (title) title.textContent = (card.dataset.mapType || 'Object') + ': ' + (card.dataset.mapTitle || '');
+    if (title) title.textContent = (card.dataset.mapType || '{{T $.Lang "ux.js.object"}}') + ': ' + (card.dataset.mapTitle || '');
     if (meta) meta.textContent = (card.dataset.mapStatus ? card.dataset.mapStatus + ' - ' : '') + (card.dataset.mapMeta || '');
     if (link) {
       var href = card.dataset.mapHref || card.getAttribute('href') || '';

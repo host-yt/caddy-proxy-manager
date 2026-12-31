@@ -630,7 +630,7 @@ func (h *AdminHandlers) Dashboard(w http.ResponseWriter, r *http.Request) {
 			d.ResellerUsage = &u
 		}
 	}
-	d.Attention, d.Truncated = h.dashboardAttention(ctx, db, sc)
+	d.Attention, d.Truncated = h.dashboardAttention(ctx, db, sc, d.Lang)
 	d.Attention = slices.DeleteFunc(d.Attention, func(i AttentionItem) bool { return !d.Can(i.URL) })
 	if !sc.scoped {
 		d.RecentEvents = h.dashboardRecentEvents(ctx, db)
@@ -670,7 +670,7 @@ func (h *AdminHandlers) dashboardCounts(ctx context.Context, db *sql.DB, sc dash
 
 // dashboardAttention builds the actionable list from real conditions only;
 // a condition with zero rows is omitted. Capped at dashAttentionCap.
-func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc dashScope) ([]AttentionItem, bool) {
+func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc dashScope, lang string) ([]AttentionItem, bool) {
 	var items []AttentionItem
 
 	var stuckSSL, stuckDNS, failed int
@@ -682,21 +682,21 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if failed > 0 {
 		items = append(items, AttentionItem{
 			Severity: "error",
-			Text:     fmt.Sprintf("%d host(s) failed to provision", failed),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.failed"), failed),
 			URL:      "/admin/hosts?status=failed",
 		})
 	}
 	if stuckSSL > 0 {
 		items = append(items, AttentionItem{
 			Severity: "warn",
-			Text:     fmt.Sprintf("%d host(s) waiting on certificate issuance", stuckSSL),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.pending_ssl"), stuckSSL),
 			URL:      "/admin/hosts?status=pending_ssl",
 		})
 	}
 	if stuckDNS > 0 {
 		items = append(items, AttentionItem{
 			Severity: "warn",
-			Text:     fmt.Sprintf("%d host(s) waiting on DNS validation", stuckDNS),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.pending_dns"), stuckDNS),
 			URL:      "/admin/hosts?status=pending_dns",
 		})
 	}
@@ -705,7 +705,7 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 		_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM services s WHERE s.status='suspended'"+rc, ra...).Scan(&susp)
 		if susp > 0 {
 			items = append(items, AttentionItem{Severity: "warn",
-				Text: fmt.Sprintf("%d service(s) currently suspended", susp), URL: "/admin/services?status=suspended"})
+				Text: fmt.Sprintf(i18n.T(lang, "dash.att.suspended"), susp), URL: "/admin/services?status=suspended"})
 		}
 		return items, false // the rest is platform-wide
 	}
@@ -724,21 +724,21 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if nodesDown > 0 {
 		items = append(items, AttentionItem{
 			Severity: "error",
-			Text:     fmt.Sprintf("%d Caddy node(s) offline or degraded", nodesDown),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.nodes_down"), nodesDown),
 			URL:      "/admin/nodes",
 		})
 	}
 	if nodesUnknown > 0 {
 		items = append(items, AttentionItem{
 			Severity: "info",
-			Text:     fmt.Sprintf("%d Caddy node(s) not yet health-checked", nodesUnknown),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.nodes_unknown"), nodesUnknown),
 			URL:      "/admin/nodes",
 		})
 	}
 	if nodesDisabled > 0 {
 		items = append(items, AttentionItem{
 			Severity: "warn",
-			Text:     fmt.Sprintf("%d Caddy node(s) disabled", nodesDisabled),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.nodes_disabled"), nodesDisabled),
 			URL:      "/admin/nodes",
 		})
 	}
@@ -750,7 +750,7 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if pendingNodes > 0 {
 		items = append(items, AttentionItem{
 			Severity: "info",
-			Text:     fmt.Sprintf("%d Caddy node(s) awaiting approval", pendingNodes),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.nodes_pending"), pendingNodes),
 			URL:      "/admin/nodes",
 		})
 	}
@@ -764,14 +764,14 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if expired > 0 {
 		items = append(items, AttentionItem{
 			Severity: "error",
-			Text:     fmt.Sprintf("%d manual cert(s) EXPIRED", expired),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.cert_expired"), expired),
 			URL:      "/admin/manual-certs",
 		})
 	}
 	if expiringSoon > 0 {
 		items = append(items, AttentionItem{
 			Severity: "warn",
-			Text:     fmt.Sprintf("%d manual certificate(s) expiring within 30 days", expiringSoon),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.cert_expiring"), expiringSoon),
 			URL:      "/admin/manual-certs",
 		})
 	}
@@ -783,14 +783,14 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if mtlsExpired > 0 {
 		items = append(items, AttentionItem{
 			Severity: "error",
-			Text:     fmt.Sprintf("%d mTLS CA cert(s) EXPIRED - routes requiring client certs may reject all connections", mtlsExpired),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.mtls_expired"), mtlsExpired),
 			URL:      "/admin/mtls",
 		})
 	}
 	if mtlsExpiringSoon > 0 {
 		items = append(items, AttentionItem{
 			Severity: "warn",
-			Text:     fmt.Sprintf("%d mTLS CA cert(s) expiring within 30 days", mtlsExpiringSoon),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.mtls_expiring"), mtlsExpiringSoon),
 			URL:      "/admin/mtls",
 		})
 	}
@@ -801,7 +801,7 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if suspendedServices > 0 {
 		items = append(items, AttentionItem{
 			Severity: "warn",
-			Text:     fmt.Sprintf("%d service(s) currently suspended", suspendedServices),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.suspended"), suspendedServices),
 			URL:      "/admin/services?status=suspended",
 		})
 	}
@@ -822,7 +822,7 @@ func (h *AdminHandlers) dashboardAttention(ctx context.Context, db *sql.DB, sc d
 	if ghostClients > 0 {
 		items = append(items, AttentionItem{
 			Severity: "info",
-			Text:     fmt.Sprintf("%d client(s) with services but no active routes", ghostClients),
+			Text:     fmt.Sprintf(i18n.T(lang, "dash.att.ghost_clients"), ghostClients),
 			URL:      "/admin/clients",
 		})
 	}

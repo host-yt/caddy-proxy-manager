@@ -9,11 +9,11 @@
       <a href="/admin/tunnels" class="r-btn-ghost">{{T $.Lang "tunnels.all"}}</a>
       {{if ne .Role "support"}}
       {{if ne .Peer.Status "revoked"}}
-      <form method="POST" action="/admin/tunnels/{{.Peer.ID}}/reissue" data-confirm="Re-issue config for {{.Peer.Name}}?">
+      <form method="POST" action="/admin/tunnels/{{.Peer.ID}}/reissue" data-confirm="{{T $.Lang "ux.tunnel_detail.re_issue_config_for"}} {{.Peer.Name}}?">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="r-btn-secondary">{{T $.Lang "tunnels.reissue_config"}}</button>
       </form>
-      <form method="POST" action="/admin/tunnels/{{.Peer.ID}}/rotate" data-confirm="Rotate key for {{.Peer.Name}}? Customer must re-run install.">
+      <form method="POST" action="/admin/tunnels/{{.Peer.ID}}/rotate" data-confirm="{{T $.Lang "ux.tunnel_detail.rotate_key_for"}} {{.Peer.Name}}{{T $.Lang "ux.tunnel_detail.customer_must_re_run_install"}}">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="r-btn-secondary">{{T $.Lang "tunnels.rotate_key"}}</button>
       </form>
@@ -35,7 +35,7 @@
         {{if eq .Peer.Status "pending"}}<span class="r-pill r-pill-warning">{{state $.Lang "pending_install"}}</span>{{end}}
         {{if eq .Peer.Status "revoked"}}<span class="r-pill r-pill-neutral">{{state $.Lang "revoked"}}</span>{{end}}
       </div>
-      <div class="r-stat-note">since {{.Peer.CreatedAt}}</div>
+      <div class="r-stat-note">{{T $.Lang "ux.tunnel_detail.since"}} {{.Peer.CreatedAt}}</div>
     </div>
     <div class="r-stat">
       <div class="r-stat-label">{{T $.Lang "tunnels.health"}}</div>
@@ -54,7 +54,7 @@
     <div class="r-stat">
       <div class="r-stat-label">{{T $.Lang "tunnels.key_age"}}</div>
       <div class="r-stat-value">{{.Peer.KeyAgeHuman}}</div>
-      {{if .PeakHour}}<div class="r-stat-note">peak hour {{.PeakHour}} (30d)</div>{{end}}
+      {{if .PeakHour}}<div class="r-stat-note">{{T $.Lang "ux.tunnel_detail.peak_hour"}} {{.PeakHour}} (30d)</div>{{end}}
     </div>
   </div>
 
@@ -111,14 +111,14 @@
         <tbody>
         {{range .RotationLog}}
           <tr>
-            <td data-label="Time" class="tnum t-small">{{.RotatedAt}}</td>
-            <td data-label="Source">
+            <td data-label="{{T $.Lang "ux.host_logs.time"}}" class="tnum t-small">{{.RotatedAt}}</td>
+            <td data-label="{{T $.Lang "ux.tunnel_detail.source"}}">
               {{if eq .Source "manual"}}<span class="r-pill r-pill-info">{{T $.Lang "tunnels.src_manual"}}</span>
               {{else if eq .Source "job"}}<span class="r-pill r-pill-neutral">{{T $.Lang "tunnels.src_scheduled"}}</span>
               {{else if eq .Source "reissue"}}<span class="r-pill r-pill-info">{{T $.Lang "tunnels.src_reissue"}}</span>
               {{else}}<span class="r-pill r-pill-neutral">{{.Source}}</span>{{end}}
             </td>
-            <td data-label="Actor" class="t-small" style="color:rgb(var(--muted))">
+            <td data-label="{{T $.Lang "ux.audit.actor"}}" class="t-small" style="color:rgb(var(--muted))">
               {{if .ActorID}}user #{{.ActorID}}{{else}}-{{end}}
             </td>
           </tr>
@@ -181,7 +181,7 @@
         charts.push(makeChart('hpg-detail-rx', 'RX', tok('--chart-1'), d.labels, d.rx));
         charts.push(makeChart('hpg-detail-tx', 'TX', tok('--chart-2'), d.labels, d.tx));
       })
-      .catch(function(e){ console.warn('bandwidth fetch failed', e); });
+      .catch(function(e){ console.warn('{{T $.Lang "ux.js.bandwidth_fetch_failed"}}', e); });
   }
 
   var bar = document.getElementById('hpg-detail-periods');

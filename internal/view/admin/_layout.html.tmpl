@@ -61,7 +61,7 @@
 
 <div class="hpg-frame">
   <header class="hpg-topbar">
-    <div class="hpg-topbar-title">{{if .Data.BackURL}}<a href="{{.Data.BackURL}}" aria-label="{{T $lang "shell.back"}}">{{icon "chevron-left"}}</a>{{end}}<span class="truncate">{{.Data.Title}}</span></div>
+    <div class="hpg-topbar-title">{{if .Data.BackURL}}<a href="{{.Data.BackURL}}" aria-label="{{T $lang "shell.back"}}">{{icon "chevron-left"}}</a>{{end}}<span class="truncate">{{pageTitle .Data.Lang .Data.Title}}</span></div>
     <button type="button" class="hpg-topbar-search" id="cmd-palette-btn" data-palette-open>{{icon "search"}}<span>{{T .Data.Lang "shell.search"}}</span><kbd class="r-kbd">⌘K</kbd></button>
     <button type="button" class="r-btn-ghost r-btn-icon hpg-search-icon" data-palette-open aria-label="{{T .Data.Lang "shell.search"}}">{{icon "search"}}</button>
     {{if $full}}<a href="/admin#attention" class="r-btn-ghost r-btn-icon{{if or .Data.FailedHosts .Data.PendingNodes}} hpg-dot-badge{{end}}" title="{{T $lang "shell.attention"}}" aria-label="{{T $lang "shell.attention"}}">{{icon "bell"}}</a>{{end}}
@@ -76,7 +76,7 @@
         <a href="/admin/2fa" class="r-menu-item">{{icon "shield"}}{{T $lang "shell.twofa"}}</a>
         <div class="r-menu-sep"></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.accent"}}</div>
-        <div class="hpg-swatches"><a href="/theme/default" data-palette-pick="default" data-sw="default" class="hpg-swatch" title="Blue" aria-label="Blue"></a><a href="/theme/midnight" data-palette-pick="midnight" data-sw="midnight" class="hpg-swatch" title="Midnight" aria-label="Midnight"></a><a href="/theme/ocean" data-palette-pick="ocean" data-sw="ocean" class="hpg-swatch" title="Ocean" aria-label="Ocean"></a><a href="/theme/forest" data-palette-pick="forest" data-sw="forest" class="hpg-swatch" title="Forest" aria-label="Forest"></a><a href="/theme/violet" data-palette-pick="violet" data-sw="violet" class="hpg-swatch" title="Violet" aria-label="Violet"></a><a href="/theme/sunset" data-palette-pick="sunset" data-sw="sunset" class="hpg-swatch" title="Sunset" aria-label="Sunset"></a><a href="/theme/nord" data-palette-pick="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></a><a href="/theme/mono" data-palette-pick="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></a></div>
+        <div class="hpg-swatches"><a href="/theme/default" data-palette-pick="default" data-sw="default" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.blue"}}" aria-label="{{T $.Data.Lang "ux.layout.blue"}}"></a><a href="/theme/midnight" data-palette-pick="midnight" data-sw="midnight" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.midnight"}}" aria-label="{{T $.Data.Lang "ux.layout.midnight"}}"></a><a href="/theme/ocean" data-palette-pick="ocean" data-sw="ocean" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.ocean"}}" aria-label="{{T $.Data.Lang "ux.layout.ocean"}}"></a><a href="/theme/forest" data-palette-pick="forest" data-sw="forest" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.forest"}}" aria-label="{{T $.Data.Lang "ux.layout.forest"}}"></a><a href="/theme/violet" data-palette-pick="violet" data-sw="violet" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.violet"}}" aria-label="{{T $.Data.Lang "ux.layout.violet"}}"></a><a href="/theme/sunset" data-palette-pick="sunset" data-sw="sunset" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.sunset"}}" aria-label="{{T $.Data.Lang "ux.layout.sunset"}}"></a><a href="/theme/nord" data-palette-pick="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></a><a href="/theme/mono" data-palette-pick="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></a></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.language"}}</div>
         <div class="flex gap-1.5 px-2 pb-1.5"><a href="/lang/en" class="r-chip{{if ne .Data.Lang "pl"}} is-active{{end}}" lang="en">English</a><a href="/lang/pl" class="r-chip{{if eq .Data.Lang "pl"}} is-active{{end}}" lang="pl">Polski</a></div>
         <div class="r-menu-sep"></div>
@@ -143,7 +143,7 @@
     {{if eq .Page "ai_chat"}}{{template "ai_chat" .Data}}{{end}}
     {{if eq .Page "access_groups"}}{{template "access_groups" .Data}}{{end}}
   </main>
-  <footer class="hpg-foot">Made with ❤️ in 🇺🇦 &amp; 🇵🇱</footer>
+  <footer class="hpg-foot">{{T $.Data.Lang "ux.layout.made_with_in"}}</footer>
 </div>
 
 <nav class="hpg-tabbar" aria-label="{{T $lang "shell.main_nav"}}">
@@ -201,14 +201,14 @@ window.hpgToast = function(msg, kind){
   }
   // Errors stay until clicked: a save that failed validation must not vanish unnoticed.
   el.style.cursor = 'pointer';
-  el.title = 'Dismiss';
+  el.title = '{{T $.Data.Lang "ux.js.dismiss"}}';
   el.addEventListener('click', dismiss);
   if (kind !== 'error') setTimeout(dismiss, 4000);
 };
 window.hpgConfirm = function(msg){
   return new Promise(function(resolve){
     var m = document.getElementById('hpg-modal');
-    document.getElementById('hpg-modal-msg').textContent = msg || 'Are you sure?';
+    document.getElementById('hpg-modal-msg').textContent = msg || '{{T $.Data.Lang "ux.js.are_you_sure"}}';
     m.classList.remove('hidden'); m.classList.add('flex');
     var release = window.hpgDialog(m, document.getElementById('hpg-modal-cancel'), function(){ done(false); });
     function done(ok){
@@ -255,7 +255,7 @@ window.hpgPrompt = function(msg, defaultValue){
 // (e.g. the host/node name) exactly before the action proceeds. Builds on
 // hpgPrompt so it inherits focus + Esc handling.
 window.hpgConfirmTyped = function(msg, keyword){
-  return window.hpgPrompt((msg || 'This cannot be undone.') + '\n\nType "' + keyword + '" to confirm:', '')
+  return window.hpgPrompt((msg || '{{T $.Data.Lang "ux.js.this_cannot_be_undone"}}') + '\n\nType "' + keyword + '" to confirm:', '')
     .then(function(val){ return val !== null && val.trim() === String(keyword); });
 };
 </script>
@@ -297,7 +297,7 @@ function toggleTheme(){
         if (n === 0) { window.hpgToast(document.body.dataset.uiSelectRow, 'warn'); return Promise.resolve(false); }
         var sel = f.querySelector('select[name=action]');
         var a = sel ? sel.value : '';
-        return window.hpgConfirm(a === 'delete' ? 'Delete '+n+' host(s)? This cannot be undone.' : a+' '+n+' host(s)?');
+        return window.hpgConfirm(a === 'delete' ? '{{T $.Data.Lang "ux.js.delete_2"}}'+n+'{{T $.Data.Lang "ux.js.host_s_this_cannot_be_undone"}}' : a+' '+n+' host(s)?');
       };
     } else return;
     e.preventDefault();
@@ -347,7 +347,7 @@ document.addEventListener('DOMContentLoaded', function(){
       });
     });
     document.body.addEventListener('htmx:responseError', function(){
-      window.hpgToast('Action failed - reload and retry.', 'error');
+      window.hpgToast('{{T $.Data.Lang "ux.js.action_failed_reload_and_retry"}}', 'error');
     });
   }
   // Auto-fire toasts for server-rendered flash/error sentinels.

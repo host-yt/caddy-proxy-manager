@@ -10,11 +10,11 @@
       <!-- Follows the route filter: a stale copy would delete events of every route. -->
       <div id="waf-clear">
       {{if and .CanClear (not .ReadOnly)}}
-      <form method="POST" action="/admin/waf/events/clear" class="inline" data-confirm="Permanently delete {{if gt .Filter.RouteID 0}}this route's{{else}}ALL{{end}} WAF events? This cannot be undone.">
+      <form method="POST" action="/admin/waf/events/clear" class="inline" data-confirm="{{T $.Lang "ux.waf_events.permanently_delete"}} {{if gt .Filter.RouteID 0}}{{T $.Lang "ux.waf_events.this_route_s"}}{{else}}{{T $.Lang "ux.waf_events.all"}}{{end}} {{T $.Lang "ux.waf_events.waf_events_this_cannot_be_undone"}}">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         {{if gt .Filter.RouteID 0}}<input type="hidden" name="route_id" value="{{.Filter.RouteID}}">{{end}}
         <button type="submit" class="r-btn-danger cursor-pointer">
-          {{icon "trash"}}Clear events
+          {{icon "trash"}}{{T $.Lang "ux.waf_events.clear_events"}}
         </button>
       </form>
       {{end}}
@@ -22,7 +22,7 @@
       <a href="/admin/waf.json" target="_blank" class="r-btn-ghost">JSON</a>
       <div class="relative" id="waf-export-wrap">
         <button type="button" id="waf-btn-export" class="r-btn-secondary cursor-pointer">
-          {{icon "download"}}Export
+          {{icon "download"}}{{T $.Lang "ux.host_logs.export"}}
           {{icon "chevron-down"}}</button>
         <div id="waf-export-menu" class="hidden absolute right-0 mt-1 w-40 r-card z-30 !p-1">
           <a id="waf-export-csv" href="#" class="r-menu-item">{{T $.Lang "waf.export_csv"}}</a>
@@ -79,9 +79,9 @@
   <div id="waf-list" class="r-stack">
   {{if .Entries}}
   <div class="flex flex-wrap gap-2">
-    <span id="waf-chip-total" class="r-pill r-pill-neutral">{{.Total}} total{{if gt .TotalPgs 1}} · {{len .Entries}} shown{{end}}</span>
+    <span id="waf-chip-total" class="r-pill r-pill-neutral">{{.Total}} {{T $.Lang "ux.pagination.total"}}{{if gt .TotalPgs 1}} · {{len .Entries}} {{T $.Lang "ux.waf_events.shown"}}{{end}}</span>
     {{if .Suppressions}}
-    <span class="r-pill r-pill-neutral">{{len .Suppressions}} active suppression{{if gt (len .Suppressions) 1}}s{{end}}</span>
+    <span class="r-pill r-pill-neutral">{{len .Suppressions}} {{T $.Lang "ux.waf_events.active_suppression"}}{{if gt (len .Suppressions) 1}}s{{end}}</span>
     {{end}}
   </div>
   {{end}}
@@ -89,7 +89,7 @@
   {{if and .RouteDomain (gt .Filter.RouteID 0)}}
   <div class="flex items-center gap-2 t-small">
     <span class="r-pill r-pill-info font-mono">
-      {{icon "filter"}}Filtered to: {{.RouteDomain}}
+      {{icon "filter"}}{{T $.Lang "ux.waf_events.filtered_to"}}: {{.RouteDomain}}
     </span>
     <a href="/admin/waf" class="t-muted hover:text-[rgb(var(--danger))] transition-colors">{{T $.Lang "waf.clear"}} ×</a>
   </div>
@@ -130,27 +130,27 @@
           {{range .Entries}}
           <tr class="{{if .Suppressed}}opacity-50{{end}}">
             <td class="r-cell-main font-mono tnum whitespace-nowrap">{{localTime .TS "2006-01-02 15:04:05"}}</td>
-            <td data-label="Severity"><span>
+            <td data-label="{{T $.Lang "ux.node_detail.severity"}}"><span>
               {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">{{.Severity}}</span>
               {{else if eq .Severity "high"}}<span class="r-pill r-pill-danger">{{.Severity}}</span>
               {{else if eq .Severity "medium"}}<span class="r-pill r-pill-warning">{{.Severity}}</span>
               {{else}}<span class="r-pill r-pill-info">{{.Severity}}</span>
               {{end}}
             </span></td>
-            <td data-label="Action"><span>
+            <td data-label="{{T $.Lang "ux.audit.action"}}"><span>
               {{if eq .Action "blocked"}}<span class="r-tag is-warning">{{.Action}}</span>
               {{else}}<span class="r-tag">{{.Action}}</span>
               {{end}}</span>
             </td>
-            <td class="font-mono max-w-[10rem] truncate" data-label="Rule ID" title="{{.RuleID}}">{{.RuleID}}</td>
-            <td class="font-mono whitespace-nowrap" data-label="Remote IP"><span>
+            <td class="font-mono max-w-[10rem] truncate" data-label="{{T $.Lang "ux.waf_events.rule_id"}}" title="{{.RuleID}}">{{.RuleID}}</td>
+            <td class="font-mono whitespace-nowrap" data-label="{{T $.Lang "ux.host_logs.remote_ip"}}"><span>
               {{.RemoteIP}}
               {{with index $.ASNS .RemoteIP}}<br><span class="r-sub">{{.}}</span>{{end}}
             </span></td>
-            <td class="font-mono max-w-[10rem] truncate" data-label="Host" title="{{.Host}}">{{.Host}}</td>
+            <td class="font-mono max-w-[10rem] truncate" data-label="{{T $.Lang "ux.external_allowlist.host"}}" title="{{.Host}}">{{.Host}}</td>
             <td class="font-mono max-w-xs truncate" data-label="URI" title="{{.URI}}">{{.URI}}</td>
-            <td class="max-w-xs truncate" data-label="Message" title="{{.Message}}">{{.Message}}</td>
-            <td class="whitespace-nowrap" data-label="Status"><span>
+            <td class="max-w-xs truncate" data-label="{{T $.Lang "ux.waf_events.message"}}" title="{{.Message}}">{{.Message}}</td>
+            <td class="whitespace-nowrap" data-label="{{T $.Lang "ux.certs.status"}}"><span>
               {{if .Suppressed}}<span class="r-pill r-pill-neutral">{{T $.Lang "waf.suppressed"}}</span>
               {{else if .AcknowledgedAt.Valid}}<span class="r-pill r-pill-neutral">{{T $.Lang "waf.acked"}}</span>
               {{end}}
@@ -159,7 +159,7 @@
               <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="{{T $.Lang "waf.row_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="waf-act-{{.ID}}">
                 {{icon "more"}}
               </button>
-              <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">{{if $.ReadOnly}}<span class="hpg-act-item t-muted">Read-only access</span>{{else if not (or .RouteID.Valid (eq $.Role "super_admin"))}}<span class="hpg-act-item t-muted">Super admin only: no host</span>{{else}}
+              <div id="waf-act-{{.ID}}" class="hpg-act-menu" role="menu">{{if $.ReadOnly}}<span class="hpg-act-item t-muted">{{T $.Lang "ux.waf_events.read_only_access"}}</span>{{else if not (or .RouteID.Valid (eq $.Role "super_admin"))}}<span class="hpg-act-item t-muted">{{T $.Lang "ux.waf_events.super_admin_only_no_host"}}</span>{{else}}
                 {{if not .AcknowledgedAt.Valid}}
                 <form method="POST" action="/admin/waf/events/{{.ID}}/ack" class="contents">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -174,7 +174,7 @@
                   class="hpg-act-item" role="menuitem">{{T $.Lang "waf.act_suppress"}}</button>
                 {{else}}{{$r := index $.Restore .ID}}{{if $r.ID}}{{with $r}}
                 <form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="contents"
-                  data-confirm="Restore rule {{.RuleID}}{{if .RouteID.Valid}} on route {{.RouteID.Int64}}{{else}} globally{{end}}? The WAF will apply it again.">
+                  data-confirm="{{T $.Lang "ux.waf_events.restore_rule"}} {{.RuleID}}{{if .RouteID.Valid}} {{T $.Lang "ux.waf_events.on_route"}} {{.RouteID.Int64}}{{else}} {{T $.Lang "ux.waf_events.globally"}}{{end}}{{T $.Lang "ux.waf_events.the_waf_will_apply_it_again"}}">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   {{if .RouteID.Valid}}<input type="hidden" name="route_id" value="{{.RouteID.Int64}}">{{end}}
                   <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "waf.act_restore"}}</button>
@@ -187,7 +187,7 @@
         </tbody>
       </table>
     </div>
-    {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
+    {{template "pagination" (dict "Lang" $.Lang "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
   </section>
   {{end}}
 
@@ -211,18 +211,18 @@
           {{range .Suppressions}}
           <tr>
             <td class="r-cell-main font-mono max-w-[12rem] truncate" title="{{.RuleID}}">{{.RuleID}}</td>
-            <td data-label="Scope">
+            <td data-label="{{T $.Lang "ux.waf_events.scope"}}">
               {{if .RouteID.Valid}}{{T $.Lang "waf.route"}} {{.RouteID.Int64}}{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "waf.global"}}</span>{{end}}
             </td>
-            <td class="max-w-xs truncate" data-label="Reason" title="{{.Reason}}">{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
-            <td class="whitespace-nowrap tnum" data-label="Expires">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}{{T $.Lang "waf.permanent"}}{{end}}</td>
-            <td class="font-mono tnum whitespace-nowrap" data-label="Created">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
+            <td class="max-w-xs truncate" data-label="{{T $.Lang "ux.waf_events.reason"}}" title="{{.Reason}}">{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
+            <td class="whitespace-nowrap tnum" data-label="{{T $.Lang "ux.certs.expires"}}">{{if .ExpiresAt.Valid}}{{.ExpiresAt.Time.Format "2006-01-02"}}{{else}}{{T $.Lang "waf.permanent"}}{{end}}</td>
+            <td class="font-mono tnum whitespace-nowrap" data-label="{{T $.Lang "ux.waf_events.created"}}">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
             <td class="r-cell-end">
-              {{if not $.ReadOnly}}<form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="inline" data-confirm="Delete this suppression?">
+              {{if not $.ReadOnly}}<form method="POST" action="/admin/waf/suppressions/{{.ID}}/delete" class="inline" data-confirm="{{T $.Lang "ux.waf_events.delete_this_suppression"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 {{if .RouteID.Valid}}<input type="hidden" name="route_id" value="{{.RouteID.Int64}}">{{end}}
                 <button type="submit" class="r-btn-danger r-btn-sm cursor-pointer">
-                  {{icon "trash"}}Delete
+                  {{icon "trash"}}{{T $.Lang "ux.manual_certs.delete"}}
                 </button>
               </form>{{end}}
             </td>

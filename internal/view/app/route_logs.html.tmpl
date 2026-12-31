@@ -185,17 +185,17 @@
         <tbody>
           {{range .Entries}}
           <tr>
-            <td class="whitespace-nowrap font-mono t-caption" data-label="Time">{{localTime .TS "2006-01-02 15:04:05"}}</td>
-            <td data-label="Method"><span class="hpg-method-badge text-xs font-mono font-semibold">{{.Method}}</span></td>
-            <td class="font-mono t-caption" data-label="Proto">{{if .Proto}}{{.Proto}}{{else}}-{{end}}</td>
-            <td data-label="Path"><span class="block min-w-0 max-w-xs truncate font-mono text-xs" title="{{.URI}}">{{.URI}}</span></td>
-            <td data-label="Status">
+            <td class="whitespace-nowrap font-mono t-caption" data-label="{{T $.Lang "ux.host_logs.time"}}">{{localTime .TS "2006-01-02 15:04:05"}}</td>
+            <td data-label="{{T $.Lang "ux.host_logs.method"}}"><span class="hpg-method-badge text-xs font-mono font-semibold">{{.Method}}</span></td>
+            <td class="font-mono t-caption" data-label="{{T $.Lang "ux.host_logs.proto"}}">{{if .Proto}}{{.Proto}}{{else}}-{{end}}</td>
+            <td data-label="{{T $.Lang "ux.host_logs.path"}}"><span class="block min-w-0 max-w-xs truncate font-mono text-xs" title="{{.URI}}">{{.URI}}</span></td>
+            <td data-label="{{T $.Lang "ux.certs.status"}}">
               <span class="r-pill r-pill-dot {{if lt .Status 300}}r-pill-success{{else if lt .Status 400}}r-pill-warning{{else}}r-pill-danger{{end}}">{{.Status}}</span>
             </td>
-            <td class="num t-caption" data-label="Latency">{{.LatencyMS}}ms</td>
+            <td class="num t-caption" data-label="{{T $.Lang "ux.host_logs.latency"}}">{{.LatencyMS}}ms</td>
             <td class="num t-caption" data-label="↓ Resp">{{if .BytesResp}}{{formatBytes .BytesResp}}{{else}}-{{end}}</td>
-            <td class="font-mono t-caption" data-label="Remote IP">{{.RemoteIP}}</td>
-            <td class="whitespace-nowrap t-caption" data-label="Country">{{if .Country}}{{flag .Country}} {{.Country}}{{else}}-{{end}}</td>
+            <td class="font-mono t-caption" data-label="{{T $.Lang "ux.host_logs.remote_ip"}}">{{.RemoteIP}}</td>
+            <td class="whitespace-nowrap t-caption" data-label="{{T $.Lang "ux.host_logs.country"}}">{{if .Country}}{{flag .Country}} {{.Country}}{{else}}-{{end}}</td>
           </tr>
           {{end}}
         </tbody>

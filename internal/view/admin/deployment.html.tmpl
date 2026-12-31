@@ -32,7 +32,7 @@
   {{end}}
 
   <!-- Profile cards + switch form -->
-  <form method="POST" action="/admin/deployment" class="space-y-4">
+  <form {{if .CanSwitch}}method="POST" action="/admin/deployment"{{end}} class="space-y-4">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

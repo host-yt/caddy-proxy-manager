@@ -121,7 +121,7 @@
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">prefix (S3)</label><input name="cfg_prefix" value="{{index $.Form "prefix"}}" class="r-input w-full"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">use_ssl (S3) 0/1</label><input name="cfg_use_ssl" value="{{index $.Form "use_ssl"}}" class="r-input w-full tabular-nums"></div>
           <div data-kind="s3"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">path_style (S3) 0/1</label><input name="cfg_path_style" value="{{index $.Form "path_style"}}" class="r-input w-full tabular-nums"></div>
-          <div class="col-span-2" data-kind="sftp ftp local"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">path / base directory</label><input name="cfg_path" value="{{index $.Form "path"}}" class="r-input w-full"></div>
+          <div class="col-span-2" data-kind="sftp ftp local"><label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "ux.backups.path_base_directory"}}</label><input name="cfg_path" value="{{index $.Form "path"}}" class="r-input w-full"></div>
           <div class="col-span-2" data-kind="sftp ftp s3">
             <label class="flex items-start gap-2 t-small cursor-pointer">
               <input type="checkbox" name="cfg_allow_private" value="1" class="mt-0.5" {{if eq (index $.Form "allow_private") "1"}}checked{{end}}>

@@ -19,7 +19,7 @@
       <thead>
         <tr>
           <th>{{T $.Lang "certs.col_domain"}}</th>
-          <th>SSL</th>
+          <th>{{T $.Lang "ux.certs.ssl"}}</th>
           <th>{{T $.Lang "certs.col_status"}}</th>
           <th>{{T $.Lang "certs.col_cert"}}</th>
           <th>{{T $.Lang "certs.col_expires"}}</th>
@@ -33,10 +33,10 @@
       {{range .Certs}}
         <tr data-filter-text="{{.Domain}} {{.Status}} {{.CertStatus}} {{.NodeName}} {{.NodeHost}} {{.ClientEmail}}">
           <td class="r-cell-main font-mono t-small">{{.Domain}}</td>
-          <td data-label="SSL">
+          <td data-label="{{T $.Lang "ux.certs.ssl"}}">
             {{if .SSLEnabled}}<span class="r-pill r-pill-success">{{T $.Lang "certs.on"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "certs.off"}}</span>{{end}}
           </td>
-          <td data-label="Status">
+          <td data-label="{{T $.Lang "ux.certs.status"}}">
             {{if eq .Status "active"}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>{{end}}
             {{if eq .Status "pending_dns"}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>{{end}}
             {{if eq .Status "dns_ok"}}<span class="r-pill r-pill-info">{{state $.Lang .Status}}</span>{{end}}
@@ -44,17 +44,17 @@
             {{if eq .Status "failed"}}<span class="r-pill r-pill-danger" title="{{.LastError}}">{{state $.Lang .Status}}</span>{{end}}
             {{if eq .Status "disabled"}}<span class="r-pill r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
           </td>
-          <td data-label="Certificate">
+          <td data-label="{{T $.Lang "ux.certs.certificate"}}">
             {{if eq .CertStatus "issued"}}<span class="r-pill r-pill-success">{{T $.Lang "certs.issued"}}</span>
             {{else if eq .CertStatus "manual"}}<span class="r-pill r-pill-success">{{T $.Lang "certs.manual"}}</span>
             {{else if eq .CertStatus "pending"}}<span class="r-pill r-pill-info" title="{{.CertError}}">{{T $.Lang "certs.pending"}}</span>
             {{else if eq .CertStatus "failed"}}<span class="r-pill r-pill-danger" title="{{.CertError}}">{{T $.Lang "certs.failed"}}</span>
             {{else}}<span style="color:rgb(var(--muted))">-</span>{{end}}
           </td>
-          <td data-label="Expires" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .CertExpiry}}{{.CertExpiry}}{{else}}-{{end}}</td>
-          <td data-label="Pushed at" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .IssuedAt}}{{.IssuedAt}}{{else}}-{{end}}</td>
-          <td data-label="Node" class="t-small"><span>{{.NodeName}}<span class="r-sub">{{.NodeHost}}</span></span></td>
-          <td data-label="Client" class="t-small" style="color:rgb(var(--muted))">{{.ClientEmail}}</td>
+          <td data-label="{{T $.Lang "ux.certs.expires"}}" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .CertExpiry}}{{.CertExpiry}}{{else}}-{{end}}</td>
+          <td data-label="{{T $.Lang "ux.certs.pushed_at"}}" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{if .IssuedAt}}{{.IssuedAt}}{{else}}-{{end}}</td>
+          <td data-label="{{T $.Lang "ux.certs.node"}}" class="t-small"><span>{{.NodeName}}<span class="r-sub">{{.NodeHost}}</span></span></td>
+          <td data-label="{{T $.Lang "ux.certs.client"}}" class="t-small" style="color:rgb(var(--muted))">{{.ClientEmail}}</td>
           <td class="r-cell-end text-right whitespace-nowrap">
             <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" class="inline">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

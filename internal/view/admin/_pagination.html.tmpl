@@ -2,15 +2,15 @@
 {{/* expects: .Page .PrevURL .NextURL .Total .TotalPgs .Size */}}
 {{if gt .Total 0}}
 <div class="r-table-foot">
-  <span>{{.Total}} total{{if gt .TotalPgs 1}} - page {{.Page}} of {{.TotalPgs}}{{end}}</span>
+  <span>{{.Total}} {{T $.Lang "ux.pagination.total"}}{{if gt .TotalPgs 1}} - {{T $.Lang "ux.pagination.page"}} {{.Page}} {{T $.Lang "ux.pagination.of"}} {{.TotalPgs}}{{end}}</span>
   {{if gt .TotalPgs 1}}
   <div class="flex items-center gap-2">
-    {{if .PrevURL}}<a href="{{.PrevURL}}" class="r-btn-secondary r-btn-sm">Prev</a>{{else}}<span class="r-btn-secondary r-btn-sm opacity-50 pointer-events-none" aria-disabled="true">Prev</span>{{end}}
-    {{if .NextURL}}<a href="{{.NextURL}}" class="r-btn-secondary r-btn-sm">Next</a>{{else}}<span class="r-btn-secondary r-btn-sm opacity-50 pointer-events-none" aria-disabled="true">Next</span>{{end}}
+    {{if .PrevURL}}<a href="{{.PrevURL}}" class="r-btn-secondary r-btn-sm">{{T $.Lang "ux.pagination.prev"}}</a>{{else}}<span class="r-btn-secondary r-btn-sm opacity-50 pointer-events-none" aria-disabled="true">{{T $.Lang "ux.pagination.prev"}}</span>{{end}}
+    {{if .NextURL}}<a href="{{.NextURL}}" class="r-btn-secondary r-btn-sm">{{T $.Lang "ux.pagination.next"}}</a>{{else}}<span class="r-btn-secondary r-btn-sm opacity-50 pointer-events-none" aria-disabled="true">{{T $.Lang "ux.pagination.next"}}</span>{{end}}
   </div>
   {{end}}
 </div>
 {{else}}
-<p class="px-5 py-3 text-xs" style="color:rgb(var(--muted))">No results.</p>
+<p class="px-5 py-3 text-xs" style="color:rgb(var(--muted))">{{T $.Lang "ux.pagination.no_results"}}</p>
 {{end}}
 {{end}}

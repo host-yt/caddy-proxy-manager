@@ -8,9 +8,9 @@
     <div class="r-page-actions">
       <span class="r-pill {{if .ModuleAvailable}}r-pill-success{{else}}r-pill-danger{{end}}">
         <span class="r-pill-dot"></span>
-        L4 module {{if .ModuleAvailable}}enabled{{else}}disabled (LAYER4_AVAILABLE=0){{end}}
+        {{T $.Lang "ux.streams.l4_module"}} {{if .ModuleAvailable}}{{T $.Lang "ux.streams.enabled"}}{{else}}{{T $.Lang "ux.streams.disabled_layer4_available_0"}}{{end}}
       </span>
-      <a class="r-btn-primary" href="#stream-new">{{icon "plus"}}Add stream</a>
+      <a class="r-btn-primary" href="#stream-new">{{icon "plus"}}{{T $.Lang "ux.streams.add_stream"}}</a>
     </div>
   </div>
 
@@ -37,15 +37,15 @@
         <tbody id="streams-rows">
           {{range .Streams}}
           <tr data-filter-text="{{.Protocol}} :{{.ListenPort}} {{.BackendIP}}:{{.UpstreamPort}} {{if .MatchMode}}{{.MatchMode}}{{else}}any{{end}} {{if .LBPolicy}}{{.LBPolicy}}{{else}}round_robin{{end}} {{.NodeName}} {{.Status}}{{if .Quarantined}} {{.QuarantineReason}}{{end}}">
-            <td data-label="Proto" class="font-mono uppercase font-medium">{{.Protocol}}</td>
+            <td data-label="{{T $.Lang "ux.host_logs.proto"}}" class="font-mono uppercase font-medium">{{.Protocol}}</td>
             <td class="r-cell-main font-mono font-medium">:{{.ListenPort}}</td>
-            <td data-label="Backend" class="font-mono t-small">{{.BackendIP}}:{{.UpstreamPort}}</td>
-            <td data-label="Match" class="t-small">
-              {{if .MatchMode}}{{.MatchMode}}{{else}}any{{end}}
+            <td data-label="{{T $.Lang "ux.streams.backend"}}" class="font-mono t-small">{{.BackendIP}}:{{.UpstreamPort}}</td>
+            <td data-label="{{T $.Lang "ux.streams.match"}}" class="t-small">
+              {{if .MatchMode}}{{.MatchMode}}{{else}}{{T $.Lang "ux.streams.any"}}{{end}}
             </td>
             <td data-label="LB" class="t-small" style="color:rgb(var(--muted))">{{if .LBPolicy}}{{.LBPolicy}}{{else}}round_robin{{end}}</td>
-            <td data-label="Node">{{.NodeName}}</td>
-            <td data-label="Status">
+            <td data-label="{{T $.Lang "ux.certs.node"}}">{{.NodeName}}</td>
+            <td data-label="{{T $.Lang "ux.certs.status"}}">
               <span><span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if .Quarantined}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span>
               {{if .Quarantined}}
               <span class="t-caption mt-1 max-w-[22rem] flex items-start gap-1">
@@ -66,7 +66,7 @@
                   <button type="submit" class="hpg-act-item" role="menuitem">{{T $.Lang "streams.act_recheck"}}</button>
                 </form>
                 {{end}}
-                <form method="POST" action="/admin/streams/{{.ID}}/delete" class="contents" data-confirm="Delete stream {{.Protocol}} :{{.ListenPort}} → {{.BackendIP}}:{{.UpstreamPort}}?">
+                <form method="POST" action="/admin/streams/{{.ID}}/delete" class="contents" data-confirm="{{T $.Lang "ux.streams.delete_stream"}} {{.Protocol}} :{{.ListenPort}} → {{.BackendIP}}:{{.UpstreamPort}}?">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <button type="submit" class="hpg-act-item is-danger" role="menuitem">{{T $.Lang "common.delete"}}</button>
                 </form>
@@ -149,7 +149,7 @@
         <div id="hpg-create-rdp-note" class="sm:col-span-2 {{if ne .Form.MatchMode "rdp"}}hidden{{end}} rounded-xl border border-[rgb(var(--border))] p-3 t-caption">
           <p>{{T $.Lang "streams.rdp1"}}</p>
           <p class="mt-1">{{T $.Lang "streams.rdp2a"}} <strong>{{T $.Lang "streams.rdp2_prefixes"}}</strong> {{T $.Lang "streams.rdp2b"}} <code class="text-xs">ww</code>{{T $.Lang "streams.rdp2c"}} <code class="text-xs">mstshash</code>{{T $.Lang "streams.rdp2d"}}</p>
-          <p class="mt-1" style="color:rgb(var(--warning))"><strong>Warning:</strong> {{T $.Lang "streams.rdp_warn"}}</p>
+          <p class="mt-1" style="color:rgb(var(--warning))"><strong>{{T $.Lang "ux.streams.warning"}}:</strong> {{T $.Lang "streams.rdp_warn"}}</p>
         </div>
         <div id="hpg-create-match-values-wrap" class="{{if eq .Form.MatchMode "any"}}hidden{{end}}">
           <label class="r-label mb-1.5">{{T $.Lang "streams.match_values"}}</label>
@@ -158,7 +158,7 @@
         </div>
         <div>
           <label class="r-label mb-1.5">
-            PROXY protocol in          </label>
+            {{T $.Lang "ux.streams.proxy_protocol_in"}}          </label>
           <select name="proxy_proto_in" class="r-select w-full cursor-pointer">
             <option value="none" {{if eq .Form.ProxyProtoIn "none"}}selected{{end}}>{{T $.Lang "streams.opt_none"}}</option>
             <option value="v1"   {{if eq .Form.ProxyProtoIn "v1"}}selected{{end}}>PROXY v1</option>
@@ -167,7 +167,7 @@
         </div>
         <div>
           <label class="r-label mb-1.5">
-            PROXY protocol out          </label>
+            {{T $.Lang "ux.streams.proxy_protocol_out"}}          </label>
           <select name="proxy_proto_out" class="r-select w-full cursor-pointer">
             <option value="none" {{if eq .Form.ProxyProtoOut "none"}}selected{{end}}>{{T $.Lang "streams.opt_none"}}</option>
             <option value="v1"   {{if eq .Form.ProxyProtoOut "v1"}}selected{{end}}>PROXY v1</option>
@@ -186,14 +186,14 @@
       <div data-cpane="upstreams" class="hpg-cpane hidden space-y-3">
         <div>
           <label class="r-label mb-1.5">
-            Additional upstreams (one per line: host:port)          </label>
+            {{T $.Lang "ux.streams.additional_upstreams_one_per_lin"}}          </label>
           <textarea name="upstreams_raw" rows="4" placeholder="10.0.0.2:3306&#10;10.0.0.3:3306"
                     class="r-input w-full font-mono t-small">{{.Form.UpstreamsRaw}}</textarea>
           <p class="t-caption text-[rgb(var(--muted))] mt-1">{{T $.Lang "streams.leave_blank"}}</p>
         </div>
         <div>
           <label class="r-label mb-1.5">
-            LB policy          </label>
+            {{T $.Lang "ux.streams.lb_policy"}}          </label>
           <select name="lb_policy" class="r-select w-full sm:w-56 cursor-pointer">
             <option value="round_robin" {{if eq .Form.LBPolicy "round_robin"}}selected{{end}}>{{T $.Lang "streams.lb_rr"}}</option>
             <option value="random"      {{if eq .Form.LBPolicy "random"}}selected{{end}}>{{T $.Lang "streams.lb_random"}}</option>
@@ -207,13 +207,13 @@
       <div data-cpane="security" class="hpg-cpane hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label class="r-label mb-1.5">
-            Deny CIDRs (comma or newline)          </label>
+            {{T $.Lang "ux.streams.deny_cidrs_comma_or_newline"}}          </label>
           <textarea name="cidr_deny" rows="3" placeholder="10.99.0.0/16"
                     class="r-input w-full font-mono t-small">{{.Form.CIDRDeny}}</textarea>
         </div>
         <div>
           <label class="r-label mb-1.5">
-            Allow CIDRs (empty = allow all)          </label>
+            {{T $.Lang "ux.streams.allow_cidrs_empty_allow_all"}}          </label>
           <textarea name="cidr_allow" rows="3" placeholder="10.0.0.0/8"
                     class="r-input w-full font-mono t-small">{{.Form.CIDRAllow}}</textarea>
         </div>
@@ -226,7 +226,7 @@
 
     <!-- Port conflict / reservation notice -->
     <div class="r-callout r-callout-info block mt-4">
-      <p class="t-caption">{{T $.Lang "streams.reserved"}} For any other port the Caddy container must publish the listen port on the host (edit <code>deploy/docker-compose.yml</code> and add the port mapping before saving). SNI/http_host matchers, LB, proxy-protocol, and CIDR access control require the bundled <code>caddy-l4</code> module.</p>
+      <p class="t-caption">{{T $.Lang "streams.reserved"}} {{T $.Lang "ux.streams.for_any_other_port_the_caddy_con"}} <code>deploy/docker-compose.yml</code> {{T $.Lang "ux.streams.and_add_the_port_mapping_before"}} <code>caddy-l4</code> {{T $.Lang "ux.streams.module"}}</p>
     </div>
     </div>
   </section>

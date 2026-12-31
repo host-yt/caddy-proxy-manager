@@ -4,7 +4,7 @@
     <h1 class="t-h1">{{T $.Lang "nav.stats"}}</h1>
   </div>
   <div class="r-page-actions">
-    <a href="/admin/worldmap" class="r-btn-secondary">{{icon "globe"}}Traffic by country</a>
+    <a href="/admin/worldmap" class="r-btn-secondary">{{icon "globe"}}{{T $.Lang "ux.stats.traffic_by_country"}}</a>
   </div>
 </div>
 <div class="mb-6">
@@ -12,7 +12,7 @@
     <button type="button" class="r-chip hpg-stats-tab" data-tab="overview" aria-selected="true">{{T $.Lang "stats.tab_overview"}}</button>
     <button type="button" class="r-chip hpg-stats-tab" data-tab="traffic" aria-selected="false">{{T $.Lang "stats.tab_traffic"}}</button>
     <button type="button" class="r-chip hpg-stats-tab" data-tab="hosts" aria-selected="false">{{T $.Lang "stats.tab_hosts"}}</button>
-    <button type="button" class="r-chip hpg-stats-tab" data-tab="cache" aria-selected="false">Cache</button>
+    <button type="button" class="r-chip hpg-stats-tab" data-tab="cache" aria-selected="false">{{T $.Lang "ux.stats.cache"}}</button>
     <button type="button" class="r-chip hpg-stats-tab" data-tab="security" aria-selected="false">{{T $.Lang "stats.tab_security"}}</button>
   </nav>
 </div>
@@ -28,7 +28,7 @@
   <div class="r-stat">
     <div class="r-stat-label">{{T $.Lang "stats.routes_active"}}</div>
     <div class="r-stat-value">{{.RouteActive}}</div>
-    <div class="r-stat-note tnum">{{.RoutePending}} pending · {{.RouteFailed}} failed</div>
+    <div class="r-stat-note tnum">{{.RoutePending}} {{T $.Lang "ux.legacy_aliases.pending"}} · {{.RouteFailed}} {{T $.Lang "ux.stats.failed"}}</div>
   </div>
   <div class="r-stat">
     <div class="r-stat-label">{{T $.Lang "stats.clients"}}</div>
@@ -38,7 +38,7 @@
   <div class="r-stat">
     <div class="r-stat-label">{{T $.Lang "stats.requests_24h"}}</div>
     <div class="r-stat-value">{{.Requests24h}}</div>
-    <div class="r-stat-note tnum">{{.Errors24h}} errors</div>
+    <div class="r-stat-note tnum">{{.Errors24h}} {{T $.Lang "ux.stats.errors"}}</div>
   </div>
 </div></div>
 
@@ -59,10 +59,10 @@
           {{range .TopClients}}
           <tr>
             <td class="r-cell-main">{{if gt .ClientID 0}}<a href="/admin/clients/{{.ClientID}}" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
-            <td class="num" data-label="Services">{{.Services}}</td>
-            <td class="num" data-label="Routes">{{.Routes}}</td>
-            <td class="num" style="color:rgb(var(--success))" data-label="Active">{{.Active}}</td>
-            <td class="num font-mono" data-label="Bandwidth 7d">{{.Bandwidth7dHuman}}</td>
+            <td class="num" data-label="{{T $.Lang "ux.stats.services"}}">{{.Services}}</td>
+            <td class="num" data-label="{{T $.Lang "ux.stats.routes"}}">{{.Routes}}</td>
+            <td class="num" style="color:rgb(var(--success))" data-label="{{T $.Lang "ux.stats.active"}}">{{.Active}}</td>
+            <td class="num font-mono" data-label="{{T $.Lang "ux.stats.bandwidth_7d"}}">{{.Bandwidth7dHuman}}</td>
           </tr>
           {{else}}
           <tr><td colspan="5" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_clients"}}</td></tr>
@@ -108,12 +108,12 @@
           <td class="r-cell-main">
             <a href="/admin/users?q={{.Email}}" class="hover:underline cursor-pointer transition-colors" style="color:rgb(var(--accent))">{{.Email}}</a>
           </td>
-          <td data-label="Role">
+          <td data-label="{{T $.Lang "ux.stats.role"}}">
             {{if eq .Role "admin"}}<span class="r-pill r-pill-info">{{.Role}}</span>
             {{else}}<span class="r-pill r-pill-neutral">{{.Role}}</span>
             {{end}}
           </td>
-          <td class="num font-mono text-xs" data-label="Joined">{{.CreatedAt}}</td>
+          <td class="num font-mono text-xs" data-label="{{T $.Lang "ux.stats.joined"}}">{{.CreatedAt}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -133,10 +133,10 @@
         {{range .PlanUsage}}
         <tr>
           <td class="r-cell-main">{{.PlanName}}</td>
-          <td class="num font-bold" data-label="Clients">{{.ClientCount}}</td>
-          <td class="num" data-label="Services">{{.ServiceCount}}</td>
-          <td class="num" data-label="Routes">{{.RouteCount}}</td>
-          <td class="num" style="color:rgb(var(--success))" data-label="Active">{{.ActiveRoutes}}</td>
+          <td class="num font-bold" data-label="{{T $.Lang "ux.stats.clients"}}">{{.ClientCount}}</td>
+          <td class="num" data-label="{{T $.Lang "ux.stats.services"}}">{{.ServiceCount}}</td>
+          <td class="num" data-label="{{T $.Lang "ux.stats.routes"}}">{{.RouteCount}}</td>
+          <td class="num" style="color:rgb(var(--success))" data-label="{{T $.Lang "ux.stats.active"}}">{{.ActiveRoutes}}</td>
         </tr>
         {{else}}
         <tr><td colspan="5" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_plans"}}</td></tr>
@@ -158,9 +158,9 @@
         {{range .NodeTraffic}}
         <tr>
           <td class="r-cell-main font-medium">{{.NodeName}}</td>
-          <td class="num font-mono" data-label="Bandwidth 7d">{{.Bytes7dHuman}}</td>
-          <td class="num font-mono" data-label="Requests 7d">{{.Requests7d}}</td>
-          <td class="num" data-label="Routes">{{.RouteCount}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.bandwidth_7d"}}">{{.Bytes7dHuman}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.requests_7d"}}">{{.Requests7d}}</td>
+          <td class="num" data-label="{{T $.Lang "ux.stats.routes"}}">{{.RouteCount}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -187,8 +187,8 @@
           <td class="r-cell-main">
             <a href="/admin/clients/{{.ClientID}}" class="hover:underline cursor-pointer transition-colors" style="color:rgb(var(--accent))">{{.ClientEmail}}</a>
           </td>
-          <td data-label="Plan">{{.PlanName}}</td>
-          <td style="color:rgb(var(--danger))" data-label="Issue">{{.Reason}}</td>
+          <td data-label="{{T $.Lang "ux.stats.plan"}}">{{.PlanName}}</td>
+          <td style="color:rgb(var(--danger))" data-label="{{T $.Lang "ux.stats.issue"}}">{{.Reason}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -215,8 +215,8 @@
           <td class="r-cell-main">
             <a href="/admin/hosts?q={{.Domain}}" class="hover:underline cursor-pointer transition-colors font-mono" style="color:rgb(var(--accent))">{{.Domain}}</a>
           </td>
-          <td data-label="Node">{{.NodeName}}</td>
-          <td class="font-medium" style="color:rgb(var(--warning))" data-label="Missing module">{{.Feature}}</td>
+          <td data-label="{{T $.Lang "ux.certs.node"}}">{{.NodeName}}</td>
+          <td class="font-medium" style="color:rgb(var(--warning))" data-label="{{T $.Lang "ux.stats.missing_module"}}">{{.Feature}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -247,8 +247,8 @@
             <span class="t-muted">{{.Domain}}</span>
             {{end}}
           </td>
-          <td class="num font-mono" data-label="Total events">{{.EventCount}}</td>
-          <td class="num font-mono" style="color:rgb(var(--danger))" data-label="Blocked">{{.Blocked}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.total_events"}}">{{.EventCount}}</td>
+          <td class="num font-mono" style="color:rgb(var(--danger))" data-label="{{T $.Lang "ux.stats.blocked"}}">{{.Blocked}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -284,17 +284,17 @@
         {{range .NodeStats}}
         <tr>
           <td class="r-cell-main font-medium">{{.Name}}</td>
-          <td data-label="Health">
+          <td data-label="{{T $.Lang "ux.stats.health"}}">
             {{if eq .Health "healthy"}}<span class="r-pill r-pill-success">{{.Health}}</span>
             {{else if eq .Health "down"}}<span class="r-pill r-pill-danger">{{.Health}}</span>
             {{else}}<span class="r-pill r-pill-neutral">{{.Health}}</span>
             {{end}}
           </td>
-          <td class="num" data-label="Routes">{{.CurrentRoutes}} / {{.MaxRoutes}}</td>
-          <td class="num font-mono" data-label="Req / last hour">{{.RequestsHour}}</td>
-          <td class="num font-mono" style="color:rgb(var(--danger))" data-label="Errors / hour">{{.ErrorsHour}}</td>
-          <td class="num font-mono" data-label="Bytes out / hour">{{.BytesOutHourHuman}}</td>
-          <td class="num font-mono" data-label="Active conns">{{.ActiveConns}}</td>
+          <td class="num" data-label="{{T $.Lang "ux.stats.routes"}}">{{.CurrentRoutes}} / {{.MaxRoutes}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.req_last_hour"}}">{{.RequestsHour}}</td>
+          <td class="num font-mono" style="color:rgb(var(--danger))" data-label="{{T $.Lang "ux.stats.errors_hour"}}">{{.ErrorsHour}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.bytes_out_hour"}}">{{.BytesOutHourHuman}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.active_conns"}}">{{.ActiveConns}}</td>
         </tr>
         {{else}}
         <tr><td colspan="7" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_scrape"}}</td></tr>
@@ -311,7 +311,7 @@
     {{range .HourlyTraffic}}
     {{$reqH := mulf (divf .Requests $.HourlyMax) 48.0}}
     {{$errH := mulf (divf .Errors $.HourlyMax) 48.0}}
-    <div class="flex flex-col items-center gap-0.5 flex-1 min-w-[8px]" title="{{.HourLabel}} - {{.Requests}} req, {{.Errors}} err">
+    <div class="flex flex-col items-center gap-0.5 flex-1 min-w-[8px]" title="{{.HourLabel}} - {{.Requests}} {{T $.Lang "ux.stats.req"}} {{.Errors}} {{T $.Lang "ux.nodes.err"}}">
       <div class="flex items-end gap-px w-full justify-center">
         <div class="rounded-t transition-all w-1.5" style="height:{{printf "%.0f" $reqH}}px;background:rgb(var(--accent))"></div>
         {{if .Errors}}<div class="rounded-t transition-all w-1.5" style="height:{{printf "%.0f" $errH}}px;background:rgb(var(--danger))"></div>{{end}}
@@ -358,13 +358,13 @@
   <div class="overflow-x-auto">
     <table class="r-table r-table-stack">
       <thead>
-        <tr><th>{{T $.Lang "stats.col_org"}}</th><th class="num">Requests</th></tr>
+        <tr><th>{{T $.Lang "stats.col_org"}}</th><th class="num">{{T $.Lang "ux.host_logs.requests"}}</th></tr>
       </thead>
       <tbody>
         {{range .TopASNs}}
         <tr>
           <td class="r-cell-main font-mono">{{.Org}}</td>
-          <td class="num font-mono" data-label="Requests">{{.Count}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.host_logs.requests"}}">{{.Count}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -394,7 +394,7 @@
       <input type="date" name="from" value="{{.From}}" class="r-input">
     </label>
     <label class="r-field">
-      <span class="r-label">To</span>
+      <span class="r-label">{{T $.Lang "ux.host_logs.to"}}</span>
       <input type="date" name="to" value="{{.To}}" class="r-input">
     </label>
     {{if .MultiNode}}
@@ -413,9 +413,9 @@
     <button type="submit" class="r-btn-primary">{{T $.Lang "stats.apply"}}</button>
   </form>
   <p id="stats-hosts-period" class="t-caption mt-3">
-    {{.From}}{{if ne .From .To}} &ndash; {{.To}}{{end}} ({{.TZ}}), from hourly rollups{{if .TZHalfHr}}; this zone is not on a whole-hour UTC offset, so day edges snap to the UTC hour{{end}}.
-    From/To apply when the period is "Custom range" (max 366 days).
-    {{if .MultiNode}}A node filter lists the hosts assigned to that node; traffic is per host and not split per node.{{end}}
+    {{.From}}{{if ne .From .To}} &ndash; {{.To}}{{end}} ({{.TZ}}{{T $.Lang "ux.stats.from_hourly_rollups"}}{{if .TZHalfHr}}{{T $.Lang "ux.stats.this_zone_is_not_on_a_whole_hour"}}{{end}}.
+    {{T $.Lang "ux.stats.from_to_apply_when_the_period_is"}}
+    {{if .MultiNode}}{{T $.Lang "ux.stats.a_node_filter_lists_the_hosts_as"}}{{end}}
   </p>
 </section>
 
@@ -435,21 +435,21 @@
     <table class="r-table r-table-stack">
       <thead>
         <tr>
-          <th><a href="{{.SortDom}}" class="hover:text-[rgb(var(--accent))]">Domain{{if eq .Sort "domain"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
-          <th class="num"><a href="{{.SortReq}}" class="hover:text-[rgb(var(--accent))]">Requests{{if eq .Sort "requests"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th><a href="{{.SortDom}}" class="hover:text-[rgb(var(--accent))]">{{T $.Lang "ux.stats.domain"}}{{if eq .Sort "domain"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th class="num"><a href="{{.SortReq}}" class="hover:text-[rgb(var(--accent))]">{{T $.Lang "ux.host_logs.requests"}}{{if eq .Sort "requests"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
           <th class="num">{{T $.Lang "stats.col_sent"}}</th>
           <th class="num">{{T $.Lang "stats.col_received"}}</th>
-          <th class="num"><a href="{{.SortBw}}" class="hover:text-[rgb(var(--accent))]">Bandwidth{{if eq .Sort "bandwidth"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
+          <th class="num"><a href="{{.SortBw}}" class="hover:text-[rgb(var(--accent))]">{{T $.Lang "ux.stats.bandwidth"}}{{if eq .Sort "bandwidth"}} {{if eq .Dir "asc"}}&uarr;{{else}}&darr;{{end}}{{end}}</a></th>
         </tr>
       </thead>
       <tbody>
         {{range .Rows}}
         <tr>
           <td class="r-cell-main"><a href="/admin/hosts/{{.RouteID}}/edit" class="hover:text-[rgb(var(--accent))] transition-colors">{{.Domain}}{{.PathPrefix}}</a>{{if ne .Status "active"}} <span class="t-caption">{{.Status}}</span>{{end}}</td>
-          <td class="num font-mono" data-label="Requests">{{.RequestsH}}</td>
-          <td class="num font-mono" data-label="Sent">{{.BytesRespH}}</td>
-          <td class="num font-mono" data-label="Received">{{.BytesReqH}}</td>
-          <td class="num font-mono" data-label="Bandwidth">{{.BytesTotalH}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.host_logs.requests"}}">{{.RequestsH}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.sent"}}">{{.BytesRespH}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.received"}}">{{.BytesReqH}}</td>
+          <td class="num font-mono" data-label="{{T $.Lang "ux.stats.bandwidth"}}">{{.BytesTotalH}}</td>
         </tr>
         {{else}}
         <tr><td colspan="5" class="t-muted !text-center !py-8">{{T $.Lang "stats.no_hosts"}}</td></tr>
@@ -457,7 +457,7 @@
       </tbody>
     </table>
   </div>
-  {{template "pagination" (dict "Total" .Matching "TotalPgs" .Pages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" 50)}}
+  {{template "pagination" (dict "Lang" $.Lang "Total" .Matching "TotalPgs" .Pages "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" 50)}}
   <p class="t-caption mt-3">{{T $.Lang "stats.per_host_note"}}</p>
 </section>
 </div>
@@ -502,7 +502,7 @@
         {{range .Cache.TopCachedHosts}}
         <tr>
           <td class="r-cell-main font-mono">{{.Domain}}{{.PathPrefix}}</td>
-          <td data-label="Node">{{.NodeName}}</td>
+          <td data-label="{{T $.Lang "ux.certs.node"}}">{{.NodeName}}</td>
           <td class="num font-mono" data-label="TTL">{{.TTLSecs}}s</td>
           <td class="font-mono" data-label="Vary">{{if .Vary}}{{.Vary}}{{else}}-{{end}}</td>
         </tr>
@@ -554,9 +554,9 @@
       </table></div>
     </div>
     <div class="mt-4 t-small">
-      OTP fails: <span class="font-mono tabular-nums">{{.Security.OTPFails}}</span> ·
-      Passkeys added: <span class="font-mono tabular-nums">{{.Security.PasskeyAdds}}</span> ·
-      removed: <span class="font-mono tabular-nums">{{.Security.PasskeyDels}}</span>
+      {{T $.Lang "ux.stats.otp_fails"}}: <span class="font-mono tabular-nums">{{.Security.OTPFails}}</span> ·
+      {{T $.Lang "ux.stats.passkeys_added"}}: <span class="font-mono tabular-nums">{{.Security.PasskeyAdds}}</span> ·
+      {{T $.Lang "ux.stats.removed"}}: <span class="font-mono tabular-nums">{{.Security.PasskeyDels}}</span>
     </div>
   </section>
 
@@ -602,7 +602,7 @@
         <tr><td>{{T $.Lang "stats.api_revoked"}}</td><td class="num font-mono">{{.Ops.APIKeysRevoked}}</td></tr>
       </tbody>
     </table></div>
-    <p class="t-caption mt-3">{{T $.Lang "stats.metrics_pre"}} <a class="hover:underline" style="color:rgb(var(--accent))" href="/metrics" target="_blank" rel="noopener">/metrics</a> (IP-gated by <code>APP_METRICS_ALLOW</code>).</p>
+    <p class="t-caption mt-3">{{T $.Lang "stats.metrics_pre"}} <a class="hover:underline" style="color:rgb(var(--accent))" href="/metrics" target="_blank" rel="noopener">/{{T $.Lang "ux.stats.metrics"}}</a> ({{T $.Lang "ux.stats.ip_gated_by"}} <code>APP_METRICS_ALLOW</code>).</p>
   </section>
 </div>
 </div><!-- /Security & Ops -->

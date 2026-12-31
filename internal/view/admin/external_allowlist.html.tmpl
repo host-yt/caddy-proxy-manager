@@ -2,7 +2,7 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{T $.Lang "nav.external_allowlist"}}</h1>
-    <p>FQDNs an <strong>External HTTPS upstream</strong> route is permitted to proxy to. Open-relay defense: a node never reaches a host not on this list. Effective allowlist is the <strong>union</strong> of these DB entries and the <code>EXTERNAL_UPSTREAM_ALLOWLIST</code> env CSV.</p>
+    <p>{{T $.Lang "ux.external_allowlist.fqdns_an"}} <strong>{{T $.Lang "ux.external_allowlist.external_https_upstream"}}</strong> {{T $.Lang "ux.external_allowlist.route_is_permitted_to_proxy_to_o"}} <strong>{{T $.Lang "ux.external_allowlist.union"}}</strong> {{T $.Lang "ux.external_allowlist.of_these_db_entries_and_the"}} <code>EXTERNAL_UPSTREAM_ALLOWLIST</code> {{T $.Lang "ux.external_allowlist.env_csv"}}</p>
   </div>
 </div>
 
@@ -13,9 +13,9 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Host</th>
-            <th>Note</th>
-            <th>Added</th>
+            <th>{{T $.Lang "ux.external_allowlist.host"}}</th>
+            <th>{{T $.Lang "ux.external_allowlist.note"}}</th>
+            <th>{{T $.Lang "ux.external_allowlist.added"}}</th>
             <th class="w-px"></th>
           </tr>
         </thead>
@@ -23,20 +23,20 @@
           {{range .Hosts}}
           <tr>
             <td class="r-cell-main font-mono font-medium">{{.Host}}</td>
-            <td data-label="Note">{{.Note}}</td>
-            <td class="tnum" data-label="Added">{{.Created}}</td>
+            <td data-label="{{T $.Lang "ux.external_allowlist.note"}}">{{.Note}}</td>
+            <td class="tnum" data-label="{{T $.Lang "ux.external_allowlist.added"}}">{{.Created}}</td>
             <td class="r-cell-end text-right">
-              <form method="POST" action="/admin/settings/external-allowlist/{{.ID}}/delete" class="inline" data-confirm="Remove {{.Host}} from the allowlist?">
+              <form method="POST" action="/admin/settings/external-allowlist/{{.ID}}/delete" class="inline" data-confirm="{{T $.Lang "ux.external_allowlist.remove"}} {{.Host}} {{T $.Lang "ux.external_allowlist.from_the_allowlist"}}">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button class="r-btn-danger r-btn-sm cursor-pointer">delete</button>
+                <button class="r-btn-danger r-btn-sm cursor-pointer">{{T $.Lang "ux.external_allowlist.delete"}}</button>
               </form>
             </td>
           </tr>
           {{else}}
           <tr>
             <td colspan="4"><div class="r-empty"><p>
-              No DB allowlist hosts.
-              {{if not .EnvHosts}}External routes will be rejected until a host is added here or via env.{{end}}
+              {{T $.Lang "ux.external_allowlist.no_db_allowlist_hosts"}}
+              {{if not .EnvHosts}}{{T $.Lang "ux.external_allowlist.external_routes_will_be_rejected"}}{{end}}
             </p></div></td>
           </tr>
           {{end}}
@@ -45,7 +45,7 @@
     </div>
     {{if .EnvHosts}}
     <div class="r-table-foot flex-wrap t-small !justify-start">
-      <span class="font-medium t-body">From env (read-only):</span>
+      <span class="font-medium t-body">{{T $.Lang "ux.external_allowlist.from_env_read_only"}}:</span>
       {{range .EnvHosts}}<code class="r-tag">{{.}}</code>{{end}}
     </div>
     {{end}}
@@ -53,22 +53,22 @@
 
   <section class="r-section">
     <div class="r-section-head">
-      <h2 class="t-h3">Add to allowlist</h2>
+      <h2 class="t-h3">{{T $.Lang "ux.external_allowlist.add_to_allowlist"}}</h2>
     </div>
     <div class="r-card">
       <form method="POST" action="/admin/settings/external-allowlist" class="r-stack">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div class="r-grid-2">
           <div class="r-field">
-            <label class="r-label">Host (FQDN, or *.zone for any subdomain)</label>
+            <label class="r-label">{{T $.Lang "ux.external_allowlist.host_fqdn_or_zone_for_any_subdom"}}</label>
             <input name="host" required placeholder="adm.tools" class="r-input w-full font-mono">
           </div>
           <div class="r-field">
-            <label class="r-label">Note (optional)</label>
-            <input name="note" maxlength="255" placeholder="adm.tools gov API" class="r-input w-full">
+            <label class="r-label">{{T $.Lang "ux.external_allowlist.note_optional"}}</label>
+            <input name="note" maxlength="255" placeholder="{{T $.Lang "ux.external_allowlist.adm_tools_gov_api"}}" class="r-input w-full">
           </div>
         </div>
-        <div class="flex justify-end"><button class="r-btn-primary cursor-pointer">{{icon "plus"}}Add host</button></div>
+        <div class="flex justify-end"><button class="r-btn-primary cursor-pointer">{{icon "plus"}}{{T $.Lang "ux.external_allowlist.add_host"}}</button></div>
       </form>
     </div>
   </section>

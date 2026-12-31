@@ -177,7 +177,7 @@
             <span class="min-w-0 flex-1 truncate">{{.Name}}</span>
             <a href="/admin/hosts?group_id={{.ID}}" class="r-btn-ghost r-btn-sm">{{T $lang "hosts.group_filter"}}</a>
             <button type="button" class="hg-edit-btn r-btn-ghost r-btn-sm" data-id="{{.ID}}" data-name="{{.Name}}" data-color="{{.Color}}">{{T $lang "hosts.edit"}}</button>
-            <form method="POST" action="/admin/hosts/groups/{{.ID}}/delete" class="inline" data-confirm="Delete group {{.Name}}? Routes will be ungrouped.">
+            <form method="POST" action="/admin/hosts/groups/{{.ID}}/delete" class="inline" data-confirm="{{T $.Lang "ux.hosts.delete_group"}} {{.Name}}{{T $.Lang "ux.hosts.routes_will_be_ungrouped"}}">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
               <button type="submit" class="r-btn-ghost r-btn-sm" style="color:rgb(var(--danger))">{{T $lang "common.delete"}}</button>
             </form>
@@ -234,7 +234,7 @@
       var n = all ? mark(all, rows.filter(shown)) : 0;
       document.getElementById('hosts-bulk-bar').hidden = n === 0;
       document.getElementById('hosts-bulk-count').textContent =
-        n ? (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', n) : '';
+        n ? (document.body.dataset.uiSelected || '{{T $.Lang "ux.js.selected_n"}}').replace('{n}', n) : '';
     }
     function restore(){
       if (!forcedOpen()) {
@@ -296,8 +296,8 @@
       btn.addEventListener('click', function(){
         var action = sel.value;
         var ids = Array.from(document.querySelectorAll(ROWS + ':checked')).filter(shown).map(function(c){ return c.value; });
-        if (ids.length === 0) { window.hpgToast && window.hpgToast('Select at least one row.', 'warn'); return; }
-        var msg = action === 'delete' ? 'Delete '+ids.length+' host(s)? This cannot be undone.' : action+' '+ids.length+' host(s)?';
+        if (ids.length === 0) { window.hpgToast && window.hpgToast('{{T $.Lang "ux.js.select_at_least_one_row"}}', 'warn'); return; }
+        var msg = action === 'delete' ? '{{T $.Lang "ux.js.delete_2"}}'+ids.length+'{{T $.Lang "ux.js.host_s_this_cannot_be_undone"}}' : action+' '+ids.length+' host(s)?';
         var go = function(){
           document.getElementById('hosts-bulk-action').value = action;
           var box = document.getElementById('hosts-bulk-ids');

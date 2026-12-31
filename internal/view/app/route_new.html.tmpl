@@ -46,8 +46,8 @@
       <div class="r-card">
         {{if .NodeHostname}}
         <dl class="r-dl">
-          <dt>CNAME</dt><dd class="font-mono">your-domain.com -&gt; {{.NodeHostname}}</dd>
-          {{if .NodeIP}}<dt>A record</dt><dd class="font-mono">your-domain.com -&gt; {{.NodeIP}}</dd>{{end}}
+          <dt>{{T $.Lang "ux.route_new.cname"}}</dt><dd class="font-mono">your-domain.com -&gt; {{.NodeHostname}}</dd>
+          {{if .NodeIP}}<dt>{{T $.Lang "ux.route_new.a_record"}}</dt><dd class="font-mono">your-domain.com -&gt; {{.NodeIP}}</dd>{{end}}
         </dl>
         {{else}}
         <p class="t-small">{{T $.Lang "clientui.route.dns_pending"}}</p>
