@@ -1,24 +1,28 @@
 {{define "dns_providers"}}
-<div class="space-y-6">
+<div class="r-stack">
+
+  <div class="r-page-head">
+    <div>
+      <h1 class="t-h1">DNS providers (wildcard certificates)</h1>
+      <p>Per-zone credentials for ACME DNS-01 wildcard issuance (<code>*.zone</code>). Credentials are stored encrypted at rest and are never shown again. Use the most narrowly-scoped token your provider supports (e.g. for Cloudflare a <strong>zone-scoped</strong> token with <em>Zone:Read + DNS:Edit</em> on the target zone only).</p>
+    </div>
+    <div class="r-page-actions"><a class="r-btn-primary" href="#dns-add">{{icon "plus"}}Add / rotate provider</a></div>
+  </div>
 
   {{if not .DNS01Available}}
-  <div class="rounded-xl p-4 text-sm" style="background:rgb(var(--warning) / .1);border:1px solid rgb(var(--warning) / .3);color:rgb(var(--warning))">
+  <div class="r-callout r-callout-warning block">
     <strong>DNS-01 is not enabled on this build.</strong> Wildcard policies will not be emitted until every node runs the custom Caddy image (with the <code>caddy-dns/*</code> modules) and <code>DNS01_AVAILABLE=1</code> is set. Flipping it on while a node runs stock Caddy makes that node reject the whole config and drop all its routes.
   </div>
   {{end}}
 
-  <section class="r-card p-0 overflow-hidden">
-    <div class="p-5" style="border-bottom:1px solid rgb(var(--border))">
-      <h2 class="t-h3" style="color:rgb(var(--text))">DNS providers (wildcard certificates)</h2>
-      <p class="t-small mt-1" style="color:rgb(var(--muted))">Per-zone credentials for ACME DNS-01 wildcard issuance (<code>*.zone</code>). Credentials are stored encrypted at rest and are never shown again. Use the most narrowly-scoped token your provider supports (e.g. for Cloudflare a <strong>zone-scoped</strong> token with <em>Zone:Read + DNS:Edit</em> on the target zone only).</p>
-    </div>
+  <section class="r-table-card">
     {{if .Providers}}
-    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+    <div class="r-toolbar">
       {{template "local_filter" (dict "Lang" $.Lang "ID" "dns-providers" "Label" "locallist.dns_providers")}}
     </div>
     {{end}}
     <div class="overflow-x-auto">
-      <table class="r-table w-full text-sm">
+      <table class="r-table r-table-stack">
         <thead>
           <tr>
             <th>Zone</th>
@@ -31,36 +35,40 @@
         <tbody id="dns-providers-rows">
           {{range .Providers}}
           <tr data-filter-text="{{.Name}} {{.Provider}} {{if .HasToken}}set{{else}}not set{{end}}">
-            <td class="font-medium"><code>{{.Name}}</code></td>
-            <td>{{.Provider}}</td>
-            <td>{{if .HasToken}}<span class="r-pill r-pill-success">set</span>{{else}}<span class="r-pill r-pill-neutral">not set</span>{{end}}</td>
-            <td class="t-small tabular-nums" style="color:rgb(var(--muted))">{{.Created}}</td>
-            <td class="text-right">
+            <td class="r-cell-main font-medium"><code>{{.Name}}</code></td>
+            <td data-label="Provider">{{.Provider}}</td>
+            <td data-label="Credential">{{if .HasToken}}<span class="r-pill r-pill-success">set</span>{{else}}<span class="r-pill r-pill-neutral">not set</span>{{end}}</td>
+            <td data-label="Created" class="t-small tnum" style="color:rgb(var(--muted))">{{.Created}}</td>
+            <td class="r-cell-end text-right">
               <form method="POST" action="/admin/settings/dns-providers/{{.ID}}/delete" class="inline" data-confirm="Delete DNS provider for {{.Name}}?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <button class="t-small cursor-pointer hover:underline" style="color:rgb(var(--danger))">delete</button>
+                <button class="r-btn-ghost r-btn-sm" style="color:rgb(var(--danger))">delete</button>
               </form>
             </td>
           </tr>
           {{else}}
-          <tr><td colspan="5" class="px-4 py-6 text-center" style="color:rgb(var(--muted))">No DNS providers configured.</td></tr>
+          <tr><td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">No DNS providers configured.</td></tr>
           {{end}}
         </tbody>
       </table>
     </div>
   </section>
 
-  <section class="r-card">
-    <h2 class="t-h3 mb-3" style="color:rgb(var(--text))">Add / rotate provider</h2>
-    <form autocomplete="off" method="POST" action="/admin/settings/dns-providers" class="space-y-3 text-sm max-w-2xl">
+  <section class="r-section" id="dns-add">
+    <div class="r-section-head">
+      <h2 class="t-h3">Add / rotate provider</h2>
+      <p class="t-small">Re-saving an existing zone rotates its credentials. Credentials are never displayed after saving.</p>
+    </div>
+    <div class="r-card">
+    <form autocomplete="off" method="POST" action="/admin/settings/dns-providers" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <div class="grid grid-cols-2 gap-3">
+      <div class="r-grid-2">
         <div>
-          <label class="block t-small mb-1" style="color:rgb(var(--muted))" for="f-name">Zone (apex)</label>
-          <input id="f-name" name="name" required placeholder="customer.com" class="r-input w-full font-mono text-xs">
+          <label class="r-label mb-1.5" for="f-name">Zone (apex)</label>
+          <input id="f-name" name="name" required placeholder="customer.com" class="r-input w-full font-mono">
         </div>
         <div>
-          <label class="block t-small mb-1" style="color:rgb(var(--muted))" for="dns-provider-select">Provider</label>
+          <label class="r-label mb-1.5" for="dns-provider-select">Provider</label>
           <select id="dns-provider-select" name="provider" class="r-select w-full">
             {{range .Registry}}<option value="{{.Slug}}">{{.DisplayName}}</option>{{end}}
           </select>
@@ -68,9 +76,9 @@
       </div>
       <!-- Per-provider credential inputs injected here by the nonce'd handler below. -->
       <div id="dns-fields" class="space-y-3"></div>
-      <p class="t-caption" style="color:rgb(var(--muted))">Re-saving an existing zone rotates its credentials. Credentials are never displayed after saving.</p>
       <button class="r-btn-primary">Save provider</button>
     </form>
+    </div>
   </section>
 
   <script nonce="{{.CSPNonce}}">
@@ -86,8 +94,7 @@
       fields.forEach(function (f) {
         var wrap = document.createElement('div');
         var lab = document.createElement('label');
-        lab.className = 'block t-small mb-1';
-        lab.style.color = 'rgb(var(--muted))';
+        lab.className = 'r-label mb-1.5';
         lab.textContent = f.label + (f.optional ? ' (optional)' : '');
         var inp = document.createElement('input');
         inp.name = 'field_' + f.key;
@@ -95,7 +102,7 @@
         inp.autocomplete = f.secret ? 'new-password' : 'off';
         if (f.placeholder) inp.placeholder = f.placeholder;
         if (!f.optional) inp.required = true;
-        inp.className = 'r-input w-full font-mono text-xs';
+        inp.className = 'r-input w-full font-mono';
         wrap.appendChild(lab);
         wrap.appendChild(inp);
         box.appendChild(wrap);

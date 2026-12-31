@@ -1,23 +1,23 @@
 {{define "mtls_crl"}}
-<div class="space-y-6">
+<div class="r-stack">
   {{if .Error}}
-  <div class="rounded-xl bg-[rgb(var(--danger)/.12)] ring-1 ring-[rgb(var(--danger)/.4)] p-3 t-small text-[rgb(var(--danger))]">{{.Error}}</div>
+  <div class="r-callout r-callout-danger">{{.Error}}</div>
   {{end}}
 
-  <section class="r-card flex items-start justify-between gap-4">
+  <div class="r-page-head">
     <div>
-      <p class="t-eyebrow">mTLS</p>
-      <h2 class="t-h3 mt-0.5">Revocation list</h2>
-      <p class="t-small text-[rgb(var(--muted))] mt-1">
+      <h1 class="t-h1">Revocation list</h1>
+      <p>
         Revoked client certificates for CA {{if .CAName}}<strong>{{.CAName}}</strong>{{else}}#{{.CAID}}{{end}}.
         Caddy verifies the cert chain at the TLS handshake; revoked subjects must also be removed from the trust path where applicable.
       </p>
     </div>
-    <a href="/admin/mtls" class="r-btn-secondary shrink-0 text-sm">Back to authorities</a>
-  </section>
+    <div class="r-page-actions"><a href="/admin/mtls" class="r-btn-secondary">Back to authorities</a></div>
+  </div>
 
-  <section class="r-card !p-0 overflow-hidden">
-    <table class="r-table w-full text-sm">
+  <section class="r-table-card">
+    <div class="overflow-x-auto">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Subject</th>
@@ -30,17 +30,18 @@
       <tbody>
       {{range .Revoked}}
         <tr>
-          <td class="font-medium text-[rgb(var(--text))] text-xs">{{.Subject}}</td>
-          <td class="font-mono t-caption text-[rgb(var(--muted))]">{{.Serial}}</td>
-          <td class="t-caption text-[rgb(var(--muted))] whitespace-nowrap tabular-nums">{{.IssuedAt}}</td>
-          <td class="t-caption text-[rgb(var(--muted))] whitespace-nowrap tabular-nums">{{.NotAfter}}</td>
-          <td class="t-caption text-[rgb(var(--danger))] whitespace-nowrap tabular-nums">{{.RevokedAt}}</td>
+          <td class="r-cell-main font-medium">{{.Subject}}</td>
+          <td data-label="Serial" class="font-mono t-caption break-all">{{.Serial}}</td>
+          <td data-label="Issued" class="t-small whitespace-nowrap tnum">{{.IssuedAt}}</td>
+          <td data-label="Expires" class="t-small whitespace-nowrap tnum">{{.NotAfter}}</td>
+          <td data-label="Revoked" class="whitespace-nowrap"><span class="r-pill r-pill-danger tnum">{{.RevokedAt}}</span></td>
         </tr>
       {{else}}
-        <tr><td colspan="5" class="px-4 py-6 text-center text-[rgb(var(--muted))] text-xs">No revoked certificates for this CA.</td></tr>
+        <tr><td colspan="5" class="r-cell-main text-center" style="color:rgb(var(--muted))">No revoked certificates for this CA.</td></tr>
       {{end}}
       </tbody>
     </table>
+    </div>
   </section>
 </div>
 {{end}}

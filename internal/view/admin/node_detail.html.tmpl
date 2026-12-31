@@ -1,38 +1,47 @@
 {{define "node_detail"}}
-<div class="space-y-6">
-  <div>
-    <a href="/admin/nodes" class="t-caption hover:text-[rgb(var(--accent))] transition-colors">
-      <svg class="w-3 h-3 inline-block mr-1" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3L5 8l5 5"/></svg>
-      all nodes
-    </a>
-    <p class="t-caption font-mono mt-1">{{.Node.PublicHost}}{{if .Node.PublicIP}} · {{.Node.PublicIP}}{{end}} · group {{.Node.GroupName}}</p>
+<div class="r-stack">
+  <div class="r-page-head">
+    <div>
+      <h1 class="t-h1">{{.Node.Name}}</h1>
+      <p class="font-mono t-small">{{.Node.PublicHost}}{{if .Node.PublicIP}} · {{.Node.PublicIP}}{{end}} · group {{.Node.GroupName}}</p>
+    </div>
+    <div class="r-page-actions">
+      <a href="/admin/nodes" class="r-btn-ghost">all nodes</a>
+      <a href="/admin/nodes/{{.Node.ID}}/edit" class="r-btn-secondary">{{icon "edit"}}Edit</a>
+      {{if .Node.Approved}}
+      <form method="POST" action="/admin/nodes/{{.Node.ID}}/resync">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button class="r-btn-primary" title="Rebuild the full Caddy config from the database and POST /load on this node.">Resync from DB</button>
+      </form>
+      {{end}}
+    </div>
   </div>
 
-  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-    <div class="r-card">
-      <div class="t-eyebrow">Health</div>
-      <div class="t-display mt-1">
+  <div class="r-stats">
+    <div class="r-stat">
+      <div class="r-stat-label">Health</div>
+      <div class="r-stat-value">
         {{if eq .Node.Health "healthy"}}<span style="color:rgb(var(--success))">healthy</span>{{else if eq .Node.Health "unhealthy"}}<span style="color:rgb(var(--danger))">unhealthy</span>{{else}}<span class="text-[rgb(var(--muted))]">{{.Node.Health}}</span>{{end}}
       </div>
-      <div class="t-caption mt-1">{{if .Node.LastSeen}}seen {{.Node.LastSeen}}{{else}}never seen{{end}}</div>
-      <div class="t-caption mt-0.5">
+      <div class="r-stat-note">{{if .Node.LastSeen}}seen {{.Node.LastSeen}}{{else}}never seen{{end}}</div>
+      <div class="r-stat-note">
         RTT:
         {{if .Node.LastRTTMs.Valid}}
           <span class="{{if lt .Node.LastRTTMs.Int32 50}}text-[rgb(var(--success))]{{else if lt .Node.LastRTTMs.Int32 150}}text-[rgb(var(--warning))]{{else}}text-[rgb(var(--danger))]{{end}}">{{.Node.LastRTTMs.Int32}}ms</span>
         {{else}}-{{end}}
       </div>
     </div>
-    <div class="r-card">
-      <div class="t-eyebrow">Routes</div>
-      <div class="t-display mt-1 tabular-nums">{{.ActiveRoutes}} / {{.RouteCount}}</div>
-      <div class="t-caption mt-1">active / total · cap {{.Node.MaxRoutes}}</div>
+    <div class="r-stat">
+      <div class="r-stat-label">Routes</div>
+      <div class="r-stat-value">{{.ActiveRoutes}} / {{.RouteCount}}</div>
+      <div class="r-stat-note">active / total · cap {{.Node.MaxRoutes}}</div>
     </div>
-    <div class="r-card">
-      <div class="t-eyebrow">Failed</div>
-      <div class="t-display mt-1 tabular-nums {{if .FailedRoutes}}text-[rgb(var(--danger))]{{end}}">{{.FailedRoutes}}</div>
+    <div class="r-stat">
+      <div class="r-stat-label">Failed</div>
+      <div class="r-stat-value{{if .FailedRoutes}} is-danger{{end}}">{{.FailedRoutes}}</div>
     </div>
-    <div class="r-card">
-      <div class="t-eyebrow">Status</div>
+    <div class="r-stat">
+      <div class="r-stat-label">Status</div>
       <div class="mt-2 flex flex-col gap-1.5">
         {{if .Node.Approved}}<span class="r-pill r-pill-success">approved</span>{{else}}<span class="r-pill r-pill-warning">pending</span>{{end}}
         {{if .Node.Enabled}}<span class="r-pill r-pill-success">enabled</span>{{else}}<span class="r-pill r-pill-neutral">disabled</span>{{end}}
@@ -44,33 +53,33 @@
   <section class="r-card">
     <h3 class="t-h3 mb-3">WG tunnel health</h3>
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      <div class="rounded-lg p-3" style="background:rgb(var(--surface-2))">
-        <div class="t-eyebrow mb-1">MTU</div>
+      <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
+        <div class="r-stat-label mb-1">MTU</div>
         <div class="font-semibold tabular-nums">
           {{if .Node.TunnelMTU.Valid}}{{.Node.TunnelMTU.Int32}}{{else}}<span class="text-[rgb(var(--muted))]">unknown</span>{{end}}
         </div>
       </div>
-      <div class="rounded-lg p-3" style="background:rgb(var(--surface-2))">
-        <div class="t-eyebrow mb-1">Keepalive</div>
+      <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
+        <div class="r-stat-label mb-1">Keepalive</div>
         <div class="font-semibold tabular-nums">{{.Node.WGKeepalive}}s</div>
       </div>
-      <div class="rounded-lg p-3" style="background:rgb(var(--surface-2))">
-        <div class="t-eyebrow mb-1">ip_forward</div>
+      <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
+        <div class="r-stat-label mb-1">ip_forward</div>
         <div class="font-semibold">
           {{if .Node.FwdIPForward.Valid}}
             {{if .Node.FwdIPForward.Bool}}<span style="color:rgb(var(--success))">enabled</span>{{else}}<span style="color:rgb(var(--danger))">DISABLED</span>{{end}}
           {{else}}<span class="text-[rgb(var(--muted))]">unknown</span>{{end}}
         </div>
       </div>
-      <div class="rounded-lg p-3" style="background:rgb(var(--surface-2))">
-        <div class="t-eyebrow mb-1">Firewall</div>
+      <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
+        <div class="r-stat-label mb-1">Firewall</div>
         <div class="font-semibold">
           {{if .Node.FwdFirewallBackend.Valid}}{{.Node.FwdFirewallBackend.String}}{{else}}<span class="text-[rgb(var(--muted))]">unknown</span>{{end}}
         </div>
       </div>
       {{if .Node.WstunnelHealthy.Valid}}
-      <div class="rounded-lg p-3" style="background:rgb(var(--surface-2))">
-        <div class="t-eyebrow mb-1">wstunnel</div>
+      <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
+        <div class="r-stat-label mb-1">wstunnel</div>
         <div class="font-semibold">
           {{if .Node.WstunnelHealthy.Bool}}<span style="color:rgb(var(--success))">healthy</span>{{else}}<span style="color:rgb(var(--danger))">down</span>{{end}}
         </div>
@@ -79,20 +88,20 @@
       {{if .Node.FwdPolicyDrop.Valid}}{{if .Node.FwdPolicyDrop.Bool}}
       {{if and .Node.FwdDockerRules.Valid .Node.FwdDockerRules.Bool}}
       {{/* DROP exists but DOCKER-USER accept is active -> Docker-routed forward is covered. Info, not alarm. */}}
-      <div class="rounded-lg p-3 col-span-2" style="background:rgb(var(--surface-2))">
-        <div class="t-eyebrow mb-1">Forward policy</div>
+      <div class="rounded-xl p-3 col-span-2" style="background:rgb(var(--surface-2))">
+        <div class="r-stat-label mb-1">Forward policy</div>
         <div class="t-small">Host has FORWARD policy DROP, but Docker forwarding is covered by an active DOCKER-USER accept rule. Backends reached outside Docker (bare-metal/LAN) would still need a host FORWARD accept for wg-tun0.</div>
       </div>
       {{else}}
-      <div class="rounded-lg p-3 col-span-2" style="background:rgb(var(--warning)/0.08);border:1px solid rgb(var(--warning)/0.3)">
-        <div class="t-eyebrow mb-1" style="color:rgb(var(--warning))">Forward policy DROP</div>
+      <div class="rounded-xl p-3 col-span-2" style="background:rgb(var(--warning-weak))">
+        <div class="r-stat-label mb-1" style="color:rgb(var(--warning))">Forward policy DROP</div>
         <div class="t-small" style="color:rgb(var(--warning))">Host firewall drops forwarded traffic and no DOCKER-USER accept covers it - tunnel-to-backend may be silently blackholed. Add a FORWARD accept for wg-tun0 (firewalld/ufw/nft).</div>
       </div>
       {{end}}
       {{end}}{{end}}
       {{if .Node.FwdLastSetupError.Valid}}{{if .Node.FwdLastSetupError.String}}
-      <div class="rounded-lg p-3 col-span-4" style="background:rgb(var(--danger)/0.08);border:1px solid rgb(var(--danger)/0.3)">
-        <div class="t-eyebrow mb-1" style="color:rgb(var(--danger))">Last setup error</div>
+      <div class="rounded-xl p-3 col-span-4" style="background:rgb(var(--danger-weak))">
+        <div class="r-stat-label mb-1" style="color:rgb(var(--danger))">Last setup error</div>
         <div class="font-mono t-small break-all" style="color:rgb(var(--danger))">{{.Node.FwdLastSetupError.String}}</div>
       </div>
       {{end}}{{end}}
@@ -110,7 +119,7 @@
     <div class="flex flex-wrap gap-2">
       {{if .Node.HasWAF}}
         <span class="r-pill r-pill-success">
-          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+          {{icon "check"}}
           WAF (Coraza)
         </span>
       {{else}}
@@ -118,7 +127,7 @@
       {{end}}
       {{if .Node.HasL4}}
         <span class="r-pill r-pill-success">
-          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+          {{icon "check"}}
           L4 Streams
         </span>
       {{else}}
@@ -126,7 +135,7 @@
       {{end}}
       {{if .Node.HasDNSModule}}
         <span class="r-pill r-pill-success">
-          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+          {{icon "check"}}
           DNS-01
         </span>
       {{else}}
@@ -134,7 +143,7 @@
       {{end}}
       {{if .Node.HasRateLimit}}
         <span class="r-pill r-pill-success">
-          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+          {{icon "check"}}
           Rate limit
         </span>
       {{else}}
@@ -142,7 +151,7 @@
       {{end}}
       {{if .Node.HasGeoIP}}
         <span class="r-pill r-pill-success">
-          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+          {{icon "check"}}
           GeoIP
         </span>
       {{else}}
@@ -169,7 +178,7 @@
       {{end}}
       {{if .GeoIPMeta.LastError}}
         <span style="color:rgb(var(--danger))" title="Last refresh error">
-          <svg class="w-3 h-3 inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2l6 11H2L8 2z"/><path d="M8 7v3M8 12h.01"/></svg>
+          
           {{.GeoIPMeta.LastError}}
         </span>
       {{end}}
@@ -180,14 +189,13 @@
     {{end}}
     <div class="mt-3 t-caption" style="color:rgb(var(--muted))">
       Caddy exposes no API to auto-detect modules. These reflect the fleet-wide
-      defaults unless declared per node - <a href="/admin/nodes/{{.Node.ID}}/edit" class="hover:underline" style="color:rgb(var(--accent))">edit capabilities</a>.
+      defaults unless declared per node - <a href="/admin/nodes/{{.Node.ID}}/edit" class="underline">edit capabilities</a>.
     </div>
   </section>
 
   {{if .ModuleMismatches}}
-  <section class="r-card" style="border-color:rgb(var(--warning)/0.4);background:rgb(var(--warning)/0.05)">
+  <section class="r-card" style="border:1px solid rgb(var(--warning) / .4)">
     <div class="flex items-start gap-2 mb-3">
-      <svg class="h-4 w-4 mt-0.5 shrink-0" style="color:rgb(var(--warning))" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       <div>
         <p class="t-h3" style="color:rgb(var(--warning))">Module mismatch - {{len .ModuleMismatches}} route{{if gt (len .ModuleMismatches) 1}}s{{end}}</p>
         <p class="t-caption mt-0.5">These routes require a Caddy module not detected on this node. Blocking-mode WAF and geo-restricted routes are denied (fail closed) until it is back; other features are skipped when pushed.</p>
@@ -209,11 +217,11 @@
     <h3 class="t-h3 mb-3">Traffic - last 24h</h3>
     <div class="grid grid-cols-2 gap-4 mb-4">
       <div>
-        <p class="t-display tabular-nums" style="color:rgb(var(--accent))">{{formatBytes .NodeBandwidth24h}}</p>
+        <p class="r-stat-value">{{formatBytes .NodeBandwidth24h}}</p>
         <p class="t-caption mt-0.5">Bandwidth out</p>
       </div>
       <div>
-        <p class="t-display tabular-nums">{{.NodeRequests24h}}</p>
+        <p class="r-stat-value">{{.NodeRequests24h}}</p>
         <p class="t-caption mt-0.5">Requests</p>
       </div>
     </div>
@@ -240,9 +248,6 @@
 
   <section class="r-card">
     <div class="flex items-center gap-2 mb-2">
-      <svg viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 flex-shrink-0" style="color:rgb(var(--accent))">
-        <path fill-rule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clip-rule="evenodd"/>
-      </svg>
       <h3 class="t-h3">Mesh WireGuard PSK</h3>
       {{if .PSK.Active}}<span class="r-pill r-pill-success">active</span>
       {{else}}<span class="r-pill r-pill-neutral">not set</span>{{end}}
@@ -256,56 +261,53 @@
     {{if .PSK.Token}}
     <div class="mb-3">
       <p class="t-caption mb-1">Run this on the node within 30 minutes. The current key stays active until the node confirms:</p>
-      <pre class="r-card text-xs font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--bg));border-color:rgb(var(--warning)/0.3)">curl -fsSL {{.PSK.PanelURL}}/install/node-psk.sh | sudo bash -s -- --panel {{.PSK.PanelURL}}</pre>
+      <pre class="rounded-xl t-small font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--surface-2))">curl -fsSL {{.PSK.PanelURL}}/install/node-psk.sh | sudo bash -s -- --panel {{.PSK.PanelURL}}</pre>
       <p class="t-caption mt-2 mb-1">Paste this token when the script prompts for it (or use <code>--token-file PATH</code>):</p>
-      <pre class="r-card text-xs font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--bg));border-color:rgb(var(--warning)/0.3)">{{.PSK.Token}}</pre>
+      <pre class="rounded-xl t-small font-mono whitespace-pre-wrap break-all p-3" style="background:rgb(var(--surface-2))">{{.PSK.Token}}</pre>
     </div>
     {{end}}
     <div class="flex items-center gap-3 flex-wrap">
       {{if .PSK.Active}}
       <form method="POST" action="/admin/nodes/{{.Node.ID}}/psk/rotate">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary text-xs cursor-pointer">Rotate PSK</button>
+        <button class="r-btn-secondary">Rotate PSK</button>
       </form>
       {{else}}
       <form method="POST" action="/admin/nodes/{{.Node.ID}}/psk/enable">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-primary text-xs cursor-pointer">Enable PSK</button>
+        <button class="r-btn-secondary">Enable PSK</button>
       </form>
       {{end}}
       {{if or .PSK.Active .PSK.Pending}}
       <form method="POST" action="/admin/nodes/{{.Node.ID}}/psk/clear"
         data-confirm="Clear the PSK on the panel only? The node keeps its own PresharedKey line, so the mesh stays down until you remove it there too. Emergency use only.">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-ghost text-xs cursor-pointer" style="color:rgb(var(--danger))">Clear PSK</button>
+        <button class="r-btn-ghost" style="color:rgb(var(--danger))">Clear PSK</button>
       </form>
       {{end}}
     </div>
   </section>
 
   {{if .NodeAlerts}}
-  <section class="r-card p-0 overflow-hidden">
-    <div class="px-5 py-3 flex items-center gap-2 border-b border-[rgb(var(--border))]">
-      <svg viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 flex-shrink-0" style="color:rgb(var(--warning))">
-        <path fill-rule="evenodd" d="M10 2a6 6 0 0 0-6 6c0 1.887-.454 3.665-1.257 5.234a.75.75 0 0 0 .515 1.076 32.91 32.91 0 0 0 3.256.508 3.5 3.5 0 0 0 6.972 0 32.903 32.903 0 0 0 3.256-.508.75.75 0 0 0 .515-1.076A11.448 11.448 0 0 1 16 8a6 6 0 0 0-6-6ZM8.05 14.943a33.54 33.54 0 0 0 3.9 0 2 2 0 0 1-3.9 0Z" clip-rule="evenodd"/>
-      </svg>
+  <section class="r-table-card">
+    <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
       <h3 class="t-h3">Recent alerts</h3>
     </div>
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr><th>Severity</th><th>Title</th><th>Time</th></tr>
         </thead>
         <tbody>
           {{range .NodeAlerts}}
           <tr>
-            <td>
+            <td data-label="Severity">
               {{if eq .Severity "critical"}}<span class="r-pill r-pill-danger">critical</span>
               {{else if eq .Severity "warning"}}<span class="r-pill r-pill-warning">warning</span>
               {{else}}<span class="r-pill r-pill-neutral">{{.Severity}}</span>{{end}}
             </td>
-            <td>{{.Title}}</td>
-            <td class="font-mono t-caption tabular-nums">{{.FiredAt}}</td>
+            <td data-label="Title">{{.Title}}</td>
+            <td data-label="Time" class="t-small tnum">{{.FiredAt}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -315,42 +317,28 @@
   {{end}}
 
   <div class="flex items-center gap-3 flex-wrap">
-    {{if .Node.Approved}}
-    <form method="POST" action="/admin/nodes/{{.Node.ID}}/resync">
-      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-primary cursor-pointer">Resync from DB</button>
-    </form>
-    {{end}}
     <button type="button" id="btn-failover-preview" data-node-id="{{.Node.ID}}"
-      class="r-btn-secondary inline-flex items-center gap-1.5 text-xs cursor-pointer" style="border-color:rgb(var(--warning)/0.4);color:rgb(var(--warning))">
-      <svg viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5">
-        <path fill-rule="evenodd" d="M9.661 2.237a.531.531 0 0 1 .678 0 11.947 11.947 0 0 0 7.078 2.749.5.5 0 0 1 .479.425c.069.52.104 1.05.104 1.589 0 5.162-3.26 9.563-7.834 11.256a.48.48 0 0 1-.332 0C5.26 16.563 2 12.162 2 7c0-.539.035-1.069.104-1.589a.5.5 0 0 1 .48-.425 11.947 11.947 0 0 0 7.077-2.749Zm2.56 5.349a.75.75 0 1 0-1.06-1.06L9.25 8.44l-.711-.711a.75.75 0 0 0-1.06 1.06l1.241 1.242a.75.75 0 0 0 1.06 0l2.44-2.445Z" clip-rule="evenodd"/>
-      </svg>
+      class="r-btn-secondary">
       Preview failover
     </button>
     <form method="POST" action="/admin/nodes/{{.Node.ID}}/drain"
       data-confirm="Drain node? All active routes will be moved to a healthy peer in the same group. This disables the node.">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button class="r-btn-ghost inline-flex items-center gap-1.5 text-xs cursor-pointer" style="color:rgb(var(--danger))">
-        <svg viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5">
-          <path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM8.28 7.22a.75.75 0 0 0-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 1 0 1.06 1.06L10 11.06l1.72 1.72a.75.75 0 1 0 1.06-1.06L11.06 10l1.72-1.72a.75.75 0 0 0-1.06-1.06L10 8.94 8.28 7.22Z" clip-rule="evenodd"/>
-        </svg>
+      <button class="r-btn-ghost" style="color:rgb(var(--danger))">
         Drain node
       </button>
     </form>
-    <span class="t-caption">Rebuild the full Caddy config from the database and POST /load on this node.</span>
+    {{if .Node.Approved}}<span class="t-caption">Rebuild the full Caddy config from the database and POST /load on this node.</span>{{end}}
   </div>
 
   <!-- Failover preview modal -->
-  <div id="hpg-failover-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-    <div class="r-card max-w-2xl w-full relative">
+  <div id="hpg-failover-modal" class="r-scrim hidden fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div class="r-dialog relative max-h-[90vh] overflow-y-auto" style="max-width:42rem" role="dialog" aria-modal="true" aria-label="Failover preview">
       <div class="flex items-center justify-between mb-4">
         <h3 class="t-h3">Failover preview</h3>
         <button type="button" data-action="close-failover-modal"
-          class="cursor-pointer text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] transition-colors">
-          <svg viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5">
-            <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/>
-          </svg>
+          class="r-btn-ghost r-btn-icon" aria-label="Close">
+          {{icon "x"}}
         </button>
       </div>
       <div id="hpg-failover-modal-body" class="t-small">
@@ -359,52 +347,52 @@
     </div>
   </div>
 
-  <section class="r-card p-0 overflow-hidden">
-    <div class="px-5 py-3 border-b border-[rgb(var(--border))]">
+  <section class="r-table-card">
+    <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
       <h3 class="t-h3">Recent routes (latest 25)</h3>
     </div>
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr><th>Domain</th><th>Upstream</th><th>Client</th><th>Status</th></tr>
         </thead>
         <tbody>
           {{range .RecentRoutes}}
           <tr>
-            <td class="font-mono text-xs">{{.Domain}}</td>
-            <td class="font-mono text-xs tabular-nums">{{.BackendIP}}:{{.UpstreamPort}}</td>
-            <td class="t-small">{{.ClientEmail}}</td>
-            <td class="t-small">{{.Status}}{{if .LastError}}<span class="ml-1" style="color:rgb(var(--danger))" title="{{.LastError}}">
-              <svg class="w-3.5 h-3.5 inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2l6 11H2L8 2z"/><path d="M8 7v3M8 12h.01"/></svg>
+            <td class="r-cell-main font-mono t-small">{{.Domain}}</td>
+            <td data-label="Upstream" class="font-mono t-small">{{.BackendIP}}:{{.UpstreamPort}}</td>
+            <td data-label="Client" class="t-small">{{.ClientEmail}}</td>
+            <td data-label="Status" class="t-small">{{.Status}}{{if .LastError}}<span class="ml-1 inline-flex align-middle" style="color:rgb(var(--danger))" title="{{.LastError}}">
+              {{icon "alert"}}
             </span>{{end}}</td>
           </tr>
           {{else}}
-          <tr><td colspan="4" class="px-5 py-6 text-center t-caption">No routes assigned.</td></tr>
+          <tr><td colspan="4" class="r-cell-main text-center t-caption">No routes assigned.</td></tr>
           {{end}}
         </tbody>
       </table>
     </div>
   </section>
 
-  <section class="r-card p-0 overflow-hidden">
-    <div class="px-5 py-3 border-b border-[rgb(var(--border))]">
+  <section class="r-table-card">
+    <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
       <h3 class="t-h3">Recent audit (latest 20)</h3>
     </div>
     <div class="overflow-x-auto">
-      <table class="r-table">
+      <table class="r-table r-table-stack">
         <thead>
           <tr><th>When</th><th>Actor</th><th>Action</th><th>Meta</th></tr>
         </thead>
         <tbody>
           {{range .RecentAudit}}
           <tr>
-            <td class="font-mono tabular-nums">{{.When}}</td>
-            <td>{{.Email}}</td>
-            <td class="font-mono">{{.Action}}</td>
-            <td class="font-mono t-caption truncate max-w-md">{{.Meta}}</td>
+            <td data-label="When" class="t-small tnum">{{.When}}</td>
+            <td data-label="Actor">{{.Email}}</td>
+            <td data-label="Action" class="font-mono t-small">{{.Action}}</td>
+            <td data-label="Meta" class="font-mono t-caption truncate max-w-md">{{.Meta}}</td>
           </tr>
           {{else}}
-          <tr><td colspan="4" class="px-5 py-6 text-center t-caption">No node-scoped audit entries yet.</td></tr>
+          <tr><td colspan="4" class="r-cell-main text-center t-caption">No node-scoped audit entries yet.</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -451,8 +439,8 @@
             html += '<tbody>';
             d.routes_to_move.forEach(function (route) {
               var indicator = route.can_move
-                ? '<span style="color:rgb(var(--success))" class="flex items-center gap-1"><svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>yes</span>'
-                : '<span style="color:rgb(var(--danger))" class="flex items-center gap-1"><svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor"><path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/></svg>no' + (route.reason ? ' (' + esc(route.reason) + ')' : '') + '</span>';
+                ? '<span class="r-pill r-pill-success">yes</span>'
+                : '<span class="r-pill r-pill-danger">no' + (route.reason ? ' (' + esc(route.reason) + ')' : '') + '</span>';
               html += '<tr><td class="font-mono">' + esc(route.domain) + '</td>';
               html += '<td>' + esc(route.status) + '</td>';
               html += '<td>' + indicator + '</td></tr>';
@@ -489,9 +477,10 @@
   // (/admin/tunnels/{id}/bandwidth.json) - fetch a {labels,values} series,
   // render into a canvas.
   if (!window.Chart) return;
-  var dark = document.documentElement.classList.contains('dark');
-  Chart.defaults.color = dark ? '#94a3b8' : '#475569';
-  Chart.defaults.borderColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+  var css = getComputedStyle(document.documentElement);
+  function tok(name) { return css.getPropertyValue(name).trim().split(/\s+/).join(','); }
+  Chart.defaults.color = 'rgb(' + tok('--muted') + ')';
+  Chart.defaults.borderColor = 'rgb(' + tok('--border') + ')';
 
   var el = document.getElementById('hpg-node-rtt');
   if (!el) return;
@@ -504,8 +493,8 @@
           labels: d.labels,
           datasets: [{
             label: 'RTT (ms)', data: d.values,
-            borderColor: 'rgb(14,165,233)',
-            backgroundColor: 'rgba(14,165,233,0.12)',
+            borderColor: 'rgb(' + tok('--chart-1') + ')',
+            backgroundColor: 'rgba(' + tok('--chart-1') + ',0.12)',
             fill: true, tension: 0.3,
             pointRadius: d.values.length > 30 ? 0 : 2
           }]
