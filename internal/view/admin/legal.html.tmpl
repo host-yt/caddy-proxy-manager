@@ -1,6 +1,6 @@
 {{define "legal"}}
 <div class="space-y-6">
-  <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.legal"}}</h1><p>Documents below are served publicly at <code>/legal/&lt;slug&gt;</code>. Customers see them rendered as plain text; markdown is preserved as written.</p></div></div>
+  <div class="r-page-head"><div><h1 class="t-h1">{{T .Lang "nav.legal"}}</h1><p>{{T .Lang "legal.intro_a"}} <code>/legal/&lt;slug&gt;</code>. {{T .Lang "legal.intro_b"}}</p></div></div>
   {{range .Docs}}
   <section class="r-card">
     <form method="POST" action="/admin/legal/save" class="space-y-3 text-sm">
@@ -9,19 +9,19 @@
       <div class="flex items-center justify-between">
         <h2 class="t-h3">
           /legal/{{.Slug}}
-          <a href="/legal/{{.Slug}}" target="_blank" class="t-small ml-2 hover:underline text-[rgb(var(--accent))]">view public →</a>
+          <a href="/legal/{{.Slug}}" target="_blank" class="t-small ml-2 hover:underline text-[rgb(var(--accent))]">{{T $.Lang "legal.view_public"}} →</a>
         </h2>
-        {{if .UpdatedAt}}<span class="r-pill r-pill-neutral">updated {{.UpdatedAt}}</span>{{end}}
+        {{if .UpdatedAt}}<span class="r-pill r-pill-neutral">{{T $.Lang "legal.updated"}} {{.UpdatedAt}}</span>{{end}}
       </div>
       <div>
-        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">Title</label>
+        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "legal.title"}}</label>
         <input name="title" value="{{.Title}}" class="r-input w-full">
       </div>
       <div>
-        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">Body (markdown/plaintext)</label>
+        <label class="r-label mb-1.5 text-[rgb(var(--muted))]">{{T $.Lang "legal.body"}}</label>
         <textarea name="body" rows="14" class="r-input w-full font-mono text-xs">{{.Body}}</textarea>
       </div>
-      <button class="r-btn-primary">Save {{.Slug}}</button>
+      <button class="r-btn-primary">{{T $.Lang "common.save"}} {{.Slug}}</button>
     </form>
   </section>
   {{end}}
