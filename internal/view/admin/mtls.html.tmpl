@@ -1,74 +1,61 @@
 {{define "mtls"}}
-<div class="space-y-6">
+<div class="r-stack">
+
+  <div class="r-page-head">
+    <div>
+      <h1 class="t-h1">Certificate authorities <span class="t-small tnum" style="color:rgb(var(--muted))">({{.Total}})</span></h1>
+      <p>Generate a per-tenant or operator CA, issue client certificates for mutual-TLS auth, and revoke them. CA private keys are encrypted at rest; client keys are shown only once at issue time.</p>
+      <p class="t-caption">Enforce per host under the host editor's <strong>mTLS</strong> tab (Require client certificate &rarr; pick this CA).</p>
+    </div>
+    <div class="r-page-actions"><button type="button" data-action="open-ca" class="r-btn-primary">{{icon "plus"}}New CA</button></div>
+  </div>
 
   {{if .Error}}
-  <div class="rounded-xl bg-[rgb(var(--danger)/.12)] ring-1 ring-[rgb(var(--danger)/.4)] p-3 t-small text-[rgb(var(--danger))]">{{.Error}}</div>
+  <div class="r-callout r-callout-danger">{{.Error}}</div>
   {{end}}
-
-  <!-- Header + create action -->
-  <section class="r-card flex items-start justify-between gap-4">
-    <div>
-      <h2 class="t-h3 flex items-center gap-2">
-        <svg class="h-5 w-5 text-[rgb(var(--accent))]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
-        </svg>
-        Certificate authorities <span class="font-normal text-[rgb(var(--muted))]">({{.Total}})</span>
-      </h2>
-      <p class="t-small text-[rgb(var(--muted))] mt-1 max-w-2xl">Generate a per-tenant or operator CA, issue client certificates for mutual-TLS auth, and revoke them. CA private keys are encrypted at rest; client keys are shown only once at issue time.</p>
-      <p class="t-caption text-[rgb(var(--muted))] mt-1.5">Enforce per host under the host editor's <strong>mTLS</strong> tab (Require client certificate &rarr; pick this CA).</p>
-    </div>
-    <button type="button" data-action="open-ca" class="r-btn-primary shrink-0 inline-flex items-center gap-1.5 cursor-pointer">
-      <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
-      </svg>
-      New CA
-    </button>
-  </section>
 
   <!-- CA list, each with its issued certs -->
   {{range .CAs}}
   {{$caID := .ID}}
-  <section class="r-card !p-0 overflow-hidden">
-    <div class="px-5 py-4 border-b border-[rgb(var(--border))] flex flex-wrap items-start justify-between gap-3">
+  <section class="r-table-card">
+    <div class="px-5 py-4 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h3 class="t-h3 flex items-center gap-2">
+        <h2 class="t-h3 flex flex-wrap items-center gap-2">
           {{if .Name}}{{.Name}}{{else}}<span class="text-[rgb(var(--muted))]">(unnamed)</span>{{end}}
           {{if eq .Status "active"}}{{if .Expired}}<span class="r-pill r-pill-danger">expired</span>{{else}}<span class="r-pill r-pill-success">active</span>{{end}}{{else}}<span class="r-pill r-pill-warning">{{.Status}}</span>{{end}}
-        </h3>
+        </h2>
         <p class="font-mono t-caption text-[rgb(var(--muted))] mt-0.5">CN={{.CommonName}}</p>
         <p class="t-caption text-[rgb(var(--muted))] mt-0.5">
           {{if .ClientID.Valid}}Scoped to client #{{.ClientID.Int64}}{{else}}Operator-wide{{end}} &middot; expires {{.NotAfter}}
         </p>
       </div>
-      <div class="flex flex-wrap items-center gap-3 text-xs whitespace-nowrap">
+      <div class="flex flex-wrap items-center gap-2 whitespace-nowrap">
         <button type="button" data-action="open-issue" data-ca-id="{{.ID}}" data-ca-name="{{.Name}}"
-          class="inline-flex items-center gap-1 text-[rgb(var(--accent))] hover:underline cursor-pointer transition-colors">
-          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
-          </svg>
+          class="r-btn-secondary r-btn-sm">
+          {{icon "plus"}}
           issue cert
         </button>
-        <a href="/admin/mtls/ca/{{.ID}}/bundle.pem" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] transition-colors">CA PEM</a>
-        <a href="/admin/mtls/ca/{{.ID}}/crl" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] transition-colors">revocation list</a>
+        <a href="/admin/mtls/ca/{{.ID}}/bundle.pem" class="r-btn-ghost r-btn-sm">CA PEM</a>
+        <a href="/admin/mtls/ca/{{.ID}}/crl" class="r-btn-ghost r-btn-sm">revocation list</a>
         <form method="POST" action="/admin/mtls/ca/{{.ID}}/delete" class="inline" data-confirm="Delete this CA and ALL its issued certificates?">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <button class="text-[rgb(var(--danger))] hover:underline cursor-pointer">delete CA</button>
+          <button class="r-btn-ghost r-btn-sm" style="color:rgb(var(--danger))">delete CA</button>
         </form>
       </div>
     </div>
 
     <!-- Roles for this CA -->
     {{$caRoles := .Roles}}
-    <div class="px-5 py-3 border-b border-[rgb(var(--border))] bg-[rgb(var(--surface-2),.4)]">
-      <p class="t-eyebrow mb-2">Roles</p>
+    <div class="px-5 py-3" style="border-top:1px solid rgb(var(--border));background:rgb(var(--surface-2) / .4)">
+      <p class="r-label mb-1.5">Roles</p>
       <div class="flex flex-wrap gap-2 items-center">
         {{range $caRoles}}
-        <div class="inline-flex items-center gap-1 r-pill r-pill-neutral">
+        <div class="r-tag inline-flex items-center gap-1">
           <span>{{.Name}}</span>
           <form method="POST" action="/admin/mtls/ca/{{$caID}}/roles/{{.ID}}/delete" class="inline" data-confirm="Delete role &quot;{{.Name}}&quot;?">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <button class="text-[rgb(var(--danger))] ml-0.5 cursor-pointer hover:opacity-70" title="Delete role">
-              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            <button class="inline-flex ml-0.5 cursor-pointer [&>svg]:w-3 [&>svg]:h-3" style="color:rgb(var(--danger))" title="Delete role" aria-label="Delete role">
+              {{icon "x"}}
             </button>
           </form>
         </div>
@@ -78,19 +65,19 @@
         <!-- Add role inline form -->
         <form method="POST" action="/admin/mtls/ca/{{$caID}}/roles" class="inline-flex items-center gap-1 ml-2">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <input name="name" maxlength="64" placeholder="new role" class="r-input text-xs py-1 px-2 w-32">
-          <button type="submit" class="r-btn r-btn-primary text-xs py-1 px-2 cursor-pointer">Add role</button>
+          <input name="name" maxlength="64" placeholder="new role" class="r-input w-32">
+          <button type="submit" class="r-btn-secondary r-btn-sm">Add role</button>
         </form>
       </div>
     </div>
 
     {{if .Certs}}
-    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+    <div class="r-toolbar" style="border-top:1px solid rgb(var(--border))">
       {{template "local_filter" (dict "Lang" $.Lang "ID" (printf "mtls-%d" $caID) "Label" "locallist.mtls")}}
     </div>
     {{end}}
     <div class="overflow-x-auto">
-    <table class="r-table w-full text-sm">
+    <table class="r-table r-table-stack">
       <thead>
         <tr>
           <th>Subject</th>
@@ -106,24 +93,24 @@
       {{range .Certs}}
         {{$certID := .ID}}
         <tr data-filter-text="{{.Subject}} {{.Serial}} {{if .Revoked}}revoked{{else if .Expired}}expired{{else}}active{{end}}{{range .AssignedRoles}} {{.Name}}{{end}}">
-          <td class="font-medium text-[rgb(var(--text))] text-xs">{{.Subject}}</td>
-          <td class="font-mono t-caption text-[rgb(var(--muted))]">{{.Serial}}</td>
-          <td class="t-caption text-[rgb(var(--muted))] whitespace-nowrap tabular-nums">{{.IssuedAt}}</td>
-          <td class="t-caption whitespace-nowrap tabular-nums {{if .Expired}}text-[rgb(var(--danger))] font-medium{{else}}text-[rgb(var(--muted))]{{end}}">{{.NotAfter}}</td>
-          <td class="text-xs">
+          <td class="r-cell-main font-medium">{{.Subject}}</td>
+          <td data-label="Serial" class="font-mono t-caption break-all" style="color:rgb(var(--muted))">{{.Serial}}</td>
+          <td data-label="Issued" class="t-small whitespace-nowrap tnum">{{.IssuedAt}}</td>
+          <td data-label="Expires" class="t-small whitespace-nowrap tnum">{{.NotAfter}}</td>
+          <td data-label="Status">
             {{if .Revoked}}<span class="r-pill r-pill-danger">revoked</span>
             {{else if .Expired}}<span class="r-pill r-pill-warning">expired</span>
             {{else}}<span class="r-pill r-pill-success">active</span>{{end}}
           </td>
-          <td class="text-xs">
+          <td data-label="Roles">
             <div class="flex flex-wrap gap-1 items-center">
               {{range .AssignedRoles}}
-              <div class="inline-flex items-center gap-0.5 r-pill r-pill-neutral text-xs">
+              <div class="r-tag inline-flex items-center gap-0.5">
                 <span>{{.Name}}</span>
                 <form method="POST" action="/admin/mtls/ca/{{$caID}}/certs/{{$certID}}/roles/{{.ID}}/delete" class="inline" data-confirm="Remove role?">
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                  <button class="text-[rgb(var(--danger))] cursor-pointer hover:opacity-70">
-                    <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                  <button class="inline-flex cursor-pointer [&>svg]:w-3 [&>svg]:h-3" style="color:rgb(var(--danger))" aria-label="Remove role">
+                    {{icon "x"}}
                   </button>
                 </form>
               </div>
@@ -131,26 +118,26 @@
               {{if $caRoles}}
               <form method="POST" action="/admin/mtls/ca/{{$caID}}/certs/{{$certID}}/roles" class="inline-flex items-center gap-1">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-                <select name="role_id" class="r-select text-xs py-0.5 px-1 cursor-pointer">
+                <select name="role_id" class="r-select w-auto">
                   <option value="">+ role</option>
                   {{range $caRoles}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
                 </select>
-                <button type="submit" class="r-btn text-xs py-0.5 px-1.5 cursor-pointer">assign</button>
+                <button type="submit" class="r-btn-ghost r-btn-sm">assign</button>
               </form>
               {{end}}
             </div>
           </td>
-          <td class="text-right text-xs whitespace-nowrap">
+          <td class="r-cell-end text-right whitespace-nowrap">
             {{if not .Revoked}}
             <form method="POST" action="/admin/mtls/cert/{{.ID}}/revoke" class="inline" data-confirm="Revoke this client certificate?">
               <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-              <button class="text-[rgb(var(--danger))] hover:underline cursor-pointer">revoke</button>
+              <button class="r-btn-ghost r-btn-sm" style="color:rgb(var(--danger))">revoke</button>
             </form>
-            {{else}}<span class="text-[rgb(var(--muted))]">revoked {{.RevokedAt}}</span>{{end}}
+            {{else}}<span class="t-caption tnum">revoked {{.RevokedAt}}</span>{{end}}
           </td>
         </tr>
       {{else}}
-        <tr><td colspan="7" class="px-4 py-6 text-center text-[rgb(var(--muted))] text-xs">No client certificates issued from this CA yet.</td></tr>
+        <tr><td colspan="7" class="r-cell-main text-center" style="color:rgb(var(--muted))">No client certificates issued from this CA yet.</td></tr>
       {{end}}
       </tbody>
     </table>
@@ -160,7 +147,7 @@
   <section class="r-card">
     <div class="r-empty">
       <div class="r-empty-icon">
-        <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>
+        {{icon "shield"}}
       </div>
       <p class="font-medium text-[rgb(var(--text))]">No certificate authorities yet</p>
       <p class="t-small text-[rgb(var(--muted))]">Create one to start issuing client certificates.</p>
@@ -172,29 +159,27 @@
 
 <!-- One-shot issued bundle modal: shown once after a successful issue -->
 {{if .Bundle}}
-<div id="bundle-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" aria-modal="true" role="dialog">
-  <div class="r-card w-full max-w-2xl shadow-2xl overflow-y-auto max-h-[90vh]">
+<div id="bundle-modal" class="r-scrim fixed inset-0 z-50 flex items-center justify-center p-4" aria-modal="true" role="dialog">
+  <div class="r-dialog overflow-y-auto max-h-[90vh]" style="max-width:42rem">
     <div class="flex items-center justify-between pb-4 mb-4 border-b border-[rgb(var(--border))]">
       <h2 class="t-h3">Client certificate for "{{.Bundle.Subject}}"</h2>
-      <button type="button" data-action="close-bundle" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] cursor-pointer transition-colors">
-        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
-        </svg>
+      <button type="button" data-action="close-bundle" class="r-btn-ghost r-btn-icon" aria-label="Close">
+        {{icon "x"}}
       </button>
     </div>
-    <div class="space-y-4 text-sm">
-      <div class="rounded-xl bg-[rgb(var(--warning)/.12)] ring-1 ring-[rgb(var(--warning)/.4)] p-3 t-caption text-[rgb(var(--warning))]">
+    <div class="space-y-4">
+      <div class="r-callout r-callout-warning block">
         The private key below is shown <strong>only once</strong> and is never stored on the server. Copy it now - it cannot be recovered.
       </div>
       <p class="t-caption text-[rgb(var(--muted))]">Serial <span class="font-mono">{{.Bundle.Serial}}</span></p>
       <div>
-        <label class="t-eyebrow block mb-1">Certificate PEM</label>
-        <textarea id="bundle-cert" readonly rows="7" class="r-input w-full font-mono text-xs resize-y">{{.Bundle.CertPEM}}</textarea>
+        <label class="r-label mb-1.5">Certificate PEM</label>
+        <textarea id="bundle-cert" readonly rows="7" class="r-input w-full font-mono t-small resize-y">{{.Bundle.CertPEM}}</textarea>
         <button type="button" data-action="copy" data-target="bundle-cert" class="r-btn-secondary cursor-pointer mt-1">Copy</button>
       </div>
       <div>
-        <label class="t-eyebrow block mb-1">Private key PEM <span class="text-[rgb(var(--danger))]">(save now)</span></label>
-        <textarea id="bundle-key" readonly rows="7" class="r-input w-full font-mono text-xs resize-y ring-[rgb(var(--danger)/.5)]">{{.Bundle.KeyPEM}}</textarea>
+        <label class="r-label mb-1.5">Private key PEM <span class="text-[rgb(var(--danger))]">(save now)</span></label>
+        <textarea id="bundle-key" readonly rows="7" class="r-input w-full font-mono t-small resize-y" style="border-color:rgb(var(--danger) / .5)">{{.Bundle.KeyPEM}}</textarea>
         <button type="button" data-action="copy" data-target="bundle-key" class="r-btn-secondary cursor-pointer mt-1">Copy</button>
       </div>
       <div class="flex items-center justify-end gap-3 pt-1">
@@ -207,36 +192,34 @@
 {{end}}
 
 <!-- Create CA modal -->
-<div id="ca-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" aria-modal="true" role="dialog">
-  <div class="r-card w-full max-w-lg shadow-2xl">
+<div id="ca-modal" class="r-scrim hidden fixed inset-0 z-50 flex items-center justify-center p-4" aria-modal="true" role="dialog">
+  <div class="r-dialog overflow-y-auto max-h-[90vh]" style="max-width:32rem">
     <div class="flex items-center justify-between pb-4 mb-4 border-b border-[rgb(var(--border))]">
       <h2 class="t-h3">New certificate authority</h2>
-      <button type="button" data-action="close-ca" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] cursor-pointer transition-colors">
-        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
-        </svg>
+      <button type="button" data-action="close-ca" class="r-btn-ghost r-btn-icon" aria-label="Close">
+        {{icon "x"}}
       </button>
     </div>
-    <form method="POST" action="/admin/mtls/ca" class="space-y-4 text-sm">
+    <form method="POST" action="/admin/mtls/ca" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="t-eyebrow block mb-1">Label (optional)</label>
+        <label class="r-label mb-1.5">Label (optional)</label>
         <input name="name" placeholder="e.g. Acme device fleet CA" class="r-input w-full">
       </div>
       <div>
-        <label class="t-eyebrow block mb-1">Common name <span class="text-[rgb(var(--danger))]">*</span></label>
+        <label class="r-label mb-1.5">Common name <span class="text-[rgb(var(--danger))]">*</span></label>
         <input name="common_name" required placeholder="e.g. Acme Internal Root CA" class="r-input w-full">
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label class="t-eyebrow block mb-1">Client (optional)</label>
-          <select name="client_id" class="r-input w-full">
+          <label class="r-label mb-1.5">Client (optional)</label>
+          <select name="client_id" class="r-select w-full">
             <option value="">None (operator-wide)</option>
             {{range .Clients}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
         </div>
         <div>
-          <label class="t-eyebrow block mb-1">Valid for (days)</label>
+          <label class="r-label mb-1.5">Valid for (days)</label>
           <input name="valid_days" type="number" min="1" placeholder="3650" class="r-input w-full">
         </div>
       </div>
@@ -249,25 +232,23 @@
 </div>
 
 <!-- Issue client cert modal -->
-<div id="issue-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" aria-modal="true" role="dialog">
-  <div class="r-card w-full max-w-lg shadow-2xl">
+<div id="issue-modal" class="r-scrim hidden fixed inset-0 z-50 flex items-center justify-center p-4" aria-modal="true" role="dialog">
+  <div class="r-dialog overflow-y-auto max-h-[90vh]" style="max-width:32rem">
     <div class="flex items-center justify-between pb-4 mb-4 border-b border-[rgb(var(--border))]">
       <h2 class="t-h3">Issue client certificate <span id="issue-ca-name" class="font-normal text-[rgb(var(--muted))]"></span></h2>
-      <button type="button" data-action="close-issue" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] cursor-pointer transition-colors">
-        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
-        </svg>
+      <button type="button" data-action="close-issue" class="r-btn-ghost r-btn-icon" aria-label="Close">
+        {{icon "x"}}
       </button>
     </div>
-    <form id="issue-form" method="POST" class="space-y-4 text-sm">
+    <form id="issue-form" method="POST" class="space-y-4">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <p class="t-small text-[rgb(var(--muted))]">A fresh keypair is generated and signed by this CA. The private key is returned once and not stored.</p>
       <div>
-        <label class="t-eyebrow block mb-1">Subject (common name) <span class="text-[rgb(var(--danger))]">*</span></label>
+        <label class="r-label mb-1.5">Subject (common name) <span class="text-[rgb(var(--danger))]">*</span></label>
         <input name="subject" required placeholder="e.g. device-42 or alice@acme.com" class="r-input w-full">
       </div>
       <div>
-        <label class="t-eyebrow block mb-1">Valid for (days)</label>
+        <label class="r-label mb-1.5">Valid for (days)</label>
         <input name="valid_days" type="number" min="1" placeholder="365" class="r-input w-full">
       </div>
       <div class="flex items-center justify-end gap-3 pt-1">
