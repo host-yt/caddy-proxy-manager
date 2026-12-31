@@ -12,6 +12,11 @@
       <h2 class="t-h3" style="color:rgb(var(--text))">DNS providers (wildcard certificates)</h2>
       <p class="t-small mt-1" style="color:rgb(var(--muted))">Per-zone credentials for ACME DNS-01 wildcard issuance (<code>*.zone</code>). Credentials are stored encrypted at rest and are never shown again. Use the most narrowly-scoped token your provider supports (e.g. for Cloudflare a <strong>zone-scoped</strong> token with <em>Zone:Read + DNS:Edit</em> on the target zone only).</p>
     </div>
+    {{if .Providers}}
+    <div class="hpg-toolbar px-5 py-3 border-b border-[rgb(var(--border))]">
+      {{template "local_filter" (dict "Lang" $.Lang "ID" "dns-providers" "Label" "locallist.dns_providers")}}
+    </div>
+    {{end}}
     <div class="overflow-x-auto">
       <table class="r-table w-full text-sm">
         <thead>
@@ -23,9 +28,9 @@
             <th class="text-right"></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="dns-providers-rows">
           {{range .Providers}}
-          <tr>
+          <tr data-filter-text="{{.Name}} {{.Provider}} {{if .HasToken}}set{{else}}not set{{end}}">
             <td class="font-medium"><code>{{.Name}}</code></td>
             <td>{{.Provider}}</td>
             <td>{{if .HasToken}}<span class="r-pill r-pill-success">set</span>{{else}}<span class="r-pill r-pill-neutral">not set</span>{{end}}</td>
