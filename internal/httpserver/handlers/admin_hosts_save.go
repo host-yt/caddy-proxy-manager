@@ -85,25 +85,35 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 	cachePublic := r.FormValue("cache_public") == "1"
 	compressDisabled := r.FormValue("compress_disabled") == "1"
 
-	// Load balancing + health checks (A2). Policy is allowlisted; weighted is
-	// rejected unless the module gate is on so stock nodes never break.
+	// Load balancing and health checks share normalization with the API.
 	lbPolicy := r.FormValue("lb_policy")
-	switch lbPolicy {
-	case "", "round_robin", "least_conn", "ip_hash", "uri_hash", "header", "cookie",
-		"random", "random_choose", "client_ip_hash", "query", "first":
-	case "weighted_round_robin":
-		if !h.Routes.WeightedLBAvailable {
-			lbPolicy = "round_robin"
-		}
-	default:
-		lbPolicy = ""
-	}
-	lbHeaderField := strings.TrimSpace(r.FormValue("lb_header_field"))
-	if !caddyapi.ValidLBField(lbPolicy, lbHeaderField) {
+	lbHeaderField := r.FormValue("lb_header_field")
+	lbCookieName := r.FormValue("lb_cookie_name")
+	healthURI := r.FormValue("health_uri")
+	healthInterval := atoiDefault(r.FormValue("health_interval"), 10)
+	healthTimeout := atoiDefault(r.FormValue("health_timeout"), 5)
+	healthStatus := atoiDefault(r.FormValue("health_expect_status"), 0)
+	healthFails := atoiDefault(r.FormValue("health_fails"), 3)
+	healthPassive := r.FormValue("health_passive") == "1"
+	healthFailDur := atoiDefault(r.FormValue("health_fail_dur"), 30)
+	healthMaxFails := atoiDefault(r.FormValue("health_max_fails"), 3)
+	lbTryDurationMs := atoiDefault(r.FormValue("lb_try_duration_ms"), 5000)
+	lbTryIntervalMs := atoiDefault(r.FormValue("lb_try_interval_ms"), 250)
+	balance, balanceErr := (routes.BalancePatch{
+		LBPolicy: &lbPolicy, LBHeaderField: &lbHeaderField, LBCookieName: &lbCookieName,
+		HealthURI: &healthURI, HealthInterval: &healthInterval, HealthTimeout: &healthTimeout,
+		HealthStatus: &healthStatus, HealthFails: &healthFails, HealthPassive: &healthPassive,
+		HealthFailDur: &healthFailDur, HealthMaxFails: &healthMaxFails,
+		LBTryDuration: &lbTryDurationMs, LBTryInterval: &lbTryIntervalMs,
+	}).Apply(routes.BalanceSettings{}, h.Routes.WeightedLBAvailable)
+	switch balanceErr {
+	case routes.ErrBalanceField:
 		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "lb_header_field", "Enter a header name or query key for this policy.")
 		return
+	case routes.ErrHealthURI:
+		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "health_uri", "Enter a valid health check path.")
+		return
 	}
-	lbCookieName := strings.TrimSpace(r.FormValue("lb_cookie_name"))
 	// The form never echoes secrets, including on validation retries. NULL
 	// keeps the stored value via COALESCE; only an explicit clear writes "".
 	lbCookieSecret := nullableString(strings.TrimSpace(r.PostFormValue("lb_cookie_secret")))
@@ -114,28 +124,6 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			lbCookieSecret.String = enc
 		}
 	}
-	healthURI := strings.TrimSpace(r.FormValue("health_uri"))
-	if healthURI != "" && !strings.HasPrefix(healthURI, "/") {
-		healthURI = "/" + healthURI
-	}
-	if healthURI != "" && !caddyapi.ValidHealthURI(healthURI) {
-		h.renderHostEditValidationError(w, r, sess, id, ownerClientID, "health_uri", "Enter a valid health check path.")
-		return
-	}
-	healthInterval := clampInt(atoiDefault(r.FormValue("health_interval"), 10), 1, 300)
-	healthTimeout := clampInt(atoiDefault(r.FormValue("health_timeout"), 5), 1, 60)
-	healthStatus := atoiDefault(r.FormValue("health_expect_status"), 0)
-	if healthStatus != 0 && (healthStatus < 100 || healthStatus > 599) {
-		healthStatus = 0
-	}
-	healthFails := clampInt(atoiDefault(r.FormValue("health_fails"), 3), 1, 10)
-	healthPassive := r.FormValue("health_passive") == "1"
-	healthFailDur := clampInt(atoiDefault(r.FormValue("health_fail_dur"), 30), 1, 600)
-	healthMaxFails := clampInt(atoiDefault(r.FormValue("health_max_fails"), 3), 1, 10)
-	// Retry timing: total budget (0 = default 5000ms) and per-attempt delay
-	// (0 = no inter-attempt delay). Clamped: duration 100-300000ms, interval 0-60000ms.
-	lbTryDurationMs := clampInt(atoiDefault(r.FormValue("lb_try_duration_ms"), 5000), 100, 300000)
-	lbTryIntervalMs := clampInt(atoiDefault(r.FormValue("lb_try_interval_ms"), 250), 0, 60000)
 	dialTimeoutMs := clampInt(atoiDefault(r.FormValue("dial_timeout_ms"), 0), 0, 300000)
 	responseHeaderTimeoutMs := clampInt(atoiDefault(r.FormValue("response_header_timeout_ms"), 0), 0, 300000)
 	// Additional backends arrive as parallel arrays. Admin-only internal
@@ -1298,11 +1286,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			http2, http3,
 			cacheEnabled, cacheTTL, cachePublic,
 			compressDisabled,
-			lbPolicy, lbHeaderField, lbCookieName, lbCookieSecret,
-			healthURI, healthInterval, healthTimeout,
-			healthStatus, healthFails,
-			healthPassive, healthFailDur, healthMaxFails,
-			lbTryDurationMs, lbTryIntervalMs,
+			balance.LBPolicy, balance.LBHeaderField, balance.LBCookieName, lbCookieSecret,
+			balance.HealthURI, balance.HealthInterval, balance.HealthTimeout,
+			balance.HealthStatus, balance.HealthFails,
+			balance.HealthPassive, balance.HealthFailDur, balance.HealthMaxFails,
+			balance.LBTryDuration, balance.LBTryInterval,
 			dialTimeoutMs, responseHeaderTimeoutMs,
 			rateEnabled, rateWindow, rateMaxEvents, rateKey,
 			wafEnabled, wafBlocking, wafDirectives,
@@ -1376,11 +1364,11 @@ func (h *AdminHandlers) HostsUpdate(w http.ResponseWriter, r *http.Request) {
 			http2, http3,
 			cacheEnabled, cacheTTL, cachePublic,
 			compressDisabled,
-			lbPolicy, lbHeaderField, lbCookieName, lbCookieSecret,
-			healthURI, healthInterval, healthTimeout,
-			healthStatus, healthFails,
-			healthPassive, healthFailDur, healthMaxFails,
-			lbTryDurationMs, lbTryIntervalMs,
+			balance.LBPolicy, balance.LBHeaderField, balance.LBCookieName, lbCookieSecret,
+			balance.HealthURI, balance.HealthInterval, balance.HealthTimeout,
+			balance.HealthStatus, balance.HealthFails,
+			balance.HealthPassive, balance.HealthFailDur, balance.HealthMaxFails,
+			balance.LBTryDuration, balance.LBTryInterval,
 			dialTimeoutMs, responseHeaderTimeoutMs,
 			rateEnabled, rateWindow, rateMaxEvents, rateKey,
 			wafEnabled, wafBlocking, wafDirectives,

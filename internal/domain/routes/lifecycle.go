@@ -53,6 +53,14 @@ func (s *Service) CreateWithService(ctx context.Context, in CreateInput, provisi
 }
 
 func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, provision ServiceProvisioner) (int64, error) {
+	balance, err := in.Balance.Apply(defaultBalanceSettings(), s.WeightedLBAvailable)
+	if err != nil {
+		return 0, err
+	}
+	cookieSecret, err := s.balanceCookieSecret(in.Balance.LBCookieSecret)
+	if err != nil {
+		return 0, fmt.Errorf("encrypt load-balancing cookie secret: %w", err)
+	}
 	domain := strings.ToLower(strings.TrimSpace(in.Domain))
 	if !ValidDomain(domain) {
 		return 0, ErrInvalidDomain
@@ -447,9 +455,13 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 		   via_wg_peer_id, dns_resolver_via_wg_peer_id,
 		   require_client_cert, mtls_ca_id,
 		   domain_verified, verify_token, sso_strict_mode, geo_fail_closed, backend_resolve_node_side,
-		   strip_path_prefix, upstream_path, expires_at)
+		   strip_path_prefix, upstream_path, expires_at,
+		   lb_policy, lb_header_field, lb_cookie_name, lb_cookie_secret,
+		   health_active_uri, health_active_interval, health_active_timeout, health_active_status, health_active_fails,
+		   health_passive_enabled, health_passive_fail_dur, health_passive_max_fail, lb_try_duration_ms, lb_try_interval_ms)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'pending_dns', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, ''), ?, ?, ?, NULLIF(?, 0), ?, ?, 1, 1, ?,
-		   ?, NULLIF(?, ''), CASE WHEN ? > 0 THEN `+store.DateAddSecondsParam()+` END)`,
+		   ?, NULLIF(?, ''), CASE WHEN ? > 0 THEN `+store.DateAddSecondsParam()+` END,
+		   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		in.ServiceID, placement.primary, domain, pathPrefix, in.UpstreamPort, scheme,
 		in.SSL, in.WebSocket, in.ForceHTTPS,
 		kind, redirURL, redirCode, tagVal,
@@ -458,7 +470,10 @@ func (s *Service) create(ctx context.Context, clientID int64, in CreateInput, pr
 		viaPeer, dnsResolverPeer,
 		in.RequireClientCert, mtlsCAID,
 		verified, verifyToken, in.BackendResolveNodeSide,
-		in.StripPathPrefix, upstreamPath, in.TTLSeconds, in.TTLSeconds)
+		in.StripPathPrefix, upstreamPath, in.TTLSeconds, in.TTLSeconds,
+		balance.LBPolicy, balance.LBHeaderField, balance.LBCookieName, cookieSecret,
+		balance.HealthURI, balance.HealthInterval, balance.HealthTimeout, balance.HealthStatus, balance.HealthFails,
+		balance.HealthPassive, balance.HealthFailDur, balance.HealthMaxFails, balance.LBTryDuration, balance.LBTryInterval)
 	if err != nil {
 		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return 0, ErrDomainTaken

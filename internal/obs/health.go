@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,6 +37,17 @@ type Health struct {
 	// Logger, when set, receives the raw check error server-side; the
 	// unauthenticated /readyz response only ever gets "ok"/"fail".
 	Logger *slog.Logger
+
+	readyMu sync.Mutex
+	probe   *readyProbe
+}
+
+const readinessTimeout = 2 * time.Second
+
+type readyProbe struct {
+	done   chan struct{}
+	checks map[string]string
+	ok     bool
 }
 
 // HealthResponse is the JSON body returned by /healthz/readyz.
@@ -53,10 +65,54 @@ func (h *Health) Live(w http.ResponseWriter, _ *http.Request) {
 // Ready is the "I can serve traffic" probe. Verifies DB ping + Redis ping
 // and that the install state is healthy. 503 on any check failure.
 func (h *Health) Ready(w http.ResponseWriter, r *http.Request) {
-	checks := map[string]string{}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 	defer cancel()
 
+	probe := h.startReadyProbe()
+	select {
+	case <-probe.done:
+		if probe.ok && ctx.Err() == nil {
+			h.ReadySeen.Store(true)
+			writeJSON(w, http.StatusOK, HealthResponse{Status: "ok", Checks: probe.checks})
+			return
+		}
+		writeJSON(w, http.StatusServiceUnavailable, HealthResponse{Status: "degraded", Checks: probe.checks})
+	case <-ctx.Done():
+		writeJSON(w, http.StatusServiceUnavailable, HealthResponse{
+			Status: "degraded", Checks: map[string]string{"timeout": "fail"},
+		})
+	}
+}
+
+// Share an in-flight probe so a dependency that is slow to honor cancellation
+// cannot create a new worker on every request.
+func (h *Health) startReadyProbe() *readyProbe {
+	h.readyMu.Lock()
+	defer h.readyMu.Unlock()
+	if h.probe != nil {
+		return h.probe
+	}
+	probe := &readyProbe{done: make(chan struct{}), checks: map[string]string{}}
+	h.probe = probe
+	go func() {
+		defer func() {
+			if failure := recover(); failure != nil {
+				h.logCheckFail("readiness", fmt.Errorf("panic: %v", failure))
+				probe.checks["readiness"] = "fail"
+			}
+			h.readyMu.Lock()
+			h.probe = nil
+			close(probe.done)
+			h.readyMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), readinessTimeout)
+		defer cancel()
+		probe.ok = h.checkReady(ctx, probe.checks) && ctx.Err() == nil
+	}()
+	return probe
+}
+
+func (h *Health) checkReady(ctx context.Context, checks map[string]string) bool {
 	allOK := h.checkLocal(ctx, checks) == nil
 
 	// Fleet generation. Serving while a newer generation is live would let a
@@ -82,12 +138,7 @@ func (h *Health) Ready(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if allOK {
-		h.ReadySeen.Store(true)
-		writeJSON(w, http.StatusOK, HealthResponse{Status: "ok", Checks: checks})
-		return
-	}
-	writeJSON(w, http.StatusServiceUnavailable, HealthResponse{Status: "degraded", Checks: checks})
+	return allOK
 }
 
 // LocalServingReady reports this process's own serving prerequisites, i.e.

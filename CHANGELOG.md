@@ -250,6 +250,7 @@ startup and check SQLite integrations for 64-bit service IDs.
 - With the panel set to Polish, page titles in the top bar, the dashboard
   "needs attention" list and the node detail header and summary cards are now
   translated.
+- `/readyz` returns HTTP 503 within two seconds when a dependency check stalls.
 - SMTP, AI and branding settings save completely or not at all. A failed write
   now reports an error.
 - Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.
@@ -436,6 +437,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- The route API exposes load-balancing and health-check settings. Admin keys
+  can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
   expiry and has not been renewed.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped

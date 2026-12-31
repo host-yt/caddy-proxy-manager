@@ -316,21 +316,23 @@ type apiRoute struct {
 	RateLimitWindow  string `json:"rate_limit_window"`
 	RateLimitMax     int    `json:"rate_limit_max_events"`
 	RateLimitKey     string `json:"rate_limit_key"`
+	routes.BalanceSettings
 }
 
 const routeSelectCols = `r.id, r.service_id, r.domain, COALESCE(r.path_prefix,''), r.upstream_port,
 	COALESCE(r.ssl_enabled,0), COALESCE(r.websocket,0), COALESCE(r.force_https,0),
 	r.status, r.caddy_node_id, r.created_at, r.upstream_scheme, COALESCE(r.upstream_skip_tls_verify,0),
 	COALESCE(r.waf_enabled,0), COALESCE(r.waf_blocking,0), COALESCE(r.rate_enabled,0),
-	COALESCE(r.rate_window,''), COALESCE(r.rate_max_events,0), COALESCE(r.rate_key,'')`
+	COALESCE(r.rate_window,''), COALESCE(r.rate_max_events,0), COALESCE(r.rate_key,''), ` + routes.BalanceColumns
 
 func scanRoute(row interface {
 	Scan(...any) error
 }, rt *apiRoute) error {
-	return row.Scan(&rt.ID, &rt.ServiceID, &rt.Domain, &rt.PathPrefix, &rt.UpstreamPort,
+	scan := []any{&rt.ID, &rt.ServiceID, &rt.Domain, &rt.PathPrefix, &rt.UpstreamPort,
 		&rt.SSL, &rt.WebSocket, &rt.ForceHTTPS, &rt.Status, &rt.CaddyNodeID, &rt.CreatedAt,
 		&rt.UpstreamScheme, &rt.UpstreamSkipTLS, &rt.WAFEnabled, &rt.WAFBlocking, &rt.RateLimitEnabled,
-		&rt.RateLimitWindow, &rt.RateLimitMax, &rt.RateLimitKey)
+		&rt.RateLimitWindow, &rt.RateLimitMax, &rt.RateLimitKey}
+	return row.Scan(append(scan, rt.BalanceSettings.ScanArgs()...)...)
 }
 
 func (h *APIHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
@@ -557,6 +559,7 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 		ForceHTTPS   *bool   `json:"force_https"`
 		PathPrefix   *string `json:"path_prefix"`
 		routePolicyJSON
+		routes.BalancePatch
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		apiErr(w, http.StatusBadRequest, "invalid json")
@@ -615,6 +618,7 @@ func (h *APIHandlers) RouteUpdate(w http.ResponseWriter, r *http.Request) {
 		UpstreamScheme: in.UpstreamScheme, UpstreamSkipTLSVerify: in.UpstreamSkipTLS, WAFEnabled: in.WAFEnabled, WAFBlocking: in.WAFBlocking,
 		RateEnabled: in.RateLimitEnabled, RateWindow: in.RateLimitWindow,
 		RateMaxEvents: in.RateLimitMaxEvents, RateKey: in.RateLimitKey,
+		Balance: in.BalancePatch,
 	})
 	if err != nil {
 		apiRouteUpdateErr(w, err)
