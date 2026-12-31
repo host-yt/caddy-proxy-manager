@@ -10,9 +10,7 @@
   {{if .NewPlain}}
   <section class="r-card space-y-3">
     <div class="r-callout r-callout-warning">{{icon "alert"}}<strong>Save this token now - it will not be shown again</strong></div>
-    <div class="flex flex-col items-stretch gap-2 sm:flex-row">
-      <code id="hpg-new-token" class="block min-w-0 flex-1 break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewPlain}}</code>
-    </div>
+    <code class="block break-all rounded-lg p-3 font-mono text-xs" style="background:rgb(var(--surface-2))">{{.NewPlain}}</code>
     <p class="t-caption">Send it as <code>Authorization: Bearer &lt;token&gt;</code> on customer endpoints.</p>
   </section>
   {{end}}
