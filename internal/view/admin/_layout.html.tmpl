@@ -18,6 +18,9 @@
 <script src="/static/js/cmdk.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/sheet.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/rowactions.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/flags.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/select.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/live.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <style>
   /* Global form-control dark-mode safety net (see install/_layout for context). */
   input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]),
@@ -32,7 +35,7 @@
   .hpg-nav-hover:hover { background: rgb(var(--surface-2)) !important; }
 </style>
 </head>
-<body class="h-full" style="background:rgb(var(--bg));color:rgb(var(--text))">
+<body class="h-full" data-ui-search="{{T .Data.Lang "ui.search"}}" data-ui-no-results="{{T .Data.Lang "ui.no_results"}}" data-ui-load-failed="{{T .Data.Lang "ui.load_failed"}}" data-ui-selected="{{T .Data.Lang "ui.selected"}}" data-ui-updated="{{T .Data.Lang "ui.updated"}}" data-ui-select-row="{{T .Data.Lang "ui.select_row"}}" data-ui-confirm-mismatch="{{T .Data.Lang "ui.confirm_mismatch"}}" style="background:rgb(var(--bg));color:rgb(var(--text))">
 <a href="#main-content" class="skip-link">Skip to content</a>
 <!-- Mobile top bar (sticky, md:hidden). Brand left, burger right. -->
 <div class="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 ring-1" style="background:rgb(var(--surface));color:rgb(var(--text));ring-color:rgb(var(--border))">
@@ -562,6 +565,66 @@ function toggleTheme(){
   applyThemeIcon(dark);
 }
 (function(){applyThemeIcon(document.documentElement.classList.contains('dark'));})();
+// Confirm gates are delegated so rows inserted later (htmx, live lists) are
+// covered too. Capture phase + stopImmediatePropagation: nothing else, htmx
+// included, may act on the submit before the user agreed.
+(function(){
+  var armed = new WeakSet();
+  function send(f, submitter){
+    // A live refresh may have removed the row while the modal was open; the user
+    // confirmed exactly this form, and a detached form cannot submit.
+    if (!f.isConnected) { f.hidden = true; document.body.appendChild(f); }
+    armed.add(f);
+    // submit fires synchronously, so a failed validation leaves nothing armed.
+    try { f.requestSubmit(submitter && submitter.form === f ? submitter : undefined); }
+    finally { armed.delete(f); }
+  }
+  document.addEventListener('submit', function(e){
+    var f = e.target, ask;
+    if (armed.has(f)) return;
+    if (f.hasAttribute('data-confirm-type')) {
+      ask = function(){
+        return window.hpgConfirmTyped(f.dataset.confirm, f.dataset.confirmType).then(function(ok){
+          if (!ok) window.hpgToast(document.body.dataset.uiConfirmMismatch, 'warn');
+          return ok;
+        });
+      };
+    } else if (f.hasAttribute('data-confirm')) {
+      ask = function(){ return window.hpgConfirm(f.dataset.confirm); };
+    } else if (f.hasAttribute('data-confirm-bulk')) {
+      ask = function(){
+        var n = f.querySelectorAll('input[name=ids]:checked').length;
+        if (n === 0) { window.hpgToast(document.body.dataset.uiSelectRow, 'warn'); return Promise.resolve(false); }
+        var sel = f.querySelector('select[name=action]');
+        var a = sel ? sel.value : '';
+        return window.hpgConfirm(a === 'delete' ? 'Delete '+n+' host(s)? This cannot be undone.' : a+' '+n+' host(s)?');
+      };
+    } else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var submitter = e.submitter;
+    ask().then(function(ok){ if (ok) send(f, submitter); });
+  }, true);
+  // button[data-confirm]: gate a single submit button (e.g. a formaction=
+  // delete alongside a plain Save) without confirming the whole form.
+  // requestSubmit fires no click, so this gate needs no armed flag.
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('button[type=submit][data-confirm]');
+    if (!b || !b.form) return;
+    var f = b.form;
+    e.preventDefault();
+    window.hpgConfirm(b.dataset.confirm).then(function(ok){ if (ok) send(f, b); });
+  }, true);
+  // Capture phase: page scripts that count checked rows must see the final state.
+  // Rows hidden by a filter or a collapsed group are never selected.
+  document.addEventListener('change', function(e){
+    var c = e.target;
+    if (!c.matches || !c.matches('[data-check-all]')) return;
+    document.querySelectorAll('input[name="'+CSS.escape(c.dataset.checkAll)+'"]').forEach(function(i){
+      i.checked = c.checked && !i.disabled && !i.closest('[hidden]');
+    });
+  }, true);
+})();
 // Unified handler bindings. CSP forbids inline onclick=/onsubmit=, so
 // templates declare intent via data-* attributes and we wire the
 // addEventListener here in a nonced block.
@@ -596,66 +659,6 @@ document.addEventListener('DOMContentLoaded', function(){
   }
   document.querySelectorAll('[data-nav-toggle]').forEach(function(b){ b.addEventListener('click', function(){ setNav(true); }); });
   document.querySelectorAll('[data-nav-close]').forEach(function(b){ b.addEventListener('click', function(){ setNav(false); }); });
-  // data-confirm: gate submit on modal confirmation (replaces native confirm).
-  // Forms that also carry data-confirm-type use the typed-confirm gate instead.
-  document.querySelectorAll('form[data-confirm]:not([data-confirm-type])').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      window.hpgConfirm(f.dataset.confirm).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-      });
-    });
-  });
-  // button[data-confirm]: gate a single submit button (e.g. a formaction=
-  // delete alongside a plain Save) without confirming the whole form.
-  document.querySelectorAll('button[type=submit][data-confirm]').forEach(function(b){
-    var armed = false;
-    b.addEventListener('click', function(e){
-      if (armed) { armed = false; return; }
-      var f = b.form;
-      if (!f) return;
-      e.preventDefault();
-      window.hpgConfirm(b.dataset.confirm).then(function(ok){
-        if (ok) { armed = true; f.requestSubmit ? f.requestSubmit(b) : f.submit(); }
-      });
-    });
-  });
-  // data-confirm-type: high-risk action; user must type data-confirm-type
-  // (the resource name/keyword) exactly before the submit goes through.
-  document.querySelectorAll('form[data-confirm-type]').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      window.hpgConfirmTyped(f.dataset.confirm, f.dataset.confirmType).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-        else { window.hpgToast('Confirmation text did not match - cancelled.', 'warn'); }
-      });
-    });
-  });
-  document.querySelectorAll('[data-check-all]').forEach(function(c){
-    c.addEventListener('change', function(){
-      var name = c.dataset.checkAll;
-      document.querySelectorAll('input[name="'+name+'"]').forEach(function(i){ i.checked = c.checked; });
-    });
-  });
-  document.querySelectorAll('form[data-confirm-bulk]').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      var n = f.querySelectorAll('input[name=ids]:checked').length;
-      if (n === 0) { window.hpgToast('Select at least one row.', 'warn'); return; }
-      var sel = f.querySelector('select[name=action]');
-      var a = sel ? sel.value : '';
-      var msg = a === 'delete' ? 'Delete '+n+' host(s)? This cannot be undone.' : a+' '+n+' host(s)?';
-      window.hpgConfirm(msg).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-      });
-    });
-  });
   // Route htmx's confirm prompts through our nice modal instead of the
   // native confirm(). hx-confirm="..." sets e.detail.question.
   if (window.htmx) {

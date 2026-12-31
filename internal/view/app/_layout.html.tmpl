@@ -14,6 +14,9 @@
 {{if .Data.Brand.FaviconURL}}<link rel="icon" href="{{.Data.Brand.FaviconURL}}">{{end}}
 <script src="/static/js/sheet.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <script src="/static/js/rowactions.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/flags.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/select.js" nonce="{{.Data.CSPNonce}}" defer></script>
+<script src="/static/js/live.js" nonce="{{.Data.CSPNonce}}" defer></script>
 <style>
   /* Global form-control dark-mode safety net (see install/_layout for context). */
   input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]),
@@ -27,7 +30,7 @@
   .dark input::placeholder, .dark textarea::placeholder { color: rgb(var(--c-zinc-500)); }
 </style>
 </head>
-<body class="h-full" style="background:rgb(var(--bg));color:rgb(var(--text))">
+<body class="h-full" data-ui-search="{{T .Data.Lang "ui.search"}}" data-ui-no-results="{{T .Data.Lang "ui.no_results"}}" data-ui-load-failed="{{T .Data.Lang "ui.load_failed"}}" data-ui-selected="{{T .Data.Lang "ui.selected"}}" data-ui-updated="{{T .Data.Lang "ui.updated"}}" style="background:rgb(var(--bg));color:rgb(var(--text))">
 
 <!-- Mobile overlay -->
 <div id="sidebar-overlay" class="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm hidden" data-action="close-sidebar"></div>
@@ -373,18 +376,31 @@ document.addEventListener('DOMContentLoaded', function(){
       });
     });
   }
-
-  document.querySelectorAll('form[data-confirm]').forEach(function(f){
-    var armed = false;
-    f.addEventListener('submit', function(e){
-      if (armed) return;
-      e.preventDefault();
-      window.hpgConfirm(f.dataset.confirm).then(function(ok){
-        if (ok) { armed = true; f.submit(); }
-      });
-    });
-  });
 });
+
+// Confirm gates are delegated so rows inserted later (htmx, live lists) are
+// covered too. Capture phase + stopImmediatePropagation: nothing else, htmx
+// included, may act on the submit before the user agreed.
+(function(){
+  var armed = new WeakSet();
+  function send(f, submitter){
+    // A live refresh may have removed the row while the modal was open; the user
+    // confirmed exactly this form, and a detached form cannot submit.
+    if (!f.isConnected) { f.hidden = true; document.body.appendChild(f); }
+    armed.add(f);
+    // submit fires synchronously, so a failed validation leaves nothing armed.
+    try { f.requestSubmit(submitter && submitter.form === f ? submitter : undefined); }
+    finally { armed.delete(f); }
+  }
+  document.addEventListener('submit', function(e){
+    var f = e.target;
+    if (armed.has(f) || !f.hasAttribute('data-confirm')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var submitter = e.submitter;
+    window.hpgConfirm(f.dataset.confirm).then(function(ok){ if (ok) send(f, submitter); });
+  }, true);
+})();
 
 // Delegated handler - CSP blocks inline on* attributes, nonce only covers <script>.
 document.addEventListener('click', function(e) {
