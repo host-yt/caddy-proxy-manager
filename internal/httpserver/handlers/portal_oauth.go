@@ -361,7 +361,7 @@ func (h *PortalHandlers) PortalOAuthComplete(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if err := h.createPortalSession(ctx, w, *target, hf.UserID, hf.Epoch, hf.Email, hf.Name, false); err != nil {
+	if err := h.createPortalSession(ctx, w, r, *target, hf.UserID, hf.Epoch, hf.Email, hf.Name, false); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{
 			Error: "Could not create session.", Back: back, Host: host, Gate: hf.Gate,
 		})

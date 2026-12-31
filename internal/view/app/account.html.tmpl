@@ -30,6 +30,11 @@
   </form>
   </section>
 
+  <section class="r-section">
+    <div class="r-section-head"><h2>{{T $.Lang "sessions.title"}}</h2><p>{{T $.Lang "sessions.link_help"}}</p></div>
+    <div class="r-card"><a href="/app/sessions" class="r-btn-secondary">{{T $.Lang "sessions.open"}}</a></div>
+  </section>
+
   {{if .PortalPassword}}
   <section class="r-section">
     <div class="r-section-head"><h2>{{T $.Lang "clientui.account.pw_title"}}</h2><p>{{T $.Lang "clientui.account.pw_help"}}</p></div>

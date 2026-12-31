@@ -102,6 +102,7 @@
 <nav class="r-tabs">
   <a href="/admin/account" class="r-tab{{if eq .Tab "general"}} is-active{{end}}">{{T $.Lang "ux.admin_account.general"}}</a>
   <a href="/admin/2fa" class="r-tab{{if eq .Tab "twofa"}} is-active{{end}}">{{T $.Lang "ux.admin_account.security_2fa"}}</a>
+  <a href="/admin/sessions" class="r-tab{{if eq .Tab "sessions"}} is-active{{end}}">{{T $.Lang "sessions.title"}}</a>
   {{if .Keys}}<a href="/admin/api-keys" class="r-tab{{if eq .Tab "api_keys"}} is-active{{end}}">{{T $.Lang "ux.admin_account.api_keys"}}</a>{{end}}
 </nav>
 {{end}}

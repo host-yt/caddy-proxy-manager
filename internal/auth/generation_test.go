@@ -224,6 +224,16 @@ func (r *ttlRedis) Get(_ context.Context, key string) *redis.StringCmd {
 	return redis.NewStringResult(v.v, nil)
 }
 
+func (r *ttlRedis) MGet(ctx context.Context, keys ...string) *redis.SliceCmd {
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		if v, err := r.Get(ctx, k).Result(); err == nil {
+			out[i] = v
+		}
+	}
+	return redis.NewSliceResult(out, nil)
+}
+
 func (r *ttlRedis) Set(_ context.Context, key string, value any, ttl time.Duration) *redis.StatusCmd {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -82,6 +82,9 @@ type portalSession struct {
 	Ver       int       `json:"v,omitempty"`
 	CreatedAt time.Time `json:"c"`
 	ExpiresAt time.Time `json:"x"`
+	// Shown in the user's session list; the browser text is untrusted.
+	IP        string `json:"ip,omitempty"`
+	UserAgent string `json:"ua,omitempty"`
 }
 
 // Version 2 requires the concrete host that issued the session.
@@ -178,6 +181,7 @@ func (h *PortalHandlers) loadPortalSession(ctx context.Context, r *http.Request)
 		h.RDB.Del(ctx, portalSessPrefix+c.Value)
 		return nil
 	}
+	auth.TouchSession(ctx, h.RDB, c.Value, s.ExpiresAt.Sub(s.CreatedAt))
 	return &s
 }
 
@@ -446,7 +450,7 @@ func (h *PortalHandlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.Auth.clearFails(ctx, email, ip)
-	if err := h.createPortalSession(ctx, w, *target, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
+	if err := h.createPortalSession(ctx, w, r, *target, userID, proofEpoch, email, fullName.String, rememberMe); err != nil {
 		h.renderLogin(w, r, http.StatusInternalServerError, portalViewData{Error: i18n.T(lang, "login.session"), Back: back, Host: host})
 		return
 	}
@@ -853,7 +857,7 @@ func (h *PortalHandlers) Portal2FASubmit(w http.ResponseWriter, r *http.Request)
 
 	h.Auth.clear2FAFails(ctx, st.UserID)
 	h.clearPortal2FACookie(w)
-	if err := h.createPortalSession(ctx, w, *target, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
+	if err := h.createPortalSession(ctx, w, r, *target, st.UserID, st.Epoch, st.Email, st.Username, st.RememberMe); errors.Is(err, errPortalProofStale) {
 		redirectPortalLogin(w, r, st.Back, st.Gate)
 		return
 	} else if err != nil {
@@ -1132,7 +1136,7 @@ func (h *PortalHandlers) authorizePortalLogin(ctx context.Context, host, back, g
 // createPortalSession mints a session for a login proof taken at proofEpoch.
 // The session is stamped with that epoch, not a fresh read, so a revocation
 // after the proof (password reset, suspension) also voids the new session.
-func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, target portalGate, userID, proofEpoch int64, email, username string, rememberMe bool) error {
+func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.ResponseWriter, r *http.Request, target portalGate, userID, proofEpoch int64, email, username string, rememberMe bool) error {
 	if target.Host == "" || h.RDB == nil {
 		return errors.New("portal session unavailable")
 	}
@@ -1163,6 +1167,7 @@ func (h *PortalHandlers) createPortalSession(ctx context.Context, w http.Respons
 		UserID: userID, Email: email, Username: username,
 		Epoch: proofEpoch, Binding: binding, Ver: portalSessionVer,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
+		IP: security.ClientIP(r), UserAgent: auth.ClipUserAgent(r.UserAgent()),
 	}
 	b, _ := json.Marshal(s)
 	if err := h.RDB.Set(ctx, portalSessPrefix+id, b, ttl).Err(); err != nil {

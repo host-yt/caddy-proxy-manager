@@ -56,6 +56,7 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 
 	handlers := map[string]http.HandlerFunc{
 		"/admin/settings/require-2fa":           h.SettingsRequire2FA,
+		"/admin/settings/session":               h.SettingsSession,
 		"/admin/settings/self-registration":     h.SettingsSelfRegistration,
 		"/admin/settings/apidocs":               h.SettingsAPIDocs,
 		"/admin/settings/customer-fields":       h.SettingsCustomerFields,

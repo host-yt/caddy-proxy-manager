@@ -442,6 +442,12 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- **Account -> Active sessions** in the admin panel and client portal lists
+  where you are signed in, including access portal sessions, and ends one
+  session or all others. API keys and the current session keep working.
+- **Settings -> Security -> Idle timeout** signs users out of the panel after
+  5 to 1440 minutes without activity. Off by default; super admins only.
+- The impersonation banner shows when the impersonation ends.
 - The route API exposes load-balancing and health-check settings. Admin keys
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
@@ -540,6 +546,9 @@ startup and check SQLite integrations for 64-bit service IDs.
   with a single `https` value for HTTPS requests. Production enforces
   `SESSION_COOKIE_SECURE` and `SESSION_COOKIE_SECURE_STRICT`. Use
   `APP_ENV=development` for local HTTP testing.
+- **Impersonation now ends after one hour**, also for impersonations already
+  running during the upgrade. The admin then has to sign in again. Until now
+  it lasted as long as a normal session (12 hours).
 - Match provider registrations to the exact public callback URLs. GitHub
   and Google use `APP_URL` plus `/auth/github/callback` or
   `/auth/google/callback`. Recreate the app after environment changes.

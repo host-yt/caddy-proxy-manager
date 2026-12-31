@@ -9,7 +9,7 @@ Primary threats considered:
 | Threat | Mitigation |
 |--------|-----------|
 | Credential theft / brute force | Argon2id hashing, Redis brute-force counter, TOTP/passkey 2FA |
-| Session hijacking | HttpOnly cookie, 24-byte random session ID, 12 h TTL, rotated on login |
+| Session hijacking | HttpOnly cookie, 32-byte random session ID, 12 h TTL, optional idle timeout, rotated on login, self-service sign-out |
 | CSRF | Synchronizer token (`crypto/subtle.ConstantTimeCompare`), checked on all non-safe non-API routes |
 | Cross-tenant data access | Privilege changes revoke live sessions immediately; client handlers filter by `client_id`; backend IPs never exposed to clients |
 | API key compromise | Argon2id hash + HMAC pre-screen; per-key RPM cap; key disable takes effect immediately |
@@ -267,6 +267,34 @@ Redis session purging is an optimisation. First provider login skips the
 session scan and lets stale keys expire. The epoch check rejects old sessions
 on the next request even if a purge fails. Provider notifications and
 per-user Redis cleanup run in the background with separate timeouts.
+
+### Active sessions
+
+Every panel user can open **Account -> Active sessions** (`/admin/sessions`,
+`/app/sessions`), see their panel and access portal sessions, end one of them
+or end all others.
+
+- The Redis key of a session contains the cookie value. Pages, URLs, logs and
+  audit entries never carry it; the browser gets a SHA-256 of the key instead.
+- A session can be ended only by its own user. An unknown and a foreign
+  identifier get the same answer.
+- An admin acting as a client appears in the client's list as "Support access",
+  without the admin's e-mail, IP or browser. The client can end it.
+- **Sign out all others** keeps the current session and does not touch API keys.
+  If Redis fails part way, the page says that sessions may still be active.
+- An impersonating admin can look at the list but not end sessions from it.
+
+Limits on session lifetime:
+
+- Impersonation ends after 60 minutes, checked on the server. The admin then
+  signs in again. The banner shows the end time.
+- **Settings -> Security -> Idle timeout** (`session.idle_minutes`, super_admin
+  only) signs users out of the panel after 5 to 1440 minutes without activity;
+  0, the default, turns it off. Instances cache the value for 30 seconds.
+  Requests that a page sends on its own (`*.json` feeds, the live log stream,
+  the backups page refresh, `/api/`) do not count as activity. If Redis or the
+  setting cannot be read, the request is refused and the session is kept.
+  Access portal sessions keep their own lifetime.
 
 API keys are epoch-checked too (since 1.4.6, migration `00139`): a key carries
 the owner's epoch from issue time, the lookup joins `users`, and any epoch bump,
