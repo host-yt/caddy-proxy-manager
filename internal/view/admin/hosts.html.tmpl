@@ -3,7 +3,7 @@
   <div class="flex items-center justify-between">
     <div>
       <p class="t-eyebrow">Admin</p>
-      <h2 class="t-h2">All hosts <span class="t-small" style="color:rgb(var(--muted))">({{.Total}})</span></h2>
+      <h2 class="t-h2">All hosts <span id="hosts-total" class="t-small" style="color:rgb(var(--muted))">({{.Total}})</span></h2>
       <p class="t-caption">Every domain mapped on every Caddy node, across every client.</p>
     </div>
     <div class="flex items-center gap-2">
@@ -21,53 +21,59 @@
   {{/* Status summary chips - computed once, click to filter */}}
   {{$total := 0}}
   {{range $k, $v := .StatusCounts}}{{$total = add $total $v}}{{end}}
-  {{if $total}}
-  <div class="flex flex-wrap gap-2">
-    <a href="/admin/hosts" class="r-pill cursor-pointer transition-colors {{if eq .Status ""}}r-pill-info{{else}}r-pill-neutral{{end}}">
+  <div id="hosts-summary" class="flex flex-wrap items-center gap-2">
+    {{if $total}}
+    <a href="/admin/hosts{{if .Flat}}?view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq .Status ""}}r-pill-info{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{$total}}</span> all
     </a>
     {{with index .StatusCounts "active"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=active" class="r-pill cursor-pointer transition-colors {{if eq $.Status "active"}}r-pill-success{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=active{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "active"}}r-pill-success{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> active
     </a>
     {{end}}{{end}}
     {{with index .StatusCounts "failed"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=failed" class="r-pill cursor-pointer transition-colors {{if eq $.Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=failed{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> failed
     </a>
     {{end}}{{end}}
     {{with index .StatusCounts "pending_dns"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=pending_dns" class="r-pill cursor-pointer transition-colors {{if eq $.Status "pending_dns"}}r-pill-warning{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=pending_dns{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "pending_dns"}}r-pill-warning{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> pending DNS
     </a>
     {{end}}{{end}}
     {{with index .StatusCounts "dns_ok"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=dns_ok" class="r-pill cursor-pointer transition-colors {{if eq $.Status "dns_ok"}}r-pill-info{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=dns_ok{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "dns_ok"}}r-pill-info{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> DNS ok
     </a>
     {{end}}{{end}}
     {{with index .StatusCounts "pending_ssl"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=pending_ssl" class="r-pill cursor-pointer transition-colors {{if eq $.Status "pending_ssl"}}r-pill-info{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=pending_ssl{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "pending_ssl"}}r-pill-info{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> pending SSL
     </a>
     {{end}}{{end}}
     {{with index .StatusCounts "disabled"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=disabled" class="r-pill cursor-pointer transition-colors {{if eq $.Status "disabled"}}r-pill-neutral{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=disabled{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "disabled"}}r-pill-neutral{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> disabled
     </a>
     {{end}}{{end}}
     {{with index .StatusCounts "maintenance"}}{{if gt . 0}}
-    <a href="/admin/hosts?status=maintenance" class="r-pill cursor-pointer transition-colors {{if eq $.Status "maintenance"}}r-pill-warning{{else}}r-pill-neutral{{end}}">
+    <a href="/admin/hosts?status=maintenance{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill cursor-pointer transition-colors {{if eq $.Status "maintenance"}}r-pill-warning{{else}}r-pill-neutral{{end}}">
       <span class="font-bold">{{.}}</span> maintenance
     </a>
     {{end}}{{end}}
+    {{end}}
+    <nav class="r-segment hpg-toolbar-end" aria-label="{{T .Lang "hosts.view"}}">
+      <a href="/admin/hosts?page=1{{.GroupedQS}}" class="r-segment-item text-xs {{if not .Flat}}is-active{{end}}" {{if not .Flat}}aria-current="true"{{end}}>{{T .Lang "hosts.view_grouped"}}</a>
+      <a href="/admin/hosts?page=1{{.FlatQS}}" class="r-segment-item text-xs {{if .Flat}}is-active{{end}}" {{if .Flat}}aria-current="true"{{end}}>{{T .Lang "hosts.view_flat"}}</a>
+    </nav>
   </div>
-  {{end}}
 
-  <form method="GET" action="/admin/hosts" class="r-card flex flex-wrap items-end gap-3 text-sm">
+  <form method="GET" action="/admin/hosts" data-live="#hosts-total,#hosts-summary,#hosts-list" class="r-card flex flex-wrap items-end gap-3 text-sm">
+    {{if .Zone}}<input type="hidden" name="zone" value="{{.Zone}}">{{end}}
+    {{if .Flat}}<input type="hidden" name="view" value="flat">{{end}}
     <div class="flex-1 min-w-[200px]">
       <label class="t-eyebrow mb-1 block">Search</label>
-      <input name="q" value="{{.Q}}" placeholder="example.com or alice@" class="r-input w-full">
+      <input type="search" name="q" autocomplete="off" value="{{.Q}}" placeholder="example.com or alice@" class="r-input w-full">
     </div>
     <div>
       <label class="t-eyebrow mb-1 block">Status</label>
@@ -92,7 +98,7 @@
     </div>
     <div>
       <label class="t-eyebrow mb-1 block">Tag</label>
-      <input name="tag" value="{{.TagFilter}}" placeholder="saas-customer-1" class="r-input">
+      <input name="tag" data-live-change value="{{.TagFilter}}" placeholder="saas-customer-1" class="r-input">
     </div>
     <div>
       <label class="t-eyebrow mb-1 block">Backend IP</label>
@@ -109,7 +115,7 @@
     </div>
     <div class="flex gap-1.5">
       <button class="r-btn-secondary text-xs cursor-pointer">Filter</button>
-      <a href="/admin/hosts" class="r-btn-ghost text-xs">Reset</a>
+      <a href="/admin/hosts{{if .Flat}}?view=flat{{else if .Zone}}?zone={{.Zone}}{{end}}" class="r-btn-ghost text-xs">Reset</a>
     </div>
   </form>
 
@@ -124,8 +130,8 @@
   </form>
 
   <section class="r-card !p-0 overflow-hidden">
-    {{if .Hosts}}
-    <div class="px-5 py-3 flex items-center gap-2 text-xs" style="border-bottom:1px solid rgb(var(--border))">
+    <div id="hosts-bulk-bar"{{if not .Hosts}} hidden{{end}}>
+    <div class="px-5 py-3 hpg-toolbar text-xs" style="border-bottom:1px solid rgb(var(--border))">
       <span class="t-eyebrow">Bulk action</span>
       <select id="hosts-bulk-select" class="r-select text-xs">
         <option value="disable">Disable selected</option>
@@ -146,9 +152,23 @@
         {{range .NodeOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
       <button type="button" id="hosts-bulk-apply" class="r-btn-secondary text-xs cursor-pointer">Apply</button>
+      <span id="hosts-bulk-count" style="color:rgb(var(--muted))" aria-live="polite"></span>
+    </div>
+    </div>
+    <div id="hosts-list">
+    {{if .Zone}}
+    <div class="hpg-group-head">
+      <span class="t-eyebrow">{{T .Lang "hosts.domain"}}</span>
+      <h3 class="hpg-group-title font-mono">{{.Zone}}</h3>
+      {{range .Zones}}{{template "host_zone_pills" (dict "Zone" . "Lang" $.Lang)}}{{end}}
+      <div class="hpg-group-actions">
+        <a href="/admin/hosts?page=1{{.GroupedQS}}" class="r-btn-ghost text-xs">&#8249; {{T .Lang "hosts.back"}}</a>
+        {{range .Zones}}{{if .CanAdd}}<a href="/admin/hosts/new?zone={{.Name}}" class="r-btn-secondary text-xs">{{T $.Lang "hosts.zone_add"}}</a>{{end}}{{end}}
+      </div>
     </div>
     {{end}}
-    <div class="overflow-x-auto"><table class="r-table w-full text-sm">
+    {{/* On a child: a live refresh replaces only what is inside the region. */}}
+    <div class="overflow-x-auto"{{if or .FilterActive .Zone}} data-zones-open{{end}}><table class="r-table w-full text-sm">
       <!-- sticky header stays visible while scrolling tall tables -->
       <thead class="sticky top-0 z-10" style="background:rgb(var(--surface)/0.97);backdrop-filter:blur(4px)">
         <tr>
@@ -160,8 +180,279 @@
           <th class="text-right w-px pr-5">Actions</th>
         </tr>
       </thead>
+      {{if not .Hosts}}
       <tbody>
-        {{range .Hosts}}
+        <!-- centered empty state with icon and primary CTA -->
+        <tr><td colspan="6" class="px-4 py-16 text-center">
+          <div class="flex flex-col items-center gap-3">
+            <div class="icon-chip" style="width:48px;height:48px;background:rgb(var(--accent-weak))">
+              <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:rgb(var(--accent))" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
+            </div>
+            <p class="t-body font-medium">No hosts found</p>
+            <p class="t-caption max-w-xs">Add your first host to start routing traffic through Caddy.</p>
+            <a href="/admin/hosts/new" class="r-btn-primary mt-1 inline-flex items-center gap-1.5">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add first host
+            </a>
+          </div>
+        </td></tr>
+      </tbody>
+      {{else if or .Flat .Zone}}
+      <tbody>
+        {{if .Flat}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Flat" true)}}{{end}}
+        {{else}}{{range .Zones}}{{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Flat" false)}}{{end}}{{end}}{{end}}
+      </tbody>
+      {{else}}
+      {{range .Zones}}
+      <tbody data-zone="{{.Name}}">
+        <tr>
+          <td colspan="6" class="!p-0">
+            <div class="hpg-group-head" style="padding-left:.75rem">
+              <input type="checkbox" data-zone-check class="rounded cursor-pointer" title="{{T $.Lang "hosts.zone_select"}}" aria-label="{{T $.Lang "hosts.zone_select"}}: {{.Name}}">
+              <button type="button" class="hpg-group-toggle" data-zone-toggle aria-expanded="true">
+                <svg class="hpg-group-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span class="hpg-group-title font-mono">{{.Name}}</span>
+              </button>
+              {{template "host_zone_pills" (dict "Zone" . "Lang" $.Lang)}}
+              <div class="hpg-group-actions">
+                {{if .CanAdd}}<a href="/admin/hosts/new?zone={{.Name}}" class="r-btn-ghost text-xs">+ {{T $.Lang "hosts.zone_add"}}</a>{{end}}
+              </div>
+            </div>
+          </td>
+        </tr>
+        {{range .Hosts}}{{template "host_row" (dict "Row" . "CSRF" $.CSRF "Flat" false)}}{{end}}
+        {{if gt .Hidden 0}}
+        <tr data-zone-more>
+          <td colspan="6" class="px-4 py-3 text-center text-xs">
+            <a href="/admin/hosts?page=1{{.QS}}" class="hover:underline" style="color:rgb(var(--accent))">{{T $.Lang "hosts.zone_show_all"}} ({{.Total}})</a>
+            <span style="color:rgb(var(--muted))"> · {{T $.Lang "hosts.zone_not_shown"}}: {{.Hidden}}</span>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+      {{end}}
+      {{end}}
+    </table></div>
+    {{if .Hosts}}
+    <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style="border-top:1px solid rgb(var(--border));color:rgb(var(--muted))">
+      {{if .Flat}}<span>Showing page {{.Page}} of {{.TotalPages}} · {{.Total}} host{{if ne .Total 1}}s{{end}} total</span>
+      {{else}}<span>{{T .Lang "hosts.page"}} {{.Page}}/{{.TotalPages}}{{if not .Zone}} · {{T .Lang "hosts.domains_total"}}: {{.ZoneTotal}}{{end}} · {{T .Lang "hosts.zone_hosts"}}: {{.Total}}</span>{{end}}
+      <div class="flex items-center gap-1.5">
+        {{if .HasPrev}}<a href="/admin/hosts?page={{.PrevPage}}{{.FilterQS}}" class="r-btn-ghost px-3 py-1.5 text-xs">&#8249; Prev</a>
+        {{else}}<span class="r-btn-ghost px-3 py-1.5 text-xs opacity-40 cursor-not-allowed">&#8249; Prev</span>{{end}}
+        {{if .HasNext}}<a href="/admin/hosts?page={{.NextPage}}{{.FilterQS}}" class="r-btn-ghost px-3 py-1.5 text-xs">Next &#8250;</a>
+        {{else}}<span class="r-btn-ghost px-3 py-1.5 text-xs opacity-40 cursor-not-allowed">Next &#8250;</span>{{end}}
+      </div>
+    </div>
+    {{end}}
+    </div>
+  </section>
+
+  <!-- Host groups management panel -->
+  <details class="r-card group">
+    <summary class="flex items-center justify-between cursor-pointer select-none px-5 py-4 -mx-5 -mt-4 -mb-0 rounded-xl">
+      <div>
+        <p class="t-eyebrow">Organisation</p>
+        <h3 class="t-h3">Host groups <span class="icon-chip ml-2 text-xs" style="width:22px;height:22px;font-size:11px;background:rgb(var(--surface-2))">{{len .Groups}}</span></h3>
+      </div>
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="transition-transform group-open:rotate-180" style="color:rgb(var(--muted))" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+    </summary>
+    <div class="mt-4 space-y-4">
+      <!-- Create new group -->
+      <form method="POST" action="/admin/hosts/groups" class="flex flex-wrap gap-3 items-end text-sm">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <div class="flex-1 min-w-[160px]">
+          <label class="t-eyebrow mb-1 block">New group name</label>
+          <input name="name" required maxlength="128" placeholder="e.g. Production" class="r-input w-full">
+        </div>
+        <div>
+          <label class="t-eyebrow mb-1 block">Color</label>
+          <input type="color" name="color" value="#6366f1"
+            class="w-10 h-9 rounded-lg cursor-pointer" style="border:1px solid rgb(var(--border));background:transparent">
+        </div>
+        <button type="submit" class="r-btn-primary text-sm cursor-pointer">Add group</button>
+      </form>
+      <!-- Existing groups list -->
+      {{if .Groups}}
+      <div class="rounded-xl overflow-hidden" style="border:1px solid rgb(var(--border))">
+        {{range .Groups}}
+        <div class="flex items-center gap-3 px-4 py-2.5" style="background:rgb(var(--surface));border-bottom:1px solid rgb(var(--border))">
+          <span class="inline-block w-3 h-3 rounded-full flex-shrink-0" style="background:{{.Color}}"></span>
+          <span class="flex-1 t-body">{{.Name}}</span>
+          <a href="/admin/hosts?group_id={{.ID}}" class="text-xs hover:underline cursor-pointer" style="color:rgb(var(--accent))">filter</a>
+          <button type="button" class="hg-edit-btn text-xs cursor-pointer" style="color:rgb(var(--muted))" data-id="{{.ID}}" data-name="{{.Name}}" data-color="{{.Color}}">edit</button>
+          <form method="POST" action="/admin/hosts/groups/{{.ID}}/delete" class="inline" data-confirm="Delete group {{.Name}}? Routes will be ungrouped.">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button type="submit" class="text-xs cursor-pointer" style="color:rgb(var(--danger,220 38 38))">delete</button>
+          </form>
+        </div>
+        <!-- Inline edit row -->
+        <div id="hg-edit-{{.ID}}" class="hidden px-4 py-3" style="background:rgb(var(--surface-2))">
+          <form method="POST" action="/admin/hosts/groups/{{.ID}}/update" class="flex flex-wrap gap-3 items-end text-sm">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <div class="flex-1 min-w-[160px]">
+              <input name="name" required maxlength="128" value="{{.Name}}" class="r-input w-full">
+            </div>
+            <div>
+              <input type="color" name="color" value="{{.Color}}"
+                class="w-10 h-9 rounded-lg cursor-pointer" style="border:1px solid rgb(var(--border));background:transparent">
+            </div>
+            <button type="submit" class="r-btn-primary text-sm cursor-pointer">Save</button>
+            <button type="button" class="hg-cancel-btn r-btn-secondary text-sm cursor-pointer" data-id="{{.ID}}">Cancel</button>
+          </form>
+        </div>
+        {{end}}
+      </div>
+      {{else}}
+      <p class="t-caption">No groups yet.</p>
+      {{end}}
+    </div>
+  </details>
+
+  <script nonce="{{.CSPNonce}}">
+  (function(){
+    var ROWS = '#hosts-list input[name="ids"]';
+    function shown(c){ return !c.closest('[hidden]'); }
+
+    /* -- Domains: collapse + select ------------------------------------ */
+    var KEY = 'hpg-hosts-collapsed';
+    function stored(){
+      try { var v = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(v) ? v : []; } catch(e){ return []; }
+    }
+    // Filtered results are always shown expanded and never change the stored state.
+    function forcedOpen(){ return !!document.querySelector('#hosts-list [data-zones-open]'); }
+    function setOpen(body, open){
+      body.querySelector('[data-zone-toggle]').setAttribute('aria-expanded', open ? 'true' : 'false');
+      Array.from(body.rows).slice(1).forEach(function(tr){
+        tr.hidden = !open;
+        // Bulk actions must never hit rows the operator cannot see.
+        if (!open) tr.querySelectorAll('input[name="ids"]').forEach(function(c){ c.checked = false; });
+      });
+    }
+    function mark(box, rows){
+      var on = rows.filter(function(c){ return c.checked; }).length;
+      box.checked = on > 0 && on === rows.length;
+      box.indeterminate = on > 0 && on < rows.length;
+      return on;
+    }
+    function sync(){
+      var rows = Array.from(document.querySelectorAll(ROWS));
+      document.querySelectorAll('#hosts-list [data-zone-check]').forEach(function(box){
+        mark(box, Array.from(box.closest('tbody').querySelectorAll('input[name="ids"]')));
+      });
+      var all = document.querySelector('#hosts-list [data-check-all]');
+      var n = all ? mark(all, rows.filter(shown)) : 0;
+      document.getElementById('hosts-bulk-bar').hidden = rows.length === 0;
+      document.getElementById('hosts-bulk-count').textContent =
+        n ? (document.body.dataset.uiSelected || 'Selected: {n}').replace('{n}', n) : '';
+    }
+    function restore(){
+      if (!forcedOpen()) {
+        var closed = stored();
+        document.querySelectorAll('#hosts-list tbody[data-zone]').forEach(function(body){
+          if (closed.indexOf(body.dataset.zone) >= 0) setOpen(body, false);
+        });
+      }
+      sync();
+    }
+    document.addEventListener('click', function(e){
+      var btn = e.target.closest && e.target.closest('[data-zone-toggle]');
+      if (!btn) return;
+      var body = btn.closest('tbody'), open = btn.getAttribute('aria-expanded') !== 'true';
+      setOpen(body, open);
+      if (!forcedOpen()) {
+        var list = stored().filter(function(z){ return z !== body.dataset.zone; });
+        if (!open) list.push(body.dataset.zone);
+        try { localStorage.setItem(KEY, JSON.stringify(list)); } catch(e){}
+      }
+      sync();
+    });
+    document.addEventListener('change', function(e){
+      if (!e.target.closest || !e.target.closest('#hosts-list')) return;
+      if (e.target.matches('[data-zone-check]')) {
+        var body = e.target.closest('tbody'), on = e.target.checked;
+        if (on) setOpen(body, true);
+        body.querySelectorAll('input[name="ids"]').forEach(function(c){ c.checked = on; });
+      }
+      sync();
+    });
+    document.addEventListener('hpg:swapped', restore);
+    document.addEventListener('htmx:afterSwap', sync);
+    // Back and reload may bring old checkmarks back after this script ran.
+    window.addEventListener('pageshow', restore);
+    restore();
+
+    /* -- Bulk action --------------------------------------------------- */
+    var sel = document.getElementById('hosts-bulk-select');
+    var tagInput = document.getElementById('hosts-bulk-tag');
+    var nodeSelect = document.getElementById('hosts-bulk-node');
+    // Show tag/node inputs based on selected action.
+    if (sel) {
+      sel.addEventListener('change', function() {
+        if (tagInput) tagInput.classList.toggle('hidden', sel.value !== 'set_tag');
+        if (nodeSelect) nodeSelect.classList.toggle('hidden', sel.value !== 'move_node');
+      });
+    }
+    var btn = document.getElementById('hosts-bulk-apply');
+    if (btn) {
+      btn.addEventListener('click', function(){
+        var action = sel.value;
+        var ids = Array.from(document.querySelectorAll(ROWS + ':checked')).filter(shown).map(function(c){ return c.value; });
+        if (ids.length === 0) { window.hpgToast && window.hpgToast('Select at least one row.', 'warn'); return; }
+        var msg = action === 'delete' ? 'Delete '+ids.length+' host(s)? This cannot be undone.' : action+' '+ids.length+' host(s)?';
+        var go = function(){
+          document.getElementById('hosts-bulk-action').value = action;
+          var box = document.getElementById('hosts-bulk-ids');
+          box.innerHTML = '';
+          ids.forEach(function(v){
+            var i = document.createElement('input');
+            i.type = 'hidden'; i.name = 'ids'; i.value = v;
+            box.appendChild(i);
+          });
+          // Append tag value as hidden input when action is set_tag.
+          if (action === 'set_tag' && tagInput) {
+            var t = document.createElement('input');
+            t.type = 'hidden'; t.name = 'tag'; t.value = tagInput.value;
+            box.appendChild(t);
+          }
+          // Append node_id when action is move_node.
+          if (action === 'move_node' && nodeSelect) {
+            var n = document.createElement('input');
+            n.type = 'hidden'; n.name = 'node_id'; n.value = nodeSelect.value;
+            box.appendChild(n);
+          }
+          document.getElementById('hosts-bulk-form').submit();
+        };
+        if (window.hpgConfirm) {
+          window.hpgConfirm(msg).then(function(ok){ if (ok) go(); });
+        } else if (confirm(msg)) {
+          go();
+        }
+      });
+    }
+
+    /* Row-action kebab open/close is handled globally by rowactions.js. */
+
+    // host group inline edit
+    document.querySelectorAll('.hg-edit-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var el = document.getElementById('hg-edit-' + btn.dataset.id);
+        if (el) el.classList.toggle('hidden');
+      });
+    });
+    document.querySelectorAll('.hg-cancel-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var el = document.getElementById('hg-edit-' + btn.dataset.id);
+        if (el) el.classList.add('hidden');
+      });
+    });
+  })();
+  </script>
+</div>
+{{end}}
+
+{{/* One host. Expects dict Row (hostRow), CSRF, Flat; $ is that dict. */}}
+{{define "host_row"}}{{with .Row}}
         <tr id="host-row-{{.RouteID}}" class="hpg-row transition-colors cursor-pointer">
           <td class="pl-5 pr-2 py-4 align-top"><input type="checkbox" name="ids" value="{{.RouteID}}" class="rounded cursor-pointer"></td>
 
@@ -193,8 +484,8 @@
               {{/* line 3: tag + group pills */}}
               {{if or .Tag .GroupName}}
               <div class="flex items-center gap-1 flex-wrap">
-                {{if .Tag}}<a href="/admin/hosts?tag={{.Tag}}" class="r-pill r-pill-neutral hover:underline cursor-pointer">{{.Tag}}</a>{{end}}
-                {{if .GroupName}}<a href="/admin/hosts?group_id={{.GroupID.Int64}}" class="inline-flex items-center gap-1 r-pill r-pill-neutral hover:underline cursor-pointer transition-colors"><span class="inline-block w-2 h-2 rounded-full flex-shrink-0" style="background:{{.GroupColor}}"></span>{{.GroupName}}</a>{{end}}
+                {{if .Tag}}<a href="/admin/hosts?tag={{.Tag}}{{if $.Flat}}&amp;view=flat{{end}}" class="r-pill r-pill-neutral hover:underline cursor-pointer">{{.Tag}}</a>{{end}}
+                {{if .GroupName}}<a href="/admin/hosts?group_id={{.GroupID.Int64}}{{if $.Flat}}&amp;view=flat{{end}}" class="inline-flex items-center gap-1 r-pill r-pill-neutral hover:underline cursor-pointer transition-colors"><span class="inline-block w-2 h-2 rounded-full flex-shrink-0" style="background:{{.GroupColor}}"></span>{{.GroupName}}</a>{{end}}
               </div>
               {{end}}
             </div>
@@ -338,165 +629,11 @@
             </div>
           </td>
         </tr>
-        {{else}}
-        <!-- centered empty state with icon and primary CTA -->
-        <tr><td colspan="6" class="px-4 py-16 text-center">
-          <div class="flex flex-col items-center gap-3">
-            <div class="icon-chip" style="width:48px;height:48px;background:rgb(var(--accent-weak))">
-              <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:rgb(var(--accent))" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
-            </div>
-            <p class="t-body font-medium">No hosts found</p>
-            <p class="t-caption max-w-xs">Add your first host to start routing traffic through Caddy.</p>
-            <a href="/admin/hosts/new" class="r-btn-primary mt-1 inline-flex items-center gap-1.5">
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              Add first host
-            </a>
-          </div>
-        </td></tr>
-        {{end}}
-      </tbody>
-    </table></div>
-    {{if .Hosts}}
-    <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style="border-top:1px solid rgb(var(--border));color:rgb(var(--muted))">
-      <span>Showing page {{.Page}} of {{.TotalPages}} · {{.Total}} host{{if ne .Total 1}}s{{end}} total</span>
-      <div class="flex items-center gap-1.5">
-        {{if .HasPrev}}<a href="/admin/hosts?page={{.PrevPage}}{{.FilterQS}}" class="r-btn-ghost px-3 py-1.5 text-xs">&#8249; Prev</a>
-        {{else}}<span class="r-btn-ghost px-3 py-1.5 text-xs opacity-40 cursor-not-allowed">&#8249; Prev</span>{{end}}
-        {{if .HasNext}}<a href="/admin/hosts?page={{.NextPage}}{{.FilterQS}}" class="r-btn-ghost px-3 py-1.5 text-xs">Next &#8250;</a>
-        {{else}}<span class="r-btn-ghost px-3 py-1.5 text-xs opacity-40 cursor-not-allowed">Next &#8250;</span>{{end}}
-      </div>
-    </div>
-    {{end}}
-  </section>
+{{end}}{{end}}
 
-  <!-- Host groups management panel -->
-  <details class="r-card group">
-    <summary class="flex items-center justify-between cursor-pointer select-none px-5 py-4 -mx-5 -mt-4 -mb-0 rounded-xl">
-      <div>
-        <p class="t-eyebrow">Organisation</p>
-        <h3 class="t-h3">Host groups <span class="icon-chip ml-2 text-xs" style="width:22px;height:22px;font-size:11px;background:rgb(var(--surface-2))">{{len .Groups}}</span></h3>
-      </div>
-      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="transition-transform group-open:rotate-180" style="color:rgb(var(--muted))" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-    </summary>
-    <div class="mt-4 space-y-4">
-      <!-- Create new group -->
-      <form method="POST" action="/admin/hosts/groups" class="flex flex-wrap gap-3 items-end text-sm">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <div class="flex-1 min-w-[160px]">
-          <label class="t-eyebrow mb-1 block">New group name</label>
-          <input name="name" required maxlength="128" placeholder="e.g. Production" class="r-input w-full">
-        </div>
-        <div>
-          <label class="t-eyebrow mb-1 block">Color</label>
-          <input type="color" name="color" value="#6366f1"
-            class="w-10 h-9 rounded-lg cursor-pointer" style="border:1px solid rgb(var(--border));background:transparent">
-        </div>
-        <button type="submit" class="r-btn-primary text-sm cursor-pointer">Add group</button>
-      </form>
-      <!-- Existing groups list -->
-      {{if .Groups}}
-      <div class="rounded-xl overflow-hidden" style="border:1px solid rgb(var(--border))">
-        {{range .Groups}}
-        <div class="flex items-center gap-3 px-4 py-2.5" style="background:rgb(var(--surface));border-bottom:1px solid rgb(var(--border))">
-          <span class="inline-block w-3 h-3 rounded-full flex-shrink-0" style="background:{{.Color}}"></span>
-          <span class="flex-1 t-body">{{.Name}}</span>
-          <a href="/admin/hosts?group_id={{.ID}}" class="text-xs hover:underline cursor-pointer" style="color:rgb(var(--accent))">filter</a>
-          <button type="button" class="hg-edit-btn text-xs cursor-pointer" style="color:rgb(var(--muted))" data-id="{{.ID}}" data-name="{{.Name}}" data-color="{{.Color}}">edit</button>
-          <form method="POST" action="/admin/hosts/groups/{{.ID}}/delete" class="inline" data-confirm="Delete group {{.Name}}? Routes will be ungrouped.">
-            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <button type="submit" class="text-xs cursor-pointer" style="color:rgb(var(--danger,220 38 38))">delete</button>
-          </form>
-        </div>
-        <!-- Inline edit row -->
-        <div id="hg-edit-{{.ID}}" class="hidden px-4 py-3" style="background:rgb(var(--surface-2))">
-          <form method="POST" action="/admin/hosts/groups/{{.ID}}/update" class="flex flex-wrap gap-3 items-end text-sm">
-            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <div class="flex-1 min-w-[160px]">
-              <input name="name" required maxlength="128" value="{{.Name}}" class="r-input w-full">
-            </div>
-            <div>
-              <input type="color" name="color" value="{{.Color}}"
-                class="w-10 h-9 rounded-lg cursor-pointer" style="border:1px solid rgb(var(--border));background:transparent">
-            </div>
-            <button type="submit" class="r-btn-primary text-sm cursor-pointer">Save</button>
-            <button type="button" class="hg-cancel-btn r-btn-secondary text-sm cursor-pointer" data-id="{{.ID}}">Cancel</button>
-          </form>
-        </div>
-        {{end}}
-      </div>
-      {{else}}
-      <p class="t-caption">No groups yet.</p>
-      {{end}}
-    </div>
-  </details>
-
-  <script nonce="{{.CSPNonce}}">
-  (function(){
-    /* -- Bulk action --------------------------------------------------- */
-    var sel = document.getElementById('hosts-bulk-select');
-    var tagInput = document.getElementById('hosts-bulk-tag');
-    var nodeSelect = document.getElementById('hosts-bulk-node');
-    // Show tag/node inputs based on selected action.
-    if (sel) {
-      sel.addEventListener('change', function() {
-        if (tagInput) tagInput.classList.toggle('hidden', sel.value !== 'set_tag');
-        if (nodeSelect) nodeSelect.classList.toggle('hidden', sel.value !== 'move_node');
-      });
-    }
-    var btn = document.getElementById('hosts-bulk-apply');
-    if (btn) {
-      btn.addEventListener('click', function(){
-        var action = sel.value;
-        var ids = Array.from(document.querySelectorAll('tbody input[type="checkbox"][name="ids"]:checked')).map(function(c){ return c.value; });
-        if (ids.length === 0) { window.hpgToast && window.hpgToast('Select at least one row.', 'warn'); return; }
-        var msg = action === 'delete' ? 'Delete '+ids.length+' host(s)? This cannot be undone.' : action+' '+ids.length+' host(s)?';
-        var go = function(){
-          document.getElementById('hosts-bulk-action').value = action;
-          var box = document.getElementById('hosts-bulk-ids');
-          box.innerHTML = '';
-          ids.forEach(function(v){
-            var i = document.createElement('input');
-            i.type = 'hidden'; i.name = 'ids'; i.value = v;
-            box.appendChild(i);
-          });
-          // Append tag value as hidden input when action is set_tag.
-          if (action === 'set_tag' && tagInput) {
-            var t = document.createElement('input');
-            t.type = 'hidden'; t.name = 'tag'; t.value = tagInput.value;
-            box.appendChild(t);
-          }
-          // Append node_id when action is move_node.
-          if (action === 'move_node' && nodeSelect) {
-            var n = document.createElement('input');
-            n.type = 'hidden'; n.name = 'node_id'; n.value = nodeSelect.value;
-            box.appendChild(n);
-          }
-          document.getElementById('hosts-bulk-form').submit();
-        };
-        if (window.hpgConfirm) {
-          window.hpgConfirm(msg).then(function(ok){ if (ok) go(); });
-        } else if (confirm(msg)) {
-          go();
-        }
-      });
-    }
-
-    /* Row-action kebab open/close is handled globally by rowactions.js. */
-
-    // host group inline edit
-    document.querySelectorAll('.hg-edit-btn').forEach(function(btn) {
-      btn.addEventListener('click', function() {
-        var el = document.getElementById('hg-edit-' + btn.dataset.id);
-        if (el) el.classList.toggle('hidden');
-      });
-    });
-    document.querySelectorAll('.hg-cancel-btn').forEach(function(btn) {
-      btn.addEventListener('click', function() {
-        var el = document.getElementById('hg-edit-' + btn.dataset.id);
-        if (el) el.classList.add('hidden');
-      });
-    });
-  })();
-  </script>
-</div>
+{{define "host_zone_pills"}}
+<span class="r-pill r-pill-neutral">{{T .Lang "hosts.zone_hosts"}} {{.Zone.Total}}</span>
+{{if .Zone.Active}}<span class="r-pill r-pill-success">{{T .Lang "hosts.zone_active"}} {{.Zone.Active}}</span>{{end}}
+{{if .Zone.Failed}}<span class="r-pill r-pill-danger">{{T .Lang "hosts.zone_failed"}} {{.Zone.Failed}}</span>{{end}}
+{{if .Zone.Pending}}<span class="r-pill r-pill-warning">{{T .Lang "hosts.zone_pending"}} {{.Zone.Pending}}</span>{{end}}
 {{end}}

@@ -84,6 +84,10 @@ func (h *AdminHandlers) HostsNew(w http.ResponseWriter, r *http.Request) {
 		baseAdminData: h.base(r, "Add host"),
 		Form:          hostsNewForm{SSL: true, WebSocket: true, Kind: "proxy", RedirectCode: "308", UpstreamScheme: "http"},
 	}
+	// Opened from a domain on the hosts list: only the subdomain is left to type.
+	if zone := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("zone"))); routes.ValidDomain(zone) {
+		d.Form.Domain = "." + zone
+	}
 	d.NodeGroups = h.loadNodeGroupOptions(r.Context())
 	db := h.DB()
 	if db != nil {
