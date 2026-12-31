@@ -46,7 +46,7 @@ var catalog = map[string]map[string]string{
 		"chat.thread_full":     "Conversation full. Start a new conversation.",
 		"chat.too_long":        "Messages are limited to 16 KiB.",
 		"nav.plans":            "Plans",
-		"streams.web_ports":    "80/443: only RDP (TCP), or UDP with match mode Any.",
+		"streams.web_ports":    "80/443: only RDP (TCP), or UDP with match mode Any (super admin only).",
 		"streams.wg_hint":      "WireGuard: UDP on 443 or 80. Use a DNS-only (grey cloud) record and set PersistentKeepalive = 25. One server per port.",
 		"streams.reserved":     "Ports 80 and 443 belong to HTTP/HTTPS: only RDP (TCP) or a plain UDP stream can use them; 2019 is reserved for admin.",
 		"nav.nodes":            "Caddy nodes",
@@ -81,7 +81,7 @@ var catalog = map[string]map[string]string{
 		"common.confirm":       "Confirm",
 	},
 	LangPL: {
-		"streams.web_ports":    "80/443: tylko RDP (TCP) albo UDP w trybie dopasowania Any.",
+		"streams.web_ports":    "80/443: tylko RDP (TCP) albo UDP w trybie dopasowania Any (tylko super admin).",
 		"streams.wg_hint":      "WireGuard: UDP na 443 lub 80. Użyj rekordu DNS-only (szara chmurka) i ustaw PersistentKeepalive = 25. Jeden serwer na port.",
 		"streams.reserved":     "Porty 80 i 443 należą do HTTP/HTTPS: może z nich korzystać tylko RDP (TCP) albo zwykły strumień UDP; 2019 jest zarezerwowany dla admina.",
 		"nav.dashboard":        "Pulpit",

@@ -388,6 +388,7 @@ it, see Section 12):
 ```
 - "10.66.0.3:2019:2019"   # WG IP only - never public
 - "80:80"
+- "80:80/udp"
 - "443:443"
 - "443:443/udp"
 ```
@@ -484,6 +485,7 @@ and let the node-agent front it (Section 12):
 ports:
   - "127.0.0.1:2019:2019"   # node-agent proxies it, authenticated, on :2021
   - "80:80"
+  - "80:80/udp"
   - "443:443"
   - "443:443/udp"
 ```
