@@ -84,6 +84,13 @@ func (s *Service) Import(ctx context.Context, in ImportInput) (int64, error) {
 		return 0, err
 	}
 
+	// An expired cert would be served as is: a loaded cert is never renewed.
+	if time.Now().After(leaf.NotAfter) {
+		return 0, fmt.Errorf("certificate expired on %s", leaf.NotAfter.UTC().Format("2006-01-02"))
+	}
+	// Only certificate blocks are stored in the clear.
+	in.CertPEM = certificatesOnly(in.CertPEM)
+
 	// Validate chain if provided (non-fatal warning becomes an error only if unparseable).
 	if in.ChainPEM != "" {
 		if err := validateChainPEM(in.ChainPEM); err != nil {
@@ -110,6 +117,9 @@ func (s *Service) Import(ctx context.Context, in ImportInput) (int64, error) {
 	var routeID any
 	if in.RouteID.Valid {
 		routeID = in.RouteID.Int64
+		if err := checkCoversRoute(ctx, db, leaf, in.RouteID.Int64, in.RouteBinding); err != nil {
+			return 0, err
+		}
 	}
 
 	res, err := db.ExecContext(ctx,
@@ -193,6 +203,40 @@ func parseCertAndKey(certPEM, keyPEM string) (*x509.Certificate, error) {
 		return nil, fmt.Errorf("parse leaf cert: %w", err)
 	}
 	return leaf, nil
+}
+
+// certificatesOnly drops everything but CERTIFICATE blocks, so a combined
+// cert+key paste cannot leave the key in a plaintext column.
+func certificatesOnly(in string) string {
+	var out []byte
+	rest := []byte(in)
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return string(out)
+		}
+		if block.Type == "CERTIFICATE" {
+			out = append(out, pem.EncodeToMemory(block)...)
+		}
+	}
+}
+
+// checkCoversRoute rejects a cert for none of the route's names: linking one
+// stops certificate probing for the route, which would hide the mistake.
+func checkCoversRoute(ctx context.Context, db *sql.DB, leaf *x509.Certificate, routeID int64, binding string) error {
+	var domain, aliases string
+	if err := db.QueryRowContext(ctx,
+		"SELECT domain, COALESCE(aliases,'') FROM routes WHERE id = ? AND route_binding = ?",
+		routeID, binding).Scan(&domain, &aliases); err != nil {
+		return fmt.Errorf("linked route: %w", err)
+	}
+	for _, name := range append(strings.Split(aliases, ","), domain) {
+		if name = strings.TrimSpace(name); name != "" && leaf.VerifyHostname(name) == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("certificate does not cover %s", domain)
 }
 
 // validateChainPEM ensures every PEM block in the chain is a valid certificate.

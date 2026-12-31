@@ -1,6 +1,7 @@
 package manualcerts
 
 import (
+	"strings"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -82,6 +83,11 @@ func TestImportRouteBindingMySQL(t *testing.T) {
 	}
 	if _, err := svc.Import(t.Context(), in); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("stale binding: %v", err)
+	}
+	other, otherKey := genSelfSigned(t, "other.example", []string{"other.example"}, nil)
+	wrong := ImportInput{CertPEM: other, KeyPEM: otherKey, RouteID: sql.NullInt64{Int64: 1, Valid: true}, RouteBinding: "replacement"}
+	if _, err := svc.Import(t.Context(), wrong); err == nil || !strings.Contains(err.Error(), "does not cover") {
+		t.Fatalf("wrong-name cert: %v", err)
 	}
 	in.RouteID = sql.NullInt64{}
 	if _, err := svc.Import(t.Context(), in); err != nil {
@@ -182,5 +188,12 @@ func TestValidateChainPEM_Empty(t *testing.T) {
 func TestValidateChainPEM_Garbage(t *testing.T) {
 	if err := validateChainPEM("-----BEGIN GARBAGE-----\ndGVzdA==\n-----END GARBAGE-----"); err == nil {
 		t.Fatal("expected error for wrong PEM block type")
+	}
+}
+
+func TestCertificatesOnlyDropsKeyBlocks(t *testing.T) {
+	cert, key := genSelfSigned(t, "test.example", []string{"test.example"}, nil)
+	if got := certificatesOnly(key + cert + key); got != cert {
+		t.Fatalf("stored PEM keeps non-certificate blocks: %d bytes, want %d", len(got), len(cert))
 	}
 }

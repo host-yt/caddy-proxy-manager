@@ -34,6 +34,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- Manual certificate import refuses expired certificates and ones that do not
+  cover the linked host, and stores certificate blocks only.
+
 - The tunnel installer is not served when `APP_URL` holds characters a shell
   would interpret.
 - Without `INSTALL_TOKEN`, continuing past the **install wizard** welcome page
