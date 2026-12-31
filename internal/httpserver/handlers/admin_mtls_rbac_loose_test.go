@@ -20,6 +20,11 @@ func TestMTLSPathRolesFailClosed(t *testing.T) {
 			t.Errorf("%s: roles %v lack %q", tc.path, got, tc.want)
 		}
 	}
+	// A wildcard without a slash must not outrank a longer prefix.
+	mixed := []pathRule{{"/a*", "r1"}, {"/a/b/*", "r2"}}
+	if got := mostSpecificRoles("/A/B/x", mixed); !slices.Contains(got, "r2") {
+		t.Errorf("roles %v lack r2", got)
+	}
 	for _, bad := range []string{"admin/*", "/a/*/b", ""} {
 		if validMTLSPathPattern(bad) {
 			t.Errorf("accepted %q", bad)

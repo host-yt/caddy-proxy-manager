@@ -236,7 +236,7 @@ func bestRoles(p string, rules []pathRule, matches func(path, pattern string) bo
 			continue
 		}
 		score := len(rule.Pattern)
-		if !strings.HasSuffix(rule.Pattern, "/*") {
+		if !strings.HasSuffix(rule.Pattern, "*") {
 			score += 1 << 20 // exact match outranks any prefix
 		}
 		switch {
