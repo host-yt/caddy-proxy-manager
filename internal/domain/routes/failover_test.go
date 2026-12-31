@@ -232,6 +232,83 @@ func TestHealthProbeResyncsAnEmptyNodeOnFirstSight(t *testing.T) {
 	}
 }
 
+func TestHealthProbeResyncsAStreamOnlyNode(t *testing.T) {
+	for name, running := range map[string]string{
+		"first sight":        `{}`,
+		"dedicated listener": `{"apps":{"layer4":{"servers":{"udp_15000":{}}}}}`,
+		"shared listener":    `{"apps":{"http":{"servers":{"srv0":{"listener_wrappers":[{"wrapper":"layer4"}]}}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newPushTestDB(t)
+			node := seedCapacityFixture(t, db, 2)
+			var live atomic.Value
+			live.Store(running)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, live.Load().(string))
+			}))
+			t.Cleanup(srv.Close)
+			if _, err := db.Exec("UPDATE caddy_nodes SET api_url = ?", srv.URL); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO stream_routes (service_id, caddy_node_id, protocol, listen_port, upstream_port)
+				VALUES (1, ?, 'udp', 15000, 10001)`, node); err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx(), Layer4ModuleAvailable: true}
+			svc.HealthProbe(t.Context())
+			if running != `{}` {
+				if _, pending := readPending(t, db, node); pending {
+					t.Fatal("push queued while the stream config was present")
+				}
+				live.Store(`{}`)
+				svc.HealthProbe(t.Context())
+			}
+			if _, pending := readPending(t, db, node); !pending {
+				t.Fatal("no resync queued for the missing stream config")
+			}
+		})
+	}
+}
+
+func TestAutoFailoverMovesStreamsWithoutHTTPRoutes(t *testing.T) {
+	db := newPushTestDB(t)
+	source := seedCapacityFixture(t, db, 2)
+	srv, loads := countingNode(t, http.StatusOK)
+	for _, q := range []string{
+		"UPDATE node_groups SET mode = 'failover'",
+		"UPDATE caddy_nodes SET health_status = 'down', last_seen_at = datetime('now', '-1 hour')",
+		`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, health_status, priority, approved_at, modules_probed_at, has_l4)
+		 VALUES (2, 'stock', 'http://127.0.0.1:2', 1, 'healthy', 20, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0),
+		        (3, 'occupied', 'http://127.0.0.1:3', 1, 'healthy', 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)`,
+		`INSERT INTO stream_routes (id, service_id, caddy_node_id, protocol, listen_port, upstream_port, status)
+		 VALUES (1, 1, 1, 'both', 15000, 10001, 'active'),
+		        (2, 1, 1, 'tcp', 15001, 10001, 'disabled'),
+		        (3, 1, 3, 'udp', 15000, 10001, 'active')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO caddy_nodes (id, name, api_url, node_group_id, health_status, approved_at)
+		VALUES (4, 'available', ?, 1, 'healthy', CURRENT_TIMESTAMP)`, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), AutoFailoverEnabled: true, Layer4ModuleAvailable: true}
+	svc.AutoFailover(t.Context())
+	for id, want := range map[int64]int64{1: 4, 2: source, 3: 3} {
+		var got int64
+		if err := db.QueryRow("SELECT caddy_node_id FROM stream_routes WHERE id = ?", id).Scan(&got); err != nil || got != want {
+			t.Errorf("stream %d on node %d, want %d (err %v)", id, got, want, err)
+		}
+	}
+	if loads.Load() != 1 {
+		t.Errorf("destination loads = %d, want 1", loads.Load())
+	}
+	if _, pending := readPending(t, db, source); !pending {
+		t.Error("source cleanup push was not queued")
+	}
+}
+
 func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {
 	db := newPushTestDB(t)
 	healthy := seedCapacityFixture(t, db, 10)

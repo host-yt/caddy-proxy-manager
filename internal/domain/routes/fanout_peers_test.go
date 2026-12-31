@@ -95,6 +95,20 @@ func TestSchedulePushAllAndClient_IncludeFanoutPeers(t *testing.T) {
 	}
 }
 
+func TestSchedulePushAllNodesIncludesStreamOnlyNode(t *testing.T) {
+	db := newPushTestDB(t)
+	node := seedCapacityFixture(t, db, 2)
+	if _, err := db.Exec(`INSERT INTO stream_routes (service_id, caddy_node_id, protocol, listen_port, upstream_port)
+		VALUES (1, ?, 'tcp', 15000, 10001)`, node); err != nil {
+		t.Fatal(err)
+	}
+	svc := quietService(db)
+	svc.SchedulePushAllNodes(t.Context())
+	if svc.currentGen(node) != 1 {
+		t.Fatalf("stream-only node %d was not scheduled", node)
+	}
+}
+
 // Anti-squat eviction must release the slot on fan-out peers too, or repeated
 // evictions inflate their current_routes until placement sees them as full.
 func TestEvictUnverifiedRoute_ReleasesFanoutSlots(t *testing.T) {

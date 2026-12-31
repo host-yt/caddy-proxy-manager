@@ -249,6 +249,11 @@ startup and check SQLite integrations for 64-bit service IDs.
 - Sign-in, password reset and verification messages follow the chosen language.
 - UDP streams now reach their upstream over UDP. The generated node config
   did not name the network, so the proxy dialed the upstream over TCP.
+- Automatic failover moves eligible TCP and UDP streams to healthy peers in
+  their failover group. Recovery and fleet-wide refreshes include nodes that
+  serve only streams.
+- Certificate probes check the primary and assigned peers of each route,
+  with independent results and retry schedules for each node.
 - Automatic failover in an `active_active` node group no longer drops the down
   node from the route: it gets the route back as soon as it returns.
 - A backend that stops answering in a pool of two or more is now skipped and

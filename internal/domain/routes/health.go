@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,12 +25,43 @@ import (
 // rest. Designed to be called every ~30s from a background ticker.
 const healthProbeWorkers = 8
 
+type nodeWorkloads struct {
+	http, streams bool
+}
+
+func liveStreamConfig(live []byte) bool {
+	if !bytes.Contains(live, []byte(`"layer4"`)) {
+		return false
+	}
+	var cfg map[string]any
+	if json.Unmarshal(live, &cfg) != nil {
+		return false
+	}
+	raw, _ := lookupConfigPath(cfg, "apps/layer4/servers")
+	if servers, _ := raw.(map[string]any); len(servers) > 0 {
+		return true
+	}
+	raw, _ = lookupConfigPath(cfg, "apps/http/servers/srv0/listener_wrappers")
+	wrappers, _ := raw.([]any)
+	for _, raw := range wrappers {
+		if wrapper, _ := raw.(map[string]any); wrapper["wrapper"] == "layer4" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) HealthProbe(ctx context.Context) {
 	if s.DB == nil {
 		return
 	}
-	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id, api_url, current_routes FROM caddy_nodes WHERE "+store.NodeLive(""))
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT n.id, n.api_url, n.current_routes > 0,
+		       CASE WHEN n.modules_probed_at IS NOT NULL THEN n.has_l4 ELSE ? END
+		       AND EXISTS (SELECT 1 FROM stream_routes sr JOIN services sv ON sv.id = sr.service_id
+		                   WHERE sr.caddy_node_id = n.id AND sr.status = 'active'
+		                     AND sr.quarantined_at IS NULL AND sv.status = 'active')
+		  FROM caddy_nodes n WHERE `+store.NodeLive("n"), s.Layer4ModuleAvailable)
 	if err != nil {
 		s.Logger.Warn("health: list nodes", "err", err)
 		return
@@ -37,12 +69,12 @@ func (s *Service) HealthProbe(ctx context.Context) {
 	type nodeProbe struct {
 		id     int64
 		apiURL string
-		routes int
+		want   nodeWorkloads
 	}
 	var probes []nodeProbe
 	for rows.Next() {
 		var p nodeProbe
-		if err := rows.Scan(&p.id, &p.apiURL, &p.routes); err == nil {
+		if err := rows.Scan(&p.id, &p.apiURL, &p.want.http, &p.want.streams); err == nil {
 			probes = append(probes, p)
 		}
 	}
@@ -97,14 +129,16 @@ func (s *Service) HealthProbe(ctx context.Context) {
 			}
 
 			// A restart shorter than the probe interval never looks "down":
-			// detect it by the panel routes vanishing from the config.
+			// detect it by HTTP routes or streams vanishing from the config.
 			lost := false
 			if probeErr == nil {
-				has := bytes.Contains(live, []byte(`"@id"`))
-				had, seen := s.hadRoutes.Swap(p.id, has)
+				has := nodeWorkloads{http: bytes.Contains(live, []byte(`"@id"`)), streams: liveStreamConfig(live)}
+				previous, seen := s.hadRoutes.Swap(p.id, has)
+				had, _ := previous.(nodeWorkloads)
 				// A new leader has no history: an empty node that should
 				// hold routes counts as lost too.
-				lost = !has && (had == true || (!seen && p.routes > 0))
+				lost = (!has.http && (had.http || (!seen && p.want.http))) ||
+					(!has.streams && (had.streams || (!seen && p.want.streams)))
 				if lost {
 					// Durable, so a failed push is retried.
 					if err := s.markPushPending(ctx, s.DB, p.id); err != nil {
@@ -362,6 +396,9 @@ func (s *Service) markHealth(id int64, status string) {
 // routes need explicit operator intervention (HA tunnel mode or
 // re-issue tunnel on a new node).
 //
+// Active streams in failover groups move to Layer 4-capable peers with
+// an available listener when their upstreams can move between nodes.
+//
 // Obeys the failover switch (failover.auto_enabled, else
 // ENABLE_AUTO_FAILOVER): with it off, routes stay put on a down node.
 //
@@ -419,11 +456,6 @@ func (s *Service) AutoFailover(ctx context.Context) {
 	if count < failoverBatch {
 		lastID = 0
 	}
-	if len(cands) == 0 {
-		s.failoverCursor.Store(lastID)
-		return
-	}
-
 	ids := make([]int64, 0, len(cands))
 	for _, c := range cands {
 		if !c.viaPeerID.Valid {
@@ -485,6 +517,7 @@ func (s *Service) AutoFailover(ctx context.Context) {
 	}
 
 	s.failoverCursor.Store(lastID)
+	s.autoFailoverStreams(ctx, movedByDest)
 
 	// One push per destination node, not per route - saves N-1 /load calls.
 	// Only nodes with committed moves are pushed; counters were settled in

@@ -1,5 +1,5 @@
 // Certificate observation: the panel learns what certificate a route actually
-// serves by completing a TLS handshake against the route's node with
+// serves by completing a TLS handshake against each serving node with
 // SNI=domain. route.status=active only means the config push succeeded; with
 // on-demand TLS the certificate is obtained at the first handshake, so this
 // probe both triggers issuance and records its outcome in route_certs.
@@ -245,16 +245,11 @@ func certProbeAddr(apiURL, wgIP, publicIP, publicHost string) string {
 // so tests can point the probe at an httptest server.
 var certProbePort = "443"
 
-// ProbeCerts handshakes with every SSL route that is due and records the
+// ProbeCerts handshakes with every SSL route/node pair that is due and records the
 // served certificate in route_certs. Leader-only ticker; bounded concurrency.
 // Only admin-approved nodes are probed. Routes with an attached manual
 // certificate are skipped - the API reports the manual_certs row for them.
-// A row recorded for another domain or node (domain edit, node move) does
-// not join, so the route is due at once and starts from scratch.
-//
-// ponytail: probes only the route's primary node (caddy_node_id); fan-out
-// peers obtain their own certs and are not observed. Probe each
-// route_node_assignments node if per-peer cert state is ever needed.
+// A new serving node or a changed domain is due at once and starts from scratch.
 func (s *Service) ProbeCerts(ctx context.Context) {
 	if s.DB == nil {
 		return
@@ -364,11 +359,11 @@ func (s *Service) probeAndStore(ctx context.Context, t certProbeTarget) certObse
 		`INSERT INTO route_certs (route_id, domain, node_id, status, fingerprint, not_after, reason, last_error,
 		                          fail_count, pending_since, checked_at, next_check_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) `+
-			store.Upsert("route_id", "domain", "node_id", "status", "fingerprint", "not_after", "reason",
+			store.Upsert("route_id, node_id", "domain", "status", "fingerprint", "not_after", "reason",
 				"last_error", "fail_count", "pending_since", "checked_at", "next_check_at"),
 		t.id, t.domain, t.nodeID, status, fp, na, reason, lastErr,
 		failCount, psArg, now, certNextCheck(status, failCount, now)); err != nil {
-		s.Logger.Warn("certprobe: store", "route_id", t.id, "err", err)
+		s.Logger.Warn("certprobe: store", "route_id", t.id, "node_id", t.nodeID, "err", err)
 	}
 	return obs
 }
@@ -383,7 +378,7 @@ type certProbeTarget struct {
 	failCount              int
 }
 
-// certProbeTargets lists routes due for a probe. issued=true: routes whose
+// certProbeTargets lists route/node pairs due for a probe. issued=true: pairs whose
 // current observation is "issued", oldest-due first. issued=false: all other
 // due routes (no observation, not issued, or a stale row), fewest consecutive
 // misses first, then newest route: a route just created or never checked is
@@ -392,19 +387,25 @@ type certProbeTarget struct {
 // own LIMIT, so neither crowds out the other.
 func (s *Service) certProbeTargets(ctx context.Context, issued bool) []certProbeTarget {
 	now := time.Now().UTC()
-	cond, order := "c.status = 'issued'", "c.next_check_at ASC, r.id ASC"
+	cond, order := "c.status = 'issued'", "c.next_check_at ASC, r.id ASC, n.id ASC"
 	if !issued {
-		cond, order = "(c.route_id IS NULL OR c.status <> 'issued')", "COALESCE(c.fail_count,0) ASC, r.id DESC"
+		cond, order = "(c.route_id IS NULL OR c.status <> 'issued')", "COALESCE(c.fail_count,0) ASC, r.id DESC, (n.id <> r.caddy_node_id), n.id ASC"
 	}
 	// #nosec G202 -- cond/order are the constant fragments above; every value is bound.
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT r.id, r.domain, r.caddy_node_id, n.api_url, COALESCE(n.wg_ip,''), COALESCE(n.public_ip,''),
+		SELECT r.id, r.domain, n.id, n.api_url, COALESCE(n.wg_ip,''), COALESCE(n.public_ip,''),
 		       COALESCE(n.public_hostname,''), c.fingerprint, c.not_after, c.pending_since, COALESCE(c.fail_count,0)
 		  FROM routes r
-		  JOIN caddy_nodes n ON n.id = r.caddy_node_id
-		  LEFT JOIN route_certs c ON c.route_id = r.id AND c.domain = r.domain AND c.node_id = r.caddy_node_id
+		  JOIN (
+		      SELECT id AS route_id, caddy_node_id AS node_id FROM routes WHERE caddy_node_id IS NOT NULL
+		      UNION
+		      SELECT route_id, node_id FROM route_node_assignments
+		  ) serving ON serving.route_id = r.id
+		  JOIN caddy_nodes n ON n.id = serving.node_id
+		  LEFT JOIN route_certs c ON c.route_id = r.id AND c.domain = r.domain AND c.node_id = n.id
 		 WHERE r.ssl_enabled = 1 AND r.domain_verified = 1
 		   AND r.status IN ('active','pending_ssl')
+		   AND (r.expires_at IS NULL OR r.expires_at > CURRENT_TIMESTAMP)
 		   AND n.is_enabled = 1 AND n.approved_at IS NOT NULL AND n.health_status <> 'down'
 		   AND NOT EXISTS (SELECT 1 FROM manual_certs m WHERE m.route_id = r.id)
 		   AND (c.route_id IS NULL OR c.next_check_at IS NULL OR c.next_check_at <= ?)
