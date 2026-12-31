@@ -2108,7 +2108,11 @@ func buildLoadBalancing(r Route) map[string]any {
 		policy = "round_robin"
 	}
 	if policy == "" {
-		return nil
+		if len(r.Upstreams) < 2 {
+			return nil
+		}
+		// Caddy's own default, named so a pool still gets try_duration.
+		policy = "random"
 	}
 	sel := map[string]any{"policy": policy}
 	switch policy {

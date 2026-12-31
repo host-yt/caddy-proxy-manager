@@ -195,8 +195,13 @@ func TestBuildRouteLoadBalancing(t *testing.T) {
 		t.Errorf("query policy must emit key\nfull: %s", s)
 	}
 
-	// No policy => no load_balancing key.
-	if s := mustJSON(base); strings.Contains(s, "load_balancing") {
+	// No policy => no load_balancing key, unless a pool needs retries.
+	if s := mustJSON(base); !strings.Contains(s, `"selection_policy":{"policy":"random"}`) {
+		t.Errorf("pool without a policy must still retry\nfull: %s", s)
+	}
+	single := base
+	single.Upstreams = base.Upstreams[:1]
+	if s := mustJSON(single); strings.Contains(s, "load_balancing") {
 		t.Errorf("no policy must omit load_balancing\nfull: %s", s)
 	}
 	// Configurable retry timing: whole-second value collapses to "Xs" form.

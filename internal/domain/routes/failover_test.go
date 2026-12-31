@@ -215,6 +215,23 @@ func TestHealthProbeFillsANewActiveActivePeer(t *testing.T) {
 	}
 }
 
+func TestHealthProbeResyncsAnEmptyNodeOnFirstSight(t *testing.T) {
+	db := newPushTestDB(t)
+	node := seedCapacityFixture(t, db, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := db.Exec("UPDATE caddy_nodes SET api_url=?, current_routes=1", srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, Logger: slog.Default(), BgCtx: cancelledCtx()}
+	svc.HealthProbe(t.Context())
+	if _, pending := readPending(t, db, node); !pending {
+		t.Fatal("no resync for an empty node that should hold routes")
+	}
+}
+
 func TestFailoverPlacementPrefersHealthyCapacity(t *testing.T) {
 	db := newPushTestDB(t)
 	healthy := seedCapacityFixture(t, db, 10)

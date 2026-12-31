@@ -29,7 +29,7 @@ func (s *Service) HealthProbe(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id, api_url FROM caddy_nodes WHERE "+store.NodeLive(""))
+		"SELECT id, api_url, current_routes FROM caddy_nodes WHERE "+store.NodeLive(""))
 	if err != nil {
 		s.Logger.Warn("health: list nodes", "err", err)
 		return
@@ -37,11 +37,12 @@ func (s *Service) HealthProbe(ctx context.Context) {
 	type nodeProbe struct {
 		id     int64
 		apiURL string
+		routes int
 	}
 	var probes []nodeProbe
 	for rows.Next() {
 		var p nodeProbe
-		if err := rows.Scan(&p.id, &p.apiURL); err == nil {
+		if err := rows.Scan(&p.id, &p.apiURL, &p.routes); err == nil {
 			probes = append(probes, p)
 		}
 	}
@@ -100,8 +101,10 @@ func (s *Service) HealthProbe(ctx context.Context) {
 			lost := false
 			if probeErr == nil {
 				has := bytes.Contains(live, []byte(`"@id"`))
-				had, _ := s.hadRoutes.Swap(p.id, has)
-				lost = had == true && !has
+				had, seen := s.hadRoutes.Swap(p.id, has)
+				// A new leader has no history: an empty node that should
+				// hold routes counts as lost too.
+				lost = !has && (had == true || (!seen && p.routes > 0))
 				if lost {
 					// Durable, so a failed push is retried.
 					if err := s.markPushPending(ctx, s.DB, p.id); err != nil {

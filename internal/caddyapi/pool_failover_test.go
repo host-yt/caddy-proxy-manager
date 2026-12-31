@@ -14,6 +14,9 @@ func TestPoolFailoverDefaults(t *testing.T) {
 		"pool skips a dead backend":       {Route{Upstreams: two}, "10s", false},
 		"operator settings win":           {Route{Upstreams: two, HealthPassive: true, HealthFailDurationSecs: 60}, "60s", true},
 	} {
+		if retries := buildLoadBalancing(tc.route) != nil; retries != (len(tc.route.Upstreams) > 1) {
+			t.Errorf("%s: retries=%v", name, retries)
+		}
 		passive, _ := buildHealthChecks(tc.route)["passive"].(map[string]any)
 		if passive["fail_duration"] != tc.failDur || (passive["unhealthy_status"] != nil) != tc.statuses {
 			t.Errorf("%s: passive=%v", name, passive)
