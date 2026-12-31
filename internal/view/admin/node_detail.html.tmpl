@@ -3,11 +3,11 @@
   <div class="r-page-head">
     <div>
       <h1 class="t-h1">{{.Node.Name}}</h1>
-      <p class="font-mono t-small">{{.Node.PublicHost}}{{if .Node.PublicIP}} · {{.Node.PublicIP}}{{end}} · group {{.Node.GroupName}}</p>
+      <p class="font-mono t-small">{{.Node.PublicHost}}{{if .Node.PublicIP}} · {{.Node.PublicIP}}{{end}} · {{T $.Lang "nodedet.group"}} {{.Node.GroupName}}</p>
     </div>
     <div class="r-page-actions">
       <a href="/admin/nodes" class="r-btn-ghost">{{T $.Lang "nodedet.all"}}</a>
-      <a href="/admin/nodes/{{.Node.ID}}/edit" class="r-btn-secondary">{{icon "edit"}}Edit</a>
+      <a href="/admin/nodes/{{.Node.ID}}/edit" class="r-btn-secondary">{{icon "edit"}}{{T $.Lang "nodedet.edit"}}</a>
       {{if .Node.Approved}}
       <form method="POST" action="/admin/nodes/{{.Node.ID}}/resync">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -21,9 +21,9 @@
     <div class="r-stat">
       <div class="r-stat-label">{{T $.Lang "nodedet.health"}}</div>
       <div class="r-stat-value">
-        {{if eq .Node.Health "healthy"}}<span style="color:rgb(var(--success))">{{T $.Lang "nodedet.healthy"}}</span>{{else if eq .Node.Health "unhealthy"}}<span style="color:rgb(var(--danger))">{{T $.Lang "nodedet.unhealthy"}}</span>{{else}}<span class="text-[rgb(var(--muted))]">{{.Node.Health}}</span>{{end}}
+        {{if eq .Node.Health "healthy"}}<span style="color:rgb(var(--success))">{{T $.Lang "nodedet.healthy"}}</span>{{else if eq .Node.Health "unhealthy"}}<span style="color:rgb(var(--danger))">{{T $.Lang "nodedet.unhealthy"}}</span>{{else if eq .Node.Health "down"}}<span style="color:rgb(var(--danger))">{{T $.Lang "nodedet.down"}}</span>{{else}}<span class="text-[rgb(var(--muted))]">{{state $.Lang .Node.Health}}</span>{{end}}
       </div>
-      <div class="r-stat-note">{{if .Node.LastSeen}}seen {{.Node.LastSeen}}{{else}}never seen{{end}}</div>
+      <div class="r-stat-note">{{if .Node.LastSeen}}{{T $.Lang "nodedet.seen"}} {{.Node.LastSeen}}{{else}}{{T $.Lang "nodedet.never_seen"}}{{end}}</div>
       <div class="r-stat-note">
         RTT:
         {{if .Node.LastRTTMs.Valid}}
@@ -34,7 +34,7 @@
     <div class="r-stat">
       <div class="r-stat-label">{{T $.Lang "nodedet.routes"}}</div>
       <div class="r-stat-value">{{.ActiveRoutes}} / {{.RouteCount}}</div>
-      <div class="r-stat-note">active / total · cap {{.Node.MaxRoutes}}</div>
+      <div class="r-stat-note">{{T $.Lang "nodedet.cap"}} {{.Node.MaxRoutes}}</div>
     </div>
     <div class="r-stat">
       <div class="r-stat-label">{{T $.Lang "nodedet.failed"}}</div>
@@ -56,7 +56,7 @@
       <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
         <div class="r-stat-label mb-1">{{T $.Lang "nodedet.mtu"}}</div>
         <div class="font-semibold tabular-nums">
-          {{if .Node.TunnelMTU.Valid}}{{.Node.TunnelMTU.Int32}}{{else}}<span class="text-[rgb(var(--muted))]">unknown</span>{{end}}
+          {{if .Node.TunnelMTU.Valid}}{{.Node.TunnelMTU.Int32}}{{else}}<span class="text-[rgb(var(--muted))]">{{T $.Lang "nodedet.unknown"}}</span>{{end}}
         </div>
       </div>
       <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
@@ -68,13 +68,13 @@
         <div class="font-semibold">
           {{if .Node.FwdIPForward.Valid}}
             {{if .Node.FwdIPForward.Bool}}<span style="color:rgb(var(--success))">{{T $.Lang "common.enabled"}}</span>{{else}}<span style="color:rgb(var(--danger))">{{T $.Lang "nodedet.disabled_upper"}}</span>{{end}}
-          {{else}}<span class="text-[rgb(var(--muted))]">unknown</span>{{end}}
+          {{else}}<span class="text-[rgb(var(--muted))]">{{T $.Lang "nodedet.unknown"}}</span>{{end}}
         </div>
       </div>
       <div class="rounded-xl p-3" style="background:rgb(var(--surface-2))">
         <div class="r-stat-label mb-1">{{T $.Lang "nodedet.firewall"}}</div>
         <div class="font-semibold">
-          {{if .Node.FwdFirewallBackend.Valid}}{{.Node.FwdFirewallBackend.String}}{{else}}<span class="text-[rgb(var(--muted))]">unknown</span>{{end}}
+          {{if .Node.FwdFirewallBackend.Valid}}{{.Node.FwdFirewallBackend.String}}{{else}}<span class="text-[rgb(var(--muted))]">{{T $.Lang "nodedet.unknown"}}</span>{{end}}
         </div>
       </div>
       {{if .Node.WstunnelHealthy.Valid}}
@@ -170,7 +170,7 @@
         <span style="color:rgb(var(--warning))">{{T $.Lang "nodedet.not_loaded"}}</span>
       {{end}}
       {{if .GeoIPMeta.FetchedAt}}
-        <span>fetched {{.GeoIPMeta.FetchedAt}}</span>
+        <span>{{T $.Lang "nodedet.fetched"}} {{.GeoIPMeta.FetchedAt}}</span>
         {{if .GeoIPMeta.SizeHuman}}<span>{{.GeoIPMeta.SizeHuman}}</span>{{end}}
         {{if .GeoIPMeta.SHA256Short}}<span class="font-mono">{{.GeoIPMeta.SHA256Short}}...</span>{{end}}
       {{else}}
@@ -183,13 +183,12 @@
         </span>
       {{end}}
       {{if .GeoIPMeta.LastAttempt}}
-        <span class="text-[rgb(var(--muted))]">last attempt {{.GeoIPMeta.LastAttempt}}</span>
+        <span class="text-[rgb(var(--muted))]">{{T $.Lang "nodedet.last_attempt"}} {{.GeoIPMeta.LastAttempt}}</span>
       {{end}}
     </div>
     {{end}}
     <div class="mt-3 t-caption" style="color:rgb(var(--muted))">
-      Caddy exposes no API to auto-detect modules. These reflect the fleet-wide
-      {{T $.Lang "nodedet.defaults_pre"}} <a href="/admin/nodes/{{.Node.ID}}/edit" class="underline">{{T $.Lang "nodedet.edit_caps"}}</a>.
+      {{T $.Lang "nodedet.caps_note"}} <a href="/admin/nodes/{{.Node.ID}}/edit" class="underline">{{T $.Lang "nodedet.edit_caps"}}</a>.
     </div>
   </section>
 

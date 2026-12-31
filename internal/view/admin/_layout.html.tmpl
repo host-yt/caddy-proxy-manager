@@ -61,7 +61,7 @@
 
 <div class="hpg-frame">
   <header class="hpg-topbar">
-    <div class="hpg-topbar-title">{{if .Data.BackURL}}<a href="{{.Data.BackURL}}" aria-label="{{T $lang "shell.back"}}">{{icon "chevron-left"}}</a>{{end}}<span class="truncate">{{.Data.Title}}</span></div>
+    <div class="hpg-topbar-title">{{if .Data.BackURL}}<a href="{{.Data.BackURL}}" aria-label="{{T $lang "shell.back"}}">{{icon "chevron-left"}}</a>{{end}}<span class="truncate">{{pageTitle .Data.Lang .Data.Title}}</span></div>
     <button type="button" class="hpg-topbar-search" id="cmd-palette-btn" data-palette-open>{{icon "search"}}<span>{{T .Data.Lang "shell.search"}}</span><kbd class="r-kbd">⌘K</kbd></button>
     <button type="button" class="r-btn-ghost r-btn-icon hpg-search-icon" data-palette-open aria-label="{{T .Data.Lang "shell.search"}}">{{icon "search"}}</button>
     {{if $full}}<a href="/admin#attention" class="r-btn-ghost r-btn-icon{{if or .Data.FailedHosts .Data.PendingNodes}} hpg-dot-badge{{end}}" title="{{T $lang "shell.attention"}}" aria-label="{{T $lang "shell.attention"}}">{{icon "bell"}}</a>{{end}}

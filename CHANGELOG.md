@@ -239,6 +239,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- With the panel set to Polish, page titles in the top bar, the dashboard
+  "needs attention" list and the node detail page are no longer partly English.
 - SMTP, AI and branding settings save completely or not at all. A failed write
   now reports an error.
 - Nginx Proxy Manager imports accept both `true`/`false` and `1`/`0` flags.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="{{.Data.CSRF}}">
-<title>{{.Data.Title}} - Hostyt Proxy</title>
+<title>{{pageTitle .Data.Lang .Data.Title}} - Hostyt Proxy</title>
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <link rel="stylesheet" href="/static/css/enhance.css">
@@ -58,7 +58,7 @@
   {{end}}
 
   <header class="hpg-topbar">
-    <div class="hpg-topbar-title"><span class="truncate">{{.Data.Title}}</span></div>
+    <div class="hpg-topbar-title"><span class="truncate">{{pageTitle .Data.Lang .Data.Title}}</span></div>
     <button type="button" class="hpg-topbar-search" id="cmd-palette-btn" data-palette-open>{{icon "search"}}<span>{{T .Data.Lang "shell.search"}}</span><kbd class="r-kbd">⌘K</kbd></button>
     <button type="button" class="r-btn-ghost r-btn-icon hpg-search-icon" data-palette-open aria-label="{{T .Data.Lang "shell.search"}}">{{icon "search"}}</button>
     <button type="button" data-theme-toggle class="r-btn-ghost r-btn-icon" title="{{T .Data.Lang "shell.theme"}}" aria-label="{{T .Data.Lang "shell.theme"}}"><span class="dark:hidden">{{icon "moon"}}</span><span class="hidden dark:block">{{icon "sun"}}</span></button>
