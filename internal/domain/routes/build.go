@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -247,6 +248,14 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 	// customised its own geo-block response. Loaded once per build.
 	geoDefault := s.loadGeoBlockDefault(ctx)
 	geoBrand := s.loadErrorBranding(ctx).Brand
+	// Edge callbacks (mTLS path rules) must use the address this node can reach.
+	var nodeAPIURL, nodeMeshIP string
+	if err := s.DB.QueryRowContext(ctx,
+		`SELECT api_url, COALESCE(wg_ip,'') FROM caddy_nodes WHERE id = ?`, nodeID,
+	).Scan(&nodeAPIURL, &nodeMeshIP); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, false, fmt.Errorf("node callback address: %w", err)
+	}
+	nodePanelURL := panelBaseURL(s.askURLFor(nodeAPIURL, nodeMeshIP))
 	// Operator's fail-open choice governs whether a route whose mTLS enforcement
 	// cannot be emitted is served open or denied. Loaded once per build.
 	mtlsFailOpen := s.loadMTLSFailOpen(ctx)
@@ -807,7 +816,7 @@ func (s *Service) buildRoutesWithPinStatus(ctx context.Context, nodeID int64) ([
 			// PQ-only is a TLS connection policy, so it is meaningless (and
 			// unreachable) without TLS on this host.
 			TLSPQOnly:    tlsPQOnly && sslEnabled,
-			PanelBaseURL: panelBaseURL(s.AskURL),
+			PanelBaseURL: nodePanelURL,
 		})
 		// Audit the quarantine: BuildRoute replaces the whole route with a 503,
 		// so without this the operator sees an outage with no stated cause.

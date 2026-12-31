@@ -502,7 +502,8 @@ func buildRoute(r Route) map[string]any {
 	// the domain resolves to a 503 error page instead of the naked upstream.
 	// PortalProtect without a dial target is the same condition even if the
 	// caller forgot to flag it - the gate cannot be built, so nothing serves.
-	if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig || (r.PortalProtect && r.PortalDial == "") || WAFUnenforceable(r) {
+	if r.MTLSDenyOnMisconfig || r.PortalDenyOnMisconfig || (r.PortalProtect && r.PortalDial == "") ||
+		(len(r.MTLSPathRules) > 0 && r.PanelBaseURL == "") || WAFUnenforceable(r) {
 		return map[string]any{
 			"@id":    "route_" + r.ID,
 			"match":  []any{match},
@@ -2339,6 +2340,9 @@ func buildPortalForwardAuth(r Route) []any {
 	// (2) forward_auth: 2xx continues to the backend; any non-2xx (401/302)
 	// is returned to the client so the browser follows the redirect to login.
 	hr := map[string]any{"match": map[string]any{"status_code": []int{2}}}
+	// The backend may trust these: only the verifier's answer can supply them.
+	identity, strip := ssoCopyHeadersHandle([]string{"X-Forwarded-User", "X-Forwarded-Email"})
+	hr["routes"] = []any{map[string]any{"handle": identity}}
 	// Bounded buffering: preserves the body across the verify subrequest
 	// without letting an unauthenticated client buffer unlimited bytes.
 	set := map[string]any{
@@ -2378,7 +2382,10 @@ func buildPortalForwardAuth(r Route) []any {
 			map[string]any{"not": []any{map[string]any{"method": []string{"GET", "HEAD"}}}},
 		}
 	}
-	out = append(out, forwardAuthGate(fwd, "/hpg-portal/verify", gateMatchers))
+	out = append(out, map[string]any{
+		"handler": "headers",
+		"request": map[string]any{"delete": strip},
+	}, forwardAuthGate(fwd, "/hpg-portal/verify", gateMatchers))
 	return out
 }
 

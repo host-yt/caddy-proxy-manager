@@ -29,6 +29,10 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- The access portal now sets `X-Forwarded-User` and `X-Forwarded-Email` for
+  the backend and removes client-supplied copies.
+- mTLS path rules call the panel at the address each node can reach.
+
 - mTLS path rules also apply regardless of letter case and to the directory
   itself; new rules must start with `/`.
 
