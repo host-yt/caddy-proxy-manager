@@ -6,6 +6,14 @@
 # DB_PASSWORD, REDIS_PASSWORD, CADDY_ACME_EMAIL, HPG_NODE_TOKEN,
 # HPG_WG_PRIVATE_KEY.
 
+# Docker keeps container logs without a size limit by default, which fills the
+# disk of a busy host sooner or later.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # One-shot: chown the shared GeoIP volume to the app UID (65532, non-root)
   # before app/caddy start, else the non-root app gets EACCES writing the mmdb
@@ -20,6 +28,7 @@ services:
       - geoip_data:/data/geoip
       - caddy_admin:/sockets
     restart: "no"
+    logging: *logging
     # Must be explicit: without it compose spawns an implicit `default` network
     # whose auto-IPAM grabs 172.18.0.0/16 - the subnet `internal` pins below -
     # and whichever loses the race dies with "Pool overlaps with other one".
@@ -30,6 +39,12 @@ services:
     image: ghcr.io/host-yt/caddy-proxy-manager:1.19.2
     pull_policy: if_not_present
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # The panel drains requests for up to 35s; the default 10s would cut them.
+    stop_grace_period: 45s
+    mem_limit: ${APP_MEM_LIMIT:-0}
+    logging: *logging
     healthcheck:
       test: ["CMD", "/app/server", "healthcheck"]
       interval: 30s
@@ -160,6 +175,11 @@ services:
   redis:
     image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    mem_limit: ${REDIS_MEM_LIMIT:-0}
+    logging: *logging
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set}"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
@@ -177,6 +197,8 @@ services:
     image: ghcr.io/host-yt/caddy-proxy-manager-edge:1.19.2
     pull_policy: if_not_present
     restart: unless-stopped
+    mem_limit: ${CADDY_MEM_LIMIT:-0}
+    logging: *logging
     # Real request against the admin API either way - a leftover socket file
     # with no process behind it must not report healthy (HPG-OPS-006).
     healthcheck:
@@ -205,16 +227,22 @@ services:
       - caddy_admin:/sockets
     environment:
       ASK_ENDPOINT_URL: http://app:8080/internal/ask
-      ACME_EMAIL: ${CADDY_ACME_EMAIL}
+      # Never empty: Caddy refuses to start on an email line without a value.
+      ACME_EMAIL: ${CADDY_ACME_EMAIL:-bootstrap@invalid.local}
       # Bootstrap bind only: after the first push the panel owns this value.
       HPG_CADDY_ADMIN_LISTEN: ${HPG_CADDY_ADMIN_LISTEN:-0.0.0.0:2019}
     networks:
       - internal
 
+  # Its token exists only after the panel is installed. Until HPG_NODE_TOKEN and
+  # HPG_WG_PRIVATE_KEY are set this container exits and is restarted; that does
+  # not affect the panel. Update the stack once you have them.
   hpg-node-agent:
     image: ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.2
     pull_policy: if_not_present
     restart: unless-stopped
+    mem_limit: ${NODE_AGENT_MEM_LIMIT:-0}
+    logging: *logging
     network_mode: host
     cap_add:
       - NET_ADMIN

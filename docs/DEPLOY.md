@@ -400,6 +400,23 @@ Redis memory usage is negligible for brute-force counters and sessions at these 
 
 Remote Caddy nodes are stateless and scale horizontally. Each node is a single Caddy container; 512 MB RAM and 1 vCPU handles thousands of concurrent connections.
 
+### Memory limits and container logs
+
+No container has a memory limit by default, so one busy service can push the
+host into its OOM killer. To cap them, set any of `APP_MEM_LIMIT`,
+`MARIADB_MEM_LIMIT`, `REDIS_MEM_LIMIT`, `CADDY_MEM_LIMIT` and
+`NODE_AGENT_MEM_LIMIT` in `.env` (for example `512m` or `2g`) and run `up -d`.
+Watch `docker stats` under normal load first and leave at least twice that: a
+container that reaches its limit is killed, and for Caddy that means an outage.
+
+Container logs are rotated by the compose files at 5 files of 10 MB per
+service. Caddy's own access log rotates at 20 MB, 3 files. The WAF audit log
+(`waf-audit.log` in the `caddy_logs` volume) is not rotated by Caddy; watch its
+size on nodes that use the WAF.
+
+Healthchecks only report. Compose does not restart a container that is
+`unhealthy`, only one that exits, so monitor `docker ps` or `/readyz`.
+
 ---
 
 ## 8. Image tags, provenance and signatures

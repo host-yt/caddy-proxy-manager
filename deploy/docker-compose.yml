@@ -10,6 +10,14 @@
 # host: it binds the same ports and will fail to start.
 # =========================================================================
 
+# Docker keeps container logs without a size limit by default, which fills the
+# disk of a busy host sooner or later.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # One-shot: the GeoIP mmdb lives on a volume shared by app (writer, UID 65532
   # non-root) and caddy (reader, root). Whichever container mounts it first owns
@@ -25,6 +33,7 @@ services:
       - geoip_data:/data/geoip
       - caddy_admin:/sockets
     restart: "no"
+    logging: *logging
     # Must be explicit: without it compose spawns an implicit `default` network
     # whose auto-IPAM grabs 172.18.0.0/16 - the subnet `internal` pins below -
     # and whichever loses the race dies with "Pool overlaps with other one".
@@ -35,6 +44,10 @@ services:
     image: ${IMAGE_APP:-ghcr.io/host-yt/caddy-proxy-manager:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    # The panel drains requests for up to 35s; the default 10s would cut them.
+    stop_grace_period: 45s
+    mem_limit: ${APP_MEM_LIMIT:-0}
+    logging: *logging
     # App runs as distroless nonroot; block any setuid privilege escalation.
     security_opt:
       - no-new-privileges:true
@@ -187,6 +200,10 @@ services:
   mariadb:
     image: mariadb:11@sha256:6422478cb8e159f080fb1d8ccf65101e26fe51385787fde7d16c3b165a331f15
     restart: unless-stopped
+    # A kill during the final flush means crash recovery on the next start.
+    stop_grace_period: 60s
+    mem_limit: ${MARIADB_MEM_LIMIT:-0}
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     environment:
@@ -207,6 +224,9 @@ services:
   redis:
     image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${REDIS_MEM_LIMIT:-0}
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     # No ":-" empty default - empty --requirepass disables auth entirely.
@@ -235,6 +255,8 @@ services:
       dockerfile: Dockerfile
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    mem_limit: ${CADDY_MEM_LIMIT:-0}
+    logging: *logging
     cap_add:
       - NET_BIND_SERVICE
     ports:
@@ -272,7 +294,8 @@ services:
       # - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
       ASK_ENDPOINT_URL: http://app:8080/internal/ask
-      ACME_EMAIL: ${CADDY_ACME_EMAIL}
+      # Never empty: Caddy refuses to start on an email line without a value.
+      ACME_EMAIL: ${CADDY_ACME_EMAIL:-bootstrap@invalid.local}
       # Bootstrap bind only: after the first push the panel owns this value.
       # Keep it identical to the panel's HPG_CADDY_ADMIN_LISTEN, else a Caddy
       # restart puts the admin endpoint back on TCP until the next push.
@@ -293,6 +316,8 @@ services:
     image: ${IMAGE_NODE_AGENT:-ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    mem_limit: ${NODE_AGENT_MEM_LIMIT:-0}
+    logging: *logging
     network_mode: host
     cap_add:
       - NET_ADMIN
@@ -347,6 +372,7 @@ services:
     image: ${IMAGE_WG:-ghcr.io/host-yt/caddy-proxy-manager-wg:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    logging: *logging
     cap_add:
       - NET_ADMIN
       - SYS_MODULE

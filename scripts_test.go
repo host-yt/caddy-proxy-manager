@@ -513,3 +513,24 @@ func TestComposePassesEveryPanelSetting(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeServicesRotateLogs(t *testing.T) {
+	restart := regexp.MustCompile(`(?m)^    restart: `)
+	logging := regexp.MustCompile(`(?m)^    logging: \*logging$`)
+	for _, path := range []string{
+		"deploy/docker-compose.yml", "deploy/docker-compose.lite.yml", "deploy/portainer-external-db.yml",
+		"deploy/remote-node/docker-compose.yml", "deploy/node-agent/docker-compose.example.yml",
+	} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if services, rotated := len(restart.FindAll(b, -1)), len(logging.FindAll(b, -1)); services == 0 || services != rotated {
+			t.Errorf("%s: %d services, %d with log rotation", path, services, rotated)
+		}
+		// An empty value stops Caddy: "email" takes exactly one argument.
+		if strings.Contains(string(b), "      ACME_EMAIL: ${CADDY_ACME_EMAIL}\n") {
+			t.Errorf("%s: ACME_EMAIL needs a non-empty default", path)
+		}
+	}
+}

@@ -20,11 +20,23 @@
 # while the flags are 0.
 # =========================================================================
 
+# Docker keeps container logs without a size limit by default, which fills the
+# disk of a busy host sooner or later.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   app:
     image: ${IMAGE_APP:-ghcr.io/host-yt/caddy-proxy-manager:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    # The panel drains requests for up to 35s; the default 10s would cut them.
+    stop_grace_period: 45s
+    mem_limit: ${APP_MEM_LIMIT:-0}
+    logging: *logging
     healthcheck:
       test: ["CMD", "/app/server", "healthcheck"]
       interval: 30s
@@ -153,6 +165,10 @@ services:
   mariadb:
     image: mariadb:11@sha256:6422478cb8e159f080fb1d8ccf65101e26fe51385787fde7d16c3b165a331f15
     restart: unless-stopped
+    # A kill during the final flush means crash recovery on the next start.
+    stop_grace_period: 60s
+    mem_limit: ${MARIADB_MEM_LIMIT:-0}
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     environment:
@@ -173,6 +189,9 @@ services:
   redis:
     image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${REDIS_MEM_LIMIT:-0}
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set}"]
@@ -194,6 +213,8 @@ services:
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    mem_limit: ${CADDY_MEM_LIMIT:-0}
+    logging: *logging
     # Real request against the admin API either way - a leftover socket file
     # with no process behind it must not report healthy (HPG-032).
     healthcheck:
@@ -220,7 +241,8 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
       ASK_ENDPOINT_URL: http://app:8080/internal/ask
-      ACME_EMAIL: ${CADDY_ACME_EMAIL}
+      # Never empty: Caddy refuses to start on an email line without a value.
+      ACME_EMAIL: ${CADDY_ACME_EMAIL:-bootstrap@invalid.local}
       # Bootstrap bind only: after the first push the panel owns this value.
       HPG_CADDY_ADMIN_LISTEN: ${HPG_CADDY_ADMIN_LISTEN:-0.0.0.0:2019}
     networks:
@@ -235,6 +257,8 @@ services:
     image: ${IMAGE_NODE_AGENT:-ghcr.io/host-yt/caddy-proxy-manager-node-agent:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    mem_limit: ${NODE_AGENT_MEM_LIMIT:-0}
+    logging: *logging
     network_mode: host
     cap_add:
       - NET_ADMIN
@@ -272,6 +296,7 @@ services:
     image: ${IMAGE_WG:-ghcr.io/host-yt/caddy-proxy-manager-wg:1.19.2}
     pull_policy: ${IMAGE_PULL_POLICY:-if_not_present}
     restart: unless-stopped
+    logging: *logging
     cap_add:
       - NET_ADMIN
       - SYS_MODULE

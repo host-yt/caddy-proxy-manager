@@ -278,7 +278,6 @@ services:
     # GeoIP modules, so routes using them do not work there.
     image: \${IMAGE_CADDY:-ghcr.io/host-yt/caddy-proxy-manager-edge:1.19.2}
     restart: unless-stopped
-    stop_grace_period: 30s
     logging:
       driver: json-file
       options:
@@ -328,7 +327,7 @@ log "Writing $INSTALL_DIR/Caddyfile.bootstrap"
 cat > "$INSTALL_DIR/Caddyfile.bootstrap" <<EOF
 {
 	admin {\$HPG_CADDY_ADMIN_LISTEN:0.0.0.0:2019}
-	email ${acme_email}
+${acme_email:+	email ${acme_email}}
 	on_demand_tls {
 		ask ${ask_url}
 	}
