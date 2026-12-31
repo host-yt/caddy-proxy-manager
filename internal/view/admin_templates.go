@@ -32,12 +32,17 @@ type AdminTemplates struct {
 //	                 when the nonce is missing.
 func CommonFuncs() template.FuncMap {
 	return template.FuncMap{
-		"T":    i18n.T,
+		// lang is "any" so data without a Lang field falls back to English.
+		"T": func(lang any, key string) string {
+			l, _ := lang.(string)
+			return i18n.T(l, key)
+		},
 		"flag": flag,
 		// state turns a stored status value into a label; unknown values pass through.
-		"state": func(lang, v string) string {
-			if l := i18n.T(lang, "state."+v); l != "state."+v {
-				return l
+		"state": func(lang any, v string) string {
+			l, _ := lang.(string)
+			if label := i18n.T(l, "state."+v); label != "state."+v {
+				return label
 			}
 			return v
 		},

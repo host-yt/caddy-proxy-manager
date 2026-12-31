@@ -146,13 +146,13 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
         <thead>
           <tr>
             <th class="w-8" data-label="{{T (or .Lang "en") "locallist.select_all"}}"><input type="checkbox" id="nodes-check-all" data-check-all="ids" aria-label="{{T (or .Lang "en") "locallist.select_all"}}" ></th>
-            <th>Name</th>
-            <th>Public / Group</th>
-            <th>Routes</th>
-            <th>BW 24h</th>
+            <th>{{T $.Lang "nodes.col.name"}}</th>
+            <th>{{T $.Lang "nodes.col.public"}}</th>
+            <th>{{T $.Lang "nodes.col.routes"}}</th>
+            <th>{{T $.Lang "nodes.col.bw"}}</th>
             <th>RTT</th>
-            <th>Health</th>
-            <th>Capabilities</th>
+            <th>{{T $.Lang "nodes.col.health"}}</th>
+            <th>{{T $.Lang "nodes.col.caps"}}</th>
             <th></th>
           </tr>
         </thead>
@@ -164,25 +164,25 @@ HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
               <span class="r-sub"><code>{{.APIURL}}</code></span>
               {{if .Fingerprint}}<span class="r-sub break-all" title="Fingerprint"><code>{{.Fingerprint}}</code></span>{{end}}
             </td>
-            <td data-label="Public / Group"><span>
+            <td data-label="{{T $.Lang "nodes.col.public"}}"><span>
               {{.PublicHostname}}{{if .PublicIP}} <span class="t-caption">({{.PublicIP}})</span>{{end}}
               <span class="r-sub">{{.GroupName}}</span></span>
             </td>
-            <td data-label="Routes" class="tnum">{{.CurrentRoutes}} / {{.MaxRoutes}}</td>
-            <td data-label="BW 24h" class="tnum t-small">{{if .Bandwidth24h}}{{formatBytes .Bandwidth24h}}{{else}}-{{end}}</td>
+            <td data-label="{{T $.Lang "nodes.col.routes"}}" class="tnum">{{.CurrentRoutes}} / {{.MaxRoutes}}</td>
+            <td data-label="{{T $.Lang "nodes.col.bw"}}" class="tnum t-small">{{if .Bandwidth24h}}{{formatBytes .Bandwidth24h}}{{else}}-{{end}}</td>
             <td data-label="RTT" class="tnum t-small">
               {{if .LastRTTMs.Valid}}
                 <span class="r-pill {{if lt .LastRTTMs.Int32 50}}r-pill-success{{else if lt .LastRTTMs.Int32 150}}r-pill-warning{{else}}r-pill-danger{{end}}">{{.LastRTTMs.Int32}}ms</span>
               {{else}}-{{end}}
             </td>
-            <td data-label="Health">
+            <td data-label="{{T $.Lang "nodes.col.health"}}">
               <span><span class="r-pill {{if eq .Health "healthy"}}r-pill-success{{else if eq .Health "down"}}r-pill-danger{{else}}r-pill-neutral{{end}}">
                 <span class="r-pill-dot"></span>
                 {{state $.Lang .Health}}
               </span>
               {{if not .Enabled}}<span class="r-pill r-pill-warning ml-1">disabled</span>{{end}}</span>
             </td>
-            <td data-label="Capabilities">
+            <td data-label="{{T $.Lang "nodes.col.caps"}}">
               <div class="flex flex-wrap gap-1">
                 {{if .HasWAF}}<span class="r-tag">WAF</span>{{end}}
                 {{if .HasGeoIP}}<span class="r-tag">GeoIP</span>{{end}}

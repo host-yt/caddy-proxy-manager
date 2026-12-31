@@ -1,11 +1,11 @@
 {{define "services"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Backends and port ranges</h1>
-    <p>Each service defines the backend IP and ports available for route mappings.</p>
+    <h1 class="t-h1">{{T $.Lang "portal.svc.title"}}</h1>
+    <p>{{T $.Lang "portal.svc.sub"}}</p>
   </div>
   <div class="r-page-actions">
-    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}New route</a>
+    <a href="/app/routes/new" class="r-btn-primary">{{icon "plus"}}{{T .Lang "portal.route.new_title"}}</a>
   </div>
 </div>
 <div class="r-stack">
@@ -25,7 +25,7 @@
     {{if eq .Status "suspended"}}
     <div class="r-callout r-callout-warning">
       {{icon "alert"}}
-      <span><strong>Service suspended</strong><br>All routes are offline until the suspension is lifted.</span>
+      <span><strong>{{T $.Lang "portal.svc.suspended"}}</strong><br>{{T $.Lang "portal.svc.suspended_help"}}</span>
     </div>
     {{end}}
     <div class="r-card-head">
@@ -34,20 +34,20 @@
           <h2 class="min-w-0"><a href="/app/services/{{.ID}}" class="break-all">{{.Name}}</a></h2>
           {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "active"}}</span>{{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "suspended"}}</span>{{else}}<span class="r-pill r-pill-dot r-pill-danger">{{state $.Lang .Status}}</span>{{end}}
         </div>
-        <span class="r-sub">{{.PlanName}} · {{.RouteCount}} mapped routes · {{if eq .PlanKind "npm"}}editable backend{{else}}provider managed{{end}}</span>
+        <span class="r-sub">{{.PlanName}} · {{.RouteCount}} {{T $.Lang "portal.svc.mapped"}} · {{if eq .PlanKind "npm"}}{{T $.Lang "portal.svc.editable"}}{{else}}{{T $.Lang "portal.svc.managed"}}{{end}}</span>
       </div>
-      <a href="/app/routes/new?service_id={{.ID}}" class="r-btn-secondary">{{icon "plus"}}Add route</a>
+      <a href="/app/routes/new?service_id={{.ID}}" class="r-btn-secondary">{{icon "plus"}}{{T $.Lang "portal.svc.add_route"}}</a>
     </div>
 
     <dl class="r-dl">
-      <dt>Backend IP</dt><dd class="font-mono">{{.BackendIP}}</dd>
-      <dt>Allowed ports</dt><dd class="font-mono">{{.PortStart}}-{{.PortEnd}}</dd>
+      <dt>{{T $.Lang "portal.svc.backend_ip"}}</dt><dd class="font-mono">{{.BackendIP}}</dd>
+      <dt>{{T $.Lang "portal.svc.ports"}}</dt><dd class="font-mono">{{.PortStart}}-{{.PortEnd}}</dd>
     </dl>
 
     {{if gt .MaxDomains 0}}
     <div>
       <div class="mb-1 flex items-center justify-between t-caption">
-        <span>Routes used</span>
+        <span>{{T $.Lang "portal.svc.used"}}</span>
         <span class="tnum" style="color:rgb(var(--text))">{{.RouteCount}} / {{.MaxDomains}}</span>
       </div>
       <div class="h-1.5 w-full overflow-hidden rounded-full" style="background:rgb(var(--surface-2))">
@@ -60,25 +60,25 @@
     <div class="flex flex-wrap gap-1.5">
       {{if .SSLEnabled}}<span class="r-tag">SSL</span>{{end}}
       {{if .WebsocketEnabled}}<span class="r-tag">WebSocket</span>{{end}}
-      {{if .PathRouting}}<span class="r-tag">Path routing</span>{{end}}
+      {{if .PathRouting}}<span class="r-tag">{{T $.Lang "portal.svc.path_routing"}}</span>{{end}}
       {{if gt .RateLimitRPM 0}}<span class="r-tag">{{.RateLimitRPM}} req/min</span>{{end}}
     </div>
     {{end}}
 
     {{if .Notes}}
-    <div class="r-callout r-callout-warning block"><strong>Note:</strong> {{.Notes}}</div>
+    <div class="r-callout r-callout-warning block"><strong>{{T $.Lang "portal.svc.note"}}</strong> {{.Notes}}</div>
     {{end}}
 
     {{if eq .PlanKind "npm"}}
     <details>
-      <summary class="r-btn-ghost r-btn-sm cursor-pointer">{{icon "edit"}}Edit backend IP</summary>
+      <summary class="r-btn-ghost r-btn-sm cursor-pointer">{{icon "edit"}}{{T $.Lang "portal.svc.edit_ip"}}</summary>
       <form method="POST" action="/app/services/{{.ID}}/edit" class="mt-3 flex flex-wrap items-end gap-3">
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
         <div class="r-field flex-1">
-          <label for="svc-ip-{{.ID}}">Backend IP</label>
+          <label for="svc-ip-{{.ID}}">{{T $.Lang "portal.svc.backend_ip"}}</label>
           <input id="svc-ip-{{.ID}}" name="backend_ip" value="{{.BackendIP}}" required class="r-input">
         </div>
-        <button class="r-btn-primary">Save</button>
+        <button class="r-btn-primary">{{T $.Lang "portal.svc.save"}}</button>
       </form>
     </details>
     {{end}}
@@ -86,7 +86,7 @@
 {{else}}
   <section class="r-card r-empty">
     <span class="r-empty-icon">{{icon "server"}}</span>
-    <div><h2 class="t-h3">No active services</h2><p class="t-small mt-1">A service must be active before routes can be created. Once your provider assigns one, its backend IP and allowed ports will appear here.</p></div>
+    <div><h2 class="t-h3">{{T $.Lang "portal.svc.none"}}</h2><p class="t-small mt-1">{{T $.Lang "portal.svc.none_help"}}</p></div>
   </section>
 {{end}}
 </div>

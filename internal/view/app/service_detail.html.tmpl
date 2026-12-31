@@ -9,8 +9,8 @@
     <p>{{.PlanName}} · <span class="font-mono">{{.BackendIP}}</span></p>
   </div>
   <div class="r-page-actions">
-    <a href="/app/services" class="r-btn-ghost">{{icon "chevron-left"}}Back to services</a>
-    <a href="/app/routes/new?service_id={{.ServiceID}}" class="r-btn-primary">{{icon "plus"}}Add route</a>
+    <a href="/app/services" class="r-btn-ghost">{{icon "chevron-left"}}{{T $.Lang "portal.svc.back"}}</a>
+    <a href="/app/routes/new?service_id={{.ServiceID}}" class="r-btn-primary">{{icon "plus"}}{{T $.Lang "portal.svc.add_route"}}</a>
   </div>
 </div>
 
@@ -18,14 +18,14 @@
   {{if .Notes}}
   <div class="r-callout r-callout-warning">
     {{icon "info"}}
-    <span><strong>Admin note</strong><br>{{.Notes}}</span>
+    <span><strong>{{T $.Lang "portal.svc.admin_note"}}</strong><br>{{.Notes}}</span>
   </div>
   {{end}}
 
   <section class="r-card r-hero">
-    <div><span class="r-stat-label">Routes</span><span class="r-stat-value">{{.RouteCount}}</span></div>
-    <div><span class="r-stat-label">Active</span><span class="r-stat-value">{{.ActiveRoutes}}</span></div>
-    <div><span class="r-stat-label">Traffic · 7d</span><span class="r-stat-value">{{.Bandwidth7dH}}</span></div>
+    <div><span class="r-stat-label">{{T $.Lang "nav.routes"}}</span><span class="r-stat-value">{{.RouteCount}}</span></div>
+    <div><span class="r-stat-label">{{T $.Lang "state.active"}}</span><span class="r-stat-value">{{.ActiveRoutes}}</span></div>
+    <div><span class="r-stat-label">{{T $.Lang "portal.svc.traffic7d"}}</span><span class="r-stat-value">{{.Bandwidth7dH}}</span></div>
   </section>
 
   <section class="r-table-card">
@@ -44,27 +44,27 @@
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Domain</th>
-            <th>Status</th>
-            <th class="num">Port</th>
+            <th>{{T $.Lang "portal.col.domain"}}</th>
+            <th>{{T $.Lang "portal.col.status"}}</th>
+            <th class="num">{{T $.Lang "portal.col.port"}}</th>
             <th>SSL</th>
-            <th><span class="sr-only">Actions</span></th>
+            <th><span class="sr-only">{{T $.Lang "portal.col.actions"}}</span></th>
           </tr>
         </thead>
         <tbody id="sroute-rows">
           {{range .Routes}}
           <tr data-filter-text="{{.Domain}}{{.PathPrefix}} {{.Status}} {{.Port}}{{if .SSL}} SSL{{end}}">
             <td class="r-cell-main"><span class="break-all font-medium">{{.Domain}}</span>{{if .PathPrefix}}<span class="r-sub font-mono break-all">{{.PathPrefix}}</span>{{end}}</td>
-            <td data-label="Status">
+            <td data-label="{{T $.Lang "portal.col.status"}}">
               {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "active"}}</span>
               {{else if eq .Status "failed"}}<span class="r-pill r-pill-dot r-pill-danger">{{state $.Lang "failed"}}</span>
               {{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "suspended"}}</span>
               {{else}}<span class="r-pill r-pill-dot r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
             </td>
-            <td class="num" data-label="Port">{{.Port}}</td>
+            <td class="num" data-label="{{T $.Lang "portal.col.port"}}">{{.Port}}</td>
             <td data-label="SSL">{{if .SSL}}<span class="r-tag">SSL</span>{{else}}<span>-</span>{{end}}</td>
             <td class="r-cell-end">
-              <a href="/app/routes/{{.RouteID}}/edit" class="r-btn-ghost r-btn-icon" title="Edit" aria-label="Edit">{{icon "edit"}}</a>
+              <a href="/app/routes/{{.RouteID}}/edit" class="r-btn-ghost r-btn-icon" title="{{T $.Lang "portal.menu.edit"}}" aria-label="{{T $.Lang "portal.menu.edit"}}">{{icon "edit"}}</a>
             </td>
           </tr>
           {{end}}
@@ -74,7 +74,7 @@
     {{else}}
     <div class="r-empty">
       <span class="r-empty-icon">{{icon "route"}}</span>
-      <p class="t-small">No routes yet. <a href="/app/routes/new?service_id={{.ServiceID}}" class="font-medium underline">Add the first one.</a></p>
+      <p class="t-small">{{T $.Lang "portal.svc.no_routes"}} <a href="/app/routes/new?service_id={{.ServiceID}}" class="font-medium underline">{{T $.Lang "portal.svc.add_first"}}</a></p>
     </div>
     {{end}}
   </section>
