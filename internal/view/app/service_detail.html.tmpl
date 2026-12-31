@@ -58,6 +58,13 @@
     </div>
 
     {{if .Routes}}
+    {{if gt (len .Routes) 1}}
+    <div class="hpg-toolbar mb-4">
+      <label for="sroute-filter" class="sr-only">{{T .Lang "portal.routes.filter"}}</label>
+      <input type="search" id="sroute-filter" data-filter-rows="#sroute-rows" data-filter-count="#sroute-filter-count" placeholder="{{T .Lang "portal.routes.filter"}}" autocomplete="off" class="r-input">
+      <span class="hpg-toolbar-end text-xs tabular-nums" style="color:rgb(var(--muted))">{{T .Lang "portal.shown"}} <span id="sroute-filter-count">{{len .Routes}}/{{len .Routes}}</span></span>
+    </div>
+    {{end}}
     <div class="overflow-x-auto -mx-5">
       <table class="w-full text-sm">
         <thead>
@@ -70,9 +77,9 @@
             <th class="px-5 pb-2 text-right hpg-eyebrow font-medium">Actions</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-100 dark:divide-zinc-800">
+        <tbody id="sroute-rows" class="divide-y divide-slate-100 dark:divide-zinc-800">
           {{range .Routes}}
-          <tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition">
+          <tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition" data-filter-text="{{.Domain}}{{.PathPrefix}} {{.Status}} {{.Port}}{{if .SSL}} SSL{{end}}">
             <td class="px-5 py-3 font-mono text-xs text-slate-900 dark:text-white max-w-[16rem] truncate">
               {{.Domain}}{{if .PathPrefix}}<span class="text-slate-400 dark:text-slate-500">{{.PathPrefix}}</span>{{end}}
             </td>

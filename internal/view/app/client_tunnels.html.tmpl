@@ -41,6 +41,16 @@
   </section>
   {{end}}
 
+  {{if gt (len .Tunnels) 1}}
+  <div class="hpg-toolbar">
+    <label for="ctun-filter" class="sr-only">{{T .Lang "portal.tunnels.filter"}}</label>
+    <input type="search" id="ctun-filter" data-filter-rows="#ctun-rows" data-filter-count="#ctun-filter-count" placeholder="{{T .Lang "portal.tunnels.filter"}}" autocomplete="off" class="r-input">
+    <span class="hpg-toolbar-end text-xs tabular-nums" style="color:rgb(var(--muted))">{{T .Lang "portal.shown"}} <span id="ctun-filter-count">{{len .Tunnels}}/{{len .Tunnels}}</span></span>
+    {{/* The handler lists at most 200 rows. */}}
+    {{if ge (len .Tunnels) 200}}<span class="text-xs" style="color:rgb(var(--muted))">{{T .Lang "portal.tunnels.cap"}}</span>{{end}}
+  </div>
+  {{end}}
+
   <section class="r-card !p-0 overflow-hidden">
     <div class="overflow-x-auto">
       <table class="w-full text-sm">
@@ -55,9 +65,9 @@
             <th class="px-4 py-3 text-right">Actions</th>
           </tr>
         </thead>
-        <tbody class="divide-y" style="border-color:rgb(var(--border))">
+        <tbody id="ctun-rows" class="divide-y" style="border-color:rgb(var(--border))">
         {{range .Tunnels}}
-          <tr class="hover:opacity-90 transition-colors">
+          <tr id="ctun-row-{{.ID}}" class="hover:opacity-90 transition-colors" data-filter-text="{{.Name}} {{.NodeName}} {{.AssignedIP}} {{.Status}}{{if .Healthy}} connected{{else if eq .Status "active"}} stale{{end}}{{if .PeerGroupID}} HA{{end}}">
             <td class="px-4 py-3">
               <div class="font-medium break-all" style="color:rgb(var(--text))">{{.Name}}</div>
               {{if .PeerGroupID}}<span class="mt-1 r-pill r-pill-info font-mono">HA</span>{{end}}
@@ -98,7 +108,7 @@
               </div>
             </td>
           </tr>
-          <tr id="hpg-cln-bw-row-{{.ID}}" class="hidden">
+          <tr id="hpg-cln-bw-row-{{.ID}}" class="hidden" data-filter-with="ctun-row-{{.ID}}">
             <td colspan="7" class="px-4 py-4" style="background:rgb(var(--surface-2))">
               <div class="flex items-center justify-between mb-3 gap-3">
                 <span class="text-xs font-medium" style="color:rgb(var(--text))">Bandwidth &middot; <span class="font-mono">{{.Name}}</span></span>
@@ -146,12 +156,12 @@
       <h3 class="font-semibold text-lg" style="color:rgb(var(--text))">New private tunnel</h3>
     </div>
     <div>
-      <label class="t-eyebrow block mb-1.5">Name</label>
-      <input name="name" placeholder="prod-backend" required class="w-full px-3 py-2 rounded-lg border-0 ring-1 focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none" style="background:rgb(var(--surface-2));border-color:rgb(var(--border))">
+      <label for="ctun-name" class="t-eyebrow block mb-1.5">Name</label>
+      <input id="ctun-name" name="name" placeholder="prod-backend" required class="r-input">
     </div>
     <div>
-      <label class="t-eyebrow block mb-1.5">Region / node</label>
-      <select name="node_id" required class="w-full px-3 py-2 rounded-lg border-0 ring-1 focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none" style="background:rgb(var(--surface-2));border-color:rgb(var(--border))">
+      <label for="ctun-node" class="t-eyebrow block mb-1.5">Region / node</label>
+      <select id="ctun-node" name="node_id" required class="r-select">
         <option value="">Select node</option>
         {{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>

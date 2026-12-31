@@ -18,16 +18,15 @@
     </div>
   </div>
 
-  <form method="GET" action="/app/routes" class="mb-4">
-    <div class="flex items-center gap-2">
-      <input type="search" name="q" value="{{.Q}}" placeholder="Search domains or services…"
-             class="r-input flex-1 rounded-full">
-      <button type="submit" class="r-btn-primary rounded-full">Search</button>
-      {{if .Q}}<a href="/app/routes" class="r-btn-ghost">Clear</a>{{end}}
-    </div>
+  <form method="GET" action="/app/routes" data-live="#routes-region" class="hpg-toolbar">
+    <label for="routes-q" class="sr-only">{{T .Lang "portal.routes.search"}}</label>
+    <input type="search" id="routes-q" name="q" value="{{.Q}}" placeholder="{{T .Lang "portal.routes.search"}}" autocomplete="off" class="r-input">
+    <noscript><button type="submit" class="r-btn-primary">{{T .Lang "portal.search"}}</button></noscript>
   </form>
-  {{if .Q}}
-  <p class="text-sm mb-3" style="color:rgb(var(--muted))">Showing results for <span class="font-medium" style="color:rgb(var(--text))">"{{.Q}}"</span></p>
+
+  <div id="routes-region" class="space-y-4">
+  {{if .Routes}}
+  <p class="text-xs tabular-nums" style="color:rgb(var(--muted))">{{T .Lang "portal.routes.count"}} {{len .Routes}}</p>
   {{end}}
 
   {{if .HasSuspendedService}}
@@ -55,7 +54,7 @@
         {{range .Routes}}
           <tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition-colors">
             <td class="px-4 py-3">
-              <div class="font-medium break-all" style="color:rgb(var(--text))"><code>{{.Domain}}</code></div>
+              <div class="font-medium break-all" style="color:rgb(var(--text));min-width:11rem"><code>{{.Domain}}</code></div>
               <div class="mt-1 text-xs break-all" style="color:rgb(var(--muted))">path {{if .PathPrefix}}{{.PathPrefix}}{{else}}/{{end}}</div>
             </td>
             <td class="px-4 py-3">
@@ -113,12 +112,18 @@
         {{else}}
           <tr>
             <td colspan="5" class="px-4 py-14 text-center">
+              {{if .Q}}
+              <h3 class="font-semibold" style="color:rgb(var(--text))">{{T .Lang "portal.routes.no_match"}}</h3>
+              <p class="mx-auto mt-1 max-w-md text-sm leading-6 break-all" style="color:rgb(var(--muted))">"{{.Q}}"</p>
+              <a href="/app/routes" class="r-btn-secondary mt-4 inline-flex items-center justify-center">{{T .Lang "portal.routes.show_all"}}</a>
+              {{else}}
               <div class="mx-auto h-12 w-12 rounded-2xl grid place-items-center" style="background:rgb(var(--surface-raised,var(--surface)));color:rgb(var(--muted))">
                 <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20"/></svg>
               </div>
               <h3 class="mt-4 font-semibold" style="color:rgb(var(--text))">No routes mapped</h3>
               <p class="mx-auto mt-1 max-w-md text-sm leading-6" style="color:rgb(var(--muted))">Create a route when you know the service and backend port. DNS can be verified from this table after the record is changed.</p>
               <a href="/app/routes/new" class="r-btn-primary mt-4 inline-flex items-center justify-center">Create route</a>
+              {{end}}
             </td>
           </tr>
         {{end}}
@@ -126,5 +131,6 @@
       </table>
     </div>
   </section>
+  </div>
 </div>
 {{end}}

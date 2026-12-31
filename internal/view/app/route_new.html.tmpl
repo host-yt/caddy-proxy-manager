@@ -18,8 +18,8 @@
       <p class="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">Choose the service boundary first, then add the public host and upstream port.</p>
     </div>
     <div>
-      <label class="hpg-eyebrow block mb-1.5">Service</label>
-      <select name="service_id" required class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
+      <label for="route-service" class="hpg-eyebrow block mb-1.5">Service</label>
+      <select id="route-service" name="service_id" required class="r-select">
         {{range .Services}}
           <option value="{{.ID}}" data-port-start="{{.PortStart}}" data-port-end="{{.PortEnd}}" {{if eq .ID $.SelectedServiceID}}selected{{end}}>
             {{.Name}} (ports {{.PortStart}}-{{.PortEnd}})
@@ -29,21 +29,21 @@
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-[1fr_10rem] gap-4">
       <div>
-        <label class="hpg-eyebrow block mb-1.5">Domain</label>
-        <input name="domain" required value="{{.Form.Domain}}" placeholder="app.your-domain.com"
-               class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
+        <label for="route-domain" class="hpg-eyebrow block mb-1.5">Domain</label>
+        <input id="route-domain" name="domain" required value="{{.Form.Domain}}" placeholder="app.your-domain.com"
+               class="r-input">
       </div>
       <div>
-        <label class="hpg-eyebrow block mb-1.5">Backend port</label>
-        <input name="upstream_port" type="number" min="1" max="65535" required
+        <label for="route-port" class="hpg-eyebrow block mb-1.5">Backend port</label>
+        <input id="route-port" name="upstream_port" type="number" min="1" max="65535" required
                value="{{.Form.UpstreamPort}}"
-               class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm font-mono focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
+               class="r-input font-mono">
       </div>
     </div>
     <div>
-      <label class="hpg-eyebrow block mb-1.5">Path prefix</label>
-      <input name="path_prefix" value="{{.Form.PathPrefix}}" placeholder="/api"
-             class="w-full px-3 py-2 rounded-lg border-0 bg-slate-50 dark:bg-zinc-800/50 ring-1 ring-slate-200 dark:ring-zinc-700 text-sm focus:ring-2 focus:ring-[rgb(var(--accent))] outline-none">
+      <label for="route-path" class="hpg-eyebrow block mb-1.5">Path prefix</label>
+      <input id="route-path" name="path_prefix" value="{{.Form.PathPrefix}}" placeholder="/api"
+             class="r-input">
       <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Leave empty to route from the domain root.</p>
     </div>
     <div class="grid gap-2 text-sm">

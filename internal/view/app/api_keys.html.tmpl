@@ -10,14 +10,22 @@
   </section>
   {{end}}
 
+  {{if gt (len .Keys) 1}}
+  <div class="hpg-toolbar">
+    <label for="key-filter" class="sr-only">{{T .Lang "portal.keys.filter"}}</label>
+    <input type="search" id="key-filter" data-filter-rows="#key-rows" data-filter-count="#key-filter-count" placeholder="{{T .Lang "portal.keys.filter"}}" autocomplete="off" class="r-input">
+    <span class="hpg-toolbar-end text-xs tabular-nums" style="color:rgb(var(--muted))">{{T .Lang "portal.shown"}} <span id="key-filter-count">{{len .Keys}}/{{len .Keys}}</span></span>
+  </div>
+  {{end}}
+
   <section class="r-card p-0 overflow-hidden">
     <div class="overflow-x-auto"><table class="r-table w-full text-sm">
       <thead>
         <tr><th>Name</th><th>Scopes</th><th>Prefix</th><th>Created</th><th>Expires</th><th>Last used</th><th>Last IP</th><th>Requests</th><th></th></tr>
       </thead>
-      <tbody>
+      <tbody id="key-rows">
       {{range .Keys}}
-        <tr>
+        <tr data-filter-text="{{.Name}} {{.Prefix}} {{.Scopes}} {{.LastUsedIP}}{{if .Revoked}} revoked{{end}}">
           <td class="font-medium text-text">{{.Name}}{{if .Revoked}} <span class="r-pill r-pill-danger text-xs">(revoked)</span>{{end}}</td>
           <td>
             {{range splitStr .Scopes ","}}{{$s := trimStr .}}
@@ -54,15 +62,15 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="sm:col-span-2">
-          <label class="block text-xs text-muted mb-1">Name (e.g. "ci-deploy", "monitoring")</label>
-          <input name="name" required class="r-input w-full">
+          <label for="key-name" class="block text-xs text-muted mb-1">Name (e.g. "ci-deploy", "monitoring")</label>
+          <input id="key-name" name="name" required class="r-input w-full">
         </div>
         <div>
-          <label class="block text-xs text-muted mb-1">Expires in (days, 0 = never)</label>
-          <input name="expires_days" type="number" min="0" max="3650" value="365" class="r-input w-full">
+          <label for="key-expires" class="block text-xs text-muted mb-1">Expires in (days, 0 = never)</label>
+          <input id="key-expires" name="expires_days" type="number" min="0" max="3650" value="365" class="r-input w-full">
         </div>
-        <div>
-          <label class="block text-xs text-muted mb-2">Scopes</label>
+        <fieldset>
+          <legend class="block text-xs text-muted mb-2">Scopes</legend>
           <div class="space-y-1">
             <label class="flex items-center gap-2 cursor-pointer text-xs text-text">
               <input type="checkbox" name="scope_client_read" value="1" checked class="rounded border-slate-300 dark:border-zinc-600 text-[rgb(var(--accent))] focus:ring-[rgb(var(--accent))]">
@@ -73,7 +81,7 @@
               client:write
             </label>
           </div>
-        </div>
+        </fieldset>
       </div>
       <div>
         <button class="r-btn-primary">Create token</button>
