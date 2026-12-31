@@ -809,7 +809,7 @@ func (h *APIHandlers) PlanCreate(w http.ResponseWriter, r *http.Request) {
 		in.ExternalProxy, in.AllowEgressIP, rl, wgDays, in.NodeGroupID,
 	)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if store.IsDuplicate(err) {
 			apiErr(w, http.StatusConflict, "plan name already exists")
 			return
 		}
@@ -937,7 +937,7 @@ func (h *APIHandlers) PlanUpdate(w http.ResponseWriter, r *http.Request) {
 	res, err := tx.ExecContext(ctx,
 		"UPDATE plans SET "+strings.Join(parts, ", ")+" WHERE id = ?", args...)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if store.IsDuplicate(err) {
 			apiErr(w, http.StatusConflict, "plan name already exists")
 			return
 		}
@@ -980,7 +980,7 @@ func (h *APIHandlers) PlanDelete(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	res, err := h.DB().ExecContext(ctx, "DELETE FROM plans WHERE id = ?", id)
 	if err != nil {
-		if strings.Contains(err.Error(), "foreign key") {
+		if store.IsForeignKey(err) {
 			apiErr(w, http.StatusConflict, "plan is in use by a service")
 			return
 		}
@@ -1160,7 +1160,7 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 		"INSERT INTO users (email, password_hash, password_set, role, full_name, is_active) VALUES (?, ?, 1, 'client', ?, 1)",
 		in.Email, hash, in.Name)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if store.IsDuplicate(err) {
 			apiErr(w, http.StatusConflict, "email already exists")
 			return
 		}
@@ -1290,7 +1290,7 @@ func (h *APIHandlers) ClientUpdate(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE users SET email=?, full_name=? WHERE id=? AND role='client'", email, name, userID,
 		); err != nil {
-			if strings.Contains(err.Error(), "Duplicate entry") {
+			if store.IsDuplicate(err) {
 				apiErr(w, http.StatusConflict, "email already exists")
 				return
 			}
@@ -1392,7 +1392,7 @@ func (h *APIHandlers) ClientDelete(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, http.StatusForbidden, errStaffClientLogin.Error())
 			return
 		}
-		if strings.Contains(err.Error(), "foreign key") {
+		if store.IsForeignKey(err) {
 			apiErr(w, http.StatusConflict, "client has active services")
 			return
 		}
@@ -1496,7 +1496,7 @@ func (h *APIHandlers) NodePoolCreate(w http.ResponseWriter, r *http.Request) {
 	res, err := h.DB().ExecContext(ctx,
 		"INSERT INTO node_groups (name, mode) VALUES (?, ?)", in.Name, in.Mode)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if store.IsDuplicate(err) {
 			apiErr(w, http.StatusConflict, "pool name already exists")
 			return
 		}
@@ -1557,7 +1557,7 @@ func (h *APIHandlers) NodePoolUpdate(w http.ResponseWriter, r *http.Request) {
 	res, err := h.DB().ExecContext(ctx,
 		"UPDATE node_groups SET "+strings.Join(parts, ", ")+" WHERE id=?", args...)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if store.IsDuplicate(err) {
 			apiErr(w, http.StatusConflict, "pool name already exists")
 			return
 		}
@@ -1588,7 +1588,7 @@ func (h *APIHandlers) NodePoolDelete(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	res, err := h.DB().ExecContext(ctx, "DELETE FROM node_groups WHERE id=?", id)
 	if err != nil {
-		if strings.Contains(err.Error(), "foreign key") {
+		if store.IsForeignKey(err) {
 			apiErr(w, http.StatusConflict, "pool is used by plans or nodes")
 			return
 		}
@@ -1712,7 +1712,7 @@ func (h *APIHandlers) NodeUpdate(w http.ResponseWriter, r *http.Request) {
 	res, err := h.DB().ExecContext(ctx,
 		"UPDATE caddy_nodes SET "+strings.Join(parts, ", ")+where, args...)
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
+		if store.IsDuplicate(err) {
 			apiErr(w, http.StatusConflict, "node name already exists")
 			return
 		}
@@ -1828,7 +1828,7 @@ func (h *APIHandlers) NodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := deleteNode(ctx, db, id)
 	if err != nil {
-		if errors.Is(err, errNodeHasRoutes) || strings.Contains(err.Error(), "foreign key") {
+		if errors.Is(err, errNodeHasRoutes) || store.IsForeignKey(err) {
 			apiErr(w, http.StatusConflict, "node is referenced by routes")
 			return
 		}
