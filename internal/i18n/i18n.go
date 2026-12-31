@@ -129,6 +129,20 @@ var catalog = map[string]map[string]string{
 	},
 }
 
+// register merges an area's strings into the catalog. Call it from init() in
+// catalog_<area>.go. A duplicate key panics so two areas cannot silently
+// overwrite each other.
+func register(en, pl map[string]string) {
+	for lang, m := range map[string]map[string]string{LangEN: en, LangPL: pl} {
+		for k, v := range m {
+			if _, dup := catalog[lang][k]; dup {
+				panic("i18n: duplicate key " + lang + "/" + k)
+			}
+			catalog[lang][k] = v
+		}
+	}
+}
+
 // T translates `key` into the given language. Falls back to en, then key.
 func T(lang, key string) string {
 	if m, ok := catalog[lang]; ok {

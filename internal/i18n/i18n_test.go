@@ -52,3 +52,22 @@ func TestLangFromRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogKeysMatch(t *testing.T) {
+	for _, pair := range [][2]string{{LangEN, LangPL}, {LangPL, LangEN}} {
+		for k := range catalog[pair[0]] {
+			if _, ok := catalog[pair[1]][k]; !ok {
+				t.Errorf("key %q exists in %s but not in %s", k, pair[0], pair[1])
+			}
+		}
+	}
+}
+
+func TestRegisterPanicsOnDuplicate(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("duplicate key must panic")
+		}
+	}()
+	register(map[string]string{"nav.dashboard": "x"}, nil)
+}
