@@ -316,7 +316,7 @@ The wizard runs the following ordered steps (`internal/installstate/state.go`):
 
 3. **Database backend** - choose MariaDB/MySQL (default, requires bundled `mariadb` service) or SQLite (embedded, no extra service). If you set `DB_DRIVER=sqlite3` in `.env` before opening the wizard, this step is pre-selected.
 
-4. **Admin account** - create the first `super_admin` user (email + password). This account owns the panel. Store the credentials; password reset requires SMTP to be configured.
+4. **Admin account** - create the first `super_admin` user (email + password). This account owns the panel. Store the credentials; password reset requires SMTP to be configured. Without it, [recover the account from the server](TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
 
 5. **App URL** - confirm the public `APP_URL` the panel will be reachable at; the wizard later pushes a virtual host route for it.
 
