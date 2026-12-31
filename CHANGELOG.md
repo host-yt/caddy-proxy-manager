@@ -230,6 +230,9 @@ startup and check SQLite integrations for 64-bit service IDs.
   the request retried, including with sticky and hash policies. Such pools use
   a 3s dial timeout and eject a backend for 10s after a connection error,
   unless the route sets its own values.
+- Upstream weights now work by default on the lite profile and fresh `.env`
+  files, which silently fell back to plain round robin. Set
+  `WEIGHTED_LB_AVAILABLE=0` to keep the old behaviour.
 - A node added to an `active_active` group, or a group switched to that mode,
   now receives the group's existing routes (within its route capacity).
 - A Caddy node restarted between two health probes gets its config back within

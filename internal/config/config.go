@@ -92,9 +92,9 @@ type CaddyConfig struct {
 	// Set when every Caddy node runs the custom image with caddy-l4.
 	// Env: LAYER4_AVAILABLE=1.
 	Layer4Available bool
-	// WeightedLBAvailable gates the weighted_round_robin LB policy. round_robin/
-	// least_conn/ip_hash + health checks are stock and need no gate. Env:
-	// WEIGHTED_LB_AVAILABLE=1. Off = builder downgrades weighted to round_robin.
+	// WeightedLBAvailable gates the weighted_round_robin LB policy, part of
+	// stock Caddy. Env: WEIGHTED_LB_AVAILABLE=0 downgrades it to round_robin,
+	// for a fleet with nodes too old to have the policy.
 	WeightedLBAvailable bool
 	// RateLimitAvailable gates per-route rate_limit emission (caddy-ratelimit).
 	// Env: RATE_LIMIT_AVAILABLE=1. Needs the xcaddy module on every node.
@@ -241,7 +241,7 @@ func loadEnv() *Config {
 			ACMEStaging:           envBool("CADDY_ACME_STAGING", false),
 			CacheHandlerAvailable: envBool("CACHE_HANDLER_AVAILABLE", false),
 			Layer4Available:       envBool("LAYER4_AVAILABLE", false),
-			WeightedLBAvailable:   envBool("WEIGHTED_LB_AVAILABLE", false),
+			WeightedLBAvailable:   envBool("WEIGHTED_LB_AVAILABLE", true),
 			RateLimitAvailable:    envBool("RATE_LIMIT_AVAILABLE", false),
 			WAFModuleAvailable:    envBool("WAF_MODULE_AVAILABLE", false),
 			DNS01Available:        envBool("DNS01_AVAILABLE", false),
