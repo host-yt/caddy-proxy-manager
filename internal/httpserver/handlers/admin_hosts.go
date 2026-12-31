@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -117,6 +118,12 @@ type hostsData struct {
 	NodeOptions     []hostsNewNode
 	StatusCounts    map[string]int // per-status route counts (excludes deleted)
 
+	// Grouped view (default). Hosts still holds every loaded row.
+	Zones     []hostZoneGroup
+	ZoneTotal int    // zones matching the filters, across all pages
+	Zone      string // set = only this zone, paged by host
+	Flat      bool   // view=flat: the plain list
+
 	// Pagination. Page links must preserve active filters via FilterQS.
 	Page       int
 	PageSize   int
@@ -125,11 +132,44 @@ type hostsData struct {
 	HasNext    bool
 	PrevPage   int
 	NextPage   int
-	FilterQS   string // pre-built "&q=...&status=..." suffix for page links
+	// Pre-built "&q=...&status=..." suffixes. template.URL, or html/template
+	// would escape the separators and the filters would be lost.
+	FilterQS  template.URL // this view, for page links
+	GroupedQS template.URL // same filters, grouped view
+	FlatQS    template.URL // same filters, flat view
+}
+
+// FilterActive reports whether any filter narrows the list.
+func (d hostsData) FilterActive() bool {
+	return d.Q != "" || d.Status != "" || d.NodeIDFilter > 0 || d.TagFilter != "" || d.BackendIPFilter != "" || d.GroupFilter > 0
+}
+
+func (d *hostsData) filterQS(zone, view string) template.URL {
+	return template.URL(hostsFilterQuery(d.Q, d.Status, d.NodeIDFilter, d.TagFilter, d.BackendIPFilter, d.GroupFilter, zone, view)) //nolint:gosec // built by url.Values.Encode
+}
+
+// paginate clamps the requested d.Page and fills the paging fields.
+func (d *hostsData) paginate(total, size int) {
+	d.PageSize = size
+	d.TotalPages = max((total+size-1)/size, 1)
+	d.Page = min(max(d.Page, 1), d.TotalPages)
+	d.HasPrev = d.Page > 1
+	d.HasNext = d.Page < d.TotalPages
+	d.PrevPage = max(d.Page-1, 1)
+	d.NextPage = min(d.Page+1, d.TotalPages)
 }
 
 // hostsPageSize is the fixed rows-per-page for the flat Hosts list.
 const hostsPageSize = 50
+
+// hostsFromSQL is shared by every list query so counts, zones and rows always
+// see the same set of routes.
+const hostsFromSQL = `FROM routes r
+	      JOIN services s    ON s.id = r.service_id
+	      JOIN clients c     ON c.id = s.client_id
+	      JOIN users u       ON u.id = c.user_id
+	      JOIN plans p       ON p.id = s.plan_id
+	      JOIN caddy_nodes n ON n.id = r.caddy_node_id`
 
 // HostsList, HostsNew, HostsCreate together replace the multi-step
 // client→service→route flow for the operator's own use: type one form,
@@ -148,9 +188,10 @@ func b2i(b bool) int {
 	return 0
 }
 
-// HostsList renders /admin/hosts: every route in the DB, NPM-style flat list.
+// HostsList renders /admin/hosts: every route in the DB, packed by registrable
+// domain, or as an NPM-style flat list with view=flat.
 // Optional query params: q (domain or client email substring),
-// status (route status enum), node_id (assigned node).
+// status (route status enum), node_id (assigned node), zone (one domain only).
 func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	d := hostsData{baseAdminData: h.base(r, "Hosts")}
 	db := h.DB()
@@ -168,7 +209,20 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	d.TagFilter = strings.TrimSpace(r.URL.Query().Get("tag"))
 	d.BackendIPFilter = strings.TrimSpace(r.URL.Query().Get("backend_ip"))
 	d.GroupFilter, _ = strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 64)
+	d.Zone = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("zone")))
+	d.Flat = d.Zone == "" && r.URL.Query().Get("view") == "flat"
+	d.Page, _ = strconv.Atoi(r.URL.Query().Get("page"))
 	d.Groups = loadHostGroups(ctx, db)
+	d.GroupedQS = d.filterQS("", "")
+	d.FlatQS = d.filterQS("", "flat")
+	switch {
+	case d.Zone != "":
+		d.FilterQS = d.filterQS(d.Zone, "")
+	case d.Flat:
+		d.FilterQS = d.FlatQS
+	default:
+		d.FilterQS = d.GroupedQS
+	}
 
 	where := []string{"1=1"}
 	args := []any{}
@@ -235,47 +289,37 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 		scRows.Close()
 	}
 
+	if !d.Flat {
+		if err := h.loadHostZones(ctx, db, &d, whereSQL, args, seeAll); err != nil {
+			h.Logger.Error("hosts list zones", "err", err)
+			d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list zones'."
+		}
+		h.render(w, "hosts", d)
+		return
+	}
+
 	// Total row count under the SAME filters (drives pagination). Args are
 	// reused below for the page query (LIMIT/OFFSET are appended separately).
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*)
-		   FROM routes r
-		   JOIN services s    ON s.id = r.service_id
-		   JOIN clients c     ON c.id = s.client_id
-		   JOIN users u       ON u.id = c.user_id
-		   JOIN plans p       ON p.id = s.plan_id
-		   JOIN caddy_nodes n ON n.id = r.caddy_node_id
-		   WHERE `+whereSQL, args...).Scan(&d.Total); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) `+hostsFromSQL+` WHERE `+whereSQL, args...).Scan(&d.Total); err != nil {
 		h.Logger.Error("hosts list count", "err", err)
 		d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list count'."
 		h.render(w, "hosts", d)
 		return
 	}
+	d.paginate(d.Total, hostsPageSize)
 
-	d.PageSize = hostsPageSize
-	d.Page, _ = strconv.Atoi(r.URL.Query().Get("page"))
-	if d.Page < 1 {
-		d.Page = 1
+	pageArgs := append(append([]any{}, args...), d.PageSize, (d.Page-1)*d.PageSize)
+	d.Hosts, err = h.loadHostRows(ctx, db, whereSQL+" ORDER BY r.updated_at DESC LIMIT ? OFFSET ?", pageArgs, seeAll)
+	if err != nil {
+		h.Logger.Error("hosts list query", "err", err)
+		d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list query'."
 	}
-	d.TotalPages = (d.Total + d.PageSize - 1) / d.PageSize
-	if d.TotalPages < 1 {
-		d.TotalPages = 1
-	}
-	if d.Page > d.TotalPages {
-		d.Page = d.TotalPages
-	}
-	d.HasPrev = d.Page > 1
-	d.HasNext = d.Page < d.TotalPages
-	d.PrevPage = d.Page - 1
-	if d.PrevPage < 1 {
-		d.PrevPage = 1
-	}
-	d.NextPage = d.Page + 1
-	if d.NextPage > d.TotalPages {
-		d.NextPage = d.TotalPages
-	}
-	d.FilterQS = hostsFilterQuery(d.Q, d.Status, d.NodeIDFilter, d.TagFilter, d.BackendIPFilter, d.GroupFilter)
+	h.render(w, "hosts", d)
+}
 
+// loadHostRows loads full table rows, compile and apply state included. tail
+// is the WHERE condition plus an optional ORDER BY / LIMIT.
+func (h *AdminHandlers) loadHostRows(ctx context.Context, db *sql.DB, tail string, args []any, seeAll bool) ([]hostRow, error) {
 	q := `SELECT r.id, r.domain, r.path_prefix, r.upstream_port,
 	             r.status, COALESCE(r.last_error,''),
 	             r.ssl_enabled, r.websocket, r.force_https,
@@ -295,12 +339,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	             COALESCE(r.geo_mode,'off'),
 	             COALESCE(lr.req24h, 0), COALESCE(lr.err24h, 0),
 	             COALESCE(hg.id,0), COALESCE(hg.name,''), COALESCE(hg.color,'')
-	      FROM routes r
-	      JOIN services s    ON s.id = r.service_id
-	      JOIN clients c     ON c.id = s.client_id
-	      JOIN users u       ON u.id = c.user_id
-	      JOIN plans p       ON p.id = s.plan_id
-	      JOIN caddy_nodes n ON n.id = r.caddy_node_id
+	      ` + hostsFromSQL + `
 	      LEFT JOIN manual_certs mc ON mc.route_id = r.id
 	      LEFT JOIN mtls_cas mca ON mca.id = r.mtls_ca_id
 	      LEFT JOIN (
@@ -311,18 +350,13 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	        GROUP BY route_id
 	      ) lr ON lr.route_id = r.id
 	      LEFT JOIN host_groups hg ON hg.id = r.group_id
-	      WHERE ` + whereSQL + `
-	      ORDER BY r.updated_at DESC
-	      LIMIT ? OFFSET ?`
-	pageArgs := append(append([]any{}, args...), d.PageSize, (d.Page-1)*d.PageSize)
-	rows, err := db.QueryContext(ctx, q, pageArgs...)
+	      WHERE ` + tail
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
-		h.Logger.Error("hosts list query", "err", err)
-		d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list query'."
-		h.render(w, "hosts", d)
-		return
+		return nil, err
 	}
 	defer rows.Close()
+	var hosts []hostRow
 	for rows.Next() {
 		var hr hostRow
 		// upstream_host_header reused as the external FQDN source; the FQDN
@@ -355,45 +389,49 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 			hr.BackendDisplay = hostBackendDisplay(hr)
 			hr.CertStatus = hostCertStatus(hr.SSL, hr.Status)
 			hr.Health = hr.Status // cheap per-row hint; no extra probes
-			d.Hosts = append(d.Hosts, hr)
+			hosts = append(hosts, hr)
 		}
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	// CompileStatus stays "" (unknown) for any route absent from the map or on error - never defaults to "ok".
-	if h.Routes != nil && len(d.Hosts) > 0 {
-		ids := make([]int64, len(d.Hosts))
-		for i, hr := range d.Hosts {
+	if h.Routes != nil && len(hosts) > 0 {
+		ids := make([]int64, len(hosts))
+		for i, hr := range hosts {
 			ids[i] = hr.RouteID
 		}
 		results, err := h.Routes.CompileResults(ctx, ids)
 		if err != nil {
 			h.Logger.Error("hosts list compile results", "err", err)
 		} else {
-			for i := range d.Hosts {
-				if cr, ok := results[d.Hosts[i].RouteID]; ok {
-					d.Hosts[i].CompileStatus = cr.Status
-					d.Hosts[i].CompileReason = cr.Reason
-					d.Hosts[i].CompileAt = cr.At
+			for i := range hosts {
+				if cr, ok := results[hosts[i].RouteID]; ok {
+					hosts[i].CompileStatus = cr.Status
+					hosts[i].CompileReason = cr.Reason
+					hosts[i].CompileAt = cr.At
 				}
 			}
 		}
 	}
 
-	if h.Routes != nil && len(d.Hosts) > 0 {
-		ids := make([]int64, len(d.Hosts))
-		for i, hr := range d.Hosts {
+	if h.Routes != nil && len(hosts) > 0 {
+		ids := make([]int64, len(hosts))
+		for i, hr := range hosts {
 			ids[i] = hr.RouteID
 		}
 		states, err := h.Routes.NodeApplyStates(ctx, ids)
 		if err != nil {
 			h.Logger.Error("hosts list node apply states", "err", err)
 		}
-		for i := range d.Hosts {
-			fillApplyState(&d.Hosts[i], states[d.Hosts[i].RouteID], seeAll)
+		for i := range hosts {
+			fillApplyState(&hosts[i], states[hosts[i].RouteID], seeAll)
 		}
 	}
 
-	h.render(w, "hosts", d)
+	return hosts, nil
 }
 
 // applyRank orders per-node states so the row shows the worst one.
@@ -558,7 +596,7 @@ func (h *AdminHandlers) HostsExport(w http.ResponseWriter, r *http.Request) {
 // hostsFilterQuery builds the "&key=val" suffix appended to page links so
 // the active filters survive pagination. The leading "page=" is added by
 // the template; everything here is already URL-escaped.
-func hostsFilterQuery(q, status string, nodeID int64, tag, backendIP string, groupID int64) string {
+func hostsFilterQuery(q, status string, nodeID int64, tag, backendIP string, groupID int64, zone, view string) string {
 	v := url.Values{}
 	if q != "" {
 		v.Set("q", q)
@@ -577,6 +615,12 @@ func hostsFilterQuery(q, status string, nodeID int64, tag, backendIP string, gro
 	}
 	if groupID > 0 {
 		v.Set("group_id", strconv.FormatInt(groupID, 10))
+	}
+	if zone != "" {
+		v.Set("zone", zone)
+	}
+	if view != "" {
+		v.Set("view", view)
 	}
 	if len(v) == 0 {
 		return ""
