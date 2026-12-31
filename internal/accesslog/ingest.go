@@ -208,7 +208,7 @@ func toEntry(idx NodeRouteIndex, line caddyLogLine) (Entry, bool) {
 	// ServeHTTP hashes the original body, so a replay keeps its batch ID.
 	ts := time.Now().UTC()
 	if ns := line.TS * 1e9; ns > 0 && ns < float64(ts.UnixNano()) {
-		ts = time.Unix(0, int64(ns))
+		ts = time.Unix(0, int64(ns)).UTC()
 	}
 	ua := ""
 	if vals := line.Request.Headers["User-Agent"]; len(vals) > 0 {

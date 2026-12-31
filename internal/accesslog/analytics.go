@@ -481,8 +481,10 @@ func (s *Store) BandwidthDaySeries(ctx context.Context, routeID int64, from, to 
 	if db == nil {
 		return nil, nil
 	}
+	// Return text on both drivers. MySQL can decode DATE as time.Time and
+	// SQLite's native DATE cannot parse every Go-bound timestamp.
 	rows, err := db.QueryContext(ctx,
-		`SELECT DATE(bucket_start) AS day, COALESCE(SUM(bytes_resp),0)
+		`SELECT DATE_FORMAT(bucket_start, '%Y-%m-%d') AS day, COALESCE(SUM(bytes_resp),0)
 		 FROM log_rollups
 		 WHERE route_id=? AND bucket_start>=? AND bucket_start<=?
 		 GROUP BY day
@@ -498,11 +500,11 @@ func (s *Store) BandwidthDaySeries(ctx context.Context, routeID int64, from, to 
 		var day string
 		var bytes int64
 		if err := rows.Scan(&day, &bytes); err != nil {
-			continue
+			return nil, err
 		}
 		t, err := time.Parse("2006-01-02", day)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		out = append(out, BandwidthDayBucket{
 			Label:      t.Format("Mon 02"),

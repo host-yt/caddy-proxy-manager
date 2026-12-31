@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -40,7 +41,7 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 		}
 		return
 	}
-	if recent > 0 {
+	if recent > 0 && a.RuleID != "test_fire" {
 		return
 	}
 
@@ -152,6 +153,9 @@ func telegramText(a Alert) string {
 
 // sendTelegram posts a message to a Telegram chat via the Bot API.
 func sendTelegram(ctx context.Context, token, chatID, text string) error {
+	// The leader ticker waits for fanout before it can evaluate the next alert.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	endpoint := "https://api.telegram.org/bot" + token + "/sendMessage"
 	body, _ := json.Marshal(map[string]string{
 		"chat_id":    chatID,

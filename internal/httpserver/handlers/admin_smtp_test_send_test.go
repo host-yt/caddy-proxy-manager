@@ -12,11 +12,41 @@ import (
 
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
 var smtpSuperAdmin = &auth.Session{UserID: 1, Role: "super_admin", Email: "ops@example.test"}
+
+func TestSMTPPasswordWriteFailureRollsBackHost(t *testing.T) {
+	db := mtlsTLSEditDB(t)
+	state, err := installstate.New(t.TempDir(), strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(store.UpsertSettingSQL(), "smtp.host", "original.example", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER reject_password BEFORE INSERT ON settings
+		WHEN NEW.key = 'smtp.password' BEGIN SELECT RAISE(ABORT, 'write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	h := &AdminHandlers{DB: func() *sql.DB { return db }, State: state, Logger: slog.Default()}
+	form := url.Values{"action": {"save"}, "host": {"new.example"}, "username": {"mailer"},
+		"password": {"replacement"}, "encryption": {"tls"}, "from_email": {"ops@example.test"}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings/smtp", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.SettingsSMTP(rec, req.WithContext(middleware.ContextWithSession(req.Context(), smtpSuperAdmin)))
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "save") {
+		t.Fatalf("expected save failure, got %q", loc)
+	}
+	var host string
+	if err := db.QueryRow("SELECT value FROM settings WHERE `key`='smtp.host'").Scan(&host); err != nil || host != "original.example" {
+		t.Fatalf("host = %q, err = %v, want original server", host, err)
+	}
+}
 
 // Saving a new server or account with a blank password would keep the saved
 // password and send it there on the next mail; the save must be refused.
