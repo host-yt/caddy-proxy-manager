@@ -13,14 +13,12 @@
 
     <!-- Search row -->
     <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-[rgb(var(--border))]">
-      <form method="GET" action="/admin/api-keys" class="flex items-center gap-2 flex-1">
+      <form method="GET" action="/admin/api-keys" class="hpg-toolbar flex-1" role="search" data-live="#ak-list,#ak-query">
+        {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
         {{if .ViewAll}}<input type="hidden" name="all" value="1">{{end}}
-        <div class="relative flex-1 max-w-xs">
-          <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--muted))]" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5"/><path d="M13.5 13.5l3 3"/></svg>
-          <input name="q" value="{{.Q}}" placeholder="Search name, scopes..." class="r-input w-full pl-9">
-        </div>
-        <button class="r-btn-primary text-xs cursor-pointer">Search</button>
-        {{if .Q}}<a href="/admin/api-keys{{if .ViewAll}}?all=1{{end}}" class="t-caption text-[rgb(var(--muted))] hover:underline">Clear</a>{{end}}
+        <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_keys"}}" aria-label="{{T .Lang "list.search_keys"}}" class="r-input">
+        <button type="submit" class="r-btn-secondary text-xs cursor-pointer">Search</button>
+        <a href="/admin/api-keys{{if .ViewAll}}?all=1{{end}}" class="r-btn-ghost text-xs">Clear</a>
       </form>
       <div class="flex items-center gap-2">
         {{if .ViewAll}}
@@ -49,6 +47,8 @@
     </div>
     {{end}}
 
+    <!-- The one-time key above stays outside, so a refresh never wipes it. -->
+    <div id="ak-list">
     <div class="overflow-x-auto">
       <table class="r-table w-full text-sm">
         <thead class="sticky top-0 bg-[rgb(var(--surface))/95] backdrop-blur-sm z-10">
@@ -107,8 +107,8 @@
               <div class="r-empty-icon">
                 <svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               </div>
-              <p class="font-medium text-[rgb(var(--text))]">{{if .Q}}No keys match your search{{else}}No API keys yet{{end}}</p>
-              <p class="t-small text-[rgb(var(--muted))]">{{if .Q}}Try a different search term or clear the filter.{{else}}Create a key using the form on the right.{{end}}</p>
+              <p class="font-medium text-[rgb(var(--text))]">{{if .Q}}{{T .Lang "list.no_match"}}{{else}}No API keys yet{{end}}</p>
+              <p class="t-small text-[rgb(var(--muted))]">{{if .Q}}{{T .Lang "list.no_match_hint"}}{{else}}Create a key using the form on the right.{{end}}</p>
             </div>
           </td></tr>
           {{end}}
@@ -116,6 +116,7 @@
       </table>
     </div>
     {{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
+    </div>
   </section>
 
   <section class="r-card">
@@ -179,7 +180,7 @@
       </div>
       <form method="POST" action="/admin/saved-filters/api_keys" class="space-y-3 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="hidden" name="query_json" value="{{.QueryValues}}">
+        <div id="ak-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
           <label class="t-eyebrow block mb-1">Filter name</label>
           <input name="filter_name" required placeholder="e.g. Active keys" class="r-input w-full">
