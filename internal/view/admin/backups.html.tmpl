@@ -232,9 +232,9 @@
               <td class="r-cell-main">{{.DestName}}</td>
               <td data-label="Kind">{{.Kind}}</td>
               <td data-label="Status">
-                {{if eq .Status "succeeded"}}<span class="r-pill r-pill-success">{{.Status}}</span>
-                {{else if eq .Status "failed"}}<span class="r-pill r-pill-danger">{{.Status}}</span>
-                {{else}}<span class="r-pill r-pill-warning">{{.Status}}</span>{{end}}
+                {{if eq .Status "succeeded"}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>
+                {{else if eq .Status "failed"}}<span class="r-pill r-pill-danger">{{state $.Lang .Status}}</span>
+                {{else}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>{{end}}
               </td>
               <td data-label="Size (KB)" class="tabular-nums">{{.SizeKB}}</td>
               <td data-label="Enc">{{if .Encrypted}}yes{{else}}no{{end}}</td>

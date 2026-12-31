@@ -1,7 +1,7 @@
 {{define "routes_list"}}
 <div class="r-page-head">
   <div>
-    <h1 class="t-h1">Public routes</h1>
+    <h1 class="t-h1">{{T .Lang "nav.routes"}}</h1>
     <p>Track domain, path, service target, and DNS/SSL state in one place.</p>
   </div>
   <div class="r-page-actions">
@@ -40,8 +40,22 @@
             <th><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
-        <tbody>
-        {{range .Routes}}
+        {{range .Zones}}
+        <tbody data-zone="{{.Name}}">
+          <tr class="r-group-row">
+            <td colspan="5">
+              <div class="hpg-group-head">
+                <button type="button" class="hpg-group-toggle" data-zone-toggle aria-expanded="true">
+                  <svg class="hpg-group-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>
+                  <span class="hpg-group-title">{{.Name}}</span>
+                </button>
+                <span class="hpg-group-meta">{{T $.Lang "hosts.zone_hosts"}} {{.Total}}</span>
+                {{if .Failed}}<span class="r-pill r-pill-dot r-pill-danger">{{T $.Lang "hosts.zone_failed"}} {{.Failed}}</span>{{end}}
+                {{if .Pending}}<span class="r-pill r-pill-dot r-pill-warning">{{T $.Lang "hosts.zone_pending"}} {{.Pending}}</span>{{end}}
+              </div>
+            </td>
+          </tr>
+          {{range .Routes}}
           <tr>
             <td class="r-cell-main">
               <a href="/app/routes/{{.ID}}/edit" class="break-all font-medium">{{.Domain}}</a>
@@ -51,10 +65,7 @@
             <td data-label="Service"><span class="block max-w-[12rem] truncate" title="{{.ServiceName}}">{{.ServiceName}}</span></td>
             <td data-label="DNS / SSL">
               <div class="min-w-0">
-                {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">active</span>
-                {{else if eq .Status "failed"}}<span class="r-pill r-pill-dot r-pill-danger">failed</span>
-                {{else if eq .Status "dns_ok"}}<span class="r-pill r-pill-dot r-pill-info">DNS ok</span>
-                {{else}}<span class="r-pill r-pill-dot r-pill-warning">{{.Status}}</span>{{end}}
+                <span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "dns_ok"}}r-pill-info{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span>
                 {{if .MaintenanceMode}}<span class="r-tag is-warning">{{T $.Lang "hosts.s_maintenance"}}</span>{{end}}
                 {{if ge .CertDaysLeft 0}}{{if le .CertDaysLeft 30}}
                 <span class="r-pill {{if le .CertDaysLeft 7}}r-pill-danger{{else}}r-pill-warning{{end}}" title="Manual cert expires in {{.CertDaysLeft}} days">cert {{.CertDaysLeft}}d</span>
@@ -96,7 +107,10 @@
               </div>
             </td>
           </tr>
+          {{end}}
+        </tbody>
         {{else}}
+        <tbody>
           <tr>
             <td colspan="5" class="r-cell-full">
               <div class="r-empty">
@@ -113,12 +127,21 @@
               </div>
             </td>
           </tr>
-        {{end}}
         </tbody>
+        {{end}}
       </table>
     </div>
     {{if .Routes}}<div class="r-table-foot tnum">{{T .Lang "portal.routes.count"}} {{len .Routes}}</div>{{end}}
     </div>
   </section>
+  <script nonce="{{.CSPNonce}}">
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest && e.target.closest('[data-zone-toggle]');
+    if (!btn) return;
+    var open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    Array.from(btn.closest('tbody').rows).slice(1).forEach(function(tr){ tr.hidden = !open; });
+  });
+  </script>
 </div>
 {{end}}

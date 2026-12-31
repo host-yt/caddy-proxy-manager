@@ -82,10 +82,10 @@
           </td>
           <td data-label="Assigned IP" class="font-mono t-small whitespace-nowrap"><span>{{.AssignedIP}}<span class="r-sub" title="Endpoint">{{if .Endpoint}}{{.Endpoint}}{{else}}&mdash;{{end}}</span></span></td>
           <td data-label="Status" class="whitespace-nowrap">
-            {{if .Healthy}}<span class="r-pill r-pill-success"><span class="r-pill-dot"></span>connected</span>
-            {{else if eq .Status "active"}}<span class="r-pill r-pill-warning"><span class="r-pill-dot"></span>stale</span>
-            {{else if eq .Status "pending"}}<span class="r-pill r-pill-warning">pending install</span>
-            {{else if eq .Status "revoked"}}<span class="r-pill r-pill-neutral">revoked</span>
+            {{if .Healthy}}<span class="r-pill r-pill-success"><span class="r-pill-dot"></span>{{state $.Lang "connected"}}</span>
+            {{else if eq .Status "active"}}<span class="r-pill r-pill-warning"><span class="r-pill-dot"></span>{{state $.Lang "stale"}}</span>
+            {{else if eq .Status "pending"}}<span class="r-pill r-pill-warning">{{state $.Lang "pending_install"}}</span>
+            {{else if eq .Status "revoked"}}<span class="r-pill r-pill-neutral">{{state $.Lang "revoked"}}</span>
             {{else}}<span style="color:rgb(var(--muted))">&mdash;</span>{{end}}
           </td>
           <td data-label="Last handshake" class="tnum t-small whitespace-nowrap" style="color:rgb(var(--muted))">{{.LastHandshake}}</td>

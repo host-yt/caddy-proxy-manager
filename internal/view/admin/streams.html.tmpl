@@ -46,7 +46,7 @@
             <td data-label="LB" class="t-small" style="color:rgb(var(--muted))">{{if .LBPolicy}}{{.LBPolicy}}{{else}}round_robin{{end}}</td>
             <td data-label="Node">{{.NodeName}}</td>
             <td data-label="Status">
-              <span><span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if .Quarantined}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{.Status}}</span>
+              <span><span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if .Quarantined}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span>
               {{if .Quarantined}}
               <span class="t-caption mt-1 max-w-[22rem] flex items-start gap-1">
                 <span class="inline-flex flex-none [&>svg]:w-3.5 [&>svg]:h-3.5" style="color:rgb(var(--danger))">{{icon "alert-circle"}}</span>

@@ -32,7 +32,7 @@
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="min-w-0"><a href="/app/services/{{.ID}}" class="break-all">{{.Name}}</a></h2>
-          {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">active</span>{{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">suspended</span>{{else}}<span class="r-pill r-pill-dot r-pill-danger">{{.Status}}</span>{{end}}
+          {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "active"}}</span>{{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "suspended"}}</span>{{else}}<span class="r-pill r-pill-dot r-pill-danger">{{state $.Lang .Status}}</span>{{end}}
         </div>
         <span class="r-sub">{{.PlanName}} · {{.RouteCount}} mapped routes · {{if eq .PlanKind "npm"}}editable backend{{else}}provider managed{{end}}</span>
       </div>

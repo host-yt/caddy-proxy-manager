@@ -116,11 +116,11 @@
 
           <div class="hpg-map-stack">
             {{range .Services}}
-            <div class="hpg-map-node hpg-map-node-service" data-service-id="{{.ID}}" tabindex="0" data-map-card data-map-type="Service" data-map-title="{{.Name}}" data-map-status="{{.Status}}" data-map-meta="{{.BackendIP}} · ports {{.PortStart}}-{{.PortEnd}}">
+            <div class="hpg-map-node hpg-map-node-service" data-service-id="{{.ID}}" tabindex="0" data-map-card data-map-type="Service" data-map-title="{{.Name}}" data-map-status="{{state $.Lang .Status}}" data-map-meta="{{.BackendIP}} · ports {{.PortStart}}-{{.PortEnd}}">
               <div class="min-w-0">
                 <div class="hpg-map-row">
                   <strong>{{.Name}}</strong>
-                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if eq .Status "suspended"}}is-warn{{else}}is-err{{end}}">{{.Status}}</span>
+                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if eq .Status "suspended"}}is-warn{{else}}is-err{{end}}">{{state $.Lang .Status}}</span>
                 </div>
                 <p><span class="font-mono">{{.BackendIP}}</span> ports {{.PortStart}}-{{.PortEnd}}</p>
               </div>
@@ -133,10 +133,10 @@
           <div class="hpg-map-stack">
             {{range .Services}}
               {{range .Routes}}
-              <a href="/admin/hosts/{{.ID}}/edit" class="hpg-map-node hpg-map-node-route" data-service-id="{{.ServiceID}}" data-map-card data-map-type="Route" data-map-title="{{.Domain}}" data-map-status="{{.Status}}" data-map-meta="{{if .PathPrefix}}{{.PathPrefix}}{{else}}root path{{end}} -> :{{.UpstreamPort}}" data-map-href="/admin/hosts/{{.ID}}/edit">
+              <a href="/admin/hosts/{{.ID}}/edit" class="hpg-map-node hpg-map-node-route" data-service-id="{{.ServiceID}}" data-map-card data-map-type="Route" data-map-title="{{.Domain}}" data-map-status="{{state $.Lang .Status}}" data-map-meta="{{if .PathPrefix}}{{.PathPrefix}}{{else}}root path{{end}} -> :{{.UpstreamPort}}" data-map-href="/admin/hosts/{{.ID}}/edit">
                 <div class="hpg-map-row">
                   <strong>{{.Domain}}</strong>
-                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}is-warn{{else}}is-err{{end}}">{{.Status}}</span>
+                  <span class="hpg-state {{if eq .Status "active"}}is-ok{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}is-warn{{else}}is-err{{end}}">{{state $.Lang .Status}}</span>
                 </div>
                 <p>{{if .PathPrefix}}<span class="font-mono">{{.PathPrefix}}</span>{{else}}root path{{end}} -> :{{.UpstreamPort}}</p>
               </a>
@@ -145,7 +145,7 @@
             {{if .Tunnels}}
             <div class="hpg-map-tunnel-strip">
               {{range .Tunnels}}
-              <span class="hpg-map-tunnel {{if eq .Status "active"}}is-ok{{else if eq .Status "pending"}}is-warn{{else}}is-err{{end}}" tabindex="0" data-map-card data-map-type="WG peer" data-map-title="{{.Name}}" data-map-status="{{.Status}}" data-map-meta="{{.AssignedIP}} on {{.NodeName}}">
+              <span class="hpg-map-tunnel {{if eq .Status "active"}}is-ok{{else if eq .Status "pending"}}is-warn{{else}}is-err{{end}}" tabindex="0" data-map-card data-map-type="WG peer" data-map-title="{{.Name}}" data-map-status="{{state $.Lang .Status}}" data-map-meta="{{.AssignedIP}} on {{.NodeName}}">
                 <span>{{.Name}}</span>
                 <code>{{.AssignedIP}}</code>
               </span>
@@ -160,7 +160,7 @@
               <a href="/admin/nodes/{{.NodeID}}" class="hpg-map-node hpg-map-node-edge" data-map-card data-map-type="Edge node" data-map-title="{{.NodeName}}" data-map-status="{{.NodeHealth}}" data-map-meta="{{if .WGPeerID}}via WG {{.WGPeerIP}}{{else}}direct upstream{{end}}" data-map-href="/admin/nodes/{{.NodeID}}">
                 <div class="hpg-map-row">
                   <strong>{{.NodeName}}</strong>
-                  <span class="hpg-state {{if and .NodeEnabled (eq .NodeHealth "healthy")}}is-ok{{else if eq .NodeHealth "down"}}is-err{{else}}is-warn{{end}}">{{.NodeHealth}}</span>
+                  <span class="hpg-state {{if and .NodeEnabled (eq .NodeHealth "healthy")}}is-ok{{else if eq .NodeHealth "down"}}is-err{{else}}is-warn{{end}}">{{state $.Lang .NodeHealth}}</span>
                 </div>
                 {{if .WGPeerID}}
                 <p>via WG <span class="font-mono">{{.WGPeerIP}}</span></p>
@@ -262,7 +262,7 @@
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
-                    <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
+                    <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
                     <p class="min-w-0 break-words t-h3">{{.Name}}</p>
                   </div>
                   <div class="mt-2 flex flex-wrap items-center gap-2">
@@ -280,7 +280,7 @@
                   <div class="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(12rem,0.8fr)]">
                     <div class="min-w-0">
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
-                        <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
+                        <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if or (eq .Status "pending_dns") (eq .Status "pending_ssl") (eq .Status "dns_ok")}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
                         <a href="/admin/hosts/{{.ID}}/edit" class="min-w-0 break-all t-small font-medium" style="color:rgb(var(--accent))">{{.Domain}}</a>
                         {{if .PathPrefix}}<code class="max-w-full break-all rounded-md px-1.5 py-0.5 font-mono text-[11px]" style="background:rgb(var(--surface-2));color:rgb(var(--muted))">{{.PathPrefix}}</code>{{end}}
                       </div>
@@ -289,7 +289,7 @@
                     <div class="min-w-0 pt-2 lg:pl-3 lg:pt-0" style="border-top:1px solid rgb(var(--border));border-left:none">
                       <div class="flex min-w-0 items-center justify-between gap-2">
                         <a href="/admin/nodes/{{.NodeID}}" class="min-w-0 truncate t-small font-medium" style="color:rgb(var(--text))">{{.NodeName}}</a>
-                        <span class="r-pill {{if and .NodeEnabled (eq .NodeHealth "healthy")}}r-pill-success{{else if eq .NodeHealth "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.NodeHealth}}</span>
+                        <span class="r-pill {{if and .NodeEnabled (eq .NodeHealth "healthy")}}r-pill-success{{else if eq .NodeHealth "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{state $.Lang .NodeHealth}}</span>
                       </div>
                       {{if .WGPeerID}}
                       <p class="mt-1 min-w-0 break-words t-caption">via WG <span class="font-medium">{{.WGPeerName}}</span> <span class="font-mono">{{.WGPeerIP}}</span></p>
@@ -373,7 +373,7 @@
                 <a href="/admin/nodes/{{.ID}}" class="block truncate t-body font-medium" style="color:rgb(var(--text))">{{.Name}}</a>
                 <p class="mt-1 break-all t-caption">{{if .PublicHostname}}{{.PublicHostname}}{{else if .PublicIP}}{{.PublicIP}}{{else}}no public endpoint{{end}}</p>
               </div>
-              <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{.HealthStatus}}</span>
+              <span class="r-pill {{if and .Enabled (eq .HealthStatus "healthy")}}r-pill-success{{else if eq .HealthStatus "down"}}r-pill-danger{{else}}r-pill-warning{{end}} shrink-0">{{state $.Lang .HealthStatus}}</span>
             </div>
             <div class="mt-3 grid grid-cols-2 gap-2">
               {{if not $.ScopeLimited}}
@@ -416,7 +416,7 @@
                     {{if .KeyAgeHuman}}<span>key {{.KeyAgeHuman}}</span>{{end}}
                   </div>
                 </div>
-                <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{.Status}}</span>
+                <span class="r-pill {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending"}}r-pill-warning{{else}}r-pill-danger{{end}} shrink-0">{{state $.Lang .Status}}</span>
               </div>
               {{end}}
             </div>

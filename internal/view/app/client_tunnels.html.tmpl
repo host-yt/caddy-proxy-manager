@@ -71,10 +71,10 @@
             <td data-label="Private IP"><span class="font-mono">{{.AssignedIP}}</span></td>
             <td data-label="State">
               <span class="flex flex-wrap gap-1.5">
-                {{if eq .Status "active"}}{{if .Healthy}}<span class="r-pill r-pill-dot r-pill-success">connected</span>{{else}}<span class="r-pill r-pill-dot r-pill-warning">stale</span>{{end}}{{end}}
-                {{if eq .Status "pending"}}<span class="r-pill r-pill-dot r-pill-warning">pending install</span>{{end}}
-                {{if eq .Status "revoked"}}<span class="r-pill r-pill-dot r-pill-neutral">revoked</span>{{end}}
-                {{if and .Healthy (ne .Status "active")}}<span class="r-pill r-pill-dot r-pill-success">connected</span>{{end}}
+                {{if eq .Status "active"}}{{if .Healthy}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "connected"}}</span>{{else}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "stale"}}</span>{{end}}{{end}}
+                {{if eq .Status "pending"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "pending_install"}}</span>{{end}}
+                {{if eq .Status "revoked"}}<span class="r-pill r-pill-dot r-pill-neutral">{{state $.Lang "revoked"}}</span>{{end}}
+                {{if and .Healthy (ne .Status "active")}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "connected"}}</span>{{end}}
               </span>
             </td>
             <td class="font-mono t-caption" data-label="Handshake">{{.LastHandshake}}</td>

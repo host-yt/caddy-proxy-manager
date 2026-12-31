@@ -362,7 +362,7 @@
             <td class="r-cell-main font-mono t-small">{{.Domain}}</td>
             <td data-label="Upstream" class="font-mono t-small">{{.BackendIP}}:{{.UpstreamPort}}</td>
             <td data-label="Client" class="t-small">{{.ClientEmail}}</td>
-            <td data-label="Status" class="t-small">{{.Status}}{{if .LastError}}<span class="ml-1 inline-flex align-middle" style="color:rgb(var(--danger))" title="{{.LastError}}">
+            <td data-label="Status" class="t-small">{{state $.Lang .Status}}{{if .LastError}}<span class="ml-1 inline-flex align-middle" style="color:rgb(var(--danger))" title="{{.LastError}}">
               {{icon "alert"}}
             </span>{{end}}</td>
           </tr>

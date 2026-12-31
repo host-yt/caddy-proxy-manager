@@ -34,6 +34,13 @@ func CommonFuncs() template.FuncMap {
 	return template.FuncMap{
 		"T":    i18n.T,
 		"flag": flag,
+		// state turns a stored status value into a label; unknown values pass through.
+		"state": func(lang, v string) string {
+			if l := i18n.T(lang, "state."+v); l != "state."+v {
+				return l
+			}
+			return v
+		},
 		"icon": icon,
 		// tint picks one of the five avatar tints, stable per id or name.
 		"tint": func(v any) int {

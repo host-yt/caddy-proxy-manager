@@ -560,8 +560,34 @@ type clientRoutesData struct {
 	Q                   string // current search query
 }
 
+// clientZone is one parent domain on the client's route list.
+type clientZone struct {
+	Name                   string
+	Total, Failed, Pending int
+	Routes                 []clientRouteRow
+}
+
+// Zones groups the already client-scoped rows the way the admin hosts list does.
+func (d clientRoutesData) Zones() []clientZone {
+	byID := make(map[int64]clientRouteRow, len(d.Routes))
+	lites := make([]hostLite, 0, len(d.Routes))
+	for _, r := range d.Routes {
+		byID[r.ID] = r
+		lites = append(lites, hostLite{ID: r.ID, Domain: r.Domain, Path: r.PathPrefix, Status: r.Status})
+	}
+	var out []clientZone
+	for _, z := range groupHostZones(lites) {
+		cz := clientZone{Name: z.Name, Total: z.Total, Failed: z.Failed, Pending: z.Pending}
+		for _, l := range z.members {
+			cz.Routes = append(cz.Routes, byID[l.ID])
+		}
+		out = append(out, cz)
+	}
+	return out
+}
+
 func (h *ClientHandlers) RoutesList(w http.ResponseWriter, r *http.Request) {
-	d := clientRoutesData{baseAppData: h.base(r, "Domains")}
+	d := clientRoutesData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.routes"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -639,7 +665,7 @@ type clientRouteNewData struct {
 }
 
 func (h *ClientHandlers) RouteNew(w http.ResponseWriter, r *http.Request) {
-	d := clientRouteNewData{baseAppData: h.base(r, "New domain mapping")}
+	d := clientRouteNewData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "portal.route.new_title"))}
 	sess := middleware.SessionFromContext(r.Context())
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -968,7 +994,7 @@ func (h *ClientHandlers) RouteEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no client record", http.StatusForbidden)
 		return
 	}
-	d := clientRouteEditData{baseAppData: h.base(r, "Edit route"), RouteID: id}
+	d := clientRouteEditData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "portal.route.edit_title")), RouteID: id}
 	var ownerClientID int64
 	if err := db.QueryRowContext(ctx,
 		`SELECT s.client_id, r.domain, COALESCE(r.path_prefix,''), r.upstream_port,

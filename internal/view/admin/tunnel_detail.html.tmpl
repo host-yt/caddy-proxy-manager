@@ -31,9 +31,9 @@
     <div class="r-stat">
       <div class="r-stat-label">Status</div>
       <div class="mt-2">
-        {{if eq .Peer.Status "active"}}<span class="r-pill r-pill-success">active</span>{{end}}
-        {{if eq .Peer.Status "pending"}}<span class="r-pill r-pill-warning">pending install</span>{{end}}
-        {{if eq .Peer.Status "revoked"}}<span class="r-pill r-pill-neutral">revoked</span>{{end}}
+        {{if eq .Peer.Status "active"}}<span class="r-pill r-pill-success">{{state $.Lang "active"}}</span>{{end}}
+        {{if eq .Peer.Status "pending"}}<span class="r-pill r-pill-warning">{{state $.Lang "pending_install"}}</span>{{end}}
+        {{if eq .Peer.Status "revoked"}}<span class="r-pill r-pill-neutral">{{state $.Lang "revoked"}}</span>{{end}}
       </div>
       <div class="r-stat-note">since {{.Peer.CreatedAt}}</div>
     </div>
@@ -41,7 +41,7 @@
       <div class="r-stat-label">Health</div>
       <div class="mt-2">
         {{if .Peer.Healthy}}<span class="r-pill r-pill-success">connected</span>
-        {{else if eq .Peer.Status "active"}}<span class="r-pill r-pill-warning">stale</span>
+        {{else if eq .Peer.Status "active"}}<span class="r-pill r-pill-warning">{{state $.Lang "stale"}}</span>
         {{else}}<span class="t-small" style="color:rgb(var(--muted))">-</span>{{end}}
       </div>
       <div class="r-stat-note">last handshake {{.Peer.LastHandshake}}</div>

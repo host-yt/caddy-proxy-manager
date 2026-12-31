@@ -37,12 +37,12 @@
             {{if .SSLEnabled}}<span class="r-pill r-pill-success">on</span>{{else}}<span class="r-pill r-pill-neutral">off</span>{{end}}
           </td>
           <td data-label="Status">
-            {{if eq .Status "active"}}<span class="r-pill r-pill-success">active</span>{{end}}
-            {{if eq .Status "pending_dns"}}<span class="r-pill r-pill-warning">pending DNS</span>{{end}}
-            {{if eq .Status "dns_ok"}}<span class="r-pill r-pill-info">DNS ok</span>{{end}}
-            {{if eq .Status "pending_ssl"}}<span class="r-pill r-pill-info">pending SSL</span>{{end}}
-            {{if eq .Status "failed"}}<span class="r-pill r-pill-danger" title="{{.LastError}}">failed</span>{{end}}
-            {{if eq .Status "disabled"}}<span class="r-pill r-pill-neutral">disabled</span>{{end}}
+            {{if eq .Status "active"}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "pending_dns"}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "dns_ok"}}<span class="r-pill r-pill-info">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "pending_ssl"}}<span class="r-pill r-pill-info">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "failed"}}<span class="r-pill r-pill-danger" title="{{.LastError}}">{{state $.Lang .Status}}</span>{{end}}
+            {{if eq .Status "disabled"}}<span class="r-pill r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
           </td>
           <td data-label="Certificate">
             {{if eq .CertStatus "issued"}}<span class="r-pill r-pill-success">issued</span>

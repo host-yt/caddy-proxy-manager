@@ -141,10 +141,10 @@
             <td data-label="Endpoint">{{.EndpointID}}</td>
             <td data-label="Event">{{.EventType}}</td>
             <td data-label="Status"><span>
-              {{if or (eq .Status "success") (eq .Status "delivered")}}<span class="r-pill r-pill-success">{{.Status}}</span>
-              {{else if or (eq .Status "failed") (eq .Status "dead") (eq .Status "error")}}<span class="r-pill r-pill-danger">{{.Status}}</span>
-              {{else if eq .Status "pending"}}<span class="r-pill r-pill-warning">{{.Status}}</span>
-              {{else}}<span class="r-pill r-pill-neutral">{{.Status}}</span>{{end}}
+              {{if or (eq .Status "success") (eq .Status "delivered")}}<span class="r-pill r-pill-success">{{state $.Lang .Status}}</span>
+              {{else if or (eq .Status "failed") (eq .Status "dead") (eq .Status "error")}}<span class="r-pill r-pill-danger">{{state $.Lang .Status}}</span>
+              {{else if eq .Status "pending"}}<span class="r-pill r-pill-warning">{{state $.Lang .Status}}</span>
+              {{else}}<span class="r-pill r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
             </span></td>
             <td class="tnum" data-label="HTTP">{{if .HTTPCode}}{{.HTTPCode}}{{else}}-{{end}}</td>
             <td class="tnum" data-label="Tries">{{.Attempts}}</td>

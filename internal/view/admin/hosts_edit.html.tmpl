@@ -2,7 +2,7 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</h1>
-    <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{.Status}}</span><span>Node {{.NodeName}} ({{.NodeHost}})</span></p>
+    <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{state $.Lang .Status}}</span><span>Node {{.NodeName}} ({{.NodeHost}})</span></p>
   </div>
   <div class="r-page-actions">
     <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary">{{icon "file"}}Access logs</a>

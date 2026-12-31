@@ -50,7 +50,7 @@
         <tr>
           <td class="r-cell-main"><span class="font-medium">{{.Name}}</span></td>
           <td data-label="Plan">{{.PlanName}}</td>
-          <td data-label="Status"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-neutral{{end}}">{{.Status}}</span></td>
+          <td data-label="Status"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "suspended"}}r-pill-warning{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
           <td class="num" data-label="Routes">{{.ActiveRoutes}}/{{.RouteCount}}</td>
         </tr>
         {{else}}
@@ -81,7 +81,7 @@
       {{range .Routes}}
       <tr>
         <td class="r-cell-main"><code class="text-[13px] break-all">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</code></td>
-        <td data-label="Status"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{.Status}}</span></td>
+        <td data-label="Status"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else}}r-pill-neutral{{end}}">{{state $.Lang .Status}}</span></td>
         <td data-label="SSL">{{if .SSL}}<span aria-label="yes">{{icon "check"}}</span>{{else}}<span style="color:rgb(var(--subtle))">-</span>{{end}}</td>
         <td data-label="Node">{{.NodeName}}</td>
         <td data-label="Tag">{{if .Tag}}<span class="r-tag">{{.Tag}}</span>{{end}}</td>

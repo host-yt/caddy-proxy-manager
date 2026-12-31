@@ -41,7 +41,7 @@
           </p>
         </div>
         <span class="r-pill r-pill-dot shrink-0 {{if eq .Status "active"}}r-pill-success{{else if eq .Status "pending_ssl"}}r-pill-info{{else if eq .Status "dns_ok"}}r-pill-warning{{else}}r-pill-danger{{end}}">
-          {{.Status}}
+          {{state $.Lang .Status}}
         </span>
       </div>
       {{end}}

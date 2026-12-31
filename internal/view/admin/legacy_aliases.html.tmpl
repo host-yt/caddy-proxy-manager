@@ -48,7 +48,7 @@
             <td data-label="Not serving">
               <span>{{range .Unproven}}<span class="r-tag font-mono mr-1">{{.}}</span>{{else}}<span class="t-muted">-</span>{{end}}</span>
             </td>
-            <td data-label="Status"><span class="r-pill {{if eq .Status "pending"}}r-pill-warning{{else}}r-pill-neutral{{end}}"><span class="r-pill-dot"></span>{{.Status}}</span></td>
+            <td data-label="Status"><span class="r-pill {{if eq .Status "pending"}}r-pill-warning{{else}}r-pill-neutral{{end}}"><span class="r-pill-dot"></span>{{state $.Lang .Status}}</span></td>
             <td class="r-cell-end text-right whitespace-nowrap">
               {{if eq .Status "pending"}}
               <form method="POST" action="/admin/legacy-aliases/{{.RouteID}}/approve" class="inline" data-confirm="Approve these aliases for {{.Domain}} without DNS proof?">

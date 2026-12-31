@@ -2,9 +2,9 @@
 <div class="r-page-head">
   <div class="min-w-0">
     <h1 class="t-h1 break-all">{{.Name}}
-      {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">active</span>
-      {{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">suspended</span>
-      {{else}}<span class="r-pill r-pill-dot r-pill-danger">{{.Status}}</span>{{end}}
+      {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "active"}}</span>
+      {{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "suspended"}}</span>
+      {{else}}<span class="r-pill r-pill-dot r-pill-danger">{{state $.Lang .Status}}</span>{{end}}
     </h1>
     <p>{{.PlanName}} · <span class="font-mono">{{.BackendIP}}</span></p>
   </div>
@@ -56,10 +56,10 @@
           <tr data-filter-text="{{.Domain}}{{.PathPrefix}} {{.Status}} {{.Port}}{{if .SSL}} SSL{{end}}">
             <td class="r-cell-main"><span class="break-all font-medium">{{.Domain}}</span>{{if .PathPrefix}}<span class="r-sub font-mono break-all">{{.PathPrefix}}</span>{{end}}</td>
             <td data-label="Status">
-              {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">active</span>
-              {{else if eq .Status "failed"}}<span class="r-pill r-pill-dot r-pill-danger">failed</span>
-              {{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">suspended</span>
-              {{else}}<span class="r-pill r-pill-dot r-pill-neutral">{{.Status}}</span>{{end}}
+              {{if eq .Status "active"}}<span class="r-pill r-pill-dot r-pill-success">{{state $.Lang "active"}}</span>
+              {{else if eq .Status "failed"}}<span class="r-pill r-pill-dot r-pill-danger">{{state $.Lang "failed"}}</span>
+              {{else if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-warning">{{state $.Lang "suspended"}}</span>
+              {{else}}<span class="r-pill r-pill-dot r-pill-neutral">{{state $.Lang .Status}}</span>{{end}}
             </td>
             <td class="num" data-label="Port">{{.Port}}</td>
             <td data-label="SSL">{{if .SSL}}<span class="r-tag">SSL</span>{{else}}<span>-</span>{{end}}</td>
