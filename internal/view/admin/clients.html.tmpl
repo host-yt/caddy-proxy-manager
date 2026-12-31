@@ -1,4 +1,5 @@
 {{define "clients"}}
+{{$filtered := or .Q .TagFilter .CategoryFilter}}
 <!-- Hidden bulk form - submitted via JS to avoid nested form issues -->
 <form method="POST" action="/admin/clients/bulk" id="cli-bulk-form" class="hidden">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -8,22 +9,14 @@
 
 <div class="space-y-4">
 
-<!-- Search + tag filter bar -->
-<form method="GET" action="/admin/clients" class="flex flex-wrap items-end gap-2">
-  <div class="relative flex-1 min-w-[180px] max-w-xs">
-    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style="color:rgb(var(--muted))" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5"/><path d="M13.5 13.5l3 3"/></svg>
-    <input name="q" value="{{.Q}}" placeholder="Search name, email..." class="r-input pl-9">
-  </div>
-  <div class="min-w-[140px]">
-    <label class="t-eyebrow mb-1 block">Tag</label>
-    <input name="tag" value="{{.TagFilter}}" placeholder="e.g. enterprise" class="r-input">
-  </div>
-  <div class="min-w-[140px]">
-    <label class="t-eyebrow mb-1 block">Category</label>
-    <input name="category" value="{{.CategoryFilter}}" placeholder="e.g. saas" class="r-input">
-  </div>
-  <button class="r-btn-primary cursor-pointer">Search</button>
-  {{if .Q}}<a href="/admin/clients" class="t-small hover:underline cursor-pointer">Clear</a>{{end}}
+<!-- Tag and category are exact matches, so they apply on change, not per letter. -->
+<form method="GET" action="/admin/clients" class="hpg-toolbar" role="search" data-live="#cli-count,#cli-list,#cli-pages,#cli-query">
+  {{if ne .Sort "id"}}<input type="hidden" name="sort" value="{{.Sort}}"><input type="hidden" name="dir" value="{{.Dir}}">{{end}}
+  <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_clients"}}" aria-label="{{T .Lang "list.search_clients"}}" class="r-input">
+  <input name="tag" value="{{.TagFilter}}" placeholder="{{T .Lang "list.tag_exact"}}" aria-label="{{T .Lang "list.tag_exact"}}" class="r-input" data-live-change>
+  <input name="category" value="{{.CategoryFilter}}" placeholder="{{T .Lang "list.category_exact"}}" aria-label="{{T .Lang "list.category_exact"}}" class="r-input" data-live-change>
+  <button type="submit" class="r-btn-secondary cursor-pointer">Search</button>
+  <a href="/admin/clients" class="r-btn-ghost">Clear</a>
 </form>
 
 {{if .SavedFilters}}
@@ -48,7 +41,7 @@
         <p class="t-eyebrow">Accounts</p>
         <h2 class="t-h3">Clients</h2>
       </div>
-      <span class="r-pill r-pill-neutral">{{.Total}}</span>
+      <span id="cli-count"><span class="r-pill r-pill-neutral">{{.Total}}</span></span>
     </div>
     <div class="flex items-center gap-2">
       <a href="/admin/clients/export.csv"
@@ -69,7 +62,6 @@
     </div>
   </div>
   <!-- Bulk action bar - hidden until a checkbox is selected -->
-  {{if .Clients}}
   <div id="cli-bulk-bar" class="hidden px-5 py-3 border-b border-[rgb(var(--border))] flex items-center gap-2">
     <span class="t-eyebrow">Bulk action</span>
     <select id="cli-bulk-select" class="r-select text-xs">
@@ -79,20 +71,19 @@
     <button type="button" id="cli-bulk-apply" class="r-btn-secondary text-xs cursor-pointer">Apply</button>
     <span id="cli-bulk-count" class="t-caption"></span>
   </div>
-  {{end}}
-  <div class="overflow-x-auto">
+  <div id="cli-list" class="overflow-x-auto">
     <table class="r-table">
       <thead>
         <tr>
-          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" id="cli-chk-all" class="rounded cursor-pointer"></th>
+          <th class="pl-5 pr-2 py-3 w-8"><input type="checkbox" data-check-all="ids" class="rounded cursor-pointer"></th>
           <th class="px-5 py-3">
-            <a href="/admin/clients?q={{.Q}}&sort=display_name&dir={{if and (eq .Sort "display_name") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
+            <a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=display_name&dir={{if and (eq .Sort "display_name") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
               Name
               {{if eq .Sort "display_name"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
             </a>
           </th>
           <th class="px-5 py-3">
-            <a href="/admin/clients?q={{.Q}}&sort=email&dir={{if and (eq .Sort "email") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
+            <a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=email&dir={{if and (eq .Sort "email") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
               Email
               {{if eq .Sort "email"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
             </a>
@@ -101,7 +92,7 @@
           <th class="px-5 py-3">Services</th>
           <th class="px-5 py-3">Bandwidth 30d</th>
           <th class="px-5 py-3">
-            <a href="/admin/clients?q={{.Q}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
+            <a href="/admin/clients?q={{.Q}}&tag={{.TagFilter}}&category={{.CategoryFilter}}&sort=created_at&dir={{if and (eq .Sort "created_at") (eq .Dir "asc")}}desc{{else}}asc{{end}}" class="inline-flex items-center gap-1 cursor-pointer hover:text-[rgb(var(--accent))] transition-colors">
               Created
               {{if eq .Sort "created_at"}}{{if eq .Dir "asc"}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3l7 7H3z"/></svg>{{else}}<svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 17l7-7H3z"/></svg>{{end}}{{end}}
             </a>
@@ -152,10 +143,10 @@
             <span class="r-empty-icon">
               <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             </span>
-            <p class="t-body font-medium">{{if .Q}}No clients match your search{{else}}No clients yet{{end}}</p>
-            <p class="t-caption max-w-xs">{{if .Q}}Try a different search term or clear the filter.{{else}}Create your first client account to get started.{{end}}</p>
-            {{if eq .Q ""}}
-            <button type="button" id="cli-empty-new-btn" class="r-btn-primary inline-flex items-center gap-1.5 mt-1 cursor-pointer">
+            <p class="t-body font-medium">{{if $filtered}}{{T .Lang "list.no_match"}}{{else}}No clients yet{{end}}</p>
+            <p class="t-caption max-w-xs">{{if $filtered}}{{T .Lang "list.no_match_hint"}}{{else}}Create your first client account to get started.{{end}}</p>
+            {{if not $filtered}}
+            <button type="button" class="cli-new-btn r-btn-primary inline-flex items-center gap-1.5 mt-1 cursor-pointer">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               New client
             </button>
@@ -168,7 +159,7 @@
   </div>
 </section>
 
-{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}
+<div id="cli-pages">{{template "pagination" (dict "Total" .Total "TotalPgs" .TotalPgs "Page" .Page "PrevURL" .PrevURL "NextURL" .NextURL "Size" .Size)}}</div>
 
 <!-- Create/Edit modal -->
 <div id="cli-modal" class="fixed inset-0 z-50 hidden">
@@ -262,7 +253,7 @@
       </div>
       <form method="POST" action="/admin/saved-filters/clients" class="space-y-3 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="hidden" name="query_json" value="{{.QueryValues}}">
+        <div id="cli-query" class="hidden"><input type="hidden" name="query_json" value="{{.QueryValues}}"></div>
         <div>
           <label class="t-eyebrow block mb-1">Filter name</label>
           <input name="filter_name" required placeholder="e.g. Recent clients" class="r-input w-full">
@@ -312,40 +303,37 @@
   var newBtn = document.getElementById("cli-new-btn");
   if (newBtn) newBtn.addEventListener("click", openNewModal);
 
-  // empty-state CTA triggers the same modal
-  var emptyNewBtn = document.getElementById("cli-empty-new-btn");
-  if (emptyNewBtn) emptyNewBtn.addEventListener("click", openNewModal);
-
-  var editBtns = document.querySelectorAll(".cli-edit-btn");
-  for (var i = 0; i < editBtns.length; i++) {
-    editBtns[i].addEventListener("click", function () {
-      var d = this.dataset;
-      form.reset();
-      form.action = "/admin/clients/" + d.id + "/edit";
-      chatField.classList.remove("hidden");
-      chatInput.disabled = false;
-      chatInput.value = d.aiChat;
-      if (title) title.textContent = "Edit client";
-      if (submit) submit.textContent = "Save changes";
-      if (pwField) pwField.classList.add("hidden");
-      if (pwInput) { pwInput.required = false; pwInput.disabled = true; }
-      setVal("display_name", d.name);
-      setVal("email", d.email);
-      setVal("external_ref", d.extref);
-      setVal("tag", d.tag);
-      setVal("category", d.category);
-      // Prefill custom fields from the stored JSON blob.
-      var cfVals = {};
-      try { cfVals = JSON.parse(d.cf || "{}"); } catch(_) {}
-      for (var key in cfVals) {
-        var el = form.elements["cf_" + key];
-        if (!el) continue;
-        if (el.type === "checkbox") { el.checked = cfVals[key] === "1"; }
-        else { el.value = cfVals[key]; }
-      }
-      open();
-    });
-  }
+  // Delegated: these buttons are replaced whenever the list refreshes.
+  document.addEventListener("click", function (e) {
+    if (e.target.closest(".cli-new-btn")) { openNewModal(); return; }
+    var btn = e.target.closest(".cli-edit-btn");
+    if (!btn) return;
+    var d = btn.dataset;
+    form.reset();
+    form.action = "/admin/clients/" + d.id + "/edit";
+    chatField.classList.remove("hidden");
+    chatInput.disabled = false;
+    chatInput.value = d.aiChat;
+    if (title) title.textContent = "Edit client";
+    if (submit) submit.textContent = "Save changes";
+    if (pwField) pwField.classList.add("hidden");
+    if (pwInput) { pwInput.required = false; pwInput.disabled = true; }
+    setVal("display_name", d.name);
+    setVal("email", d.email);
+    setVal("external_ref", d.extref);
+    setVal("tag", d.tag);
+    setVal("category", d.category);
+    // Prefill custom fields from the stored JSON blob.
+    var cfVals = {};
+    try { cfVals = JSON.parse(d.cf || "{}"); } catch(_) {}
+    for (var key in cfVals) {
+      var el = form.elements["cf_" + key];
+      if (!el) continue;
+      if (el.type === "checkbox") { el.checked = cfVals[key] === "1"; }
+      else { el.value = cfVals[key]; }
+    }
+    open();
+  });
 
   var closeBtn = document.getElementById("cli-modal-close");
   var cancelBtn = document.getElementById("cli-modal-cancel");
@@ -375,43 +363,37 @@
   var bulkSel = document.getElementById("cli-bulk-select");
   var bulkApply = document.getElementById("cli-bulk-apply");
   var bulkCount = document.getElementById("cli-bulk-count");
-  var chkAll = document.getElementById("cli-chk-all");
 
   function updateBulkBar() {
     var checked = document.querySelectorAll("tbody input.cli-row-chk:checked");
     if (bar) bar.classList.toggle("hidden", checked.length === 0);
-    if (bulkCount) bulkCount.textContent = checked.length + " selected";
+    if (bulkCount) bulkCount.textContent = (document.body.dataset.uiSelected || "Selected: {n}").replace("{n}", checked.length);
   }
 
-  // Wire row checkboxes and select-all.
-  document.querySelectorAll("tbody input.cli-row-chk").forEach(function (chk) {
-    chk.addEventListener("change", updateBulkBar);
+  document.addEventListener("change", function (e) {
+    if (e.target.matches(".cli-row-chk, [data-check-all]")) updateBulkBar();
   });
-  if (chkAll) {
-    chkAll.addEventListener("change", function () {
-      document.querySelectorAll("tbody input.cli-row-chk").forEach(function (c) {
-        c.checked = chkAll.checked;
-      });
-      updateBulkBar();
-    });
-  }
+  document.addEventListener("hpg:swapped", updateBulkBar);
 
   // Apply bulk action.
   if (bulkApply) {
     bulkApply.addEventListener("click", function () {
       var action = bulkSel ? bulkSel.value : "";
       var ids = Array.from(document.querySelectorAll("tbody input.cli-row-chk:checked")).map(function (c) { return c.value; });
-      if (ids.length === 0) { window.hpgToast && window.hpgToast("Select at least one row.", "warn"); return; }
-      if (!confirm(action + " " + ids.length + " client(s)?")) return;
-      document.getElementById("cli-bulk-action").value = action;
-      var box = document.getElementById("cli-bulk-ids");
-      box.innerHTML = "";
-      ids.forEach(function (v) {
-        var inp = document.createElement("input");
-        inp.type = "hidden"; inp.name = "ids"; inp.value = v;
-        box.appendChild(inp);
+      if (ids.length === 0) { window.hpgToast && window.hpgToast(document.body.dataset.uiSelectRow || "Select at least one row.", "warn"); return; }
+      var msg = action === "suspend" ? {{T .Lang "list.suspend_clients"}} : {{T .Lang "list.enable_clients"}};
+      window.hpgConfirm(msg.replace("{n}", ids.length)).then(function (ok) {
+        if (!ok) return;
+        document.getElementById("cli-bulk-action").value = action;
+        var box = document.getElementById("cli-bulk-ids");
+        box.innerHTML = "";
+        ids.forEach(function (v) {
+          var inp = document.createElement("input");
+          inp.type = "hidden"; inp.name = "ids"; inp.value = v;
+          box.appendChild(inp);
+        });
+        document.getElementById("cli-bulk-form").submit();
       });
-      document.getElementById("cli-bulk-form").submit();
     });
   }
 })();

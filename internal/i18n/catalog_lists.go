@@ -1,0 +1,46 @@
+package i18n
+
+// Strings of the paged admin lists that filter while typing.
+func init() {
+	register(map[string]string{
+		"list.no_match":        "Nothing matches your filters",
+		"list.no_match_hint":   "Try a different search term or clear the filters.",
+		"list.search_clients":  "Search name, email, reference...",
+		"list.search_services": "Search name, IP, client...",
+		"list.search_users":    "Search email, name...",
+		"list.search_keys":     "Search name, prefix, scopes...",
+		"list.search_audit":    "Search action, entity, actor...",
+		"list.search_map":      "Search clients, hosts, nodes, WG IPs",
+		"list.status":          "Status",
+		"list.role":            "Role",
+		"list.tag_exact":       "Tag (exact)",
+		"list.category_exact":  "Category (exact)",
+		"list.host_exact":      "Host (exact)",
+		"list.ip_exact":        "Remote IP (exact)",
+		"list.all_severities":  "All severities",
+		"list.all_actions":     "All actions",
+		"list.per_page":        "per page",
+		"list.suspend_clients": "Suspend selected clients: {n}?",
+		"list.enable_clients":  "Activate selected clients: {n}?",
+	}, map[string]string{
+		"list.no_match":        "Nic nie pasuje do filtrów",
+		"list.no_match_hint":   "Wpisz inną frazę albo wyczyść filtry.",
+		"list.search_clients":  "Szukaj: nazwa, e-mail, numer...",
+		"list.search_services": "Szukaj: nazwa, IP, klient...",
+		"list.search_users":    "Szukaj: e-mail, nazwa...",
+		"list.search_keys":     "Szukaj: nazwa, prefiks, zakresy...",
+		"list.search_audit":    "Szukaj: akcja, obiekt, osoba...",
+		"list.search_map":      "Szukaj klientów, hostów, węzłów, adresów WG",
+		"list.status":          "Status",
+		"list.role":            "Rola",
+		"list.tag_exact":       "Tag (dokładnie)",
+		"list.category_exact":  "Kategoria (dokładnie)",
+		"list.host_exact":      "Host (dokładnie)",
+		"list.ip_exact":        "Zdalne IP (dokładnie)",
+		"list.all_severities":  "Każda ważność",
+		"list.all_actions":     "Każda akcja",
+		"list.per_page":        "na stronę",
+		"list.suspend_clients": "Zawiesić zaznaczonych klientów: {n}?",
+		"list.enable_clients":  "Aktywować zaznaczonych klientów: {n}?",
+	})
+}
