@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -121,6 +122,11 @@ func (s *Store) PlanSave(ctx context.Context, p Plan) (int64, error) {
 		}
 		p.ID, _ = res.LastInsertId()
 	} else {
+		if err := requirePackage(ctx, tx, p.ID); errors.Is(err, ErrUnknownPackage) {
+			return 0, ErrNotFound
+		} else if err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE reseller_plans SET name=?, max_clients=?, max_domains_total=?, max_services_total=?, rate_limit_rpm_cap=?
 			 WHERE id=?`,
@@ -348,14 +354,42 @@ func (s *Store) SetPolicy(ctx context.Context, resellerID int64, pol Policy) err
 	if pol.PlanID > 0 {
 		plan = sql.NullInt64{Int64: pol.PlanID, Valid: true}
 	}
+	if err := requirePackage(ctx, db, pol.PlanID); err != nil {
+		return err
+	}
 	res, err := db.ExecContext(ctx,
 		`UPDATE resellers SET reseller_plan_id=?, overselling_allowed=?, can_create_plans=? WHERE id=?`,
 		plan, pol.Overselling, pol.CanCreatePlans, resellerID)
 	if err != nil {
 		return fmt.Errorf("reseller: set policy: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+	return mustMatch(ctx, db, res, "resellers", resellerID)
+}
+
+// ErrUnknownPackage rejects a package id with no row: quota checks would treat
+// such a reseller as unlimited.
+var ErrUnknownPackage = errors.New("reseller: unknown package")
+
+// PackageExists returns ErrUnknownPackage for a missing id; 0 means none.
+func (s *Store) PackageExists(ctx context.Context, id int64) error {
+	db := s.db()
+	if db == nil {
+		return errors.New("reseller: no db")
+	}
+	return requirePackage(ctx, db, id)
+}
+
+func requirePackage(ctx context.Context, q quota.Querier, id int64) error {
+	if id <= 0 {
+		return nil
+	}
+	var one int
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM reseller_plans WHERE id=?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnknownPackage
+	}
+	if err != nil {
+		return fmt.Errorf("reseller: package lookup: %w", err)
 	}
 	return nil
 }

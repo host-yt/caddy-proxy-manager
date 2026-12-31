@@ -944,7 +944,10 @@ func (h *APIHandlers) PlanUpdate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "update failed")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if ok, err := store.Matched(ctx, tx, res, "plans", id); err != nil {
+		apiErr(w, http.StatusInternalServerError, "update failed")
+		return
+	} else if !ok {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -1561,7 +1564,10 @@ func (h *APIHandlers) NodePoolUpdate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "update failed")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if ok, err := store.Matched(ctx, h.DB(), res, "node_groups", id); err != nil {
+		apiErr(w, http.StatusInternalServerError, "update failed")
+		return
+	} else if !ok {
 		apiErr(w, http.StatusNotFound, "not found")
 		return
 	}

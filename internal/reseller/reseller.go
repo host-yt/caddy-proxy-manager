@@ -104,6 +104,9 @@ func (s *Store) CreateWithOwner(ctx context.Context, r Reseller, pol PolicyPatch
 	var planID sql.NullInt64
 	if pol.PlanID != nil {
 		planID = sql.NullInt64{Int64: *pol.PlanID, Valid: *pol.PlanID > 0}
+		if err := requirePackage(ctx, tx, planID.Int64); err != nil {
+			return 0, 0, err
+		}
 	} else {
 		_ = tx.QueryRowContext(ctx, `SELECT id FROM reseller_plans WHERE name = 'Unlimited'`).Scan(&planID)
 	}
@@ -206,10 +209,7 @@ func (s *Store) Update(ctx context.Context, r Reseller) error {
 	if err != nil {
 		return fmt.Errorf("reseller: update: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return mustMatch(ctx, db, res, "resellers", r.ID)
 }
 
 // SetStatus flips a reseller between active and suspended.
@@ -222,10 +222,7 @@ func (s *Store) SetStatus(ctx context.Context, id int64, status string) error {
 	if err != nil {
 		return fmt.Errorf("reseller: set status: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return mustMatch(ctx, db, res, "resellers", id)
 }
 
 // Delete removes a reseller. Owned clients/plans/users have their
@@ -432,6 +429,7 @@ func (s *Store) AssignAdmin(ctx context.Context, userID int64, resellerID *int64
 // change can join the caller's transaction with the role and epoch updates.
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // AssignAdminTx sets users.reseller_id inside the caller's transaction. The
@@ -443,7 +441,16 @@ func AssignAdminTx(ctx context.Context, ex execer, userID int64, resellerID *int
 	if err != nil {
 		return fmt.Errorf("reseller: assign admin: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	return mustMatch(ctx, ex, res, "users", userID)
+}
+
+// mustMatch turns an UPDATE that found no row into ErrNotFound.
+func mustMatch(ctx context.Context, q quota.Querier, res sql.Result, table string, id int64) error {
+	ok, err := store.Matched(ctx, q, res, table, id)
+	if err != nil {
+		return fmt.Errorf("reseller: %s lookup: %w", table, err)
+	}
+	if !ok {
 		return ErrNotFound
 	}
 	return nil

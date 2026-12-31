@@ -3,6 +3,7 @@ package reseller
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -118,5 +119,59 @@ func TestDeleteResetsOwnershipMySQL(t *testing.T) {
 	}
 	if planReseller.Valid {
 		t.Errorf("plans.reseller_id left dangling at %d after reseller delete", planReseller.Int64)
+	}
+}
+
+// MySQL reports 0 affected rows for a no-op UPDATE; a repeated PATCH or
+// Terraform apply must still succeed.
+func TestNoOpUpdatesMySQL(t *testing.T) {
+	db := openIsolatedMySQLTestDB(t)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`CREATE TABLE resellers (
+			id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+			name VARCHAR(120) NOT NULL, slug VARCHAR(64) NOT NULL UNIQUE,
+			status VARCHAR(16) NOT NULL DEFAULT 'active', reseller_plan_id BIGINT NULL,
+			overselling_allowed INTEGER DEFAULT 0, can_create_plans INTEGER DEFAULT 0,
+			brand_name VARCHAR(120) NULL, logo_url VARCHAR(512) NULL,
+			support_email VARCHAR(255) NULL, primary_color VARCHAR(16) NULL
+		) ENGINE=InnoDB`,
+		`CREATE TABLE users (id BIGINT UNSIGNED PRIMARY KEY, reseller_id BIGINT UNSIGNED NULL) ENGINE=InnoDB`,
+		`CREATE TABLE reseller_plans (id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB`,
+		`INSERT INTO reseller_plans (id) VALUES (1)`,
+		`INSERT INTO users (id) VALUES (7)`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("schema setup %q: %v", stmt, err)
+		}
+	}
+	s := New(func() *sql.DB { return db })
+	id, err := s.Create(ctx, Reseller{Name: "Acme", Slug: "acme"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	r, err := s.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := s.Update(ctx, r); err != nil {
+			t.Fatalf("update %d: %v", i, err)
+		}
+		if err := s.SetStatus(ctx, id, StatusActive); err != nil {
+			t.Fatalf("set status %d: %v", i, err)
+		}
+		if err := s.SetPolicy(ctx, id, Policy{PlanID: 1}); err != nil {
+			t.Fatalf("set policy %d: %v", i, err)
+		}
+		if err := s.AssignAdmin(ctx, 7, &id); err != nil {
+			t.Fatalf("assign admin %d: %v", i, err)
+		}
+	}
+	if err := s.SetPolicy(ctx, id, Policy{PlanID: 99}); !errors.Is(err, ErrUnknownPackage) {
+		t.Errorf("unknown package: %v", err)
+	}
+	if err := s.SetStatus(ctx, id+100, StatusActive); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing reseller: %v", err)
 	}
 }
