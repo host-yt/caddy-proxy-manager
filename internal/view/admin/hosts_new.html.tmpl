@@ -48,6 +48,7 @@
                  class="r-input flex-1">
           <button type="button" id="hpg-dns-check" class="r-btn-secondary text-xs cursor-pointer">Check DNS</button>
         </div>
+        {{if hasPrefix .Form.Domain "."}}<p class="t-caption mt-1">{{T .Lang "hosts.new_prefix_hint"}}</p>{{end}}
         <p id="hpg-dns-result" class="t-caption mt-1">DNS A record for this domain must point at the serving node's public IP before Let's Encrypt will issue a cert. Pick a node group below to enable the check.</p>
       </div>
 
@@ -344,9 +345,11 @@
     var btn    = document.getElementById('hpg-dns-check');
     var seq = 0, timer = null;
     function setPill(cls, text){ if (out){ out.textContent = text; out.className = 't-caption mt-1 ' + cls; } }
+    // A leading dot means the subdomain was not typed yet.
+    function domainReady(){ var v = (domEl && domEl.value || '').trim(); return !!v && v[0] !== '.'; }
     function syncBtn(){
       if (!btn) return;
-      var ready = !!((domEl && domEl.value.trim()) && (grpEl && grpEl.value));
+      var ready = !!(domainReady() && (grpEl && grpEl.value));
       btn.disabled = !ready;
       btn.classList.toggle('opacity-50', !ready);
       btn.title = ready ? '' : 'Enter a domain and pick a node group first';
@@ -354,7 +357,7 @@
     function runDnsCheck(){
       var dom = (domEl && domEl.value || '').trim();
       var grp = grpEl ? grpEl.value : '';
-      if (!dom || !grp) return;
+      if (!domainReady() || !grp) return;
       var my = ++seq;
       setPill('', 'checking DNS...');
       fetch('/admin/hosts/check-dns?domain='+encodeURIComponent(dom)+'&group_id='+grp)
@@ -379,6 +382,7 @@
     if (grpEl)  grpEl.addEventListener('change', function(){ syncGroupHint(); syncBtn(); schedule(); });
     if (btn)    btn.addEventListener('click', runDnsCheck);
     syncGroupHint(); syncBtn();
+    if (domEl && domEl.value[0] === '.') { domEl.focus(); domEl.setSelectionRange(0, 0); }
 
     // Auto-open any Advanced group that holds a non-default value (so a
     // validation-error repopulation never hides what the admin already typed).
