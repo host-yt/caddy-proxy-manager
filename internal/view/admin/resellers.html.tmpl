@@ -1,65 +1,74 @@
 {{define "resellers"}}
-<div class="space-y-6">
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "nav.resellers"}} <span class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{len .Resellers}})</span></h1>
+    <p>{{T $.Lang "resellers.sub"}}</p>
+  </div>
+</div>
 
-  <!-- Create reseller -->
-  <div class="r-card space-y-3 text-sm max-w-2xl">
-    <h2 class="font-medium" style="color:rgb(var(--text))">New reseller</h2>
+<div class="r-stack">
+
+  <details class="r-more"{{if not .Resellers}} open{{end}}>
+    <summary>{{icon "plus"}}New reseller</summary>
+    <div class="px-5 pb-5 text-sm">
     <form method="POST" action="/admin/resellers" class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <div>
-        <label class="block t-small font-medium mb-1" style="color:rgb(var(--text))">Name</label>
+        <label class="r-label mb-1.5">Name</label>
         <input name="name" maxlength="64" required placeholder="Acme Hosting" class="r-input w-full">
       </div>
       <div>
-        <label class="block t-small font-medium mb-1" style="color:rgb(var(--text))">Slug</label>
+        <label class="r-label mb-1.5">Slug</label>
         <input name="slug" maxlength="63" required placeholder="acme" class="r-input w-full">
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Lowercase, alphanumeric + dashes. Unique.</p>
+        <p class="r-help mt-1.5">Lowercase, alphanumeric + dashes. Unique.</p>
       </div>
       <div>
-        <label class="block t-small font-medium mb-1" style="color:rgb(var(--text))">Owner email</label>
+        <label class="r-label mb-1.5">Owner email</label>
         <input name="owner_email" type="email" maxlength="128" required placeholder="owner@acme.tld" class="r-input w-full">
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Login for the reseller account (role: reseller).</p>
+        <p class="r-help mt-1.5">Login for the reseller account (role: reseller).</p>
       </div>
       <div>
-        <label class="block t-small font-medium mb-1" style="color:rgb(var(--text))">Owner password</label>
+        <label class="r-label mb-1.5">Owner password</label>
         <input name="owner_password" type="password" minlength="12" required autocomplete="new-password" class="r-input w-full">
-        <p class="t-caption mt-1" style="color:rgb(var(--muted))">Min 12 characters.</p>
+        <p class="r-help mt-1.5">Min 12 characters.</p>
       </div>
       <div>
-        <label class="block t-small font-medium mb-1" style="color:rgb(var(--text))">Brand name (optional)</label>
+        <label class="r-label mb-1.5">Brand name (optional)</label>
         <input name="brand_name" maxlength="64" placeholder="Acme" class="r-input w-full">
       </div>
       <div>
-        <label class="block t-small font-medium mb-1" style="color:rgb(var(--text))">Support email (optional)</label>
+        <label class="r-label mb-1.5">Support email (optional)</label>
         <input name="support_email" type="email" maxlength="128" placeholder="help@acme.tld" class="r-input w-full">
       </div>
       <div class="md:col-span-2">
-        <button type="submit" class="r-btn r-btn-primary">Create reseller</button>
+        <button type="submit" class="r-btn-primary">Create reseller</button>
       </div>
     </form>
-  </div>
+    </div>
+  </details>
 
   <!-- Reseller packages (aggregate quota tiers) -->
-  <div class="r-card space-y-3 text-sm">
-    <h2 class="font-medium" style="color:rgb(var(--text))">Packages</h2>
-    <p class="t-caption" style="color:rgb(var(--muted))">Aggregate limits + grants shared by subscribed resellers. 0 = unlimited.</p>
+  <details class="r-more">
+    <summary>{{icon "layers"}}Packages <span class="r-count">{{len .Packages}}</span></summary>
+    <div class="space-y-4 px-5 pb-5 text-sm">
+    <p class="r-help">Aggregate limits + grants shared by subscribed resellers. 0 = unlimited.</p>
     {{range .Packages}}
     <form method="POST" action="/admin/reseller-plans" class="grid grid-cols-2 md:grid-cols-6 gap-2 items-end border-b pb-3" style="border-color:rgb(var(--border))">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <input type="hidden" name="id" value="{{.ID}}">
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Name</label>
+      <div><label class="r-label mb-1.5">Name</label>
         <input name="name" value="{{.Name}}" required class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Max clients</label>
+      <div><label class="r-label mb-1.5">Max clients</label>
         <input name="max_clients" type="number" min="0" value="{{.MaxClients}}" class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Max services</label>
+      <div><label class="r-label mb-1.5">Max services</label>
         <input name="max_services_total" type="number" min="0" value="{{.MaxServices}}" class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Max domains</label>
+      <div><label class="r-label mb-1.5">Max domains</label>
         <input name="max_domains_total" type="number" min="0" value="{{.MaxDomainsTotal}}" class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">RPM cap</label>
+      <div><label class="r-label mb-1.5">RPM cap</label>
         <input name="rate_limit_rpm_cap" type="number" min="0" value="{{.RateLimitCap}}" class="r-input w-full"></div>
       <div class="flex gap-2">
-        <button type="submit" class="r-btn r-btn-secondary">Save</button>
-        <button type="submit" formaction="/admin/reseller-plans/{{.ID}}/delete" class="r-btn r-btn-danger-ghost"
+        <button type="submit" class="r-btn-secondary">Save</button>
+        <button type="submit" formaction="/admin/reseller-plans/{{.ID}}/delete" class="r-btn-danger r-btn-sm"
                 data-confirm="Delete package? Fails if any reseller still uses it.">Delete</button>
       </div>
       <div class="col-span-2 md:col-span-6">
@@ -76,17 +85,17 @@
     <form method="POST" action="/admin/reseller-plans" class="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <input type="hidden" name="id" value="0">
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Name</label>
+      <div><label class="r-label mb-1.5">Name</label>
         <input name="name" placeholder="Starter" required class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Max clients</label>
+      <div><label class="r-label mb-1.5">Max clients</label>
         <input name="max_clients" type="number" min="0" value="0" class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Max services</label>
+      <div><label class="r-label mb-1.5">Max services</label>
         <input name="max_services_total" type="number" min="0" value="0" class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">Max domains</label>
+      <div><label class="r-label mb-1.5">Max domains</label>
         <input name="max_domains_total" type="number" min="0" value="0" class="r-input w-full"></div>
-      <div><label class="block t-caption mb-1" style="color:rgb(var(--muted))">RPM cap</label>
+      <div><label class="r-label mb-1.5">RPM cap</label>
         <input name="rate_limit_rpm_cap" type="number" min="0" value="0" class="r-input w-full"></div>
-      <div><button type="submit" class="r-btn r-btn-primary">Add package</button></div>
+      <div><button type="submit" class="r-btn-primary">Add package</button></div>
       <div class="col-span-2 md:col-span-6">
         <span class="t-caption mr-2" style="color:rgb(var(--muted))">Pools:</span>
         {{range .NodeGroups}}<label class="t-caption mr-3"><input type="checkbox" name="node_group_id" value="{{.ID}}"> {{.Name}}</label>{{end}}
@@ -94,95 +103,111 @@
         {{range .PkgFeatures}}<label class="t-caption mr-3"><input type="checkbox" name="feature" value="{{.}}" checked> {{.}}</label>{{end}}
       </div>
     </form>
-  </div>
+    </div>
+  </details>
 
   {{if not .Resellers}}
-  <p class="t-small" style="color:rgb(var(--muted))">No resellers yet. Create one above, then assign clients and provision a reseller-admin.</p>
+  <section class="r-card"><div class="r-empty"><span class="r-empty-icon">{{icon "users"}}</span><div><p class="t-h3">No resellers yet.</p><p class="t-small">Create one above, then assign clients and provision a reseller-admin.</p></div></div></section>
   {{end}}
 
   {{range .Resellers}}
-  <div class="r-card space-y-4 text-sm">
-    <div class="flex items-center justify-between flex-wrap gap-2">
-      <div>
-        <span class="font-medium" style="color:rgb(var(--text))">{{.Name}}</span>
-        <span class="t-caption ml-2" style="color:rgb(var(--muted))">{{.Slug}}</span>
-        {{if eq .Status "suspended"}}<span class="r-pill r-pill-danger ml-2">suspended</span>{{else}}<span class="r-pill r-pill-success ml-2">active</span>{{end}}
-        <span class="t-caption ml-2" style="color:rgb(var(--muted))">
+  <section class="r-card space-y-3 text-sm">
+    <div class="r-card-head">
+      <div class="r-person">
+        <span class="r-avatar" data-tint="{{tint .Slug}}" aria-hidden="true">{{firstRune .Name}}</span>
+        <span class="min-w-0">
+          <span class="flex flex-wrap items-center gap-2"><h2>{{.Name}}</h2><span class="r-tag">{{.Slug}}</span>
+          {{if eq .Status "suspended"}}<span class="r-pill r-pill-dot r-pill-danger">suspended</span>{{else}}<span class="r-pill r-pill-dot r-pill-success">active</span>{{end}}</span>
+          <span class="r-sub tnum">
           {{if .Usage.Limited}}
             clients {{.Usage.Clients}}/{{if .Usage.MaxClients}}{{.Usage.MaxClients}}{{else}}∞{{end}}
             · services {{.Usage.Services}}/{{if .Usage.MaxServices}}{{.Usage.MaxServices}}{{else}}∞{{end}}
             · domains {{.Usage.Domains}}/{{if .Usage.MaxDomains}}{{.Usage.MaxDomains}}{{else}}∞{{end}}
             {{if .Usage.Overselling}}· overselling{{end}}
           {{else}}{{.ClientCount}} clients / {{.AdminCount}} admins · no package (unlimited){{end}}
+          </span>
         </span>
       </div>
       <form method="POST" action="/admin/resellers/{{.ID}}/delete" data-confirm="Delete reseller? Owned clients/admins return to platform-direct and their sessions are revoked.">
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-        <button type="submit" class="r-btn r-btn-danger-ghost">Delete</button>
+        <button type="submit" class="r-btn-danger r-btn-sm">Delete</button>
       </form>
     </div>
 
+    <details class="r-more">
+      <summary>Edit details and branding</summary>
+      <div class="px-5 pb-5">
     <!-- Edit reseller -->
     <form method="POST" action="/admin/resellers/{{.ID}}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Name</label>
+        <label class="r-label mb-1.5">Name</label>
         <input name="name" value="{{.Name}}" maxlength="64" required class="r-input w-full">
       </div>
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Status</label>
-        <select name="status" class="r-input w-full">
+        <label class="r-label mb-1.5">Status</label>
+        <select name="status" class="r-select w-full">
           <option value="active" {{if eq .Status "active"}}selected{{end}}>active</option>
           <option value="suspended" {{if eq .Status "suspended"}}selected{{end}}>suspended</option>
         </select>
       </div>
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Brand name</label>
+        <label class="r-label mb-1.5">Brand name</label>
         <input name="brand_name" value="{{.BrandName}}" maxlength="64" class="r-input w-full">
       </div>
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Logo URL</label>
+        <label class="r-label mb-1.5">Logo URL</label>
         <input name="logo_url" value="{{.LogoURL}}" class="r-input w-full">
       </div>
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Support email</label>
+        <label class="r-label mb-1.5">Support email</label>
         <input name="support_email" value="{{.SupportEmail}}" maxlength="128" class="r-input w-full">
       </div>
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Primary color</label>
+        <label class="r-label mb-1.5">Primary color</label>
         <input name="primary_color" value="{{.PrimaryColor}}" placeholder="#3b82f6" class="r-input w-full">
       </div>
       <div class="md:col-span-3">
-        <button type="submit" class="r-btn r-btn-secondary">Save</button>
+        <button type="submit" class="r-btn-secondary">Save</button>
       </div>
     </form>
+      </div>
+    </details>
 
+    <details class="r-more">
+      <summary>Package and permissions</summary>
+      <div class="px-5 pb-5">
     <!-- Package + policy -->
     <form method="POST" action="/admin/resellers/{{.ID}}/policy" class="flex items-end gap-3 flex-wrap">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <div>
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Package</label>
-        <select name="reseller_plan_id" class="r-input">
+        <label class="r-label mb-1.5">Package</label>
+        <select name="reseller_plan_id" class="r-select">
           <option value="0" {{if not .Policy.PlanID}}selected{{end}}>none (unlimited)</option>
           {{$pol := .Policy}}{{range $.Packages}}<option value="{{.ID}}" {{if eq .ID $pol.PlanID}}selected{{end}}>{{.Name}}</option>{{end}}
         </select>
       </div>
       <label class="t-caption pb-2"><input type="checkbox" name="overselling_allowed" value="1" {{if .Policy.Overselling}}checked{{end}}> overselling</label>
       <label class="t-caption pb-2"><input type="checkbox" name="can_create_plans" value="1" {{if .Policy.CanCreatePlans}}checked{{end}}> can create plans</label>
-      <button type="submit" class="r-btn r-btn-secondary">Save policy</button>
+      <button type="submit" class="r-btn-secondary">Save policy</button>
     </form>
+      </div>
+    </details>
 
+    <details class="r-more">
+      <summary>Clients and admins</summary>
+      <div class="px-5 pb-5">
     <!-- Assign a client -->
     <form method="POST" action="/admin/resellers/{{.ID}}/clients" class="flex items-end gap-2 flex-wrap">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <div class="grow">
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Assign client to this reseller</label>
-        <select name="client_id" class="r-input w-full">
+        <label class="r-label mb-1.5">Assign client to this reseller</label>
+        <select name="client_id" class="r-select w-full">
           {{range $.Clients}}<option value="{{.ID}}">#{{.ID}} {{.Name}}{{if .ResellerID}} (currently: {{.ResellerNam}}){{end}}</option>{{end}}
         </select>
       </div>
-      <button type="submit" class="r-btn r-btn-secondary">Assign</button>
-      <button type="submit" name="action" value="release" class="r-btn r-btn-ghost">Release</button>
+      <button type="submit" class="r-btn-secondary">Assign</button>
+      <button type="submit" name="action" value="release" class="r-btn-ghost">Release</button>
     </form>
 
     <!-- Provision a reseller-admin -->
@@ -190,15 +215,18 @@
           data-confirm="This revokes the user active sessions so the new scope takes effect. Continue?">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <div class="grow">
-        <label class="block t-caption mb-1" style="color:rgb(var(--muted))">Provision reseller-admin (revokes their sessions)</label>
-        <select name="user_id" class="r-input w-full">
+        <label class="r-label mb-1.5">Provision reseller-admin (revokes their sessions)</label>
+        <select name="user_id" class="r-select w-full">
           {{range $.Admins}}<option value="{{.ID}}">{{.Email}} ({{.Role}}){{if .ResellerID}} - scoped{{end}}</option>{{end}}
         </select>
       </div>
-      <button type="submit" class="r-btn r-btn-secondary">Assign</button>
-      <button type="submit" name="action" value="release" class="r-btn r-btn-ghost">Release</button>
+      <button type="submit" class="r-btn-secondary">Assign</button>
+      <button type="submit" name="action" value="release" class="r-btn-ghost">Release</button>
     </form>
-  </div>
+      </div>
+    </details>
+
+  </section>
   {{end}}
 
 </div>

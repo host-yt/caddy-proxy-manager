@@ -489,3 +489,7 @@ summary.hpg-brand:hover { background: rgb(var(--surface-2)); }
   .r-table-stack tr:not(:has(.r-cell-check)) > td.r-cell-main { padding-inline-start: 16px !important; }
 }
 /* ---- end client portal ---- */
+
+/* === P5 customer pages === */
+.r-search > [role="status"] { position: absolute; top: 50%; inset-inline-end: 32px; transform: translateY(-50%); pointer-events: none; }
+/* === end P5 === */

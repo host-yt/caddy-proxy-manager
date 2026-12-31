@@ -1,61 +1,36 @@
 {{define "users"}}
-<div class="space-y-5">
-  <section class="r-card overflow-hidden relative">
-    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-      <div class="max-w-3xl">
-        <p class="t-eyebrow">Access control</p>
-        <h2 class="t-h2 mt-1">Users, roles and client scope</h2>
-        <p class="t-body mt-2">Super admins see the whole installation. Admin and support accounts can be narrowed to selected clients; those limits are enforced on tunnels and host logs.</p>
-      </div>
-      <button type="button" id="usr-new-btn"
-        class="r-btn-primary inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
-        New staff user
-      </button>
-    </div>
-    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mt-5 text-sm">
-      <div class="rounded-xl bg-[rgb(var(--surface-2))] p-4 ring-1 ring-[rgb(var(--border))]">
-        <div class="t-eyebrow">Super admin</div>
-        <div class="t-body mt-2">Global owner, billing, settings, security.</div>
-      </div>
-      <div class="rounded-xl bg-[rgb(var(--surface-2))] p-4 ring-1 ring-[rgb(var(--border))]">
-        <div class="t-eyebrow">Admin</div>
-        <div class="t-body mt-2">Operates assigned customers and infrastructure tasks.</div>
-      </div>
-      <div class="rounded-xl bg-[rgb(var(--surface-2))] p-4 ring-1 ring-[rgb(var(--border))]">
-        <div class="t-eyebrow">Support</div>
-        <div class="t-body mt-2">Reserved role; use admin with scope for panel access today.</div>
-      </div>
-      <div class="rounded-xl bg-[rgb(var(--surface-2))] p-4 ring-1 ring-[rgb(var(--border))]">
-        <div class="t-eyebrow">Client</div>
-        <div class="t-body mt-2">Self-service portal account managed under Clients.</div>
-      </div>
-    </div>
-  </section>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T .Lang "nav.users"}} <span id="usr-count" class="text-[17px] font-medium tnum" style="color:rgb(var(--muted));letter-spacing:0">({{len .Users}})</span></h1>
+    <p>{{T .Lang "users.sub"}}</p>
+  </div>
+  <div class="r-page-actions"><button type="button" id="usr-new-btn" class="r-btn-primary">{{icon "plus"}}New staff user</button></div>
+</div>
 
-  <form method="GET" action="/admin/users" class="hpg-toolbar" role="search" data-live="#usr-list">
-    <input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_users"}}" aria-label="{{T .Lang "list.search_users"}}" class="r-input">
-    <select name="role" class="r-select" aria-label="{{T .Lang "list.role"}}">
-      <option value="" {{if eq .Filter ""}}selected{{end}}>All roles</option>
-      <option value="super_admin" {{if eq .Filter "super_admin"}}selected{{end}}>Super admin</option>
-      <option value="admin" {{if eq .Filter "admin"}}selected{{end}}>Admin</option>
-      <option value="client" {{if eq .Filter "client"}}selected{{end}}>Client</option>
-      <option value="support" {{if eq .Filter "support"}}selected{{end}}>Support</option>
-    </select>
-    <button type="submit" class="r-btn-secondary cursor-pointer">Filter</button>
-    <a href="/admin/users" class="r-btn-ghost">Clear</a>
-  </form>
-
-  <section id="usr-list" class="r-card !p-0 overflow-hidden">
-    <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-[rgb(var(--border))]">
-      <div>
-        <p class="t-eyebrow">Accounts</p>
-        <h2 class="t-h3 mt-0.5">Panel users</h2>
-      </div>
-      <span class="r-pill r-pill-neutral">{{len .Users}} users</span>
+<div class="r-stack">
+  <details class="r-more">
+    <summary>{{icon "info"}}What each role can do</summary>
+    <div class="px-5 pb-5">
+      <p class="t-small mb-3">Super admins see the whole installation. Admin and support accounts can be narrowed to selected clients; those limits are enforced on tunnels and host logs.</p>
+      <dl class="r-dl"><div><dt class="font-medium">Super admin</dt><dd style="color:rgb(var(--muted))">Global owner, billing, settings, security.</dd></div><div><dt class="font-medium">Admin</dt><dd style="color:rgb(var(--muted))">Operates assigned customers and infrastructure tasks.</dd></div><div><dt class="font-medium">Support</dt><dd style="color:rgb(var(--muted))">Reserved role; use admin with scope for panel access today.</dd></div><div><dt class="font-medium">Client</dt><dd style="color:rgb(var(--muted))">Self-service portal account managed under Clients.</dd></div></dl>
     </div>
+  </details>
+
+  <section class="r-table-card">
+    <form method="GET" action="/admin/users" class="r-toolbar" role="search" data-live="#usr-count,#usr-chips,#usr-list">
+      <label class="r-search">{{icon "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{T .Lang "list.search_users"}}" aria-label="{{T .Lang "list.search_users"}}" class="r-input"></label>
+      {{if .Filter}}<input type="hidden" name="role" value="{{.Filter}}">{{end}}
+      <div id="usr-chips" class="r-toolbar-chips r-chips" role="group" aria-label="{{T .Lang "list.role"}}">
+      <a href="/admin/users?q={{.Q}}" class="r-chip{{if eq .Filter ""}} is-active{{end}}">All roles</a>
+      <a href="/admin/users?q={{.Q}}&role=super_admin" class="r-chip{{if eq .Filter "super_admin"}} is-active{{end}}">Super admin</a>
+      <a href="/admin/users?q={{.Q}}&role=admin" class="r-chip{{if eq .Filter "admin"}} is-active{{end}}">Admin</a>
+      <a href="/admin/users?q={{.Q}}&role=client" class="r-chip{{if eq .Filter "client"}} is-active{{end}}">Client</a>
+      <a href="/admin/users?q={{.Q}}&role=support" class="r-chip{{if eq .Filter "support"}} is-active{{end}}">Support</a>
+      </div>
+    </form>
+    <div id="usr-list">
     <div class="overflow-x-auto">
-      <table class="r-table w-full text-sm">
+      <table class="r-table r-table-stack">
         <thead>
           <tr>
             <th>User</th>
@@ -63,51 +38,37 @@
             <th>Scope</th>
             <th>Security</th>
             <th>Last login</th>
-            <th class="text-right">Actions</th>
+            <th class="w-px"><span class="sr-only">{{T .Lang "hosts.col_actions"}}</span></th>
           </tr>
         </thead>
         <tbody>
           {{range .Users}}
           <tr>
-            <td>
-              <div class="flex items-center gap-3 min-w-[15rem]">
-                <div class="r-avatar">{{printf "%.1s" .Email}}</div>
-                <div class="min-w-0">
-                  <div class="font-medium text-[rgb(var(--text))] truncate">{{if .FullName}}{{.FullName}}{{else}}{{.Email}}{{end}}</div>
-                  <div class="t-caption text-[rgb(var(--muted))] truncate">{{.Email}}</div>
-                </div>
+            <td class="r-cell-main">
+              <div class="r-person">
+                <span class="r-avatar" data-tint="{{tint .Email}}" aria-hidden="true">{{firstRune .Email}}</span>
+                <span class="min-w-0">
+                  <span class="block truncate font-medium">{{if .FullName}}{{.FullName}}{{else}}{{.Email}}{{end}}</span>
+                  <span class="r-sub truncate">{{.Email}}</span>
+                </span>
               </div>
             </td>
-            <td>
-              <span class="r-pill
-                {{if eq .Role "super_admin"}}r-pill-info
-                {{else if eq .Role "admin"}}r-pill-info
-                {{else if eq .Role "support"}}r-pill-warning
-                {{else if eq .Role "client"}}r-pill-success
-                {{else}}r-pill-neutral{{end}}">{{.Role}}</span>
+            <td data-label="Role"><span class="r-tag">{{.Role}}</span></td>
+            <td data-label="Scope">
+              {{if eq .Role "super_admin"}}<span>all clients</span>
+              {{else if eq .Role "client"}}<span>own portal</span>
+              {{else if .ScopeIDs}}<span>{{len .ScopeIDs}} clients</span>
+              {{else}}<span class="r-pill r-pill-warning">no clients</span>{{end}}
             </td>
-            <td>
-              {{if eq .Role "super_admin"}}
-                <span class="r-pill r-pill-success">all clients</span>
-              {{else if eq .Role "client"}}
-                <span class="r-pill r-pill-neutral">own portal</span>
-              {{else if .ScopeIDs}}
-                <span class="r-pill r-pill-info">{{len .ScopeIDs}} clients</span>
-              {{else}}
-                <span class="r-pill r-pill-warning">no clients</span>
-              {{end}}
+            <td data-label="Security">
+              <span class="flex flex-wrap items-center gap-1.5">
+                {{if .IsActive}}<span class="r-pill r-pill-dot r-pill-success">active</span>{{else}}<span class="r-pill r-pill-dot r-pill-danger">disabled</span>{{end}}
+                <span class="r-tag">{{if .TOTPEnabled}}2FA{{else}}2FA off{{end}}</span>
+              </span>
             </td>
-            <td>
-              <div class="flex flex-wrap gap-1.5">
-                {{if .IsActive}}<span class="r-pill r-pill-success">active</span>{{else}}<span class="r-pill r-pill-danger">disabled</span>{{end}}
-                {{if .TOTPEnabled}}<span class="r-pill r-pill-success">2FA</span>{{else}}<span class="r-pill r-pill-neutral">2FA off</span>{{end}}
-              </div>
-            </td>
-            <td class="tabular-nums text-[rgb(var(--muted))] whitespace-nowrap">{{if .LastLoginAt}}{{.LastLoginAt}}{{else}}never{{end}}</td>
-            <td class="text-right">
-              <button type="button" class="hpg-act-toggle cursor-pointer" aria-label="Row actions" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="usr-act-{{.ID}}">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01"/></svg>
-              </button>
+            <td class="tnum whitespace-nowrap" data-label="Last login">{{if .LastLoginAt}}{{.LastLoginAt}}{{else}}never{{end}}</td>
+            <td class="r-cell-end">
+              <button type="button" class="hpg-act-toggle" aria-label="{{T $.Lang "hosts.col_actions"}}" aria-haspopup="true" aria-expanded="false" data-hpg-act-btn="usr-act-{{.ID}}">{{icon "more"}}</button>
               <div id="usr-act-{{.ID}}" class="hpg-act-menu" role="menu">
                 {{if ne .Role "client"}}
                 <button type="button" class="usr-edit-btn hpg-act-item" role="menuitem"
@@ -145,50 +106,48 @@
             </td>
           </tr>
           {{else}}
-          <tr><td colspan="6" class="px-4 py-14 text-center text-[rgb(var(--muted))]">{{if or .Q .Filter}}{{T .Lang "list.no_match"}}{{else}}No users.{{end}}</td></tr>
+          <tr><td colspan="6"><div class="r-empty"><span class="r-empty-icon">{{icon "users"}}</span><div><p class="t-h3">{{if or .Q .Filter}}{{T .Lang "list.no_match"}}{{else}}No users.{{end}}</p></div></div></td></tr>
           {{end}}
         </tbody>
       </table>
+    </div>
     </div>
   </section>
 </div>
 
 <div id="usr-modal" class="fixed inset-0 z-50 hidden">
-  <div id="usr-modal-overlay" class="absolute inset-0 bg-black/50 backdrop-blur-sm"></div>
+  <div id="usr-modal-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
-    <div class="r-card w-full max-w-lg max-h-[90vh] overflow-y-auto relative shadow-xl" role="dialog" aria-modal="true">
+    <div class="r-dialog relative max-h-[90vh] max-w-lg overflow-y-auto" role="dialog" aria-modal="true">
       <div class="flex items-start justify-between mb-5">
-        <div>
-          <p class="t-eyebrow">Staff account</p>
-          <h2 id="usr-modal-title" class="t-h3 mt-0.5">New staff user</h2>
-        </div>
-        <button type="button" id="usr-modal-close" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] text-xl leading-none cursor-pointer">&times;</button>
+        <h2 id="usr-modal-title" class="t-h2">New staff user</h2>
+        <button type="button" id="usr-modal-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="Close">{{icon "x"}}</button>
       </div>
       <form autocomplete="off" id="usr-form" method="POST" action="/admin/users" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <div>
-          <label class="t-eyebrow block mb-1.5">Full name</label>
+          <label class="r-label mb-1.5">Full name</label>
           <input name="full_name" required class="r-input w-full">
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">Email</label>
+          <label class="r-label mb-1.5">Email</label>
           <input name="email" type="email" required class="r-input w-full">
         </div>
         <div>
-          <label id="usr-pw-label" class="t-eyebrow block mb-1.5">Initial password</label>
+          <label id="usr-pw-label" class="r-label mb-1.5">Initial password</label>
           <input id="usr-pw-input" name="password" type="password" autocomplete="new-password" minlength="12" required class="r-input w-full">
         </div>
         <div>
-          <label class="t-eyebrow block mb-1.5">Role</label>
+          <label class="r-label mb-1.5">Role</label>
           <select name="role" required class="r-select w-full">
             <option value="support">Support (reserved)</option>
             <option value="admin">Admin</option>
             {{if .CanCreateSuperAdmin}}<option value="super_admin">Super admin</option>{{end}}
           </select>
         </div>
-        <label class="flex items-center gap-2 text-xs text-[rgb(var(--text))] cursor-pointer">
-          <input type="checkbox" name="is_active" value="1" checked class="rounded cursor-pointer">
-          Active
+        <label class="r-check">
+          <input type="checkbox" name="is_active" value="1" checked>
+          <span class="t-small">Active</span>
         </label>
         <div class="flex items-center justify-end gap-2 pt-1">
           <button type="button" id="usr-modal-cancel" class="r-btn-secondary cursor-pointer">Cancel</button>
@@ -201,15 +160,12 @@
 
 {{if .CanManageScopes}}
 <div id="usr-scope-modal" class="fixed inset-0 z-50 hidden">
-  <div id="usr-scope-overlay" class="absolute inset-0 bg-black/50 backdrop-blur-sm"></div>
+  <div id="usr-scope-overlay" class="absolute inset-0 r-scrim"></div>
   <div class="absolute inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6">
-    <div class="r-card w-full max-w-2xl max-h-[90vh] overflow-y-auto relative shadow-xl" role="dialog" aria-modal="true">
+    <div class="r-dialog relative max-h-[90vh] max-w-2xl overflow-y-auto" role="dialog" aria-modal="true">
       <div class="flex items-start justify-between mb-5">
-        <div>
-          <p class="t-eyebrow">Client scope</p>
-          <h2 id="usr-scope-title" class="t-h3 mt-0.5">Assign clients</h2>
-        </div>
-        <button type="button" id="usr-scope-close" class="text-[rgb(var(--muted))] hover:text-[rgb(var(--text))] text-xl leading-none cursor-pointer">&times;</button>
+        <h2 id="usr-scope-title" class="t-h2">Assign clients</h2>
+        <button type="button" id="usr-scope-close" class="r-btn-ghost r-btn-icon -mr-2" aria-label="Close">{{icon "x"}}</button>
       </div>
       <form id="usr-scope-form" method="POST" action="/admin/users/0/scope" class="space-y-4 text-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
