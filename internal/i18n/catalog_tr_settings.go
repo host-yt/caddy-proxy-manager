@@ -313,7 +313,7 @@ func init() {
 		"st.public_url":         "Public URL",
 		"st.installed":          "Installed",
 		"st.app_url_hint":       "To change the panel URL, edit APP_URL in .env and restart.",
-		"st.req2fa":             "Require two-factor authentication",
+		"st.req2fa":             "Require two-factor authentication", // gitleaks:allow
 		"st.req2fa_hint":        "Admins, super admins and resellers without a factor must complete setup after any grace period. Those with only a passkey must use it for local sign-in.",
 		"st.req2fa_locked":      "Locked on by the REQUIRE_ADMIN_2FA env var.",
 		"st.req2fa_toggle":      "Require 2FA for all admin accounts",

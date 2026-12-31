@@ -183,7 +183,7 @@ func init() {
 	register(map[string]string{
 		"api_keys.key_created":    "Key created - copy it now",
 		"api_keys.once":           "This is the only time the full key will be shown.",
-		"api_keys.new":            "New API key",
+		"api_keys.new":            "New API key", // gitleaks:allow
 		"api_keys.belong_1":       "Keys belong to your user. Use them to call",
 		"api_keys.belong_2":       "via",
 		"api_keys.scopes":         "Scopes",
@@ -209,7 +209,7 @@ func init() {
 	}, map[string]string{
 		"api_keys.key_created":    "Klucz utworzony - skopiuj go teraz",
 		"api_keys.once":           "Pełny klucz zobaczysz tylko raz, w tym miejscu.",
-		"api_keys.new":            "Nowy klucz API",
+		"api_keys.new":            "Nowy klucz API", // gitleaks:allow
 		"api_keys.belong_1":       "Klucze należą do Twojego konta. Użyj ich, aby wywoływać",
 		"api_keys.belong_2":       "przez",
 		"api_keys.scopes":         "Zakresy",
