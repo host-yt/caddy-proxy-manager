@@ -134,6 +134,39 @@ func TestAPIKeyCreateWithAllowlist(t *testing.T) {
 	}
 }
 
+// A list sent outside the urlencoded body must bind like the other fields, not
+// be dropped and leave an unrestricted key.
+func TestAPIKeyCreateAllowlistSources(t *testing.T) {
+	h, client := allowlistHandlers(t, `UPDATE users SET session_binding = 'b' WHERE id = 3`)
+	const fields = "?name=new&scope_routes=1"
+	multipart := "--B\r\nContent-Disposition: form-data; name=\"allowed_cidrs\"\r\n\r\n%s\r\n--B--\r\n"
+	for path, handler := range map[string]http.HandlerFunc{"/admin/api-keys": h.APIKeysCreate, "/app/api-keys": client.APIKeysCreate} {
+		for _, list := range []string{"203.0.113.0/24", "nope"} {
+			for name, req := range map[string]*http.Request{
+				"query":     httptest.NewRequest(http.MethodPost, path+fields+"&allowed_cidrs="+url.QueryEscape(list), nil),
+				"multipart": httptest.NewRequest(http.MethodPost, path+fields, strings.NewReader(strings.Replace(multipart, "%s", list, 1))),
+			} {
+				if name == "multipart" {
+					req.Header.Set("Content-Type", "multipart/form-data; boundary=B")
+				}
+				_ = req.ParseForm() // as VerifyCSRF does first
+				handler(httptest.NewRecorder(), req.WithContext(middleware.ContextWithSession(req.Context(),
+					&auth.Session{UserID: 3, Role: "admin", Binding: "b"})))
+				total := countRows(t, h.DB(), "SELECT COUNT(*) FROM api_keys WHERE name='new'")
+				limited := countRows(t, h.DB(), "SELECT COUNT(*) FROM api_keys WHERE name='new' AND allowed_cidrs='203.0.113.0/24'")
+				want := 1
+				if list == "nope" {
+					want = 0
+				}
+				if total != want || limited != want {
+					t.Errorf("%s %s %q: %d keys, %d limited, want %d", path, name, list, total, limited, want)
+				}
+				packageExec(t, h.DB(), "DELETE FROM api_keys WHERE name='new'")
+			}
+		}
+	}
+}
+
 func TestAPIKeyCreateRollsBackOnAllowlistError(t *testing.T) {
 	h, client := allowlistHandlers(t,
 		`UPDATE users SET session_binding = 'b' WHERE id = 3`,

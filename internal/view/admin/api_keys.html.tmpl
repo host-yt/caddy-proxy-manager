@@ -135,6 +135,7 @@
                   <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                   <textarea name="allowed_cidrs" rows="3" spellcheck="false" autocapitalize="off" aria-label="{{T $.Lang "apikey_allow.col"}}: {{.Name}}" aria-describedby="key-allow-help" class="r-input w-full font-mono">{{range .Ranges}}{{.}}
 {{end}}</textarea>
+                  <p class="r-help">{{if $.ClientIP}}{{T $.Lang "apikey_allow.your_ip"}} <code>{{$.ClientIP}}</code>. {{end}}{{T $.Lang "apikey_allow.proxy_help"}}</p>
                   <button class="r-btn-secondary r-btn-sm">{{T $.Lang "apikey_allow.save"}}</button>
                 </form>
               </details>
