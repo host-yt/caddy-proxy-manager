@@ -127,7 +127,7 @@ func TestWafReadScopeWithoutRoute(t *testing.T) {
 func TestWafPageWithoutRouteIsScoped(t *testing.T) {
 	db := wafAPIDB(t)
 	for _, q := range []string{
-		`INSERT INTO users (id, email, password_hash, role, is_restricted) VALUES (30, 's@b.c', 'x', 'admin', 1), (31, 'a@b.c', 'x', 'admin', 0)`,
+		`INSERT INTO users (id, email, password_hash, role, is_restricted) VALUES (30, 'scoped@t.test', 'x', 'admin', 1), (31, 'full@t.test', 'x', 'admin', 0)`,
 		`INSERT INTO admin_client_scope (admin_user_id, client_id) SELECT 30, s.client_id FROM routes r JOIN services s ON s.id = r.service_id WHERE r.id = 7`,
 		`INSERT INTO waf_events (id, route_id, ts, severity, rule_id, action, host, uri)
 		   VALUES (4, NULL, '2026-11-02 10:00:00', 'low', '942100', 'detected', 'nohost.example', '/d')`,
