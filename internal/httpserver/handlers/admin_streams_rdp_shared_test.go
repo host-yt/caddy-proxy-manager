@@ -29,6 +29,12 @@ func TestReservedListenPortMsg(t *testing.T) {
 		{443, "rdp", "both", "none", false},
 		{80, "rdp", "tcp", "v1", false},
 		{2019, "rdp", "tcp", "none", false},
+		{443, "any", "udp", "none", true},
+		{80, "any", "udp", "", true},
+		{443, "any", "udp", "v2", false},
+		{443, "sni", "udp", "none", false},
+		{443, "any", "both", "none", false},
+		{2019, "any", "udp", "none", false},
 		{3389, "any", "udp", "v2", true},
 	} {
 		if got := reservedListenPortMsg(tc.port, tc.mode, tc.proto, tc.ppIn) == ""; got != tc.ok {

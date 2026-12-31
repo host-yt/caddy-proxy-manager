@@ -184,8 +184,9 @@ services:
       - NET_BIND_SERVICE
     ports:
       - "80:80"
+      - "80:80/udp"          # UDP stream
       - "443:443"
-      - "443:443/udp"        # HTTP/3
+      - "443:443/udp"        # UDP stream, e.g. WireGuard (HTTP/3 is off)
     # Probes the local admin API - it answers as soon as the config is loaded
     # and carries no secrets. Deliberately not the :80/:443 listeners: those
     # legitimately 503 before any route is pushed, and an ACME order in flight

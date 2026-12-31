@@ -130,6 +130,7 @@ services:
       - "host.docker.internal:172.18.0.1"
     ports:
       - "80:80"
+      - "80:80/udp"
       - "443:443"
       - "443:443/udp"
     depends_on:

@@ -322,6 +322,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- A plain UDP stream (match mode Any) can listen on 80 or 443, for example to
+  carry WireGuard through networks that only allow web ports. Existing
+  installs must add `"80:80/udp"` to the Caddy service's `ports` to use 80/udp.
 - **Clients -> Edit -> AI chat access** and `ai_chat_enabled` on the client
   API. Chat stays on by default (00184). Disabling it blocks new chats and
   messages while preserving transcript access and deletion. Admin chat is

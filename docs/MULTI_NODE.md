@@ -1021,7 +1021,7 @@ traffic node" and re-deployed split.
 |------|------|---------|---------|
 | 80 | `0.0.0.0` | `caddy` | HTTP, ACME HTTP-01 challenge, customer + panel traffic |
 | 443/tcp | `0.0.0.0` | `caddy` | HTTPS, customer + panel traffic |
-| 443/udp | `0.0.0.0` | `caddy` | HTTP/3 (QUIC) |
+| 80/udp, 443/udp | `0.0.0.0` | `caddy` | Free for one UDP stream each (e.g. WireGuard); HTTP/3 is off |
 | 2019 | `internal` bridge only (never published) | `caddy` | Admin API; panel reaches it at `http://caddy:2019` |
 | 8080 | `127.0.0.1` (loopback) | `app` | Panel UI; reached only through caddy's self-bootstrap route |
 | 3306 | `internal` bridge only | `mariadb` | Database |

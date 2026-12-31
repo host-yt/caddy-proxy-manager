@@ -53,6 +53,7 @@ services:
     ports:
       - "127.0.0.1:2019:2019"
       - "80:80"
+      - "80:80/udp"
       - "443:443"
       - "443:443/udp"
     # WSS transport: Caddy reaches the host-side wstunnel server via this
