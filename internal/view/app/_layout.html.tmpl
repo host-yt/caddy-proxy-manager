@@ -25,7 +25,7 @@
 
 <a href="#main-content" class="skip-link">{{T .Data.Lang "shell.skip"}}</a>
 {{$lang := .Data.Lang}}
-<div id="nav-backdrop" class="hidden fixed inset-0 z-30 r-scrim lg:hidden" data-nav-close></div>
+<div id="nav-backdrop" class="hidden fixed inset-0 z-[38] r-scrim lg:hidden" data-nav-close></div>
 <aside id="hpg-side" class="hpg-side hidden lg:flex">
   <div class="hpg-side-brand"><div class="hpg-brand">
         <span class="hpg-brand-mark">{{if .Data.Brand.LogoURLLight}}<img src="{{.Data.Brand.LogoURLLight}}" alt="" class="{{if .Data.Brand.LogoURLDark}}dark:hidden{{end}}">{{end}}{{if .Data.Brand.LogoURLDark}}<img src="{{.Data.Brand.LogoURLDark}}" alt="" class="{{if .Data.Brand.LogoURLLight}}hidden dark:block{{end}}">{{end}}{{if not (or .Data.Brand.LogoURLLight .Data.Brand.LogoURLDark)}}{{icon "layers"}}{{end}}</span>

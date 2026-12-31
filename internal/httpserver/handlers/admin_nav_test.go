@@ -63,7 +63,7 @@ func TestNavByRole(t *testing.T) {
 		t.Errorf("support menu = %q", got)
 	}
 	super, admin := urls(baseAdminData{Role: "super_admin", Features: f}), urls(baseAdminData{Role: "admin", Features: f})
-	for _, u := range []string{"/admin/resellers ", "/admin/legacy-aliases ", "/admin/deployment "} {
+	for _, u := range []string{"/admin/resellers ", "/admin/legacy-aliases ", "/admin/deployment ", "/admin/waf ", "/admin/mtls "} {
 		if !strings.Contains(super, u) || strings.Contains(admin, u) {
 			t.Errorf("%s must be in the super admin menu only", u)
 		}

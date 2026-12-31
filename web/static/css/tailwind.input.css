@@ -232,8 +232,16 @@ input[type=checkbox]:disabled, input[type=radio]:disabled { opacity: .5; cursor:
 .r-vnav-item:hover, .hpg-settings-tab.r-segment-item:hover { background: rgb(var(--surface-2)); color: rgb(var(--text)); }
 .r-vnav-item.is-active, .hpg-settings-tab.r-segment-item.is-active { background: rgb(var(--surface-2)); color: rgb(var(--text)); font-weight: 600; }
 .r-vnav-label { display: none; }
+.r-with-vnav { display: grid; gap: 16px 32px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 1024px) {
-  .r-vnav { flex-direction: column; overflow: visible; }
+  .r-with-vnav { grid-template-columns: 200px minmax(0, 1fr); }
+  .r-with-vnav > .r-vnav { position: sticky; top: 80px; max-height: calc(100vh - 100px); overflow-y: auto; }
+}
+/* Buttons of a long form stay in reach. At the start, clear of the chat button. */
+.r-savebar { position: sticky; bottom: 0; z-index: 10; display: flex; gap: 8px; margin-top: 16px; padding: 12px 0; background: linear-gradient(to top, rgb(var(--bg)) 70%, transparent); }
+@media (max-width: 1023px) { .r-savebar { bottom: calc(56px + env(safe-area-inset-bottom)); } }
+@media (min-width: 1024px) {
+  .r-vnav { flex-direction: column; }
   .r-vnav-label { display: block; padding: 14px 10px 4px; font-size: 12px; font-weight: 500; color: rgb(var(--subtle)); }
   .r-vnav-label:first-child { padding-top: 0; }
 }

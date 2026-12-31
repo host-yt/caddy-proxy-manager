@@ -145,6 +145,8 @@
       e.preventDefault();
       palette.style.display === 'none' || !palette.style.display ? open() : close();
     }
+    // Focus moves to the field a moment after opening, so its own handler is not enough.
+    if (e.key === 'Escape' && palette.style.display === 'flex') close();
   });
 
   palette.style.display = 'none';

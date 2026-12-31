@@ -1,40 +1,27 @@
 {{define "hosts_edit"}}
-<div class="max-w-7xl space-y-4">
-  <!-- Page header -->
-  <div class="flex items-start justify-between gap-4">
-    <div>
-      <a href="/admin/hosts" class="t-caption text-muted hover:text-accent transition-colors inline-flex items-center gap-1">
-        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-        All hosts
-      </a>
-      <p class="t-caption text-muted font-mono mt-1">{{.Domain}}{{.PathPrefix}} &middot; node {{.NodeName}} ({{.NodeHost}}) &middot; status: {{.Status}}</p>
-    </div>
-    <div class="flex items-center gap-2 flex-wrap">
-      <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary t-small">
-        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-        Access logs
-      </a>
-      {{if .CacheEnabled}}
-      <form method="POST" action="/admin/hosts/{{.RouteID}}/purge-cache" data-confirm="Flush cache on the node serving {{.Domain}}?">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary t-small text-warning">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-          Purge cache
-        </button>
-      </form>
-      {{end}}
-      <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" title="Check domain ownership and retry DNS and certificate issuance">
-        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary t-small text-success">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-          {{if .PendingDomain}}Verify domain{{else}}Renew certificate now{{end}}
-        </button>
-      </form>
-    </div>
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{.Domain}}{{if .PathPrefix}}<span style="color:rgb(var(--muted))">{{.PathPrefix}}</span>{{end}}</h1>
+    <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="r-pill r-pill-dot {{if eq .Status "active"}}r-pill-success{{else if eq .Status "failed"}}r-pill-danger{{else if eq .Status "disabled"}}r-pill-neutral{{else}}r-pill-warning{{end}}">{{.Status}}</span><span>Node {{.NodeName}} ({{.NodeHost}})</span></p>
   </div>
+  <div class="r-page-actions">
+    <a href="/admin/hosts/{{.RouteID}}/logs" class="r-btn-secondary">{{icon "file"}}Access logs</a>
+    {{if .CacheEnabled}}
+    <form method="POST" action="/admin/hosts/{{.RouteID}}/purge-cache" data-confirm="Flush cache on the node serving {{.Domain}}?">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="r-btn-secondary">Purge cache</button>
+    </form>
+    {{end}}
+    <form method="POST" action="/admin/hosts/{{.RouteID}}/retry" title="Check domain ownership and retry DNS and certificate issuance">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="r-btn-secondary">{{if .PendingDomain}}Verify domain{{else}}Renew certificate now{{end}}</button>
+    </form>
+  </div>
+</div>
+<div class="space-y-4">
 
   {{if .PendingDomain}}
-  <div class="r-card t-small break-all">
+  <div class="r-callout r-callout-warning break-all">{{icon "alert"}}
     {{if .VerifyToken}}
     <p>Publish a DNS TXT record at <code>_hpg-verify.{{.PendingDomain}}</code> with the value <code>{{.VerifyToken}}</code>, then select <strong>Verify domain</strong>.</p>
     {{else}}
@@ -44,28 +31,31 @@
   {{end}}
 
   <!-- Two-column layout: vertical tab sidebar + content pane -->
-  <div class="grid grid-cols-1 lg:grid-cols-[210px_minmax(0,1fr)] gap-5 items-start">
-  <!-- Tab sidebar -->
-  <nav class="flex flex-col gap-0.5 r-card !p-2 lg:sticky lg:top-4 text-sm" id="hpg-tabs">
-    <button type="button" data-tab="basics"    class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-[rgb(var(--accent))] bg-[rgb(var(--accent)/0.08)] text-[rgb(var(--accent))] font-medium t-small">Basics</button>
-    <button type="button" data-tab="target"    class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Target</button>
-    <button type="button" data-tab="locations" class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Routing rules</button>
-    <button type="button" data-tab="ssl"       class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">SSL &amp; Protocols</button>
-    <button type="button" data-tab="cache"     class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Cache</button>
-    <button type="button" data-tab="lb"        class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Load balancing</button>
-    <button type="button" data-tab="ratelimit" class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Rate limit</button>
-    <button type="button" data-tab="waf"       class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">WAF</button>
-    <button type="button" data-tab="geo"       class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Geo</button>
-    <button type="button" data-tab="mtls"      class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">mTLS</button>
-    <button type="button" data-tab="access"    class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Access list</button>
-    <button type="button" data-tab="sso"       class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">SSO</button>
-    <button type="button" data-tab="portal"    class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Portal</button>
-    <button type="button" data-tab="maint"     class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Maintenance</button>
-    <button type="button" data-tab="headers"   class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Headers</button>
-    {{if .CustomConfigEditable}}<button type="button" data-tab="custom"    class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Custom JSON</button>{{end}}
-    <button type="button" data-tab="egress"    class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Egress IP</button>
-    <button type="button" data-tab="dns"       class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">DNS</button>
-    {{if .CFViews}}<button type="button" data-tab="customfields" class="hpg-tab w-full text-left px-3 py-2 rounded-md border-l-2 border-transparent text-muted hover:text-[rgb(var(--text))] hover:bg-[rgb(var(--surface-2))] t-small">Custom fields</button>{{end}}
+  <div class="r-with-vnav">
+  <nav class="r-vnav" id="hpg-tabs" aria-label="Host settings">
+    <span class="r-vnav-label">General</span>
+    <button type="button" data-tab="basics" class="hpg-tab r-vnav-item is-active">Basics</button>
+    <button type="button" data-tab="target" class="hpg-tab r-vnav-item">Target</button>
+    <button type="button" data-tab="locations" class="hpg-tab r-vnav-item">Routing rules</button>
+    <button type="button" data-tab="headers" class="hpg-tab r-vnav-item">Headers</button>
+    <button type="button" data-tab="lb" class="hpg-tab r-vnav-item">Load balancing</button>
+    <button type="button" data-tab="cache" class="hpg-tab r-vnav-item">Cache</button>
+    <span class="r-vnav-label">HTTPS and DNS</span>
+    <button type="button" data-tab="ssl" class="hpg-tab r-vnav-item">SSL &amp; Protocols</button>
+    <button type="button" data-tab="mtls" class="hpg-tab r-vnav-item">mTLS</button>
+    <button type="button" data-tab="dns" class="hpg-tab r-vnav-item">DNS</button>
+    <button type="button" data-tab="egress" class="hpg-tab r-vnav-item">Egress IP</button>
+    <span class="r-vnav-label">Protection</span>
+    <button type="button" data-tab="access" class="hpg-tab r-vnav-item">Access list</button>
+    <button type="button" data-tab="sso" class="hpg-tab r-vnav-item">SSO</button>
+    <button type="button" data-tab="portal" class="hpg-tab r-vnav-item">Portal</button>
+    <button type="button" data-tab="ratelimit" class="hpg-tab r-vnav-item">Rate limit</button>
+    <button type="button" data-tab="waf" class="hpg-tab r-vnav-item">WAF</button>
+    <button type="button" data-tab="geo" class="hpg-tab r-vnav-item">Geo</button>
+    <span class="r-vnav-label">Other</span>
+    <button type="button" data-tab="maint" class="hpg-tab r-vnav-item">Maintenance</button>
+    {{if .CustomConfigEditable}}<button type="button" data-tab="custom" class="hpg-tab r-vnav-item">Custom JSON</button>{{end}}
+    {{if .CFViews}}<button type="button" data-tab="customfields" class="hpg-tab r-vnav-item">Custom fields</button>{{end}}
   </nav>
 
   <form method="POST" action="/admin/hosts/{{.RouteID}}/edit" class="space-y-4 min-w-0" id="hpg-edit-form">
@@ -73,18 +63,18 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <!-- Basics -->
-    <section data-pane="basics" class="hpg-pane r-card space-y-4">
-      <p class="t-eyebrow">Domain &amp; identity</p>
+    <section data-pane="basics" class="hpg-pane r-card space-y-5">
+      <h2 class="t-h2">Domain &amp; identity</h2>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-domain">Domain (primary)</label>
+        <label class="r-label mb-1.5" for="f-domain">Domain (primary)</label>
         <input id="f-domain" name="domain" value="{{.Domain}}" required class="r-input w-full font-mono">
-        {{with index .FieldErrors "domain"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+        {{with index .FieldErrors "domain"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-aliases">Additional domains (aliases, comma-separated)</label>
+        <label class="r-label mb-1.5" for="f-aliases">Additional domains (aliases, comma-separated)</label>
         <textarea id="f-aliases" aria-describedby="f-aliases-help" name="aliases" rows="2" placeholder="alias1.example.com, alias2.example.com" class="r-input w-full font-mono text-sm">{{.Aliases}}</textarea>
-        {{with index .FieldErrors "aliases"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
-        <p id="f-aliases-help" class="t-caption text-muted mt-1">Each alias gets its own Let's Encrypt cert on first hit (on-demand). Point DNS for each at this node before adding. Unless you are a platform admin, a newly added alias stays inactive until you publish the route's verification TXT record at <code>_hpg-verify.&lt;alias&gt;</code> and re-run Verify. A wildcard alias <code>*.&lt;zone&gt;</code> is allowed when wildcard DNS-01 is enabled for that zone (SSL tab); it needs no TXT record, can only be added by a platform admin, and is served by the single wildcard cert.</p>
+        {{with index .FieldErrors "aliases"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
+        <p id="f-aliases-help" class="r-help mt-1">Each alias gets its own Let's Encrypt cert on first hit (on-demand). Point DNS for each at this node before adding. Unless you are a platform admin, a newly added alias stays inactive until you publish the route's verification TXT record at <code>_hpg-verify.&lt;alias&gt;</code> and re-run Verify. A wildcard alias <code>*.&lt;zone&gt;</code> is allowed when wildcard DNS-01 is enabled for that zone (SSL tab); it needs no TXT record, can only be added by a platform admin, and is served by the single wildcard cert.</p>
         {{if .AliasStates}}
         <div class="mt-2 flex flex-wrap gap-1.5">
           {{range .AliasStates}}
@@ -101,16 +91,16 @@
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-path_prefix">Path prefix (optional)</label>
+          <label class="r-label mb-1.5" for="f-path_prefix">Path prefix (optional)</label>
           <input id="f-path_prefix" name="path_prefix" value="{{.PathPrefix}}" placeholder="/api" class="r-input w-full font-mono">
-          {{with index .FieldErrors "path_prefix"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+          {{with index .FieldErrors "path_prefix"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-tag">Tag / group (optional)</label>
+          <label class="r-label mb-1.5" for="f-tag">Tag / group (optional)</label>
           <input id="f-tag" name="tag" value="{{.Tag}}" placeholder="saas-customer-1" maxlength="64" class="r-input w-full">
         </div>
         <div class="col-span-full sm:col-span-1">
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-group_id">Host group</label>
+          <label class="r-label mb-1.5" for="f-group_id">Host group</label>
           <select id="f-group_id" name="group_id" class="r-select w-full cursor-pointer">
             <option value="0">- none -</option>
             {{range .Groups}}
@@ -120,7 +110,7 @@
         </div>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-kind">Route kind</label>
+        <label class="r-label mb-1.5" for="hpg-kind">Route kind</label>
         <select name="kind" id="hpg-kind" class="r-select w-full cursor-pointer">
           <option value="proxy"    {{if eq .Kind "proxy"}}selected{{end}}>Reverse proxy - backend</option>
           <option value="redirect" {{if eq .Kind "redirect"}}selected{{end}}>Redirect to URL</option>
@@ -129,11 +119,11 @@
     </section>
 
     <!-- Routing rules -->
-    <section data-pane="locations" class="hpg-pane hidden r-card space-y-4">
+    <section data-pane="locations" class="hpg-pane hidden r-card space-y-5">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p class="t-eyebrow">Path-specific routing</p>
-          <p class="t-caption text-muted mt-1">Rules run top to bottom before the default target. Use them for /api, /assets, rewrites, legacy redirects, or emergency blocks.</p>
+          <h2 class="t-h2">Path-specific routing</h2>
+          <p class="r-help mt-1">Rules run top to bottom before the default target. Use them for /api, /assets, rewrites, legacy redirects, or emergency blocks.</p>
         </div>
         <button type="button" id="hpg-location-add" class="r-btn-secondary t-small shrink-0 cursor-pointer">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
@@ -145,11 +135,11 @@
         <div class="hpg-location-row r-card space-y-3">
           <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
             <label class="md:col-span-3 block">
-              <span class="block t-caption text-muted mb-1">Path</span>
+              <span class="r-label mb-1.5">Path</span>
               <input name="loc_path[]" value="{{.Path}}" placeholder="/api/*" class="r-input w-full font-mono text-xs">
             </label>
             <label class="md:col-span-2 block">
-              <span class="block t-caption text-muted mb-1">Action</span>
+              <span class="r-label mb-1.5">Action</span>
               <select name="loc_action[]" class="r-select w-full text-xs cursor-pointer">
                 <option value="proxy"    {{if eq .Action "proxy"}}selected{{end}}>Proxy</option>
                 <option value="rewrite"  {{if eq .Action "rewrite"}}selected{{end}}>Rewrite</option>
@@ -158,18 +148,18 @@
               </select>
             </label>
             <label class="md:col-span-2 block">
-              <span class="block t-caption text-muted mb-1">Scheme</span>
+              <span class="r-label mb-1.5">Scheme</span>
               <select name="loc_upstream_scheme[]" class="r-select w-full text-xs cursor-pointer">
                 <option value="http"  {{if ne .UpstreamScheme "https"}}selected{{end}}>http</option>
                 <option value="https" {{if eq .UpstreamScheme "https"}}selected{{end}}>https</option>
               </select>
             </label>
             <label class="md:col-span-3 block">
-              <span class="block t-caption text-muted mb-1">Upstream host</span>
+              <span class="r-label mb-1.5">Upstream host</span>
               <input name="loc_upstream_host[]" value="{{.UpstreamHost}}" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs">
             </label>
             <label class="md:col-span-1 block">
-              <span class="block t-caption text-muted mb-1">Port</span>
+              <span class="r-label mb-1.5">Port</span>
               <input type="number" name="loc_upstream_port[]" value="{{if .UpstreamPort}}{{.UpstreamPort}}{{end}}" min="1" max="65535" class="r-input w-full text-xs">
             </label>
             <div class="md:col-span-1 flex items-end">
@@ -178,11 +168,11 @@
           </div>
           <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
             <label class="md:col-span-7 block">
-              <span class="block t-caption text-muted mb-1">Redirect URL</span>
+              <span class="r-label mb-1.5">Redirect URL</span>
               <input name="loc_redirect_url[]" value="{{.RedirectURL}}" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs">
             </label>
             <label class="md:col-span-2 block">
-              <span class="block t-caption text-muted mb-1">Code</span>
+              <span class="r-label mb-1.5">Code</span>
               <select name="loc_redirect_code[]" class="r-select w-full text-xs cursor-pointer">
                 <option value="308" {{if eq .RedirectCode 308}}selected{{end}}>308</option>
                 <option value="301" {{if eq .RedirectCode 301}}selected{{end}}>301</option>
@@ -191,7 +181,7 @@
               </select>
             </label>
             <label class="md:col-span-3 block">
-              <span class="block t-caption text-muted mb-1">Rewrite URI</span>
+              <span class="r-label mb-1.5">Rewrite URI</span>
               <input name="loc_rewrite_uri[]" value="{{.RewriteURI}}" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs">
             </label>
           </div>
@@ -202,37 +192,37 @@
     </section>
 
     <!-- Target -->
-    <section data-pane="target" class="hpg-pane hidden r-card space-y-4">
+    <section data-pane="target" class="hpg-pane hidden r-card space-y-5">
       <div id="hpg-target-proxy" class="space-y-4">
-        <p class="t-eyebrow">Backend (proxy mode)</p>
+        <h2 class="t-h2">Backend (proxy mode)</h2>
         {{if .ClientTunnels}}
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-via-peer">Backend via</label>
+          <label class="r-label mb-1.5" for="hpg-via-peer">Backend via</label>
           <select id="hpg-via-peer" name="via_wg_peer_id" class="r-select w-full cursor-pointer">
             <option value="">Direct IP / hostname (default)</option>
             {{range .ClientTunnels}}{{if .Backend}}<option value="{{.ID}}" data-ip="{{.AssignedIP}}" {{if eq .ID $.ViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} &middot; {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
           </select>
-          <p class="t-caption text-muted mt-1">With tunnel: leave empty - dial peer IP, OR type an <strong>IP</strong> reachable through the tunnel, OR a <strong>container/host name</strong>. Names resolve via peer-side DNS to the peer itself, so the port must be <strong>published on the peer host</strong> (compose <code class="text-xs">ports:</code>; for <code class="text-xs">8080:80</code> use 8080). Re-run the tunnel install script to get the DNS helper.</p>
+          <p class="r-help mt-1">With tunnel: leave empty - dial peer IP, OR type an <strong>IP</strong> reachable through the tunnel, OR a <strong>container/host name</strong>. Names resolve via peer-side DNS to the peer itself, so the port must be <strong>published on the peer host</strong> (compose <code class="text-xs">ports:</code>; for <code class="text-xs">8080:80</code> use 8080). Re-run the tunnel install script to get the DNS helper.</p>
         </div>
         {{end}}
         <div class="grid grid-cols-6 gap-3">
           <div>
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-upstream_scheme">Scheme</label>
+            <label class="r-label mb-1.5" for="f-upstream_scheme">Scheme</label>
             <select id="f-upstream_scheme" name="upstream_scheme" class="r-select w-full cursor-pointer">
               <option value="http"  {{if ne .UpstreamScheme "https"}}selected{{end}}>http</option>
               <option value="https" {{if eq .UpstreamScheme "https"}}selected{{end}}>https</option>
             </select>
           </div>
           <div class="col-span-3">
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-backend-ip">Backend host (IP or hostname)</label>
+            <label class="r-label mb-1.5" for="hpg-backend-ip">Backend host (IP or hostname)</label>
             <input id="hpg-backend-ip" name="backend_ip" value="{{.BackendIP}}" placeholder="10.0.0.5 or backend.example.com" class="r-input w-full">
             <p id="hpg-backend-ip-note" class="t-caption text-warning mt-1 hidden">Tunnel selected: leave empty to dial peer IP, or type an IP or container name. Names resolve via peer DNS to the peer - use the HOST-published port.</p>
-            {{with index .FieldErrors "backend_ip"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+            {{with index .FieldErrors "backend_ip"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
           </div>
           <div class="col-span-2">
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-port">Port</label>
+            <label class="r-label mb-1.5" for="f-port">Port</label>
             <input id="f-port" name="port" type="number" min="1" max="65535" value="{{.Port}}" class="r-input w-full">
-            {{with index .FieldErrors "port"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+            {{with index .FieldErrors "port"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
           </div>
         </div>
         <p class="t-caption text-muted">Whitespace trimmed. Changing host updates owning service - every route on this service swaps backend on next push.</p>
@@ -253,7 +243,7 @@
       </div>
 
       <!-- External upstream -->
-      <div id="hpg-target-external" class="r-card bg-[rgb(var(--warning-weak),0.15)] border-warning/30 space-y-3 {{if not .External}}hidden{{end}}">
+      <div id="hpg-target-external" class="r-card space-y-3 {{if not .External}}hidden{{end}}">
         <label class="flex items-center gap-2 font-medium t-body cursor-pointer">
           <input type="checkbox" id="hpg-ext-toggle" name="upstream_external" value="1" {{if .External}}checked{{end}} class="cursor-pointer">
           External HTTPS upstream (proxy to an allowlisted public API)
@@ -300,14 +290,14 @@
 
       <!-- Redirect target -->
       <div id="hpg-target-redirect" class="space-y-4">
-        <p class="t-eyebrow">Redirect (redirect mode)</p>
+        <h2 class="t-h2">Redirect (redirect mode)</h2>
         <div class="grid grid-cols-4 gap-3">
           <div class="col-span-3">
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-redirect_url">Destination URL</label>
+            <label class="r-label mb-1.5" for="f-redirect_url">Destination URL</label>
             <input id="f-redirect_url" name="redirect_url" value="{{.RedirectURL}}" placeholder="https://target.example.com" class="r-input w-full">
           </div>
           <div>
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-redirect_code">Status code</label>
+            <label class="r-label mb-1.5" for="f-redirect_code">Status code</label>
             <select id="f-redirect_code" name="redirect_code" class="r-select w-full cursor-pointer">
               <option value="308" {{if eq .RedirectCode 308}}selected{{end}}>308 Permanent</option>
               <option value="301" {{if eq .RedirectCode 301}}selected{{end}}>301 Permanent (legacy)</option>
@@ -320,8 +310,8 @@
     </section>
 
     <!-- SSL & Protocols -->
-    <section data-pane="ssl" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">SSL &amp; Protocols</p>
+    <section data-pane="ssl" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">SSL &amp; Protocols</h2>
       <div class="grid grid-cols-2 gap-3">
         <label class="r-toggle">
           <input type="checkbox" name="ssl" value="1" {{if .SSL}}checked{{end}}>
@@ -375,9 +365,7 @@
           <span></span>
           <span class="t-body ml-2">Post-quantum only (reject clients without ML-KEM)</span>
         </label>
-        <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
-          <div class="flex items-start gap-2">
-            <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+        <div class="r-callout r-callout-warning">{{icon "alert"}}
             <span>
               <strong>Breaks old clients on purpose.</strong> Pins this host to
               <code>curves=x25519mlkem768</code> and TLS 1.3, so anything without hybrid ML-KEM
@@ -399,9 +387,7 @@
               <br>
               <strong>Shared hostname:</strong> a connection policy is matched by SNI before the path is
               known, so enabling this on one path enforces it for every route on the same hostname.
-            </span>
-          </div>
-        </div>
+            </span></div>
       </div>
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
         <label class="r-toggle">
@@ -410,11 +396,11 @@
           <span class="t-body ml-2">Wildcard cert via DNS-01 (needs a DNS provider + DNS01_AVAILABLE)</span>
         </label>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-wildcard_zone">Wildcard zone (apex, e.g. customer.com)</label>
+          <label class="r-label mb-1.5" for="f-wildcard_zone">Wildcard zone (apex, e.g. customer.com)</label>
           <input id="f-wildcard_zone" type="text" name="wildcard_zone" value="{{.WildcardZone}}" list="hpg-wild-zones" placeholder="customer.com" class="r-input w-full">
           <datalist id="hpg-wild-zones">{{range .WildcardZones}}<option value="{{.}}">{{end}}</datalist>
-          {{with index .FieldErrors "wildcard_zone"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
-          <p class="t-caption text-muted mt-1">Zone must cover this domain. Add the provider credential under <a href="/admin/settings/dns-providers" class="text-[rgb(var(--accent))] hover:underline">DNS providers</a>, named exactly as the zone. Add alias <code>*.&lt;zone&gt;</code> on the Basics tab to route every subdomain here on one wildcard cert.</p>
+          {{with index .FieldErrors "wildcard_zone"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
+          <p class="r-help mt-1">Zone must cover this domain. Add the provider credential under <a href="/admin/settings/dns-providers" class="text-[rgb(var(--accent))] hover:underline">DNS providers</a>, named exactly as the zone. Add alias <code>*.&lt;zone&gt;</code> on the Basics tab to route every subdomain here on one wildcard cert.</p>
         </div>
         {{if .WildcardIssues}}
         <div role="status" class="rounded-lg p-3 t-caption" style="background:rgb(var(--surface-2))">
@@ -435,14 +421,14 @@
         </label>
         <div class="grid grid-cols-3 gap-3">
           <div class="col-span-2">
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-dns_provider_id">DNS provider</label>
+            <label class="r-label mb-1.5" for="f-dns_provider_id">DNS provider</label>
             <select id="f-dns_provider_id" name="dns_provider_id" class="r-select w-full cursor-pointer">
               <option value="">- select -</option>
               {{range .DNSProviders}}<option value="{{.ID}}" {{if eq .ID $.DNSSteeringProvider}}selected{{end}}>{{.Label}}</option>{{end}}
             </select>
           </div>
           <div>
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-dns_steering_ttl">TTL (seconds)</label>
+            <label class="r-label mb-1.5" for="f-dns_steering_ttl">TTL (seconds)</label>
             <input id="f-dns_steering_ttl" type="number" name="dns_steering_ttl" min="30" max="86400" value="{{.DNSSteeringTTL}}" class="r-input w-full">
           </div>
         </div>
@@ -460,8 +446,8 @@
     </section>
 
     <!-- Cache -->
-    <section data-pane="cache" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Cache</p>
+    <section data-pane="cache" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Cache</h2>
       <label class="r-toggle">
         <input type="checkbox" name="cache_enabled" value="1" {{if .CacheEnabled}}checked{{end}}>
         <span></span>
@@ -476,16 +462,16 @@
       <p class="t-caption text-muted">Leave off unless every visitor may see the identical response. Off keeps the cache <code class="text-xs">private</code>: requests carrying a <code class="text-xs">Cookie</code> or <code class="text-xs">Authorization</code> header always bypass the shared cache.</p>
       <div class="grid grid-cols-3 gap-3">
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-cache_ttl_secs">TTL (seconds)</label>
+          <label class="r-label mb-1.5" for="f-cache_ttl_secs">TTL (seconds)</label>
           <input id="f-cache_ttl_secs" name="cache_ttl_secs" type="number" min="0" max="31536000" value="{{.CacheTTLSecs}}" class="r-input w-full">
         </div>
         <div class="col-span-2">
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-cache_vary">Vary headers (cache key)</label>
+          <label class="r-label mb-1.5" for="f-cache_vary">Vary headers (cache key)</label>
           <input id="f-cache_vary" name="cache_vary" value="{{.CacheVary}}" placeholder="Accept-Encoding,Accept-Language" class="r-input w-full font-mono text-xs">
         </div>
       </div>
       <p class="t-caption text-muted">Avoid <code class="text-xs">Cookie</code>/<code class="text-xs">Authorization</code> in Vary - cardinality blows up and you cache per-user.</p>
-      <div id="cache-auth-warn" class="hidden p-3 rounded-xl bg-[rgb(var(--warning-weak),0.15)] ring-1 ring-warning/30 text-warning t-caption">
+      <div id="cache-auth-warn" class="hidden r-callout r-callout-warning">
         <div class="flex items-center gap-2">
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
           Detected <code class="text-xs">Authorization</code> / <code class="text-xs">Cookie</code> in custom headers. Caching auth-aware responses risks serving one user's data to another.
@@ -499,8 +485,8 @@
     </section>
 
     <!-- Access list -->
-    <section data-pane="access" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">IP access control</p>
+    <section data-pane="access" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">IP access control</h2>
       <label class="r-toggle">
         <input type="checkbox" name="access_block_all" value="1" {{if .AccessBlockAll}}checked{{end}}>
         <span></span>
@@ -511,16 +497,16 @@
       </label>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-access_allow">Allow these IPs / CIDRs</label>
+          <label class="r-label mb-1.5" for="f-access_allow">Allow these IPs / CIDRs</label>
           <textarea id="f-access_allow" aria-describedby="f-access_allow-help" name="access_allow" rows="4" placeholder="10.0.0.0/8&#10;1.2.3.4&#10;2001:db8::/32" class="r-input w-full font-mono text-xs">{{.AccessAllow}}</textarea>
-          <p id="f-access_allow-help" class="t-caption text-muted mt-1">Only meaningful when "Block all" is on. Whitelist of allowed sources.</p>
-          {{with index .FieldErrors "access_allow"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+          <p id="f-access_allow-help" class="r-help mt-1">Only meaningful when "Block all" is on. Whitelist of allowed sources.</p>
+          {{with index .FieldErrors "access_allow"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-access_deny">Deny these IPs / CIDRs (403)</label>
+          <label class="r-label mb-1.5" for="f-access_deny">Deny these IPs / CIDRs (403)</label>
           <textarea id="f-access_deny" aria-describedby="f-access_deny-help" name="access_deny" rows="4" placeholder="5.6.7.0/24&#10;2001:db8:bad::/48" class="r-input w-full font-mono text-xs">{{.AccessDeny}}</textarea>
-          <p id="f-access_deny-help" class="t-caption text-muted mt-1">Always wins. Use to block specific bad actors even when "Block all" is off, or to carve exceptions from the Allow list.</p>
-          {{with index .FieldErrors "access_deny"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+          <p id="f-access_deny-help" class="r-help mt-1">Always wins. Use to block specific bad actors even when "Block all" is off, or to carve exceptions from the Allow list.</p>
+          {{with index .FieldErrors "access_deny"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
       </div>
       <p class="t-caption text-muted">One IP/CIDR per line, IPv4 + IPv6 supported. Bare IPs auto-expand to /32 or /128. Three common setups:
@@ -530,7 +516,7 @@
       </p>
 
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
-        <p class="t-eyebrow">HTTP Basic Auth</p>
+        <h2 class="t-h2">HTTP Basic Auth</h2>
         <p class="t-caption text-muted">Browser popup login (NPM-style). Add one or more accounts; remove all to disable the gate.</p>
         {{if .BasicAuthUsers}}
         <table class="w-full text-sm border border-[rgb(var(--border))] rounded-lg overflow-hidden">
@@ -545,7 +531,7 @@
             <tr class="border-t border-[rgb(var(--border))]">
               <td class="px-3 py-2 font-mono">{{.Username}}</td>
               <td class="px-3 py-2 text-right">
-                <button type="submit" form="del-ba-{{.ID}}" class="r-btn r-btn-danger-sm cursor-pointer">Remove</button>
+                <button type="submit" form="del-ba-{{.ID}}" class="r-btn-danger r-btn-sm cursor-pointer">Remove</button>
               </td>
             </tr>
             {{end}}
@@ -558,15 +544,15 @@
           <summary class="cursor-pointer t-caption font-medium text-[rgb(var(--accent))] select-none">+ Add account</summary>
           <div class="mt-3 grid grid-cols-2 gap-3">
             <div>
-              <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-username">Username</label>
+              <label class="r-label mb-1.5" for="f-username">Username</label>
               <input id="f-username" name="username" form="add-ba-user" maxlength="128" placeholder="admin" autocomplete="off" class="r-input w-full font-mono">
             </div>
             <div>
-              <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-password">Password</label>
+              <label class="r-label mb-1.5" for="f-password">Password</label>
               <input id="f-password" type="password" name="password" form="add-ba-user" autocomplete="new-password" placeholder="min 8 chars" class="r-input w-full font-mono">
             </div>
             <div class="col-span-2 flex justify-end">
-              <button type="submit" form="add-ba-user" class="r-btn r-btn-primary cursor-pointer">Add user</button>
+              <button type="submit" form="add-ba-user" class="r-btn-primary cursor-pointer">Add user</button>
             </div>
           </div>
         </details>
@@ -574,25 +560,25 @@
     </section>
 
     <!-- SSO -->
-    <section data-pane="sso" class="hpg-pane hidden r-card space-y-4">
+    <section data-pane="sso" class="hpg-pane hidden r-card space-y-5">
       <div>
-        <p class="t-eyebrow">Single sign-on (forward-auth)</p>
-        <p class="t-caption text-muted mt-1">Strict mode is the default and every SSO route was moved to it on upgrade. It gates every HTTP method and returns 401 instead of a login redirect. Turning it off switches to permissive/document-only mode: only GET/HEAD page loads are gated - POST/PUT/PATCH/DELETE and XHR/fetch reach the backend with no auth check at all, so only use it when the backend enforces its own API auth. Turning it off is recorded in the audit log. Empty Provider URL = SSO off.</p>
+        <h2 class="t-h2">Single sign-on (forward-auth)</h2>
+        <p class="r-help mt-1">Strict mode is the default and every SSO route was moved to it on upgrade. It gates every HTTP method and returns 401 instead of a login redirect. Turning it off switches to permissive/document-only mode: only GET/HEAD page loads are gated - POST/PUT/PATCH/DELETE and XHR/fetch reach the backend with no auth check at all, so only use it when the backend enforces its own API auth. Turning it off is recorded in the audit log. Empty Provider URL = SSO off.</p>
       </div>
       {{if .ClientTunnels}}
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_via_wg_peer_id">SSO via</label>
+        <label class="r-label mb-1.5" for="f-sso_via_wg_peer_id">SSO via</label>
         <select id="f-sso_via_wg_peer_id" name="sso_via_wg_peer_id" class="r-select w-full cursor-pointer">
           <option value="">Direct (public URL or local container)</option>
           {{range .ClientTunnels}}{{if .SSO}}<option value="{{.ID}}" {{if eq .ID $.SSOViaWGPeerID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
         </select>
-        <p class="t-caption text-muted mt-1">Pick a tunnel to route the forward-auth subrequest through it. The SSO Provider URL hostname is resolved via that peer's DNS (peer IP:53). Useful when Authentik lives on another node behind WG.</p>
+        <p class="r-help mt-1">Pick a tunnel to route the forward-auth subrequest through it. The SSO Provider URL hostname is resolved via that peer's DNS (peer IP:53). Useful when Authentik lives on another node behind WG.</p>
       </div>
       {{end}}
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_provider_url">SSO provider URL</label>
+        <label class="r-label mb-1.5" for="f-sso_provider_url">SSO provider URL</label>
         <input id="f-sso_provider_url" aria-describedby="f-sso_provider_url-help" name="sso_provider_url" value="{{.SSOProviderURL}}" placeholder="https://sso.example.com or authentik-server:9000" class="r-input w-full font-mono text-sm">
-        <p id="f-sso_provider_url-help" class="t-caption text-muted mt-1">Three modes: (1) <strong>Local container</strong> e.g. <code>authentik-server:9000</code> when Authentik runs in the same docker network as Caddy. (2) <strong>Through tunnel</strong> e.g. <code>http://authentik-server:9000</code> with "SSO via" set - Caddy resolves the hostname via the peer's DNS. (3) <strong>Public URL</strong> e.g. <code>https://sso.example.com</code> only when the IdP is on a separate node (otherwise causes a loop).</p>
+        <p id="f-sso_provider_url-help" class="r-help mt-1">Three modes: (1) <strong>Local container</strong> e.g. <code>authentik-server:9000</code> when Authentik runs in the same docker network as Caddy. (2) <strong>Through tunnel</strong> e.g. <code>http://authentik-server:9000</code> with "SSO via" set - Caddy resolves the hostname via the peer's DNS. (3) <strong>Public URL</strong> e.g. <code>https://sso.example.com</code> only when the IdP is on a separate node (otherwise causes a loop).</p>
       </div>
       <label class="r-toggle">
         <!-- Always post the field: a save that omits it leaves the stored gate alone, so this is what makes turning strict off an explicit act. -->
@@ -616,31 +602,31 @@
       })();
       </script>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_copy_headers">Copy headers (one per line)</label>
+        <label class="r-label mb-1.5" for="f-sso_copy_headers">Copy headers (one per line)</label>
         <textarea id="f-sso_copy_headers" aria-describedby="f-sso_copy_headers-help" name="sso_copy_headers" rows="6" placeholder="X-Authentik-Username&#10;X-Authentik-Email&#10;X-Authentik-Groups" class="r-input w-full font-mono text-xs">{{.SSOCopyHeaders}}</textarea>
-        <p id="f-sso_copy_headers-help" class="t-caption text-muted mt-1">The proxy removes incoming copies even on ungated requests, except for Cookie and Authorization. A successful auth response supplies the configured headers. Authentik examples include
+        <p id="f-sso_copy_headers-help" class="r-help mt-1">The proxy removes incoming copies even on ungated requests, except for Cookie and Authorization. A successful auth response supplies the configured headers. Authentik examples include
           <code>X-Authentik-Username</code>, <code>X-Authentik-Groups</code>, <code>X-Authentik-Email</code>, <code>X-Authentik-Name</code>, <code>X-Authentik-Uid</code>, <code>X-Authentik-Jwt</code>.
         </p>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_trusted_proxies">Trusted proxies (optional, comma/space-separated)</label>
+        <label class="r-label mb-1.5" for="f-sso_trusted_proxies">Trusted proxies (optional, comma/space-separated)</label>
         <input id="f-sso_trusted_proxies" aria-describedby="f-sso_trusted_proxies-help" name="sso_trusted_proxies" value="{{.SSOTrustedProxies}}" placeholder="10.0.0.0/8 172.16.0.0/12" class="r-input w-full font-mono text-sm">
-        <p id="f-sso_trusted_proxies-help" class="t-caption text-muted mt-1">Networks the outpost is allowed to set <code>X-Forwarded-*</code> from. Empty = Caddy's <code>private_ranges</code> default.</p>
+        <p id="f-sso_trusted_proxies-help" class="r-help mt-1">Networks the outpost is allowed to set <code>X-Forwarded-*</code> from. Empty = Caddy's <code>private_ranges</code> default.</p>
       </div>
       <fieldset class="ring-1 ring-[rgb(var(--border))] rounded-xl p-4 space-y-3">
         <legend class="px-2 t-caption font-semibold text-[rgb(var(--text))]">SSO scope (optional)</legend>
         <p class="t-caption text-muted">By default the SSO gate covers the whole route on every host. Narrow it here when you only want SSO on specific URLs (e.g. <code>/admin/*</code>) or on a subset of the hosts/aliases this route serves.</p>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_paths">Gate only these paths</label>
+          <label class="r-label mb-1.5" for="f-sso_paths">Gate only these paths</label>
           <textarea id="f-sso_paths" aria-describedby="f-sso_paths-help" name="sso_paths" rows="3" placeholder="/admin/*&#10;/dashboard/*" class="r-input w-full font-mono text-xs">{{.SSOPaths}}</textarea>
-          {{with index .FieldErrors "sso_paths"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
-          <p id="f-sso_paths-help" class="t-caption text-muted mt-1">One glob per line. Empty = gate every path on the matched hosts.</p>
+          {{with index .FieldErrors "sso_paths"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
+          <p id="f-sso_paths-help" class="r-help mt-1">One glob per line. Empty = gate every path on the matched hosts.</p>
         </div>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-sso_hosts">Gate only these hosts</label>
+          <label class="r-label mb-1.5" for="f-sso_hosts">Gate only these hosts</label>
           <input id="f-sso_hosts" aria-describedby="f-sso_hosts-help" name="sso_hosts" value="{{.SSOHosts}}" placeholder="s1.example.com, s2.example.com" class="r-input w-full font-mono text-xs">
-          {{with index .FieldErrors "sso_hosts"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
-          <p id="f-sso_hosts-help" class="t-caption text-muted mt-1">Comma/space-separated subset of the route's hosts + aliases. Empty = gate every host this route serves.</p>
+          {{with index .FieldErrors "sso_hosts"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
+          <p id="f-sso_hosts-help" class="r-help mt-1">Comma/space-separated subset of the route's hosts + aliases. Empty = gate every host this route serves.</p>
         </div>
       </fieldset>
       <details class="t-caption text-muted">
@@ -661,10 +647,10 @@ X-Authentik-Meta-Version</pre>
     </section>
 
     <!-- Portal -->
-    <section data-pane="portal" class="hpg-pane hidden r-card space-y-4">
+    <section data-pane="portal" class="hpg-pane hidden r-card space-y-5">
       <div>
-        <p class="t-eyebrow">Built-in access portal</p>
-        <p class="t-caption text-muted mt-1">Self-hosted login gate, an alternative to external SSO. Protected GET/HEAD page loads are gated by the panel's own verifier; unauthenticated users are redirected to a login form on this host. Members sign in with their normal email + password. Manage groups + members under <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Security &rarr; Access groups</a>.</p>
+        <h2 class="t-h2">Built-in access portal</h2>
+        <p class="r-help mt-1">Self-hosted login gate, an alternative to external SSO. Protected GET/HEAD page loads are gated by the panel's own verifier; unauthenticated users are redirected to a login form on this host. Members sign in with their normal email + password. Manage groups + members under <a href="/admin/access-groups" class="text-[rgb(var(--accent))] hover:underline">Security &rarr; Access groups</a>.</p>
       </div>
       <label class="r-toggle">
         <input type="checkbox" name="portal_protect" value="1" id="portal_protect" {{if .PortalProtect}}checked{{end}}>
@@ -688,35 +674,35 @@ X-Authentik-Meta-Version</pre>
         {{end}}
       </fieldset>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-portal_public_paths">Public paths (bypass the portal)</label>
+        <label class="r-label mb-1.5" for="f-portal_public_paths">Public paths (bypass the portal)</label>
         <textarea id="f-portal_public_paths" aria-describedby="f-portal_public_paths-help" name="portal_public_paths" rows="3" placeholder="/assets/*&#10;*.js&#10;*.css" class="r-input w-full font-mono text-xs">{{.PortalPublicPaths}}</textarea>
-        {{with index .FieldErrors "portal_public_paths"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
-        <p id="f-portal_public_paths-help" class="t-caption text-muted mt-1">One glob per line. Empty means NO exceptions - every request to a protected route hits the verifier. If you're upgrading from the old implicit .js/.css/assets bypass, fill this in first, or SPA hard-refreshes will stampede the verifier.</p>
+        {{with index .FieldErrors "portal_public_paths"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
+        <p id="f-portal_public_paths-help" class="r-help mt-1">One glob per line. Empty means NO exceptions - every request to a protected route hits the verifier. If you're upgrading from the old implicit .js/.css/assets bypass, fill this in first, or SPA hard-refreshes will stampede the verifier.</p>
       </div>
     </section>
 
     <!-- Maintenance -->
-    <section data-pane="maint" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Maintenance mode</p>
+    <section data-pane="maint" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Maintenance mode</h2>
       <label class="r-toggle">
         <input type="checkbox" name="maintenance_mode" value="1" {{if .MaintenanceMode}}checked{{end}}>
         <span></span>
         <span class="t-body ml-2">Serve a 503 maintenance page instead of forwarding</span>
       </label>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-maintenance_message">Message (optional, max 500)</label>
+        <label class="r-label mb-1.5" for="f-maintenance_message">Message (optional, max 500)</label>
         <textarea id="f-maintenance_message" name="maintenance_message" rows="3" maxlength="500" placeholder="We are performing scheduled maintenance. Please check back shortly." class="r-input w-full text-sm">{{.MaintenanceMessage}}</textarea>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-maintenance_allow">Allow IPs during maintenance (optional)</label>
+        <label class="r-label mb-1.5" for="f-maintenance_allow">Allow IPs during maintenance (optional)</label>
         <textarea id="f-maintenance_allow" aria-describedby="f-maintenance_allow-help" name="maintenance_allow" rows="3" placeholder="85.222.65.102&#10;2001:db8:cafe::/48" class="r-input w-full font-mono text-xs">{{.MaintenanceAllow}}</textarea>
-        <p id="f-maintenance_allow-help" class="t-caption text-muted mt-1">These IPs see the real backend while everyone else gets the 503 page. Handy for testing a fix before lifting maintenance globally.</p>
-        {{with index .FieldErrors "maintenance_allow"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+        <p id="f-maintenance_allow-help" class="r-help mt-1">These IPs see the real backend while everyone else gets the 503 page. Handy for testing a fix before lifting maintenance globally.</p>
+        {{with index .FieldErrors "maintenance_allow"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
       </div>
       <p class="t-caption text-muted">HTTP 503 + <code class="text-xs">Retry-After: 60</code>. Branded with your error-page skin. SSL + ForceHTTPS still apply.</p>
 
       <hr class="border-[rgb(var(--border))]">
-      <p class="t-eyebrow">Error page branding</p>
+      <h2 class="t-h2">Error page branding</h2>
       <label class="r-toggle">
         <input type="checkbox" name="error_override" value="1" {{if .ErrorOverride}}checked{{end}}>
         <span></span>
@@ -724,40 +710,40 @@ X-Authentik-Meta-Version</pre>
       </label>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-error_brand">Brand label</label>
+          <label class="r-label mb-1.5" for="f-error_brand">Brand label</label>
           <input id="f-error_brand" name="error_brand" value="{{.ErrorBrand}}" maxlength="128" placeholder="Acme Inc" class="r-input w-full text-sm">
         </div>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-error_logo_url">Logo URL</label>
+          <label class="r-label mb-1.5" for="f-error_logo_url">Logo URL</label>
           <input id="f-error_logo_url" name="error_logo_url" value="{{.ErrorLogoURL}}" maxlength="512" placeholder="https://cdn.acme.com/logo.svg" class="r-input w-full text-sm" pattern="https?://.+|[^:]*" title="http(s):// URL or a scheme-less path">
-          {{with index .FieldErrors "error_logo_url"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+          {{with index .FieldErrors "error_logo_url"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-error_bg_color">Background color</label>
+          <label class="r-label mb-1.5" for="f-error_bg_color">Background color</label>
           <input id="f-error_bg_color" name="error_bg_color" value="{{.ErrorBgColor}}" maxlength="32" placeholder="#1f2937" class="r-input w-full text-sm font-mono" pattern="[#a-zA-Z0-9(),.% -]{1,64}" title="CSS color: hex, rgb()/rgba(), or a named color">
-          {{with index .FieldErrors "error_bg_color"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+          {{with index .FieldErrors "error_bg_color"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </div>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-error_html">Full custom maintenance HTML (optional, max 100 KB)</label>
+        <label class="r-label mb-1.5" for="f-error_html">Full custom maintenance HTML (optional, max 100 KB)</label>
         <textarea id="f-error_html" aria-describedby="f-error_html-help" name="error_html" rows="6" placeholder="&lt;!doctype html&gt;&lt;html&gt;… your own maintenance page …&lt;/html&gt;" class="r-input w-full font-mono text-xs">{{.ErrorHTML}}</textarea>
-        <p id="f-error_html-help" class="t-caption text-muted mt-1">When set, this exact HTML is served as the maintenance body (served verbatim, admin-trusted). Leave empty to use the brand label / logo / color above on the standard shell.</p>
+        <p id="f-error_html-help" class="r-help mt-1">When set, this exact HTML is served as the maintenance body (served verbatim, admin-trusted). Leave empty to use the brand label / logo / color above on the standard shell.</p>
       </div>
     </section>
 
     <!-- Headers -->
-    <section data-pane="headers" class="hpg-pane hidden r-card space-y-3">
-      <p class="t-eyebrow">Custom request headers</p>
-      <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-custom-headers">Custom upstream request headers</label>
+    <section data-pane="headers" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Custom request headers</h2>
+      <label class="r-label mb-1.5" for="hpg-custom-headers">Custom upstream request headers</label>
       <textarea id="hpg-custom-headers" name="custom_headers" rows="6" placeholder="X-Forwarded-Host: {http.request.host}&#10;X-Real-IP: {http.request.remote.host}" class="r-input w-full font-mono text-xs">{{.CustomHeaders}}</textarea>
       <p class="t-caption text-muted">One <code class="text-xs">Name: value</code> per line. Caddy placeholders work.</p>
     </section>
 
     <!-- Load balancing -->
-    <section data-pane="lb" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Load balancing</p>
+    <section data-pane="lb" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Load balancing</h2>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Additional backends</label>
+        <label class="r-label mb-1.5">Additional backends</label>
         <p class="t-caption text-muted mb-2">Add up to 50 backends here to load-balance across a pool. Ignored for External and WG-tunnel routes.</p>
         <div id="hpg-upstreams" class="space-y-2">
           {{range .Upstreams}}
@@ -780,11 +766,11 @@ X-Authentik-Meta-Version</pre>
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
           Add backend
         </button>
-        <p class="t-caption text-muted mt-1">host - port - weight - max req (0=unlimited) - on/off. Passive health is configured pool-wide below (stock Caddy has no per-upstream override).</p>
+        <p class="r-help mt-1">host - port - weight - max req (0=unlimited) - on/off. Passive health is configured pool-wide below (stock Caddy has no per-upstream override).</p>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <label class="block">
-          <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Selection policy</span>
+          <span class="r-label mb-1.5">Selection policy</span>
           <select name="lb_policy" id="hpg-lb-policy" class="r-select w-full cursor-pointer">
             <option value=""                  {{if eq .LBPolicy ""}}selected{{end}}>Default (round-robin)</option>
             <option value="round_robin"       {{if eq .LBPolicy "round_robin"}}selected{{end}}>Round robin</option>
@@ -804,18 +790,18 @@ X-Authentik-Meta-Version</pre>
       </div>
       <div id="hpg-lb-header-row" class="{{if and (ne .LBPolicy "header") (ne .LBPolicy "query")}}hidden{{end}}">
         <label class="block">
-          <span id="hpg-lb-header-label" class="block t-caption font-medium text-[rgb(var(--text))] mb-1">{{if eq .LBPolicy "query"}}Query parameter name{{else}}Header name{{end}}</span>
+          <span id="hpg-lb-header-label" class="r-label mb-1.5">{{if eq .LBPolicy "query"}}Query parameter name{{else}}Header name{{end}}</span>
           <input type="text" name="lb_header_field" id="hpg-lb-header-input" value="{{.LBHeaderField}}" placeholder="{{if eq .LBPolicy "query"}}user{{else}}X-User-ID{{end}}" class="r-input w-full text-sm">
-          {{with index .FieldErrors "lb_header_field"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+          {{with index .FieldErrors "lb_header_field"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
         </label>
       </div>
       <div id="hpg-lb-cookie-row" class="{{if ne .LBPolicy "cookie"}}hidden{{end}} space-y-3">
         <label class="block">
-          <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Cookie name</span>
+          <span class="r-label mb-1.5">Cookie name</span>
           <input type="text" name="lb_cookie_name" value="{{.LBCookieName}}" placeholder="lb_sticky" class="r-input w-full text-sm">
         </label>
         <label class="block">
-          <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Cookie HMAC secret (optional)</span>
+          <span class="r-label mb-1.5">Cookie HMAC secret (optional)</span>
           <input type="password" name="lb_cookie_secret" autocomplete="new-password" placeholder="{{if .HasLBCookieSecret}}Leave blank to keep the saved secret{{else}}Leave blank to disable signing{{end}}" class="r-input w-full text-sm">
         </label>
         {{if .FieldErrors}}<p class="t-caption text-muted">If you entered a new secret, enter it again.</p>{{end}}
@@ -834,12 +820,12 @@ X-Authentik-Meta-Version</pre>
         <div class="pt-3 space-y-3">
           <p class="t-caption text-muted">Probes backends on a timer.</p>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <label class="block"><span class="block t-caption text-muted mb-1">Probe path</span><input type="text" name="health_uri" value="{{.HealthURI}}" placeholder="/healthz" class="r-input w-full text-sm"></label>
-            {{with index .FieldErrors "health_uri"}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
-            <label class="block"><span class="block t-caption text-muted mb-1">Interval (s)</span><input type="number" name="health_interval" value="{{.HealthInterval}}" min="1" max="300" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="block t-caption text-muted mb-1">Timeout (s)</span><input type="number" name="health_timeout" value="{{.HealthTimeout}}" min="1" max="60" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="block t-caption text-muted mb-1">Expect status (0=any)</span><input type="number" name="health_expect_status" value="{{.HealthStatus}}" min="0" max="599" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="block t-caption text-muted mb-1">Fails to eject</span><input type="number" name="health_fails" value="{{.HealthFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">Probe path</span><input type="text" name="health_uri" value="{{.HealthURI}}" placeholder="/healthz" class="r-input w-full text-sm"></label>
+            {{with index .FieldErrors "health_uri"}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
+            <label class="block"><span class="r-label mb-1.5">Interval (s)</span><input type="number" name="health_interval" value="{{.HealthInterval}}" min="1" max="300" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">Timeout (s)</span><input type="number" name="health_timeout" value="{{.HealthTimeout}}" min="1" max="60" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">Expect status (0=any)</span><input type="number" name="health_expect_status" value="{{.HealthStatus}}" min="0" max="599" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">Fails to eject</span><input type="number" name="health_fails" value="{{.HealthFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
           </div>
           <p class="t-caption text-muted">Leave probe path empty to disable active checks.</p>
         </div>
@@ -854,8 +840,8 @@ X-Authentik-Meta-Version</pre>
             <span class="t-body ml-2">Passive health check (eject on live-request failures)</span>
           </label>
           <div class="grid grid-cols-2 gap-3">
-            <label class="block"><span class="block t-caption text-muted mb-1">Fail window (s)</span><input type="number" name="health_fail_dur" value="{{.HealthFailDur}}" min="1" max="600" class="r-input w-full text-sm"></label>
-            <label class="block"><span class="block t-caption text-muted mb-1">Max fails</span><input type="number" name="health_max_fails" value="{{.HealthMaxFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">Fail window (s)</span><input type="number" name="health_fail_dur" value="{{.HealthFailDur}}" min="1" max="600" class="r-input w-full text-sm"></label>
+            <label class="block"><span class="r-label mb-1.5">Max fails</span><input type="number" name="health_max_fails" value="{{.HealthMaxFails}}" min="1" max="10" class="r-input w-full text-sm"></label>
           </div>
         </div>
       </details>
@@ -866,22 +852,22 @@ X-Authentik-Meta-Version</pre>
           <p class="t-caption text-muted">Retry behavior requires a load-balancing policy.</p>
           <div class="grid grid-cols-2 gap-3">
             <label class="block">
-              <span class="block t-caption text-muted mb-1">Try duration (ms)</span>
+              <span class="r-label mb-1.5">Try duration (ms)</span>
               <input type="number" name="lb_try_duration_ms" value="{{.LBTryDurationMs}}" min="100" max="300000" placeholder="5000" class="r-input w-full text-sm">
             </label>
             <label class="block">
-              <span class="block t-caption text-muted mb-1">Retry interval (ms)</span>
+              <span class="r-label mb-1.5">Retry interval (ms)</span>
               <input type="number" name="lb_try_interval_ms" value="{{.LBTryIntervalMs}}" min="0" max="60000" placeholder="250" class="r-input w-full text-sm">
             </label>
           </div>
           <p class="t-caption text-muted">Total time Caddy may spend retrying a request across backends, and delay between each attempt. Defaults: 5000 ms / 250 ms.</p>
           <div class="grid grid-cols-2 gap-3 pt-2 border-t border-[rgb(var(--border))]">
             <div>
-              <label class="block t-caption text-muted mb-1" for="f-dial_timeout_ms">Dial timeout (ms, 0=default 10s)</label>
+              <label class="r-label mb-1.5" for="f-dial_timeout_ms">Dial timeout (ms, 0=default 10s)</label>
               <input id="f-dial_timeout_ms" type="number" name="dial_timeout_ms" min="0" max="300000" value="{{.DialTimeoutMs}}" class="r-input w-full text-sm">
             </div>
             <div>
-              <label class="block t-caption text-muted mb-1" for="f-response_header_timeout_ms">Response header timeout (ms, 0=none)</label>
+              <label class="r-label mb-1.5" for="f-response_header_timeout_ms">Response header timeout (ms, 0=none)</label>
               <input id="f-response_header_timeout_ms" type="number" name="response_header_timeout_ms" min="0" max="300000" value="{{.ResponseHeaderTimeoutMs}}" class="r-input w-full text-sm">
             </div>
           </div>
@@ -890,15 +876,11 @@ X-Authentik-Meta-Version</pre>
     </section>
 
     <!-- Rate limit -->
-    <section data-pane="ratelimit" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Rate limiting</p>
+    <section data-pane="ratelimit" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Rate limiting</h2>
       {{if not .RateLimitModuleAvailable}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>Module not available.</strong> Needs Caddy built with <code>github.com/mholt/caddy-ratelimit</code> + <code>RATE_LIMIT_AVAILABLE=1</code>. Saving works, but no rate_limit is pushed until the gate is on fleet-wide.</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-warning">{{icon "alert"}}
+          <span><strong>Module not available.</strong> Needs Caddy built with <code>github.com/mholt/caddy-ratelimit</code> + <code>RATE_LIMIT_AVAILABLE=1</code>. Saving works, but no rate_limit is pushed until the gate is on fleet-wide.</span></div>
       {{end}}
       <label class="r-toggle">
         <input type="checkbox" name="rate_enabled" value="1" {{if .RateLimitEnabled}}checked{{end}} id="hpg-rl-toggle">
@@ -908,17 +890,17 @@ X-Authentik-Meta-Version</pre>
       <div id="hpg-rl-fields" class="{{if not .RateLimitEnabled}}hidden{{end}} space-y-4">
         <div class="grid grid-cols-2 gap-4">
           <label class="block">
-            <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Window</span>
+            <span class="r-label mb-1.5">Window</span>
             <input name="rate_window" value="{{if .RateLimitWindow}}{{.RateLimitWindow}}{{else}}1m{{end}}" placeholder="1m" class="r-input w-full font-mono text-sm">
             <span class="t-caption text-muted">Go duration: 30s, 1m, 1h.</span>
           </label>
           <label class="block">
-            <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Max requests / window</span>
+            <span class="r-label mb-1.5">Max requests / window</span>
             <input name="rate_max_events" type="number" min="1" max="1000000" value="{{if .RateLimitMaxEvents}}{{.RateLimitMaxEvents}}{{else}}100{{end}}" class="r-input w-full text-sm">
           </label>
         </div>
         <label class="block">
-          <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Rate limit key</span>
+          <span class="r-label mb-1.5">Rate limit key</span>
           <select name="rate_key" id="hpg-rl-key" class="r-select w-full cursor-pointer">
             <option value="{http.request.remote.host}" {{if or (eq .RateLimitKey "") (eq .RateLimitKey "{http.request.remote.host}")}}selected{{end}}>Per client IP</option>
             <option value="static"                     {{if eq .RateLimitKey "static"}}selected{{end}}>Global (one counter)</option>
@@ -934,23 +916,15 @@ X-Authentik-Meta-Version</pre>
     </section>
 
     <!-- WAF -->
-    <section data-pane="waf" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Web Application Firewall</p>
+    <section data-pane="waf" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Web Application Firewall</h2>
       {{if not .WAFModuleAvailable}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>Module not available.</strong> Needs Caddy built with <code>github.com/corazawaf/coraza-caddy/v2</code> + <code>WAF_MODULE_AVAILABLE=1</code>. Saving works, but no WAF is pushed until the gate is on fleet-wide.</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-warning">{{icon "alert"}}
+          <span><strong>Module not available.</strong> Needs Caddy built with <code>github.com/corazawaf/coraza-caddy/v2</code> + <code>WAF_MODULE_AVAILABLE=1</code>. Saving works, but no WAF is pushed until the gate is on fleet-wide.</span></div>
       {{end}}
       {{if and .WAFEnabled (not .NodeHasWAF)}}
-      <div class="r-card bg-[rgb(var(--danger-weak),0.15)] ring-danger/30 t-caption text-danger">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>WAF module missing.</strong> This node's Caddy binary was not built with <code>coraza-caddy/v2</code>. {{if .WAFBlocking}}In blocking mode this host answers 503 until the module is back (unless <em>WAF fail-open</em> is set in Settings).{{else}}Detection-only settings are saved but not applied until you redeploy Caddy with that module.{{end}}</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-danger">{{icon "alert"}}
+          <span><strong>WAF module missing.</strong> This node's Caddy binary was not built with <code>coraza-caddy/v2</code>. {{if .WAFBlocking}}In blocking mode this host answers 503 until the module is back (unless <em>WAF fail-open</em> is set in Settings).{{else}}Detection-only settings are saved but not applied until you redeploy Caddy with that module.{{end}}</span></div>
       {{end}}
       <label class="r-toggle">
         <input type="checkbox" name="waf_enabled" value="1" {{if .WAFEnabled}}checked{{end}} id="hpg-waf-toggle">
@@ -964,7 +938,7 @@ X-Authentik-Meta-Version</pre>
           <span class="t-body ml-2">Blocking mode (off = detection-only, logs but never blocks)</span>
         </label>
         <div>
-          <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-waf_directives">Custom seclang directives (rule exclusions)</label>
+          <label class="r-label mb-1.5" for="f-waf_directives">Custom seclang directives (rule exclusions)</label>
           <textarea id="f-waf_directives" aria-describedby="f-waf_directives-help" name="waf_directives" rows="4" placeholder="SecRuleRemoveById 920420" class="r-input w-full font-mono text-xs">{{.WAFDirectives}}</textarea>
           <span id="f-waf_directives-help" class="t-caption text-muted">Applied after the CRS rules are loaded, so overrides like SecRuleRemoveById take effect. 16 KiB max. Start in detection-only and watch logs before enabling blocking.</span>
         </div>
@@ -972,34 +946,22 @@ X-Authentik-Meta-Version</pre>
     </section>
 
     <!-- Geo -->
-    <section data-pane="geo" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Geo blocking</p>
+    <section data-pane="geo" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Geo blocking</h2>
       {{if not .GeoModuleAvailable}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>Module not available.</strong> Needs Caddy built with the maxmind geolocation module + <code>GEOIP_AVAILABLE=1</code>. Saving works, but no geo rule is pushed until the gate is on fleet-wide.</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-warning">{{icon "alert"}}
+          <span><strong>Module not available.</strong> Needs Caddy built with the maxmind geolocation module + <code>GEOIP_AVAILABLE=1</code>. Saving works, but no geo rule is pushed until the gate is on fleet-wide.</span></div>
       {{end}}
       {{if and (ne .GeoMode "off") (not .NodeHasGeoIP)}}
-      <div class="r-card bg-[rgb(var(--danger-weak),0.15)] ring-danger/30 t-caption text-danger">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>Node capability missing.</strong> Geo filtering is active but this node has not confirmed the GeoIP module. Enable it in Node settings or set mode to Off.</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-danger">{{icon "alert"}}
+          <span><strong>Node capability missing.</strong> Geo filtering is active but this node has not confirmed the GeoIP module. Enable it in Node settings or set mode to Off.</span></div>
       {{end}}
       {{if and (ne .GeoMode "off") .NodeGeoIPDBMissing}}
-      <div class="r-card bg-[rgb(var(--danger-weak),0.15)] ring-danger/30 t-caption text-danger">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>GeoIP database missing on node.</strong> The node agent reports no <code>/data/geoip/GeoLite2-Country.mmdb</code>, so geo rules are <strong>not enforced</strong> on this host until it lands. Mount <code>/data/geoip</code> as a volume shared with the caddy container (the agent's <code>doctor</code> check shows the gap).</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-danger">{{icon "alert"}}
+          <span><strong>GeoIP database missing on node.</strong> The node agent reports no <code>/data/geoip/GeoLite2-Country.mmdb</code>, so geo rules are <strong>not enforced</strong> on this host until it lands. Mount <code>/data/geoip</code> as a volume shared with the caddy container (the agent's <code>doctor</code> check shows the gap).</span></div>
       {{end}}
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-geo_mode">Mode</label>
+        <label class="r-label mb-1.5" for="f-geo_mode">Mode</label>
         <select id="f-geo_mode" name="geo_mode" class="r-select w-full cursor-pointer">
           <option value="off"   {{if eq .GeoMode "off"}}selected{{end}}>Off (no geo rule)</option>
           <option value="allow" {{if eq .GeoMode "allow"}}selected{{end}}>Allow only listed countries</option>
@@ -1008,7 +970,7 @@ X-Authentik-Meta-Version</pre>
         {{if .GeoIPAvailable}}
         <span class="r-pill r-pill-success mt-2 inline-flex">GeoIP active</span>
         {{else if ne .GeoMode "off"}}
-        <div class="mt-2 r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning flex items-start gap-2">
+        <div class="mt-2 r-callout r-callout-warning">
           <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
           GeoIP database not configured - geo filtering will have no effect. Configure in <a href="/admin/settings" class="underline font-medium">Settings &rarr; GeoIP</a>.
         </div>
@@ -1036,7 +998,7 @@ X-Authentik-Meta-Version</pre>
         <span class="t-caption text-muted">Selected countries apply with the chosen mode above.</span>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-geo_response_code">Block response code</label>
+        <label class="r-label mb-1.5" for="f-geo_response_code">Block response code</label>
         <select id="f-geo_response_code" name="geo_response_code" class="r-select w-full cursor-pointer">
           <option value="403" {{if or (eq .GeoResponseCode 0) (eq .GeoResponseCode 403)}}selected{{end}}>403 Forbidden</option>
           <option value="444" {{if eq .GeoResponseCode 444}}selected{{end}}>444 No Response (Nginx-style)</option>
@@ -1052,7 +1014,7 @@ X-Authentik-Meta-Version</pre>
         </div>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-geo_allow_cidrs">IP/CIDR allow-list</label>
+        <label class="r-label mb-1.5" for="f-geo_allow_cidrs">IP/CIDR allow-list</label>
         <textarea id="f-geo_allow_cidrs" aria-describedby="f-geo_allow_cidrs-help" name="geo_allow_cidrs" rows="3" placeholder="1.2.3.4, 10.0.0.0/8, 2001:db8::/32" class="r-input w-full font-mono text-xs">{{.GeoAllowCIDRs}}</textarea>
         <span id="f-geo_allow_cidrs-help" class="t-caption text-muted">Comma-separated IPs or CIDR ranges that bypass the country block.</span>
       </div>
@@ -1075,7 +1037,7 @@ X-Authentik-Meta-Version</pre>
         <span class="t-caption text-muted">Each selected continent expands to its member countries.</span>
       </div>
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-geo_block_cidrs">Always-block IPs/CIDRs</label>
+        <label class="r-label mb-1.5" for="f-geo_block_cidrs">Always-block IPs/CIDRs</label>
         <textarea id="f-geo_block_cidrs" aria-describedby="f-geo_block_cidrs-help" name="geo_block_cidrs" rows="3" placeholder="192.0.2.0/24, 1.2.3.4" class="r-input w-full font-mono text-xs">{{.GeoBlockCIDRs}}</textarea>
         <span id="f-geo_block_cidrs-help" class="t-caption text-muted">Blocked regardless of geo mode. Comma-separated IPs or CIDR ranges (e.g. 192.0.2.0/24, 1.2.3.4).</span>
       </div>
@@ -1252,15 +1214,11 @@ X-Authentik-Meta-Version</pre>
     </script>
 
     <!-- mTLS -->
-    <section data-pane="mtls" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Mutual TLS (mTLS)</p>
+    <section data-pane="mtls" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Mutual TLS (mTLS)</h2>
       {{if not .MTLSCAs}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>No certificate authorities yet.</strong> Create one under <a href="/admin/mtls" class="underline">mTLS authorities</a> before requiring client certificates.</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-warning">{{icon "alert"}}
+          <span><strong>No certificate authorities yet.</strong> Create one under <a href="/admin/mtls" class="underline">mTLS authorities</a> before requiring client certificates.</span></div>
       {{end}}
       <!-- mTLS status -->
       <div class="flex items-center gap-2">
@@ -1295,18 +1253,14 @@ X-Authentik-Meta-Version</pre>
         {{end}}
       </div>
       {{if and .RequireClientCert (not .SSL)}}
-      <div class="r-card bg-[rgb(var(--danger-weak),0.15)] ring-danger/30 t-caption text-danger">
-        <div class="flex items-start gap-2">
-          <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          <span><strong>SSL is off for this host, so no client certificate is ever checked.</strong> Enable SSL on the <em>SSL &amp; Protocols</em> tab, or turn mTLS off - a save that leaves this state is refused.</span>
-        </div>
-      </div>
+      <div class="r-callout r-callout-danger">{{icon "alert"}}
+          <span><strong>SSL is off for this host, so no client certificate is ever checked.</strong> Enable SSL on the <em>SSL &amp; Protocols</em> tab, or turn mTLS off - a save that leaves this state is refused.</span></div>
       {{end}}
       {{if and .RequireClientCert (not .MTLSCAID)}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">No CA selected - client certificates will not be verified.</div>
+      <div class="r-callout r-callout-warning">No CA selected - client certificates will not be verified.</div>
       {{end}}
       {{if and .RequireClientCert (gt .MTLSCAID 0) (not .MTLSCAActive)}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">Warning: CA is not active - client cert verification may fail-open. Reactivate or replace the CA.</div>
+      <div class="r-callout r-callout-warning">Warning: CA is not active - client cert verification may fail-open. Reactivate or replace the CA.</div>
       {{end}}
       <label class="r-toggle">
         <input type="checkbox" name="require_client_cert" value="1" {{if .RequireClientCert}}checked{{end}} id="hpg-mtls-toggle">
@@ -1315,7 +1269,7 @@ X-Authentik-Meta-Version</pre>
       </label>
       <div id="hpg-mtls-fields" class="{{if not .RequireClientCert}}hidden{{end}} space-y-3">
         <label class="block">
-          <span class="block t-caption font-medium text-[rgb(var(--text))] mb-1">Trust anchor (CA)</span>
+          <span class="r-label mb-1.5">Trust anchor (CA)</span>
           <select name="mtls_ca_id" class="r-select w-full cursor-pointer">
             <option value="0">- select a CA -</option>
             {{range .MTLSCAs}}<option value="{{.ID}}" {{if eq .ID $.MTLSCAID}}selected{{end}}>{{.Label}}</option>{{end}}
@@ -1327,7 +1281,7 @@ X-Authentik-Meta-Version</pre>
       {{if and .MTLSCAID (gt .MTLSCAID 0)}}
       <!-- Path-based RBAC rules (only available when a CA is selected) -->
       <div class="border-t border-[rgb(var(--border))] pt-4 space-y-3">
-        <p class="t-eyebrow">Path access rules (RBAC)</p>
+        <h2 class="t-h2">Path access rules (RBAC)</h2>
         <p class="t-caption text-muted">Each rule maps a path pattern to a required role. A client cert must carry that role to reach the path. Exact match or trailing <code>/*</code> prefix match.</p>
 
         {{if .MTLSPathRules}}
@@ -1352,17 +1306,17 @@ X-Authentik-Meta-Version</pre>
         {{if .MTLSCARoles}}
         <div class="flex items-end gap-2 flex-wrap">
           <div class="flex-1 min-w-0">
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-path_pattern">Path pattern</label>
+            <label class="r-label mb-1.5" for="f-path_pattern">Path pattern</label>
             <input id="f-path_pattern" name="path_pattern" form="add-mpr" placeholder="/admin/*" class="r-input w-full font-mono text-xs">
           </div>
           <div class="w-40">
-            <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-role_id">Required role</label>
+            <label class="r-label mb-1.5" for="f-role_id">Required role</label>
             <select id="f-role_id" name="role_id" form="add-mpr" class="r-select w-full cursor-pointer">
               <option value="">- role -</option>
               {{range .MTLSCARoles}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
             </select>
           </div>
-          <button type="submit" form="add-mpr" class="r-btn r-btn-primary cursor-pointer shrink-0">Add rule</button>
+          <button type="submit" form="add-mpr" class="r-btn-primary cursor-pointer shrink-0">Add rule</button>
         </div>
         {{else}}
         <p class="t-caption text-[rgb(var(--warning))]">No roles defined for this CA yet. Add roles under <a href="/admin/mtls" class="underline">mTLS authorities</a>.</p>
@@ -1373,24 +1327,24 @@ X-Authentik-Meta-Version</pre>
 
     <!-- Custom JSON -->
     {{if .CustomConfigEditable}}
-    <section data-pane="custom" class="hpg-pane hidden r-card space-y-3">
-      <p class="t-eyebrow">Custom handler chain (Caddy JSON)</p>
+    <section data-pane="custom" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Custom handler chain (Caddy JSON)</h2>
       <textarea name="custom_config" rows="8" placeholder='[{"handler":"headers","response":{"set":{"X-Frame-Options":["DENY"]}}}]' class="r-input w-full font-mono text-xs">{{.CustomConfig}}</textarea>
       <p class="t-caption text-muted">JSON array of handler objects. Allow-listed handlers only: <code class="text-xs">headers, encode, templates, rewrite, vars, request_body</code>. Nested routes/handlers are rejected. Runs before proxy primary. 16 KiB max.</p>
     </section>
     {{end}}
 
     <!-- Egress IP -->
-    <section data-pane="egress" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Outbound / Egress IP</p>
+    <section data-pane="egress" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Outbound / Egress IP</h2>
       <p class="t-caption text-muted">Controls which source IP the node uses when opening connections to the upstream. Useful when a node has multiple NICs or secondary IPs and the upstream allowlists a specific one.</p>
       {{if not .PlanAllowEgressIP}}
-      <div class="r-card bg-[rgb(var(--warning-weak),0.15)] ring-warning/30 t-caption text-warning">
+      <div class="r-callout r-callout-warning">
         Egress IP control is not enabled on this plan. Ask an admin to enable it in the plan settings.
       </div>
       {{end}}
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-egress-mode">Mode</label>
+        <label class="r-label mb-1.5" for="hpg-egress-mode">Mode</label>
         <select name="outbound_ip_mode" id="hpg-egress-mode" class="r-select w-full cursor-pointer" {{if not .PlanAllowEgressIP}}disabled{{end}}>
           <option value="default" {{if eq .OutboundIPMode "default"}}selected{{end}}>Default (OS picks source IP)</option>
           <option value="fixed"   {{if eq .OutboundIPMode "fixed"}}selected{{end}}>Fixed IP</option>
@@ -1398,7 +1352,7 @@ X-Authentik-Meta-Version</pre>
         </select>
       </div>
       <div id="hpg-egress-ip-row" class="{{if ne .OutboundIPMode "fixed"}}hidden{{end}}">
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="hpg-egress-ip">Egress IP</label>
+        <label class="r-label mb-1.5" for="hpg-egress-ip">Egress IP</label>
         {{if .NodeOutboundIPs}}
         <datalist id="hpg-egress-ip-list">
           {{range .NodeOutboundIPs}}<option value="{{.}}">{{end}}
@@ -1409,43 +1363,43 @@ X-Authentik-Meta-Version</pre>
         <input type="text" name="outbound_ip" id="hpg-egress-ip" value="{{.OutboundIP}}" placeholder="203.0.113.5"
           class="r-input w-full font-mono text-sm">
         {{end}}
-        <p class="t-caption text-muted mt-1">Must be a bare IPv4 or IPv6 address present on the node NIC. Caddy will reject /load if the address is missing. Not compatible with connection pool reuse across routes that share an upstream.</p>
+        <p class="r-help mt-1">Must be a bare IPv4 or IPv6 address present on the node NIC. Caddy will reject /load if the address is missing. Not compatible with connection pool reuse across routes that share an upstream.</p>
       </div>
     </section>
 
     <!-- DNS -->
-    <section data-pane="dns" class="hpg-pane hidden r-card space-y-4">
+    <section data-pane="dns" class="hpg-pane hidden r-card space-y-5">
       <div>
-        <p class="t-eyebrow">DNS resolver controls</p>
-        <p class="t-caption text-muted mt-1">Override how Caddy resolves the upstream hostname. Useful when the backend is only resolvable via a private DNS server (e.g. a WireGuard-connected node running dnsmasq) or when you need to force IPv4-only or IPv6-only lookups. Only applies when the upstream is a hostname, not a bare IP.</p>
+        <h2 class="t-h2">DNS resolver controls</h2>
+        <p class="r-help mt-1">Override how Caddy resolves the upstream hostname. Useful when the backend is only resolvable via a private DNS server (e.g. a WireGuard-connected node running dnsmasq) or when you need to force IPv4-only or IPv6-only lookups. Only applies when the upstream is a hostname, not a bare IP.</p>
       </div>
 
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-dns_resolver_ip">Custom resolver IP</label>
+        <label class="r-label mb-1.5" for="f-dns_resolver_ip">Custom resolver IP</label>
         <input id="f-dns_resolver_ip" type="text" name="dns_resolver_ip" value="{{.DNSResolverIP}}" placeholder="10.8.0.1 or 2001:db8::1"
           class="r-input w-full font-mono text-sm">
-        <p class="t-caption text-muted mt-1">Direct resolver IP (port 53). When set, the WG peer resolver below is ignored. Leave blank to use OS default.</p>
+        <p class="r-help mt-1">Direct resolver IP (port 53). When set, the WG peer resolver below is ignored. Leave blank to use OS default.</p>
       </div>
 
       {{if .ClientTunnels}}
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-dns_resolver_via_wg_peer_id">Resolver via WG peer</label>
+        <label class="r-label mb-1.5" for="f-dns_resolver_via_wg_peer_id">Resolver via WG peer</label>
         <select id="f-dns_resolver_via_wg_peer_id" name="dns_resolver_via_wg_peer_id" class="r-select w-full cursor-pointer">
           <option value="">None (use resolver IP above or OS default)</option>
           {{range .ClientTunnels}}{{if .DNS}}<option value="{{.ID}}" {{if eq .ID $.DNSResolverViaWGID}}selected{{end}}>WG tunnel #{{.ID}} - {{.Name}} ({{.AssignedIP}})</option>{{end}}{{end}}
         </select>
-        <p class="t-caption text-muted mt-1">Pick a tunnel peer that runs a DNS server on its assigned IP:53. Ignored when a direct resolver IP is set above.</p>
+        <p class="r-help mt-1">Pick a tunnel peer that runs a DNS server on its assigned IP:53. Ignored when a direct resolver IP is set above.</p>
       </div>
       {{end}}
 
       <div>
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-dns_address_family">Address family</label>
+        <label class="r-label mb-1.5" for="f-dns_address_family">Address family</label>
         <select id="f-dns_address_family" name="dns_address_family" class="r-select w-full cursor-pointer">
           <option value="any"  {{if or (eq .DNSAddressFamily "") (eq .DNSAddressFamily "any")}}selected{{end}}>Any (A records / IPv4)</option>
           <option value="ipv4" {{if eq .DNSAddressFamily "ipv4"}}selected{{end}}>IPv4 only (A records)</option>
           <option value="ipv6" {{if eq .DNSAddressFamily "ipv6"}}selected{{end}}>IPv6 only (AAAA records)</option>
         </select>
-        <p class="t-caption text-muted mt-1">Forces the resolver lookup type. Only takes effect when a custom resolver (IP or WG peer) is configured above.</p>
+        <p class="r-help mt-1">Forces the resolver lookup type. Only takes effect when a custom resolver (IP or WG peer) is configured above.</p>
       </div>
 
       <!-- Backend reachability test -->
@@ -1479,8 +1433,8 @@ X-Authentik-Meta-Version</pre>
 
     {{if .CFViews}}
     <!-- Custom fields -->
-    <section data-pane="customfields" class="hpg-pane hidden r-card space-y-4">
-      <p class="t-eyebrow">Custom fields</p>
+    <section data-pane="customfields" class="hpg-pane hidden r-card space-y-5">
+      <h2 class="t-h2">Custom fields</h2>
       {{range .CFViews}}
       {{$cfv := .Value}}
       <div>
@@ -1490,7 +1444,7 @@ X-Authentik-Meta-Version</pre>
           {{.Def.Label}}{{if .Def.Required}}<span class="text-danger ml-0.5">*</span>{{end}}
         </label>
         {{else}}
-        <label class="block t-caption font-medium text-[rgb(var(--text))] mb-1" for="f-cf-{{.Def.Key}}">{{.Def.Label}}{{if .Def.Required}}<span class="text-danger ml-0.5">*</span>{{end}}</label>
+        <label class="r-label mb-1.5" for="f-cf-{{.Def.Key}}">{{.Def.Label}}{{if .Def.Required}}<span class="text-danger ml-0.5">*</span>{{end}}</label>
         {{if eq .Def.Type "select"}}
         <select id="f-cf-{{.Def.Key}}" name="cf_{{.Def.Key}}" class="r-select w-full cursor-pointer">
           <option value="">- select -</option>
@@ -1502,18 +1456,15 @@ X-Authentik-Meta-Version</pre>
         <input id="f-cf-{{.Def.Key}}" type="text" name="cf_{{.Def.Key}}" value="{{.Value}}" {{if .Def.Required}}required{{end}} maxlength="1000" class="r-input w-full">
         {{end}}
         {{end}}
-        {{with index $.FieldErrors (printf "cf_%s" .Def.Key)}}<p role="alert" class="t-caption text-danger mt-1">{{.}}</p>{{end}}
+        {{with index $.FieldErrors (printf "cf_%s" .Def.Key)}}<p role="alert" class="r-error mt-1">{{.}}</p>{{end}}
       </div>
       {{end}}
     </section>
     {{end}}
 
-    <div class="flex flex-wrap justify-between items-center gap-3 pt-2">
-      <a href="/admin/hosts" class="r-btn-ghost t-body">Cancel</a>
-      <button class="r-btn-primary">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        Save changes
-      </button>
+    <div class="r-savebar">
+      <button class="r-btn-primary">Save changes</button>
+      <a href="/admin/hosts" class="r-btn-secondary">Cancel</a>
     </div>
   </form>
   </div><!-- /two-column layout -->
@@ -1575,12 +1526,9 @@ X-Authentik-Meta-Version</pre>
     function activate(name){
       tabs.forEach(function(t){
         var on = t.dataset.tab === name;
-        t.classList.toggle('border-[rgb(var(--accent))]', on);
-        t.classList.toggle('bg-[rgb(var(--accent)/0.08)]', on);
-        t.classList.toggle('text-[rgb(var(--accent))]', on);
-        t.classList.toggle('font-medium', on);
-        t.classList.toggle('border-transparent', !on);
-        t.classList.toggle('text-muted', !on);
+        t.classList.toggle('is-active', on);
+        if (on) { t.setAttribute('aria-current', 'true'); t.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+        else t.removeAttribute('aria-current');
       });
       panes.forEach(function(p){ p.classList.toggle('hidden', p.dataset.pane !== name); });
       if (activeTabInput) activeTabInput.value = name;
@@ -1719,17 +1667,17 @@ X-Authentik-Meta-Version</pre>
       div.className = 'hpg-location-row r-card space-y-3';
       div.innerHTML =
         '<div class="grid grid-cols-1 md:grid-cols-12 gap-2">' +
-          '<label class="md:col-span-3 block"><span class="block t-caption text-muted mb-1">Path</span><input name="loc_path[]" placeholder="/api/*" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Action</span><select name="loc_action[]" aria-label="Action" class="r-select w-full text-xs cursor-pointer"><option value="proxy">Proxy</option><option value="rewrite">Rewrite</option><option value="redirect">Redirect</option><option value="block">Block</option></select></label>' +
-          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Scheme</span><select name="loc_upstream_scheme[]" aria-label="Scheme" class="r-select w-full text-xs cursor-pointer"><option value="http">http</option><option value="https">https</option></select></label>' +
-          '<label class="md:col-span-3 block"><span class="block t-caption text-muted mb-1">Upstream host</span><input name="loc_upstream_host[]" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-1 block"><span class="block t-caption text-muted mb-1">Port</span><input type="number" name="loc_upstream_port[]" min="1" max="65535" class="r-input w-full text-xs"></label>' +
+          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">Path</span><input name="loc_path[]" placeholder="/api/*" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">Action</span><select name="loc_action[]" aria-label="Action" class="r-select w-full text-xs cursor-pointer"><option value="proxy">Proxy</option><option value="rewrite">Rewrite</option><option value="redirect">Redirect</option><option value="block">Block</option></select></label>' +
+          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">Scheme</span><select name="loc_upstream_scheme[]" aria-label="Scheme" class="r-select w-full text-xs cursor-pointer"><option value="http">http</option><option value="https">https</option></select></label>' +
+          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">Upstream host</span><input name="loc_upstream_host[]" placeholder="10.0.0.10" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-1 block"><span class="r-label mb-1.5">Port</span><input type="number" name="loc_upstream_port[]" min="1" max="65535" class="r-input w-full text-xs"></label>' +
           '<div class="md:col-span-1 flex items-end"><button type="button" class="hpg-location-del r-btn-ghost t-small text-danger cursor-pointer">remove</button></div>' +
         '</div>' +
         '<div class="grid grid-cols-1 md:grid-cols-12 gap-2">' +
-          '<label class="md:col-span-7 block"><span class="block t-caption text-muted mb-1">Redirect URL</span><input name="loc_redirect_url[]" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
-          '<label class="md:col-span-2 block"><span class="block t-caption text-muted mb-1">Code</span><select name="loc_redirect_code[]" aria-label="Code" class="r-select w-full text-xs cursor-pointer"><option value="308">308</option><option value="301">301</option><option value="307">307</option><option value="302">302</option></select></label>' +
-          '<label class="md:col-span-3 block"><span class="block t-caption text-muted mb-1">Rewrite URI</span><input name="loc_rewrite_uri[]" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-7 block"><span class="r-label mb-1.5">Redirect URL</span><input name="loc_redirect_url[]" placeholder="https://new.example.com{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
+          '<label class="md:col-span-2 block"><span class="r-label mb-1.5">Code</span><select name="loc_redirect_code[]" aria-label="Code" class="r-select w-full text-xs cursor-pointer"><option value="308">308</option><option value="301">301</option><option value="307">307</option><option value="302">302</option></select></label>' +
+          '<label class="md:col-span-3 block"><span class="r-label mb-1.5">Rewrite URI</span><input name="loc_rewrite_uri[]" placeholder="/index.php{http.request.uri}" class="r-input w-full font-mono text-xs"></label>' +
         '</div>';
       return div;
     }

@@ -72,9 +72,10 @@ func (d baseAdminData) Nav(page string) []NavArea {
 			{Key: "node_groups", Label: "nav.node_groups", URL: "/admin/node-groups", show: f.Nodes},
 		}},
 		{Key: "security", Label: "nav.security", Icon: "shield", Items: []NavItem{
-			{Key: "waf_events", Label: "nav.waf", URL: "/admin/waf", show: f.WAF},
+			// The fleet-wide WAF and mTLS pages answer 403 to everybody else.
+			{Key: "waf_events", Label: "nav.waf", URL: "/admin/waf", show: f.WAF && super},
 			{Key: "access_groups", Label: "nav.access_groups", URL: "/admin/access-groups", show: security},
-			{Key: "mtls", Label: "nav.mtls", URL: "/admin/mtls", show: f.Certs},
+			{Key: "mtls", Label: "nav.mtls", URL: "/admin/mtls", show: f.Certs && super},
 			{Key: "external_allowlist", Label: "nav.external_allowlist", URL: "/admin/settings/external-allowlist", show: f.ExternalAllowlist},
 			{Key: "users", Label: "nav.users", URL: "/admin/users", show: f.Users},
 			{Key: "audit", Label: "nav.audit", URL: "/admin/audit", show: f.Audit},

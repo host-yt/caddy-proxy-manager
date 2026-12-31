@@ -28,7 +28,7 @@
 <body class="h-full" data-ui-search="{{T .Data.Lang "ui.search"}}" data-ui-no-results="{{T .Data.Lang "ui.no_results"}}" data-ui-load-failed="{{T .Data.Lang "ui.load_failed"}}" data-ui-selected="{{T .Data.Lang "ui.selected"}}" data-ui-updated="{{T .Data.Lang "ui.updated"}}" data-ui-select-row="{{T .Data.Lang "ui.select_row"}}" data-ui-confirm-mismatch="{{T .Data.Lang "ui.confirm_mismatch"}}">
 <a href="#main-content" class="skip-link">{{T .Data.Lang "shell.skip"}}</a>
 {{$lang := .Data.Lang}}{{$nav := .Data.Nav .Page}}{{$full := ne .Data.Role "support"}}
-<div id="nav-backdrop" class="hidden fixed inset-0 z-30 r-scrim lg:hidden" data-nav-close></div>
+<div id="nav-backdrop" class="hidden fixed inset-0 z-[38] r-scrim lg:hidden" data-nav-close></div>
 <aside id="hpg-side" class="hpg-side hidden lg:flex">
   <div class="hpg-side-brand">
     {{if $full}}<details class="r-menu" data-menu>
