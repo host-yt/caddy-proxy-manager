@@ -9,6 +9,9 @@
     <div class="mb-4"><span class="r-pill r-pill-success">TOTP is active on your account</span></div>
     <form method="POST" action="/admin/2fa/disable" data-confirm="Disable TOTP?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-danger cursor-pointer">Disable TOTP</button>
     </form>
     {{else if .Enrolling}}
@@ -33,6 +36,9 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Add a second factor so that even a stolen password can't open your account.</p>
     <form method="POST" action="/admin/2fa/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary cursor-pointer">Set up TOTP</button>
     </form>
     {{end}}
@@ -63,6 +69,9 @@
     <div class="mb-4"><span class="r-pill r-pill-success">SMS 2FA is active</span></div>
     <form method="POST" action="/admin/2fa/sms/disable" data-confirm="Disable SMS 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-danger cursor-pointer">Disable SMS 2FA</button>
     </form>
     {{else if not .HasSMS}}
@@ -71,6 +80,9 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by SMS during sign-in.</p>
     <form method="POST" action="/admin/2fa/sms/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary cursor-pointer">Set up SMS 2FA</button>
     </form>
     {{else}}
@@ -93,6 +105,9 @@
     <div class="mb-4"><span class="r-pill r-pill-success">Email 2FA is active</span></div>
     <form method="POST" action="/admin/2fa/email/disable" data-confirm="Disable Email 2FA?">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-danger cursor-pointer">Disable Email 2FA</button>
     </form>
     {{else if not .HasMailer}}
@@ -101,6 +116,9 @@
     <p class="t-small text-[rgb(var(--muted))] mb-3">Receive a 6-digit code by email during sign-in.</p>
     <form method="POST" action="/admin/2fa/email/start">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="block text-xs text-muted mb-2">Current password or email code
+        <input type="password" name="confirmation" autocomplete="current-password" class="r-input w-full max-w-xs">
+      </label>
       <button class="r-btn-primary cursor-pointer">Set up Email 2FA</button>
     </form>
     {{end}}

@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
@@ -336,19 +337,43 @@ func (h *AuthHandlers) confirmLoginMethod(ctx context.Context, w http.ResponseWr
 		return false
 	}
 	code := rand.Text()
-	const subject = "Confirm a new sign-in method"
-	body := "To add " + method + " to your account, enter this code within five minutes. " + code
+	subject, what := "Confirm a new sign-in method", "add "+method+" to your account"
+	if method == secondFactor {
+		subject, what = "Confirm a security change", "change two-factor authentication"
+	}
+	body := "To " + what + ", enter this code within five minutes. " + code
 	if h.Mailer == nil || h.RDB.Set(ctx, key, auth.EmailOTPHash(code), 5*time.Minute).Err() != nil ||
 		h.Mailer.Send(ctx, email, subject, "notice", map[string]string{"Subject": subject, "Body": body}) != nil {
 		http.Error(w, "Unable to send confirmation email.", http.StatusServiceUnavailable)
 		return false
 	}
-	if method == "passkey" {
+	switch method {
+	case "passkey":
 		w.WriteHeader(http.StatusAccepted)
-	} else {
+	case secondFactor:
+		page := "/app/2fa"
+		if strings.HasPrefix(r.URL.Path, "/admin/") {
+			page = "/admin/2fa"
+		}
+		redirectWithFlash(w, r, page, "Enter the code from your email and submit again.", "")
+	default:
 		redirectWithFlash(w, r, oauth2LinkReturnURL(r), "Enter the code from your email and select the same provider again.", "")
 	}
 	return false
+}
+
+const secondFactor = "2fa"
+
+// ConfirmSecondFactorChange asks for the password (or an emailed code) before a
+// second factor is enrolled or removed: a session cookie alone is not enough.
+func (h *AuthHandlers) ConfirmSecondFactorChange(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		if h.confirmLoginMethod(ctx, w, r, secondFactor) {
+			next.ServeHTTP(w, r)
+		}
+	})
 }
 
 // Only the account form may start a link. The callback must use the same session.

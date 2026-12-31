@@ -117,27 +117,29 @@ func readFeatures(ctx context.Context, tx *sql.Tx, id int64) (featureState, erro
 	if f.mode != "fixed" {
 		f.ip = ""
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT 0, path_glob FROM route_location_rules WHERE route_id=?
-		 UNION ALL SELECT 1, CONCAT(host,':',port) FROM route_upstreams WHERE route_id=? AND enabled=1`, id, id)
-	if err != nil {
+	// Two queries, not a UNION: the tables can differ in collation on MariaDB.
+	if f.locations, err = stringSet(ctx, tx, "SELECT path_glob FROM route_location_rules WHERE route_id=?", id); err != nil {
 		return f, err
 	}
-	defer rows.Close()
-	f.locations, f.upstreams = make(map[string]bool), make(map[string]bool)
-	for rows.Next() {
-		var upstream bool
-		var value string
-		if err := rows.Scan(&upstream, &value); err != nil {
-			return f, err
-		}
-		if upstream {
-			f.upstreams[value] = true
-		} else {
-			f.locations[value] = true
-		}
+	f.upstreams, err = stringSet(ctx, tx, "SELECT CONCAT(host,':',port) FROM route_upstreams WHERE route_id=? AND enabled=1", id)
+	return f, err
+}
+
+func stringSet(ctx context.Context, tx *sql.Tx, query string, id int64) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, query, id)
+	if err != nil {
+		return nil, err
 	}
-	return f, rows.Err()
+	defer rows.Close()
+	set := make(map[string]bool)
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		set[value] = true
+	}
+	return set, rows.Err()
 }
 
 func addedCSV(next, old string) bool {
