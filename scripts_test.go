@@ -436,3 +436,80 @@ func TestNodeJoinRefusesConfigInjection(t *testing.T) {
 		})
 	}
 }
+
+// Settings the panel reads that need no line in the compose files.
+var notPassedByCompose = map[string]string{
+	"SESSION_COOKIE_SECURE_STRICT": "always on in production",
+	"HPG_ENV_FILE":                 "doctor on the host only",
+	"HPG_PANEL_URL":                "doctor override",
+	// Parsed into the config but used by nothing: the panel owns these.
+	"SMTP_HOST": "", "SMTP_PORT": "", "SMTP_ENCRYPTION": "", "SMTP_USERNAME": "", "SMTP_PASSWORD": "",
+	"SMTP_FROM_EMAIL": "", "SMTP_FROM_NAME": "", "OIDC_ENABLED": "", "OIDC_ISSUER": "", "OIDC_CLIENT_ID": "",
+	"OIDC_CLIENT_SECRET": "", "OIDC_REDIRECT_URL": "", "SSO_JUMP_SHARED_SECRET": "", "CADDY_PUBLIC_HOSTNAME": "",
+	"CADDY_PUBLIC_IP": "", "CSRF_COOKIE_NAME": "", "RATE_LIMIT_LOGIN_PER_MIN": "", "INSTALLED": "",
+}
+
+// Compose passes only the variables it names, so a documented setting missing
+// from a stack is ignored without a word - an operator who set
+// REQUIRE_ADMIN_2FA=1 in .env had no enforcement.
+func TestComposePassesEveryPanelSetting(t *testing.T) {
+	names := map[string]bool{}
+	read := regexp.MustCompile(`(?:Getenv|LookupEnv|[eE]nv[A-Za-z]*)\("([A-Z][A-Z0-9_]+)"`)
+	for _, root := range []string{"cmd/server", "internal/config", "internal/alert", "internal/dns", "internal/jobs"} {
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			b, err := os.ReadFile(path)
+			for _, m := range read.FindAllStringSubmatch(string(b), -1) {
+				names[m[1]] = true
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	example, err := os.ReadFile(".env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(example), "\n") {
+		name, value, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(name, "#") {
+			continue
+		}
+		// Compose reads "KEY=   # note" as the value "# note".
+		if v := strings.TrimSpace(value); strings.HasPrefix(v, "#") {
+			t.Errorf(".env.example: the comment after %s= becomes its value", name)
+		}
+		if _, unused := notPassedByCompose[name]; unused {
+			t.Errorf(".env.example offers %s, which has no effect", name)
+		}
+		names[name] = true
+	}
+	if !names["REQUIRE_ADMIN_2FA"] || !names["ALERT_ADMIN_EMAIL"] {
+		t.Fatalf("scan found too little: %v", names)
+	}
+	for _, path := range []string{"deploy/docker-compose.yml", "deploy/docker-compose.lite.yml", "deploy/portainer-external-db.yml"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, app, _ := strings.Cut(string(b), "\n  app:\n")
+		_, env, _ := strings.Cut(app, "\n    environment:\n")
+		env, _, _ = strings.Cut(env, "\n    depends_on:")
+		env = "\n" + env
+		if strings.Contains(env, "MARIADB_ROOT_PASSWORD:") {
+			t.Errorf("%s: the app must not receive the database root password", path)
+		}
+		for name := range names {
+			if _, skip := notPassedByCompose[name]; skip || name == "MARIADB_ROOT_PASSWORD" || name == "APP_BIND_HOST" {
+				continue
+			}
+			if !strings.Contains(env, "\n      "+name+":") {
+				t.Errorf("%s: %s never reaches the panel", path, name)
+			}
+		}
+	}
+}

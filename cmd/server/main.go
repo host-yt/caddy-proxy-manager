@@ -357,13 +357,13 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// confinement and auth epochs; this side can only shout about it.
 	sessions.StartLegacyWatch(context.Background(), logger)
 
-	// Seed ACME CA settings from DB so they survive restarts without env vars.
+	// Settings saved in the panel win over CADDY_ACME_*, also after a restart.
 	bindDBWhenReady(func(db *sql.DB) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		rows := map[string]string{}
 		if r, err := db.QueryContext(ctx,
-			"SELECT `key`, value, is_encrypted FROM settings WHERE `key` IN ('acme.ca_url','acme.eab_kid','acme.eab_hmac')"); err == nil {
+			"SELECT `key`, value, is_encrypted FROM settings WHERE `key` IN ('acme.email','acme.staging','acme.ca_url','acme.eab_kid','acme.eab_hmac')"); err == nil {
 			defer r.Close()
 			for r.Next() {
 				var k, v string
@@ -379,6 +379,12 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 					rows[k] = v
 				}
 			}
+		}
+		if v := rows["acme.email"]; v != "" {
+			routesSvc.ACMEEmail = v
+		}
+		if v := rows["acme.staging"]; v != "" {
+			routesSvc.ACMEStaging = v == "1"
 		}
 		if v := rows["acme.ca_url"]; v != "" {
 			routesSvc.ACMECaURL = v
