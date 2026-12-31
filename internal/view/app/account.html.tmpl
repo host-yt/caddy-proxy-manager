@@ -7,12 +7,12 @@
 </div>
 <div class="space-y-8">
   <section class="r-section">
-    <div class="r-section-head"><h2>Profile</h2></div>
+    <div class="r-section-head"><h2>{{T .Lang "clientui.account.profile"}}</h2></div>
   <form method="POST" action="/app/account" class="r-card space-y-4">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 
     <div>
-      <label for="acc-email" class="block text-xs font-medium mb-1" style="color:rgb(var(--text))">Email</label>
+      <label for="acc-email" class="block text-xs font-medium mb-1" style="color:rgb(var(--text))">{{T .Lang "login.email"}}</label>
       <input id="acc-email" value="{{.Email}}" disabled class="r-input w-full" style="color:rgb(var(--muted))">
       <p class="text-[11px] mt-1" style="color:rgb(var(--muted))">{{T .Lang "clientui.account.email_help"}}</p>
     </div>
