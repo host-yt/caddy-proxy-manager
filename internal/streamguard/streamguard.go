@@ -119,6 +119,30 @@ func (t *InfraTargets) AddAdminURL(ctx context.Context, raw string) {
 	}
 }
 
+// addCertStore denies the shared certificate store like the panel's Redis:
+// a hostname by name, and every address it has on the store's port.
+func (t *InfraTargets) addCertStore(ctx context.Context, addr string) {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
+		return
+	}
+	var addrs []netip.Addr
+	if a, err := netip.ParseAddr(host); err == nil {
+		addrs = []netip.Addr{a}
+	} else {
+		t.Add(host)
+		// Unresolvable stays denied by name only, as for admin URLs.
+		addrs, _ = lookupAddrs(ctx, host)
+	}
+	for _, a := range addrs {
+		t.addrPorts[netip.AddrPortFrom(a.Unmap(), uint16(port))] = struct{}{}
+	}
+}
+
 // blockedAt includes per-port endpoints. Port 0 means no dial yet.
 func (t *InfraTargets) blockedAt(host string, port int) bool {
 	if t.Blocked(host) {
@@ -175,7 +199,7 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 	}
 
 	srows, err := db.QueryContext(ctx,
-		"SELECT `key`, value FROM settings WHERE `key` IN ('wireguard.subnet','wireguard.control_ip')")
+		"SELECT `key`, value FROM settings WHERE `key` IN ('wireguard.subnet','wireguard.control_ip','certstore.redis_addr')")
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +211,9 @@ func LoadInfraTargets(ctx context.Context, db *sql.DB) (*InfraTargets, error) {
 		}
 		v = strings.TrimSpace(v)
 		switch k {
+		case "certstore.redis_addr":
+			// The nodes' certificate store holds every private key.
+			t.addCertStore(lookupCtx, v)
 		case "wireguard.control_ip":
 			t.Add(v)
 		case "wireguard.subnet":

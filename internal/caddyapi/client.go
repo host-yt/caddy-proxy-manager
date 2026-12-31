@@ -111,7 +111,9 @@ func NewAuthed(adminURL, token string) *Client {
 	return c
 }
 
-// ErrConfigRejected marks an HTTP 400 response to a config load.
+// ErrConfigRejected marks an HTTP 400 response to a config load. A storage
+// module that cannot reach its server answers 400 too but is left out: it says
+// nothing about the routes, and WAF isolation must not probe or quarantine on it.
 var ErrConfigRejected = errors.New("caddy POST /load: 400")
 
 // Load replaces the full Caddy config atomically.
@@ -298,7 +300,8 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ct
 		// Bound the error body too - a misbehaving node could otherwise
 		// stream gigabytes of error text into every push error log.
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		if method == http.MethodPost && path == "/load" && resp.StatusCode == http.StatusBadRequest {
+		if method == http.MethodPost && path == "/load" && resp.StatusCode == http.StatusBadRequest &&
+			!bytes.Contains(msg, []byte("loading storage module")) {
 			return fmt.Errorf("%w%s: %s", ErrConfigRejected, strings.TrimPrefix(resp.Status, "400"), msg)
 		}
 		return fmt.Errorf("caddy %s %s: %s: %s", method, path, resp.Status, string(msg))

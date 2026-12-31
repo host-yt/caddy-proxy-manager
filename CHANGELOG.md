@@ -446,6 +446,13 @@ startup and check SQLite integrations for 64-bit service IDs.
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
   expiry and has not been renewed.
+- **Shared certificate storage** for multi-node groups, off by default. A
+  super admin sets a separate Redis under **Settings -> ACME / TLS** and opts
+  nodes in on their edit page: they then share certificates and answer each
+  other's HTTP-01 and TLS-ALPN-01 challenges (migration 00207). Needs this
+  release's edge image, which adds `caddy-storage-redis`. Every opted-in node
+  can read every private key in the store. See
+  `docs/MULTI_NODE.md#shared-certificate-storage`.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped
   by domain, lists filter while you type, dropdowns are searchable, countries
   show flags, and the tables fit phone screens better.

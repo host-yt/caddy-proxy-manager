@@ -28,6 +28,7 @@ func TestInfraPublicAddressesRequireApproval(t *testing.T) {
 		`CREATE TABLE caddy_nodes (public_ip TEXT, public_hostname TEXT, wg_ip TEXT, api_url TEXT, tunnel_subnet TEXT, approved_at TIMESTAMP)`,
 		`CREATE TABLE settings ("key" TEXT, value TEXT)`,
 		`INSERT INTO caddy_nodes VALUES ('203.0.113.7','edge.example','10.66.0.5','http://agent.example:2021','100.96.0.0/24',NULL)`,
+		`INSERT INTO settings VALUES ('certstore.redis_addr','store.example:6380')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -45,7 +46,7 @@ func TestInfraPublicAddressesRequireApproval(t *testing.T) {
 		}
 		for host, denied := range map[string]bool{
 			"203.0.113.7": approved, "edge.example": approved,
-			"10.66.0.5": true, "agent.example": true, "100.96.0.1": true,
+			"10.66.0.5": true, "agent.example": true, "100.96.0.1": true, "store.example": true,
 		} {
 			if infra.Blocked(host) != denied {
 				t.Errorf("approved=%v: Blocked(%q) should be %v", approved, host, denied)
@@ -252,5 +253,24 @@ func TestAddressCheckCoversEveryAnswer(t *testing.T) {
 	}
 	if _, err := base.ScreenAndPin(ctx, "origin.example", 80); err != nil {
 		t.Fatalf("shared screen changed: %v", err)
+	}
+}
+
+func TestAddCertStore(t *testing.T) {
+	g := New()
+	g.addCertStore(context.Background(), "10.9.0.5:6380")
+	g.addCertStore(context.Background(), "certstore.invalid:6380")
+	for _, tc := range []struct {
+		host    string
+		port    int
+		blocked bool
+	}{
+		{"10.9.0.5", 6380, true},
+		{"10.9.0.5", 8080, false},
+		{"certstore.invalid", 80, true},
+	} {
+		if err := g.ScreenTarget(tc.port, tc.host); (err != nil) != tc.blocked {
+			t.Errorf("%s:%d err = %v, want blocked=%v", tc.host, tc.port, err, tc.blocked)
+		}
 	}
 }

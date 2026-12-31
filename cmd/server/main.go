@@ -541,8 +541,9 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		State:  state, Mailer: mailer, OIDC: oidcSvc, Cloudflare: cfSvc, Captcha: captchaV,
 		Joiner: joinSvc, WG: wgSvc, Backups: backupSvc, Webhooks: whSvc, SMS: smsSvc,
 		RDB: rdb, Metrics: mtr,
-		SIEMForwarder: siemFwd,
-		Enforce2FAEnv: cfg.Security.RequireAdmin2FA,
+		SIEMForwarder:  siemFwd,
+		Enforce2FAEnv:  cfg.Security.RequireAdmin2FA,
+		PanelRedisAddr: cfg.Redis.Addr,
 		// mTLS RBAC checks must present the panel-issued (node, route) token.
 		MTLSRBACKey:           mtlsRBACKey,
 		MTLSRBACAllowUnsigned: cfg.Security.MTLSRBACAllowUnsigned,

@@ -1093,6 +1093,49 @@
     </script>
   </section>
 
+  {{if eq .Role "super_admin"}}
+  <section data-settings-pane="acme" class="hpg-settings-pane hidden r-card">
+    <h2 class="t-h3 mb-2">{{T $.Lang "st.certstore_title"}}</h2>
+    <p class="t-small mb-4">{{T $.Lang "st.certstore_intro"}}</p>
+    <form autocomplete="off" method="POST" action="/admin/settings/cert-storage" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <div class="sm:col-span-2">
+        <label class="r-label mb-1.5" for="f-certstore_addr">{{T $.Lang "st.certstore_addr"}}</label>
+        <input id="f-certstore_addr" name="redis_addr" type="text" class="r-input font-mono" placeholder="10.66.0.1:6380" value="{{.CertStore.Addr}}">
+        <p class="t-caption mt-1">{{T $.Lang "st.certstore_addr_hint"}}</p>
+      </div>
+      <div>
+        <label class="r-label mb-1.5" for="f-certstore_user">{{T $.Lang "st.certstore_user"}}</label>
+        <input id="f-certstore_user" name="redis_username" type="text" class="r-input" value="{{.CertStore.Username}}">
+      </div>
+      <div>
+        <label class="r-label mb-1.5" for="f-certstore_pass">{{T $.Lang "st.certstore_pass"}}</label>
+        <input id="f-certstore_pass" name="redis_password" type="password" class="r-input" placeholder="{{if .CertStore.HasPassword}}({{T $.Lang "st.unchanged"}}){{end}}" autocomplete="new-password">
+        <p class="t-caption mt-1">{{T $.Lang "st.certstore_pass_hint"}}</p>
+      </div>
+      <div>
+        <label class="r-label mb-1.5" for="f-certstore_db">{{T $.Lang "st.certstore_db"}}</label>
+        <input id="f-certstore_db" name="redis_db" type="number" min="0" max="65535" class="r-input w-32" value="{{.CertStore.DB}}">
+      </div>
+      <div class="self-end">
+        <label class="r-toggle">
+          <input type="checkbox" name="redis_tls" value="1" {{if .CertStore.TLS}}checked{{end}}>
+          <span></span>
+          TLS
+        </label>
+      </div>
+      <div class="sm:col-span-2">
+        <label class="r-label mb-1.5" for="f-certstore_ca">{{T $.Lang "st.certstore_ca"}}</label>
+        <textarea id="f-certstore_ca" name="redis_ca_pem" rows="4" class="r-input w-full font-mono t-small" placeholder="-----BEGIN CERTIFICATE-----">{{.CertStore.CAPEM}}</textarea>
+      </div>
+      <div class="sm:col-span-2 flex justify-end">
+        <button class="r-btn-primary">{{T $.Lang "st.certstore_save"}}</button>
+      </div>
+    </form>
+    <p class="t-caption mt-3">{{T $.Lang "st.certstore_nodes"}}: {{.CertStore.Nodes}}</p>
+  </section>
+  {{end}}
+
   <!-- ── mTLS ──────────────────────────────────────────────── -->
   <section data-settings-pane="mtls" class="hpg-settings-pane hidden r-card">
     <h2 class="t-h3 mb-2">{{T $.Lang "st.mtls_title"}}</h2>

@@ -67,6 +67,7 @@ func TestPlainAdminGetsNoRefusedForms(t *testing.T) {
 		"/admin/settings/ai":                    h.SettingsAI,
 		"/admin/settings/wireguard":             h.SettingsWireguard,
 		"/admin/settings/acme":                  h.SettingsACME,
+		"/admin/settings/cert-storage":          h.SettingsCertStore,
 		"/admin/settings/mtls":                  h.SettingsMTLS,
 		"/admin/settings/analytics":             h.SettingsAnalytics,
 		"/admin/settings/database/ca":           h.SettingsDatabaseCandidate,

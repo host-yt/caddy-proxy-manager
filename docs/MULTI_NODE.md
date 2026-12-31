@@ -751,10 +751,8 @@ to another peer in the same group without requiring manual intervention.
 
 ### Certificates on failover
 
-**Certificate storage is per node.** Each node keeps its own `caddy_data`
-volume and there is no shared store: the edge image (`deploy/caddy/Dockerfile`)
-builds no TLS-storage module, so do not add a `storage` directive to a node's
-Caddyfile - Caddy would reject the whole config at load.
+**By default certificate storage is per node.** Each node keeps its own
+`caddy_data` volume.
 
 What that means in practice:
 
@@ -765,12 +763,72 @@ What that means in practice:
   the panel's `ask` endpoint. That is one ACME order per node per host, and it
   costs the client a slow first handshake (seconds), not an error - unless the
   CA's rate limit has been hit.
+- An HTTP-01 or TLS-ALPN-01 validation that reaches a node other than the one
+  that placed the order fails, which happens when DNS spreads one name over
+  several nodes.
 - Budget ACME rate limits for `nodes x hosts`, not `hosts`. Let's Encrypt's
   50 certificates/registered-domain/week is the one that bites on a large
   active_active group; move to a CA with a higher limit or a wildcard via
   DNS-01 (Section on DNS providers in [DNS_PROVIDERS.md](DNS_PROVIDERS.md)) if you are near it.
 - To pre-warm a peer before a planned failover, resolve the host to that node
   and complete one HTTPS request against it.
+
+### Shared certificate storage
+
+Optional. Opted-in nodes keep certificates, ACME accounts, challenge tokens
+and issuance locks in one Redis (the
+[`caddy-storage-redis`](https://github.com/pberkel/caddy-storage-redis) module
+in the edge image). One node orders a certificate, the others load it, and any
+of them can answer the CA's challenge.
+
+1. Run a Redis **for this purpose only**. Never point nodes at the panel's own
+   Redis or database: the panel refuses the address in `REDIS_ADDR`, but it
+   cannot recognise an alias of the same server. Turn persistence on and set
+   `maxmemory-policy noeviction`, require a password, and make it reachable
+   from the nodes only (WireGuard address, or TLS). For example:
+
+   ```bash
+   docker run -d --name certstore --restart unless-stopped \
+     -p 10.66.0.1:6380:6379 -v certstore:/data redis:7-alpine \
+     redis-server --appendonly yes --maxmemory-policy noeviction \
+     --requirepass "$CERTSTORE_PASSWORD"
+   ```
+
+   This example has no TLS, so clear the TLS box; the traffic is then protected
+   by WireGuard alone.
+2. Update the nodes to the current edge image. An older or stock image rejects
+   the whole config and keeps serving the previous one.
+3. **Settings -> ACME / TLS** (super admin): address, credentials, TLS. The
+   password is stored encrypted, and the panel generates the key the module
+   uses to encrypt stored values (AES-256-GCM).
+4. **Nodes -> edit -> Certificate storage**: opt in one node, check that it
+   serves HTTPS, then the rest of the group.
+
+What to know before turning it on:
+
+- **Every opted-in node can read every private key in the store**, including
+  hosts of other node groups and resellers. Opt in only nodes you trust with
+  all of them.
+- Certificates already on a node's disk are not copied. The first handshake per
+  host after opting in orders a new one, shared from then on. Mind the CA rate
+  limits and opt in gradually on a large fleet.
+- While the store is unreachable, certificates a running node has already
+  loaded keep serving and ordinary config pushes still apply; new names and
+  renewals wait. A node **restarted** during an outage cannot load the pushed
+  config and stays on its bootstrap page until the store is back, so give the
+  store the uptime you expect from the panel, or better.
+- A wrong address or password is rejected when the config is loaded and the
+  node keeps its previous config; look for `caddy push failed` in the panel log.
+- An opted-in node must be reached through the node-agent admin proxy, a unix
+  socket or as the bundled Caddy: an open admin API would let anyone who
+  reaches it read the store password and key, so such pushes are refused. Only
+  a super admin can change that node's admin endpoint.
+- Removing or distrusting a node does not take its copy of the credentials
+  away. Change the Redis password, then save the new one in Settings. The
+  panel does not rotate the encryption key.
+- Keep `APP_SECRET`: it protects the stored password and encryption key.
+- To turn it off, untick the node or clear the address. The node goes back to
+  its local disk.
 
 **Automatic failover** is off by default and controlled by one switch,
 `failover.auto_enabled` (`Admin → Settings → Failover`; until the setting is
