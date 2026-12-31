@@ -412,6 +412,11 @@ func main() {
 		os.Exit(2)
 	}
 
+	if cfg.TunnelTransport != "udp" && os.Getenv("HPG_WSTUNNEL_BIND_ADDR") == "" {
+		log.Warn("HPG_WSTUNNEL_BIND_ADDR is unset: wstunnel binds the tunnel gateway, which Caddy normally cannot reach. "+
+			"Set it to Caddy's host.docker.internal address", "bind", cfg.WstunnelBindAddr)
+	}
+
 	// The wstunnel listener requires its own nft input allowlist.
 	var wssCancel context.CancelFunc
 	wssStart := func() {

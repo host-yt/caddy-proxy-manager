@@ -47,15 +47,16 @@
     <div>
       <label class="r-label mb-1.5">.env block</label>
       <div class="flex gap-2">
-        <textarea id="hpg-cred-all" readonly rows="{{if ne .TunnelCreds.Transport "udp"}}6{{else}}4{{end}}" class="r-input flex-1 font-mono t-small">HPG_NODE_TOKEN={{.TunnelCreds.Token}}
+        <textarea id="hpg-cred-all" readonly rows="{{if ne .TunnelCreds.Transport "udp"}}7{{else}}4{{end}}" class="r-input flex-1 font-mono t-small">HPG_NODE_TOKEN={{.TunnelCreds.Token}}
 HPG_WG_PRIVATE_KEY={{.TunnelCreds.PrivateKey}}
 HPG_WG_LISTEN_PORT={{.TunnelCreds.ListenPort}}{{if ne .TunnelCreds.Transport "udp"}}
 HPG_TUNNEL_TRANSPORT={{.TunnelCreds.Transport}}
-HPG_WSTUNNEL_PORT={{.TunnelCreds.WstunnelPort}}{{end}}{{if .TunnelCreds.AdminProxyKey}}
+HPG_WSTUNNEL_PORT={{.TunnelCreds.WstunnelPort}}
+HPG_WSTUNNEL_BIND_ADDR=172.18.0.1{{end}}{{if .TunnelCreds.AdminProxyKey}}
 HPG_ADMIN_PROXY_KEY={{.TunnelCreds.AdminProxyKey}}{{end}}</textarea>
         <button type="button" data-copy-target="hpg-cred-all" class="r-btn-primary r-btn-sm self-start">Copy all</button>
       </div>
-      {{if ne .TunnelCreds.Transport "udp"}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">WSS node: the two extra vars are required or the agent stays UDP-only.</p>{{end}}
+      {{if ne .TunnelCreds.Transport "udp"}}<p class="t-caption mt-1" style="color:rgb(var(--warning))">WSS node: the extra vars are required. HPG_WSTUNNEL_BIND_ADDR must be the address Caddy reaches as host.docker.internal.</p>{{end}}
     </div>
 
     <div class="flex justify-end pt-2 border-t border-[rgb(var(--border))]">

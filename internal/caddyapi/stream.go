@@ -327,6 +327,18 @@ func buildProxyHandler(proto string, r StreamRoute) map[string]any {
 		}
 	}
 
+	// Pool failover. TCP only: a UDP dial never fails and a TCP probe of a UDP
+	// backend would mark the whole pool down. caddy-l4 has no dial timeout, so
+	// active probes are what drop a blackholed backend.
+	if proto == "tcp" && len(upstreams) > 1 {
+		lb := h["load_balancing"].(map[string]any)
+		lb["try_duration"], lb["try_interval"] = "5s", "250ms"
+		h["health_checks"] = map[string]any{
+			"active":  map[string]any{"interval": "10s", "timeout": "3s"},
+			"passive": map[string]any{"fail_duration": "15s", "max_fails": 1},
+		}
+	}
+
 	// PROXY protocol to the upstream: a plain "v1"/"v2" string on the handler.
 	if r.ProxyProtoOut == "v1" || r.ProxyProtoOut == "v2" {
 		h["proxy_protocol"] = r.ProxyProtoOut
@@ -336,12 +348,17 @@ func buildProxyHandler(proto string, r StreamRoute) map[string]any {
 }
 
 // buildUpstreamList converts StreamRoute upstreams into caddy-l4 dial entries.
+// caddy-l4 dials TCP unless the address names another network.
 func buildUpstreamList(proto string, r StreamRoute) []any {
-	// caddy-l4 dials tcp unless the address names a network, so a udp server
-	// has to say so or its datagrams go to a TCP port.
 	network := ""
-	if proto == "udp" {
+	switch {
+	case proto == "udp":
 		network = "udp/"
+	case len(r.Upstreams) > 1:
+		// caddy-l4 shares health state by dial string and keeps it across
+		// reloads. A distinct spelling stops a later single-upstream stream from
+		// inheriting a "down" mark that nothing would ever clear.
+		network = "tcp/"
 	}
 	if len(r.Upstreams) > 0 {
 		out := make([]any, 0, len(r.Upstreams))
