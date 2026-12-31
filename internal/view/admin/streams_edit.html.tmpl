@@ -8,7 +8,7 @@
         · node {{.Stream.NodeName}} · status: {{.Stream.Status}}
       </p>
     </div>
-    <div class="r-page-actions"><a href="/admin/streams" class="r-btn-secondary">all streams</a></div>
+    <div class="r-page-actions"><a href="/admin/streams" class="r-btn-secondary">{{T .Lang "streams.all"}}</a></div>
   </div>
 
   {{if .Stream.Quarantined}}
@@ -16,13 +16,13 @@
   <div class="r-callout r-callout-danger items-start">
     {{icon "alert-circle"}}
     <div class="space-y-2 flex-1">
-      <p class="t-small font-medium">This stream is quarantined and is not pushed to any node.</p>
+      <p class="t-small font-medium">{{T .Lang "streams.quarantined"}}</p>
       <p class="t-caption text-[rgb(var(--muted))] font-mono">{{if .Stream.QuarantineReason}}{{.Stream.QuarantineReason}}{{else}}destination failed screening{{end}}</p>
-      <p class="t-caption text-[rgb(var(--muted))]">Point it at a destination that passes screening and save - the quarantine clears with the edit. If the address became safe on its own (the node was decommissioned), re-check it.</p>
+      <p class="t-caption text-[rgb(var(--muted))]">{{T .Lang "streams.quarantine_fix"}}</p>
       <form method="POST" action="/admin/streams/{{.Stream.ID}}/recheck">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="r-btn-secondary r-btn-sm">
-          Re-check destination
+          {{T .Lang "streams.act_recheck"}}
         </button>
       </form>
     </div>
@@ -31,13 +31,13 @@
 
   <!-- Tab strip -->
   <nav class="r-tabs" id="hpg-tabs">
-    <button type="button" data-tab="match"    class="hpg-tab r-tab is-active">Match</button>
-    <button type="button" data-tab="upstream" class="hpg-tab r-tab">Upstreams &amp; LB</button>
-    <button type="button" data-tab="security" class="hpg-tab r-tab">Security (CIDR)</button>
+    <button type="button" data-tab="match"    class="hpg-tab r-tab is-active">{{T .Lang "streams.col_match"}}</button>
+    <button type="button" data-tab="upstream" class="hpg-tab r-tab">{{T .Lang "streams.tab_upstreams"}}</button>
+    <button type="button" data-tab="security" class="hpg-tab r-tab">{{T .Lang "streams.tab_security_cidr"}}</button>
   </nav>
 
   <!-- Module requirement notice -->
-  <div class="r-callout r-callout-info block">SNI / HTTP-host matching, load balancing, PROXY protocol and CIDR access control require the <code class="font-mono">caddy-l4</code> module (included in the bundled Caddy image). Their generated config is validated against caddy-l4 on every release.</div>
+  <div class="r-callout r-callout-info block">{{T .Lang "streams.callout_1"}} <code class="font-mono">caddy-l4</code> {{T .Lang "streams.callout_2"}}</div>
 
   <form method="POST" action="/admin/streams/{{.Stream.ID}}/edit" class="space-y-4" id="hpg-edit-form">
     <input type="hidden" name="active_tab" id="hpg-active-tab" value="match">
@@ -46,7 +46,7 @@
     <!-- Match pane -->
     <section data-pane="match" class="hpg-pane r-card space-y-4">
       <div>
-        <p class="t-h3">Match mode</p>
+        <p class="t-h3">{{T .Lang "streams.match_mode"}}</p>
         <p class="t-caption text-[rgb(var(--muted))] mt-0.5">
           Controls which connections on this port are routed. "Any" is plain TCP/UDP forward.
           SNI and HTTP host require the caddy-l4 match modules (bundled in the Caddy image).
@@ -54,21 +54,21 @@
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label class="r-label mb-1.5">Match mode</label>
+          <label class="r-label mb-1.5">{{T .Lang "streams.match_mode"}}</label>
           <select name="match_mode" id="hpg-match-mode" class="r-select w-full cursor-pointer">
-            <option value="any"       {{if eq .Stream.MatchMode "any"}}selected{{end}}>Any (plain forward) [stable]</option>
-            <option value="sni"       {{if eq .Stream.MatchMode "sni"}}selected{{end}}>SNI (TLS server name)</option>
-            <option value="http_host" {{if eq .Stream.MatchMode "http_host"}}selected{{end}}>HTTP Host header</option>
-            <option value="rdp"       {{if eq .Stream.MatchMode "rdp"}}selected{{end}}>RDP (share HTTP port 80/443)</option>
+            <option value="any"       {{if eq .Stream.MatchMode "any"}}selected{{end}}>{{T .Lang "streams.opt_any"}}</option>
+            <option value="sni"       {{if eq .Stream.MatchMode "sni"}}selected{{end}}>{{T .Lang "streams.opt_sni"}}</option>
+            <option value="http_host" {{if eq .Stream.MatchMode "http_host"}}selected{{end}}>{{T .Lang "streams.opt_http_host"}}</option>
+            <option value="rdp"       {{if eq .Stream.MatchMode "rdp"}}selected{{end}}>{{T .Lang "streams.opt_rdp"}}</option>
           </select>
         </div>
         <div id="hpg-rdp-note" class="sm:col-span-2 {{if ne .Stream.MatchMode "rdp"}}hidden{{end}} rounded border border-[rgb(var(--border))] p-3 t-caption">
-          <p>RDP is matched on its first bytes (the X.224 Connection Request), so it can share listen port 80 or 443 with HTTP/HTTPS: every other connection on that port goes to the normal sites unchanged. Ports 80/443 are already published by the Caddy container, so no extra port mapping in docker-compose is needed. Use protocol TCP; PROXY protocol in comes from the node setting. Any other listen port gets a listener of its own.</p>
-          <p class="mt-1">On 80/443 several RDP streams can share the port: put <strong>login prefixes</strong> in Match values (e.g. <code class="text-xs">ww</code>) and logins starting with them go to this stream. The client sends the login in its first packet (the <code class="text-xs">mstshash</code> cookie, often cut to 9 characters, and with a domain it starts with the domain). A stream without prefixes is the default for every other login and for clients that send none. A prefix must not overlap one used by another RDP stream anywhere on this proxy. The login is chosen by the client, so this routes connections; it does not authorise them (use the CIDR lists for that).</p>
-          <p class="mt-1" style="color:rgb(var(--warning))"><strong>Warning:</strong> on 80/443 this puts a layer4 listener wrapper in front of every connection on ports 80 and 443 of this node, for all sites. If Caddy rejects that config the push fails and Caddy keeps running the previous config.</p>
+          <p>{{T .Lang "streams.rdp1"}}</p>
+          <p class="mt-1">{{T .Lang "streams.rdp2a"}} <strong>{{T .Lang "streams.rdp2_prefixes"}}</strong> {{T .Lang "streams.rdp2b"}} <code class="text-xs">ww</code>{{T .Lang "streams.rdp2c"}} <code class="text-xs">mstshash</code>{{T .Lang "streams.rdp2d"}}</p>
+          <p class="mt-1" style="color:rgb(var(--warning))"><strong>Warning:</strong> {{T .Lang "streams.rdp_warn"}}</p>
         </div>
         <div id="hpg-match-values-wrap" class="{{if eq .Stream.MatchMode "any"}}hidden{{end}}">
-          <label class="r-label mb-1.5">Match values (comma or newline separated)</label>
+          <label class="r-label mb-1.5">{{T .Lang "streams.match_values_edit"}}</label>
           <textarea name="match_values" rows="3" placeholder="db.example.com, db2.example.com"
                     class="r-input w-full font-mono t-small">{{.Stream.MatchValues}}</textarea>
         </div>
@@ -79,7 +79,7 @@
             PROXY protocol in (accept from client)
           </label>
           <select name="proxy_proto_in" class="r-select w-full cursor-pointer">
-            <option value="none" {{if eq .Stream.ProxyProtoIn "none"}}selected{{end}}>None</option>
+            <option value="none" {{if eq .Stream.ProxyProtoIn "none"}}selected{{end}}>{{T .Lang "streams.opt_none"}}</option>
             <option value="v1"   {{if eq .Stream.ProxyProtoIn "v1"}}selected{{end}}>PROXY v1</option>
             <option value="v2"   {{if eq .Stream.ProxyProtoIn "v2"}}selected{{end}}>PROXY v2</option>
           </select>
@@ -89,16 +89,16 @@
             PROXY protocol out (upstream)
           </label>
           <select name="proxy_proto_out" class="r-select w-full cursor-pointer">
-            <option value="none" {{if eq .Stream.ProxyProtoOut "none"}}selected{{end}}>None</option>
+            <option value="none" {{if eq .Stream.ProxyProtoOut "none"}}selected{{end}}>{{T .Lang "streams.opt_none"}}</option>
             <option value="v1"   {{if eq .Stream.ProxyProtoOut "v1"}}selected{{end}}>PROXY v1</option>
             <option value="v2"   {{if eq .Stream.ProxyProtoOut "v2"}}selected{{end}}>PROXY v2</option>
           </select>
         </div>
         <div class="sm:col-span-2">
-          <label class="r-label mb-1.5">Trusted PROXY senders (CIDRs, required for PROXY in)</label>
+          <label class="r-label mb-1.5">{{T .Lang "streams.trusted_proxy"}}</label>
           <textarea name="proxy_proto_trusted" rows="2" placeholder="203.0.113.10/32"
                     class="r-input w-full font-mono t-small">{{.Stream.ProxyProtoTrusted}}</textarea>
-          <p class="t-caption mt-1">Your load balancer's addresses. Connections from anywhere else are closed.</p>
+          <p class="t-caption mt-1">{{T .Lang "streams.trusted_hint"}}</p>
         </div>
       </div>
     </section>
@@ -106,50 +106,50 @@
     <!-- Upstreams & LB pane -->
     <section data-pane="upstream" class="hpg-pane hidden r-card space-y-4">
       <div>
-        <p class="t-h3">Destination</p>
+        <p class="t-h3">{{T .Lang "streams.destination"}}</p>
         <p class="t-caption text-[rgb(var(--muted))] mt-0.5">
-          The single-upstream target. Every save re-screens it against the control-plane deny set;
-          a destination that fails is rejected and the stream stays quarantined.
+          {{T .Lang "streams.dest_1"}}
+          {{T .Lang "streams.dest_2"}}
         </p>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label class="r-label mb-1.5">Listen port</label>
+          <label class="r-label mb-1.5">{{T .Lang "streams.listen_port_plain"}}</label>
           <input type="number" name="listen_port" min="1" max="65535" value="{{.Stream.ListenPort}}" class="r-input w-full font-mono t-small">
           <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.web_ports"}}</p>
           <p class="t-caption mt-1 text-[rgb(var(--muted))]">{{T .Lang "streams.wg_hint"}}</p>
         </div>
         <div>
-          <label class="r-label mb-1.5">Backend IP</label>
+          <label class="r-label mb-1.5">{{T .Lang "streams.backend_ip_plain"}}</label>
           <input type="text" name="backend_ip" value="{{.Stream.BackendIP}}" class="r-input w-full font-mono t-small">
         </div>
         <div>
-          <label class="r-label mb-1.5">Upstream port</label>
+          <label class="r-label mb-1.5">{{T .Lang "streams.upstream_port"}}</label>
           <input type="number" name="upstream_port" min="1" max="65535" value="{{.Stream.UpstreamPort}}" class="r-input w-full font-mono t-small">
         </div>
       </div>
       <div>
-        <p class="t-h3">Upstreams</p>
+        <p class="t-h3">{{T .Lang "streams.upstreams_h"}}</p>
         <p class="t-caption text-[rgb(var(--muted))] mt-0.5">
-          One upstream per line: <code class="text-xs">host:port</code> or <code class="text-xs">host:port weight</code>.
+          {{T .Lang "streams.upstream_hint_1"}} <code class="text-xs">host:port</code> {{T .Lang "streams.upstream_hint_2"}} <code class="text-xs">host:port weight</code>.
           Weight defaults to 1. Leave empty to use the legacy single-upstream (backend IP from the create form).
         </p>
       </div>
       {{if .Upstreams}}
       <div class="t-caption text-[rgb(var(--muted))] font-mono space-y-0.5">
-        <p class="font-semibold text-[rgb(var(--text))] mb-1">Current upstreams:</p>
+        <p class="font-semibold text-[rgb(var(--text))] mb-1">{{T .Lang "streams.current_upstreams"}}</p>
         {{range .Upstreams}}
         <p>{{.Address}}</p>
         {{end}}
       </div>
       {{end}}
       <div>
-        <label class="r-label mb-1.5">Upstreams (one per line)</label>
+        <label class="r-label mb-1.5">{{T .Lang "streams.upstreams_label"}}</label>
         <textarea name="upstreams_raw" rows="5"
                   placeholder="10.0.0.1:3306&#10;10.0.0.2:3306"
                   class="r-input w-full font-mono t-small">{{range .Upstreams}}{{.Address}}{{if ne .Weight 1}} {{.Weight}}{{end}}
 {{end}}</textarea>
-        <p class="t-caption text-[rgb(var(--muted))] mt-1">Saving with an empty textarea removes all additional upstreams (falls back to single-upstream).</p>
+        <p class="t-caption text-[rgb(var(--muted))] mt-1">{{T .Lang "streams.upstream_empty"}}</p>
       </div>
       <div>
         <label class="r-label mb-1.5">
@@ -169,7 +169,7 @@
         <p class="t-h3">
           CIDR access control        </p>
         <p class="t-caption text-[rgb(var(--muted))] mt-0.5">
-          Deny is evaluated first and short-circuits. Allow (if non-empty) permits only matching sources.
+          {{T .Lang "streams.acl_hint"}}
           Empty allow = allow all not denied. Uses the caddy-l4 remote_ip matcher.
         </p>
       </div>
@@ -192,8 +192,8 @@
     </section>
 
     <div class="flex items-center justify-end gap-3 pt-2">
-      <a href="/admin/streams" class="r-btn-ghost cursor-pointer">Cancel</a>
-      <button class="r-btn-primary">Save changes</button>
+      <a href="/admin/streams" class="r-btn-ghost cursor-pointer">{{T .Lang "common.cancel"}}</a>
+      <button class="r-btn-primary">{{T .Lang "streams.save_changes"}}</button>
     </div>
   </form>
 </div>

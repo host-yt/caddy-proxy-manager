@@ -6,22 +6,22 @@
       <p class="font-mono t-small">{{.Peer.AssignedIP}} &middot; {{.Peer.NodeName}} &middot; client {{.Peer.ClientEmail}}</p>
     </div>
     <div class="r-page-actions">
-      <a href="/admin/tunnels" class="r-btn-ghost">All tunnels</a>
+      <a href="/admin/tunnels" class="r-btn-ghost">{{T .Lang "tunnels.all"}}</a>
       {{if ne .Role "support"}}
       {{if ne .Peer.Status "revoked"}}
       <form method="POST" action="/admin/tunnels/{{.Peer.ID}}/reissue" data-confirm="Re-issue config for {{.Peer.Name}}?">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary">Reissue config</button>
+        <button class="r-btn-secondary">{{T .Lang "tunnels.reissue_config"}}</button>
       </form>
       <form method="POST" action="/admin/tunnels/{{.Peer.ID}}/rotate" data-confirm="Rotate key for {{.Peer.Name}}? Customer must re-run install.">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <button class="r-btn-secondary">Rotate key</button>
+        <button class="r-btn-secondary">{{T .Lang "tunnels.rotate_key"}}</button>
       </form>
       {{end}}
       {{end}}
       <a href="/admin/tunnels/{{.Peer.ID}}/usage.csv" class="r-btn-secondary">
         {{icon "download"}}
-        Export CSV
+        {{T .Lang "tunnels.export_csv"}}
       </a>
     </div>
   </div>
@@ -29,7 +29,7 @@
   <!-- Stat cards -->
   <div class="r-stats">
     <div class="r-stat">
-      <div class="r-stat-label">Status</div>
+      <div class="r-stat-label">{{T .Lang "tunnels.col_status"}}</div>
       <div class="mt-2">
         {{if eq .Peer.Status "active"}}<span class="r-pill r-pill-success">{{state $.Lang "active"}}</span>{{end}}
         {{if eq .Peer.Status "pending"}}<span class="r-pill r-pill-warning">{{state $.Lang "pending_install"}}</span>{{end}}
@@ -38,21 +38,21 @@
       <div class="r-stat-note">since {{.Peer.CreatedAt}}</div>
     </div>
     <div class="r-stat">
-      <div class="r-stat-label">Health</div>
+      <div class="r-stat-label">{{T .Lang "tunnels.health"}}</div>
       <div class="mt-2">
-        {{if .Peer.Healthy}}<span class="r-pill r-pill-success">connected</span>
+        {{if .Peer.Healthy}}<span class="r-pill r-pill-success">{{T .Lang "tunnels.connected"}}</span>
         {{else if eq .Peer.Status "active"}}<span class="r-pill r-pill-warning">{{state $.Lang "stale"}}</span>
         {{else}}<span class="t-small" style="color:rgb(var(--muted))">-</span>{{end}}
       </div>
-      <div class="r-stat-note">last handshake {{.Peer.LastHandshake}}</div>
+      <div class="r-stat-note">{{T .Lang "tunnels.last_handshake"}} {{.Peer.LastHandshake}}</div>
     </div>
     <div class="r-stat">
-      <div class="r-stat-label">This month</div>
+      <div class="r-stat-label">{{T .Lang "tunnels.this_month"}}</div>
       <div class="r-stat-value">{{.MonthRxHuman}}</div>
       <div class="r-stat-note">RX &middot; TX {{.MonthTxHuman}}</div>
     </div>
     <div class="r-stat">
-      <div class="r-stat-label">Key age</div>
+      <div class="r-stat-label">{{T .Lang "tunnels.key_age"}}</div>
       <div class="r-stat-value">{{.Peer.KeyAgeHuman}}</div>
       {{if .PeakHour}}<div class="r-stat-note">peak hour {{.PeakHour}} (30d)</div>{{end}}
     </div>
@@ -61,7 +61,7 @@
   <!-- Bandwidth charts -->
   <div class="r-card space-y-4">
     <div class="r-card-head">
-      <h2>Bandwidth history</h2>
+      <h2>{{T .Lang "tunnels.bw_history"}}</h2>
       <div class="r-segment" id="hpg-detail-periods">
         <button type="button" data-period="24h" class="r-segment-item is-active hpg-bw-period-btn cursor-pointer">24h</button>
         <button type="button" data-period="7d"  class="r-segment-item hpg-bw-period-btn cursor-pointer">7d</button>
@@ -70,25 +70,25 @@
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div>
-        <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">RX (received)</div>
+        <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.rx"}}</div>
         <canvas id="hpg-detail-rx" height="100"></canvas>
       </div>
       <div>
-        <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">TX (transmitted)</div>
+        <div class="t-caption font-medium mb-1" style="color:rgb(var(--muted))">{{T .Lang "tunnels.tx"}}</div>
         <canvas id="hpg-detail-tx" height="100"></canvas>
       </div>
     </div>
     <div class="grid grid-cols-3 gap-4 pt-3" style="border-top:1px solid rgb(var(--border))">
       <div>
-        <div class="r-stat-label">Session RX</div>
+        <div class="r-stat-label">{{T .Lang "tunnels.session_rx"}}</div>
         <div class="tnum t-small font-medium mt-0.5">{{.Peer.RxHuman}}</div>
       </div>
       <div>
-        <div class="r-stat-label">Session TX</div>
+        <div class="r-stat-label">{{T .Lang "tunnels.session_tx"}}</div>
         <div class="tnum t-small font-medium mt-0.5">{{.Peer.TxHuman}}</div>
       </div>
       <div>
-        <div class="r-stat-label">Lifetime</div>
+        <div class="r-stat-label">{{T .Lang "tunnels.lifetime"}}</div>
         <div class="tnum t-small font-medium mt-0.5">{{.Peer.CumRxHuman}} / {{.Peer.CumTxHuman}}</div>
       </div>
     </div>
@@ -97,15 +97,15 @@
   <!-- Rotation history -->
   <section class="r-table-card">
     <div class="px-5 py-4" style="border-bottom:1px solid rgb(var(--border))">
-      <h2 class="t-h3">Key rotation history</h2>
+      <h2 class="t-h3">{{T .Lang "tunnels.rotation_history"}}</h2>
     </div>
     <div class="overflow-x-auto">
       <table class="r-table r-table-stack">
         <thead>
           <tr>
-            <th>Time</th>
-            <th>Source</th>
-            <th>Actor</th>
+            <th>{{T .Lang "tunnels.col_time"}}</th>
+            <th>{{T .Lang "tunnels.col_source"}}</th>
+            <th>{{T .Lang "tunnels.col_actor"}}</th>
           </tr>
         </thead>
         <tbody>
@@ -113,9 +113,9 @@
           <tr>
             <td data-label="Time" class="tnum t-small">{{.RotatedAt}}</td>
             <td data-label="Source">
-              {{if eq .Source "manual"}}<span class="r-pill r-pill-info">manual</span>
-              {{else if eq .Source "job"}}<span class="r-pill r-pill-neutral">scheduled</span>
-              {{else if eq .Source "reissue"}}<span class="r-pill r-pill-info">reissue</span>
+              {{if eq .Source "manual"}}<span class="r-pill r-pill-info">{{T .Lang "tunnels.src_manual"}}</span>
+              {{else if eq .Source "job"}}<span class="r-pill r-pill-neutral">{{T .Lang "tunnels.src_scheduled"}}</span>
+              {{else if eq .Source "reissue"}}<span class="r-pill r-pill-info">{{T .Lang "tunnels.src_reissue"}}</span>
               {{else}}<span class="r-pill r-pill-neutral">{{.Source}}</span>{{end}}
             </td>
             <td data-label="Actor" class="t-small" style="color:rgb(var(--muted))">
@@ -123,7 +123,7 @@
             </td>
           </tr>
         {{else}}
-          <tr><td colspan="3" class="r-cell-main text-center t-small" style="color:rgb(var(--muted))">No rotation events recorded yet.</td></tr>
+          <tr><td colspan="3" class="r-cell-main text-center t-small" style="color:rgb(var(--muted))">{{T .Lang "tunnels.no_rotations"}}</td></tr>
         {{end}}
         </tbody>
       </table>

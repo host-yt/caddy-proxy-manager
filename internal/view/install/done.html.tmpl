@@ -1,29 +1,27 @@
 {{define "done"}}
 <div class="text-center">
   <div class="icon-chip mx-auto mb-4" style="background:rgb(var(--success-weak));color:rgb(var(--success));">{{icon "check"}}</div>
-  <h2 class="r-auth-title mb-2">Install complete</h2>
+  <h2 class="r-auth-title mb-2">{{T .Lang "install.done_title"}}</h2>
   <p class="r-auth-sub mb-6">
-    The wizard is locked. The panel pushed a self-bootstrap route to your
-    first Caddy node, so the public address you entered now reverse-proxies
-    back to this app - sign in there, not on this temporary URL.
+    {{T .Lang "install.done_body"}}
   </p>
 
   {{if .Form.AppURL}}
   <div class="r-callout block t-caption text-left mb-6 space-y-2">
-    <div><strong>Public panel URL:</strong> <a href="{{.Form.AppURL}}" style="color:rgb(var(--accent));text-decoration:underline;word-break:break-all;">{{.Form.AppURL}}</a></div>
-    <div><strong>Before you sign in there:</strong> point a DNS A record for that hostname at your Caddy node's public IP, then wait one Let's Encrypt issuance cycle (~30s on first hit).</div>
-    <div style="color:rgb(var(--muted));">If you forgot the IP or want to add more hosts, sign in via the local URL below first, then jump to /admin/hosts/new.</div>
+    <div><strong>{{T .Lang "install.public_url"}}</strong> <a href="{{.Form.AppURL}}" style="color:rgb(var(--accent));text-decoration:underline;word-break:break-all;">{{.Form.AppURL}}</a></div>
+    <div><strong>{{T .Lang "install.done_before"}}</strong> {{T .Lang "install.done_dns"}}</div>
+    <div style="color:rgb(var(--muted));">{{T .Lang "install.done_forgot"}}</div>
   </div>
   {{end}}
 
   <div class="grid gap-2">
     {{if .Form.AppURL}}
     <a href="{{.Form.AppURL}}/auth/login" class="r-btn-primary r-auth-btn">
-      Sign in at panel URL
+      {{T .Lang "install.sign_in_panel"}}
     </a>
     {{end}}
     <a href="/auth/login" class="r-btn-secondary r-auth-btn">
-      Sign in locally
+      {{T .Lang "install.sign_in_local"}}
     </a>
   </div>
 </div>

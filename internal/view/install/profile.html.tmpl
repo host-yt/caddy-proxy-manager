@@ -1,9 +1,8 @@
 {{define "profile"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">Step 2</p>
-<h2 class="r-auth-title mb-2">Deployment profile</h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.step"}} 2</p>
+<h2 class="r-auth-title mb-2">{{T .Lang "install.profile_title"}}</h2>
 <p class="r-auth-sub mb-6">
-  Choose the profile that best describes your use-case. Controls visible modules
-  and menu items after install. Changeable later in Settings.
+  {{T .Lang "install.profile_body"}}
 </p>
 <form method="POST" action="/install/profile" class="r-auth-form">
   {{range .Form.Options}}
@@ -20,7 +19,7 @@
   </label>
   {{end}}
   <div>
-    <button class="r-btn-primary r-auth-btn" type="submit">Continue</button>
+    <button class="r-btn-primary r-auth-btn" type="submit">{{T .Lang "install.continue"}}</button>
   </div>
 </form>
 {{end}}

@@ -1,17 +1,17 @@
 {{define "db"}}
-<p class="t-caption mb-1" style="color:rgb(var(--muted));">Step 3</p>
-<h2 class="r-auth-title mb-2">Database</h2>
+<p class="t-caption mb-1" style="color:rgb(var(--muted));">{{T .Lang "install.step"}} 3</p>
+<h2 class="r-auth-title mb-2">{{T .Lang "install.db_title"}}</h2>
 <p class="r-auth-sub mb-6">
-  Choose where HPG stores its data. SQLite is zero-config for homelab; MySQL for production.
+  {{T .Lang "install.db_body"}}
 </p>
 
 {{if .Form.ProfileName}}
 <div class="r-callout block t-small">
-  <span style="font-weight:600;">Profile:</span>
+  <span style="font-weight:600;">{{T .Lang "install.profile_label"}}</span>
   <span style="color:rgb(var(--muted));margin-left:0.25rem;text-transform:capitalize;">{{.Form.ProfileName}}</span>
   {{if .Form.RecommendDB}}
   <span style="margin:0 0.5rem;color:rgb(var(--border));">&middot;</span>
-  <span style="font-weight:600;">Recommended:</span>
+  <span style="font-weight:600;">{{T .Lang "install.recommended"}}</span>
   <span style="color:rgb(var(--muted));margin-left:0.25rem;">{{.Form.RecommendDB}}</span>
   {{end}}
 </div>
@@ -19,14 +19,14 @@
 
 {{if .Form.RequireMySQL}}
 <div class="r-callout r-callout-warning block t-small">
-  Provider / Advanced profile requires MySQL/MariaDB.
+  {{T .Lang "install.require_mysql"}}
 </div>
 {{end}}
 
 <form autocomplete="off" method="POST" action="/install/db" class="r-auth-form">
   {{/* --- DB driver radio cards --- */}}
   <div>
-    <p class="r-label mb-2">Database engine</p>
+    <p class="r-label mb-2">{{T .Lang "install.db_engine"}}</p>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       {{/* MySQL card */}}
       <label id="card-mysql" data-card="mysql"
@@ -36,7 +36,7 @@
                  {{if ne .Form.RecommendDB "sqlite"}}checked{{end}}>
           <span class="t-small" style="font-weight:600;">MySQL / MariaDB</span>
         </div>
-        <span class="t-caption" style="color:rgb(var(--muted));margin-left:1.75rem;">External server &bull; Production</span>
+        <span class="t-caption" style="color:rgb(var(--muted));margin-left:1.75rem;">{{T .Lang "install.card_mysql"}}</span>
       </label>
       {{/* SQLite card */}}
       <label id="card-sqlite" data-card="sqlite3"
@@ -47,7 +47,7 @@
                  {{if .Form.RequireMySQL}}disabled{{end}}>
           <span class="t-small" style="font-weight:600;">SQLite</span>
         </div>
-        <span class="t-caption" style="color:rgb(var(--muted));margin-left:1.75rem;">Embedded &bull; Homelab / dev</span>
+        <span class="t-caption" style="color:rgb(var(--muted));margin-left:1.75rem;">{{T .Lang "install.card_sqlite"}}</span>
       </label>
     </div>
   </div>
@@ -56,49 +56,49 @@
   <div id="mysql-fields">
     <div class="grid grid-cols-[2fr_1fr] gap-4 mb-4">
       <div>
-        <label class="r-label mb-1.5">Host</label>
+        <label class="r-label mb-1.5">{{T .Lang "install.host"}}</label>
         <input name="host" value="{{.Form.Host}}" class="r-input">
       </div>
       <div>
-        <label class="r-label mb-1.5">Port</label>
+        <label class="r-label mb-1.5">{{T .Lang "install.port"}}</label>
         <input name="port" value="{{.Form.Port}}" type="number" min="1" max="65535" class="r-input tnum">
       </div>
     </div>
     <div class="mb-4">
-      <label class="r-label mb-1.5">Database name</label>
+      <label class="r-label mb-1.5">{{T .Lang "install.db_name"}}</label>
       <input name="name" value="{{.Form.Name}}" class="r-input">
     </div>
     <div class="r-grid-2 mb-4">
       <div>
-        <label class="r-label mb-1.5">User</label>
+        <label class="r-label mb-1.5">{{T .Lang "install.user"}}</label>
         <input name="user" value="{{.Form.User}}" class="r-input">
       </div>
       <div>
-        <label class="r-label mb-1.5">Password</label>
+        <label class="r-label mb-1.5">{{T .Lang "login.password"}}</label>
         <input name="password" type="password" autocomplete="new-password" class="r-input">
       </div>
     </div>
     <label class="r-check">
       <input name="tls" type="checkbox" value="1" {{if .Form.TLS}}checked{{end}}>
-      Use TLS (for managed cloud DBs)
+      {{T .Lang "install.use_tls"}}
     </label>
   </div>
 
   {{/* --- SQLite fields --- */}}
   <div id="sqlite-fields" style="display:none;">
     <div>
-      <label class="r-label mb-1.5">Data file path</label>
+      <label class="r-label mb-1.5">{{T .Lang "install.sqlite_path"}}</label>
       <input name="sqlite_path" value="{{if .Form.SQLitePath}}{{.Form.SQLitePath}}{{else}}./data/hpg.db{{end}}"
              class="r-input" placeholder="./data/hpg.db">
       <p class="r-help mt-1.5">
-        Relative to the container working directory. The directory must be writable.
+        {{T .Lang "install.sqlite_help"}}
       </p>
     </div>
   </div>
 
   <div>
     <button class="r-btn-primary r-auth-btn" type="submit">
-      Test &amp; run migrations
+      {{T .Lang "install.test_migrate"}}
     </button>
   </div>
 </form>
