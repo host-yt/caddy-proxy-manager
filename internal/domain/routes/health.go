@@ -533,23 +533,37 @@ func (s *Service) moveFailoverRoute(ctx context.Context, routeID, fromNode, grou
 	if n, _ := res.RowsAffected(); n != 1 {
 		return 0, errors.New("route already moved")
 	}
-	// Keep fan-out assignments in step: the dead node's copy goes, the new
-	// home gets one (a no-op for single-mode routes, which have no rows).
-	del, err := tx.ExecContext(ctx,
-		`DELETE FROM route_node_assignments WHERE route_id = ? AND node_id = ?`, routeID, fromNode)
-	if err != nil {
-		return 0, fmt.Errorf("drop assignment: %w", err)
+	// Every active_active member keeps its copy, so it serves again on return.
+	// Only the anchor moves; the slot stays held.
+	var keep int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM route_node_assignments a, node_groups g
+		WHERE a.route_id = ? AND a.node_id = ? AND g.id = ? AND g.mode = 'active_active'`,
+		routeID, fromNode, groupID).Scan(&keep); err != nil {
+		return 0, fmt.Errorf("group mode: %w", err)
 	}
-	if n, _ := del.RowsAffected(); n == 1 && claimed {
+	// Keep fan-out assignments in step: a failover group drops the dead node's
+	// copy, the new home gets one (a no-op for single-mode routes).
+	dropped := int64(0)
+	if keep == 0 {
+		del, err := tx.ExecContext(ctx,
+			`DELETE FROM route_node_assignments WHERE route_id = ? AND node_id = ?`, routeID, fromNode)
+		if err != nil {
+			return 0, fmt.Errorf("drop assignment: %w", err)
+		}
+		dropped, _ = del.RowsAffected()
+	}
+	if (keep > 0 || dropped == 1) && claimed {
 		if _, err := tx.ExecContext(ctx,
 			store.InsertOrIgnore()+" INTO route_node_assignments (route_id, node_id) VALUES (?, ?)",
 			routeID, dest); err != nil {
 			return 0, fmt.Errorf("add assignment: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?`, fromNode); err != nil {
-		return 0, fmt.Errorf("source counter: %w", err)
+	if keep == 0 {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE caddy_nodes SET current_routes = GREATEST(0, current_routes - 1) WHERE id = ?`, fromNode); err != nil {
+			return 0, fmt.Errorf("source counter: %w", err)
+		}
 	}
 	if err := s.markPushPending(ctx, tx, fromNode, dest); err != nil {
 		return 0, fmt.Errorf("push marker: %w", err)

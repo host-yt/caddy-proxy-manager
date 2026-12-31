@@ -224,6 +224,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- Automatic failover in an `active_active` node group no longer drops the down
+  node from the route: it gets the route back as soon as it returns.
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
