@@ -12,10 +12,8 @@
  *
  * Surface ramps: slate = light-mode surfaces, zinc = dark-mode surfaces.
  * indigo = primary accent. emerald/rose/amber/sky = status + secondary.
- * Every theme overrides BOTH slate and zinc so it is coherent in light
- * and dark mode. ':root' below holds the stock Tailwind v3 values, which
- * makes the 'default' theme visually/pixel-identical to before this layer
- * existed (emitted CSS differs only by var indirection).
+ * Neutrals are shared by every theme: a theme changes only the accent
+ * group, the focus ring and the gradients.
  *
  * DEFAULT MECHANISM: :root = LIGHT parity; .dark = dark ops values.
  * Layouts add class="dark" by default (no localStorage pref) so first
@@ -24,30 +22,30 @@
 
 :root {
   /* slate - light-mode surfaces */
-  --c-slate-50: 248 250 252;
-  --c-slate-100: 241 245 249;
-  --c-slate-200: 226 232 240;
-  --c-slate-300: 203 213 225;
-  --c-slate-400: 148 163 184;
-  --c-slate-500: 100 116 139;
-  --c-slate-600: 71 85 105;
-  --c-slate-700: 51 65 85;
-  --c-slate-800: 30 41 59;
-  --c-slate-900: 15 23 42;
-  --c-slate-950: 2 6 23;
+  --c-slate-50: 247 248 249;
+  --c-slate-100: 241 243 244;
+  --c-slate-200: 228 231 235;
+  --c-slate-300: 205 211 219;
+  --c-slate-400: 125 136 151;
+  --c-slate-500: 82 96 113;
+  --c-slate-600: 66 78 94;
+  --c-slate-700: 48 58 72;
+  --c-slate-800: 30 37 48;
+  --c-slate-900: 16 20 27;
+  --c-slate-950: 8 11 12;
 
   /* zinc - dark-mode surfaces */
-  --c-zinc-50: 250 250 250;
-  --c-zinc-100: 244 244 245;
-  --c-zinc-200: 228 228 231;
-  --c-zinc-300: 212 212 216;
-  --c-zinc-400: 161 161 170;
-  --c-zinc-500: 113 113 122;
-  --c-zinc-600: 82 82 91;
-  --c-zinc-700: 63 63 70;
-  --c-zinc-800: 39 39 42;
-  --c-zinc-900: 24 24 27;
-  --c-zinc-950: 9 9 11;
+  --c-zinc-50: 247 249 251;
+  --c-zinc-100: 238 241 245;
+  --c-zinc-200: 216 222 230;
+  --c-zinc-300: 191 200 212;
+  --c-zinc-400: 169 182 199;
+  --c-zinc-500: 129 143 162;
+  --c-zinc-600: 79 92 112;
+  --c-zinc-700: 46 56 74;
+  --c-zinc-800: 27 34 48;
+  --c-zinc-900: 19 22 30;
+  --c-zinc-950: 10 12 16;
 
   /* teal - primary accent (default palette, replaces gold) */
   --c-teal-50:  240 253 250;
@@ -62,18 +60,18 @@
   --c-teal-900: 19 78 74;
   --c-teal-950: 4 47 46;
 
-  /* indigo - accent ramp (other palettes override) */
-  --c-indigo-50: 238 242 255;
-  --c-indigo-100: 224 231 255;
-  --c-indigo-200: 199 210 254;
-  --c-indigo-300: 165 180 252;
-  --c-indigo-400: 129 140 248;
-  --c-indigo-500: 99 102 241;
-  --c-indigo-600: 79 70 229;
-  --c-indigo-700: 67 56 202;
-  --c-indigo-800: 55 48 163;
-  --c-indigo-900: 49 46 129;
-  --c-indigo-950: 30 27 75;
+  /* indigo - legacy accent utilities; blue here, other palettes override */
+  --c-indigo-50: 239 246 255;
+  --c-indigo-100: 219 234 254;
+  --c-indigo-200: 191 219 254;
+  --c-indigo-300: 147 197 253;
+  --c-indigo-400: 94 162 255;
+  --c-indigo-500: 43 127 232;
+  --c-indigo-600: 0 100 217;
+  --c-indigo-700: 0 86 187;
+  --c-indigo-800: 6 70 148;
+  --c-indigo-900: 12 58 117;
+  --c-indigo-950: 20 38 66;
 
   /* emerald - success */
   --c-emerald-50: 236 253 245;
@@ -142,82 +140,97 @@
 }
 
 /* =========================================================================
- * Semantic token layer - ops-dark redesign.
+ * Semantic token layer.
  * Channels only (space-separated RGB), never hex - keeps /<alpha-value>.
- * :root = LIGHT parity; .dark = dark ops values (dark is the default look).
- * Default palette accent = teal.
+ * :root = light; .dark = dark (the default look). Default accent = blue.
  * ========================================================================= */
 :root {
-  /* neutrals - light */
-  --bg:        250 250 250;
-  --surface:   255 255 255;
-  --surface-2: 244 244 245;
-  --border:    228 228 231;
-  --text:      24 24 27;
-  --muted:     106 106 115; /* 4.5:1 on surface-2 */
-  --muted-2:   var(--c-zinc-400);
+  /* neutrals */
+  --bg:        241 243 244; /* canvas, sidebar */
+  --surface:   255 255 255; /* cards, popovers */
+  --surface-2: 236 238 242; /* secondary buttons, hover, chips */
+  --field:     244 245 247; /* inputs on a card */
+  --border:    228 231 235;
+  --border-strong: 128 139 153; /* checkbox and switch outlines, 3:1 */
+  --text:      8 11 12;
+  --muted:     82 96 113;
+  --subtle:    85 96 112;
+  --muted-2:   var(--subtle);
+  --ink:       11 13 18; /* primary button, selected state */
+  --on-ink:    255 255 255;
 
-  /* teal accent - light (readable on white, teal-600) */
-  --accent:          13 148 136;
-  --accent-strong:   15 118 110;
+  /* accent */
+  --accent:          0 100 217;
+  --accent-strong:   0 86 187;
   --accent-text-on:  255 255 255;
-  --accent-weak:     var(--c-teal-50);
-  /* legacy alias */
-  --accent-on:       255 255 255;
+  --accent-weak:     227 238 251;
+  --accent-on:       255 255 255; /* legacy alias */
 
-  /* semantic status - light */
-  --success: 5 150 105;    --success-weak: var(--c-emerald-50);
-  --warning: 217 119 6;    --warning-weak: var(--c-amber-50);
-  --danger:  220 38 38;    --danger-weak:  var(--c-rose-50);
-  --info:    2 132 199;    --info-weak:    var(--c-sky-50);
+  /* status */
+  --success: 8 122 67;     --success-weak: 230 246 237;
+  --warning: 128 84 0;     --warning-weak: 255 243 214;
+  --danger:  180 35 24;    --danger-weak:  254 236 233;
+  --info:    7 86 179;     --info-weak:    232 242 255;
+  --on-danger: 255 255 255;
+
+  /* chart series */
+  --chart-1: var(--accent); --chart-2: 139 92 246; --chart-3: 20 184 166; --chart-4: 245 158 11;
 
   /* effects */
-  --focus-ring: 13 148 136;
+  --focus-ring: var(--accent);
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
-  --gradient-brand: linear-gradient(135deg, rgb(var(--accent)) 0%, rgb(var(--accent-strong)) 100%);
-  --shadow-soft: 0 1px 2px rgb(0 0 0 / .08);
+  --gradient-brand: var(--accent-gradient);
+  --card-ring: 0 0 0 1px rgb(var(--border) / .55);
+  --shadow-soft: none;
   --shadow-hair: 0 0 0 1px rgb(0 0 0 / .06);
+  --shadow-overlay: 0 0 0 1px rgb(var(--border)), 0 4px 8px rgb(16 24 40 / .04), 0 24px 48px -16px rgb(16 24 40 / .22);
+  --scrim: rgb(8 11 12 / .38);
   --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-pill: 9999px;
-  --ease: cubic-bezier(.2,.6,.2,1); --t-fast: 150ms; --t-base: 200ms; --t-slow: 250ms;
+  --ease: cubic-bezier(.2,.8,.2,1); --t-fast: 120ms; --t-base: 200ms; --t-slow: 320ms;
 }
 
-/* dark ops - primary look (class added by layout JS on first load) */
 .dark {
-  /* neutrals - ops-dark ramp (shared by ALL palettes) */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-  --muted-2:   var(--c-zinc-600);
+  --bg:        10 12 16;
+  --surface:   19 22 30;
+  --surface-2: 27 34 48;
+  --field:     12 16 21;
+  --border:    33 39 50;
+  --border-strong: 104 118 140;
+  --text:      245 247 250;
+  --muted:     169 182 199;
+  --subtle:    149 162 181;
+  --ink:       245 247 250;
+  --on-ink:    11 13 18;
 
-  /* teal accent - dark (neon, teal-400) */
-  --accent:          45 212 191;
-  --accent-strong:   20 184 166;
-  --accent-text-on:  4 17 19;
-  --accent-weak:     var(--c-teal-950);
-  --accent-on:       4 17 19;
+  --accent:          94 162 255;
+  --accent-strong:   94 162 255;
+  --accent-text-on:  7 17 31;
+  --accent-weak:     31 43 61;
+  --accent-on:       7 17 31;
 
-  /* semantic status - dark (neon bright) */
-  --success: 52 211 153;   --success-weak: var(--c-emerald-950);
-  --warning: 251 191 36;   --warning-weak: var(--c-amber-950);
-  --danger:  248 113 113;  --danger-weak:  var(--c-rose-950);
-  --info:    56 189 248;   --info-weak:    var(--c-sky-950);
+  --success: 105 217 154;  --success-weak: 18 53 37;
+  --warning: 255 209 122;  --warning-weak: 58 44 19;
+  --danger:  255 155 147;  --danger-weak:  61 29 29;
+  --info:    145 197 255;  --info-weak:    20 45 75;
+  --on-danger: 7 17 31;
 
-  /* effects */
-  --focus-ring: 45 212 191;
-  --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
-  --gradient-brand: linear-gradient(135deg, rgb(var(--accent)) 0%, rgb(var(--accent-strong)) 100%);
-  --shadow-soft: 0 1px 2px rgb(0 0 0 / .4);
+  --chart-2: 167 139 250; --chart-3: 45 212 191; --chart-4: 251 191 36;
+
+  --card-ring: 0 0 0 1px rgb(var(--border));
   --shadow-hair: 0 0 0 1px rgb(255 255 255 / .04);
+  --shadow-overlay: 0 0 0 1px rgb(var(--border)), 0 4px 8px rgb(0 0 0 / .3), 0 24px 48px -16px rgb(0 0 0 / .7);
+  --scrim: rgb(0 0 0 / .55);
 }
 
 /* =========================================================================
- * Midnight - indigo accent, ops-dark neutral shell.
+ * Midnight - indigo accent.
  * ========================================================================= */
 [data-theme="midnight"] {
-  /* accent ramp override - bright indigo for indigo utilities */
+  /* accent ramp override - indigo */
+  --c-indigo-50: 238 242 255;
+  --c-indigo-100: 224 231 255;
+  --c-indigo-200: 199 210 254;
+  --c-indigo-950: 30 27 75;
   --c-indigo-300: 173 184 255;
   --c-indigo-400: 139 150 255;
   --c-indigo-500: 109 114 255;
@@ -239,14 +252,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="midnight"].dark {
-  /* ops-dark neutrals (same shell as default) */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* neon indigo accent */
   --accent:          139 150 255;
   --accent-strong:   109 114 255;
@@ -258,7 +263,7 @@
 }
 
 /* =========================================================================
- * Ocean - cyan/sky accent, ops-dark neutral shell.
+ * Ocean - cyan/sky accent.
  * ========================================================================= */
 [data-theme="ocean"] {
   /* accent ramp override - cyan/sky family */
@@ -288,14 +293,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="ocean"].dark {
-  /* ops-dark neutrals */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* neon sky/cyan accent */
   --accent:          56 191 248;
   --accent-strong:   14 168 230;
@@ -307,7 +304,7 @@
 }
 
 /* =========================================================================
- * Forest - emerald accent, ops-dark neutral shell.
+ * Forest - emerald accent.
  * ========================================================================= */
 [data-theme="forest"] {
   /* accent ramp override - emerald family */
@@ -333,14 +330,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="forest"].dark {
-  /* ops-dark neutrals */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* neon emerald accent */
   --accent:          52 200 134;
   --accent-strong:   14 160 100;
@@ -352,7 +341,7 @@
 }
 
 /* =========================================================================
- * Violet - violet accent, ops-dark neutral shell.
+ * Violet - violet accent.
  * ========================================================================= */
 [data-theme="violet"] {
   /* accent ramp override - violet family */
@@ -378,14 +367,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="violet"].dark {
-  /* ops-dark neutrals */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* neon violet accent */
   --accent:          167 139 250;
   --accent-strong:   139 92 246;
@@ -397,7 +378,7 @@
 }
 
 /* =========================================================================
- * Sunset - amber/rust accent, ops-dark neutral shell.
+ * Sunset - amber/rust accent.
  * ========================================================================= */
 [data-theme="sunset"] {
   /* accent ramp override - warm rust/amber family */
@@ -423,14 +404,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="sunset"].dark {
-  /* ops-dark neutrals */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* neon amber/sunset accent */
   --accent:          250 178 44;
   --accent-strong:   236 118 28;
@@ -442,7 +415,7 @@
 }
 
 /* =========================================================================
- * Nord - frost-blue accent, ops-dark neutral shell.
+ * Nord - frost-blue accent.
  * ========================================================================= */
 [data-theme="nord"] {
   /* accent ramp override - nord frost blue (nord8/9/10) */
@@ -476,14 +449,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="nord"].dark {
-  /* ops-dark neutrals */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* neon nord frost accent (nord8 brightened) */
   --accent:          136 192 208;
   --accent-strong:   110 140 178;
@@ -495,7 +460,7 @@
 }
 
 /* =========================================================================
- * Mono - neutral gray accent, ops-dark neutral shell.
+ * Mono - neutral gray accent.
  * ========================================================================= */
 [data-theme="mono"] {
   /* accent ramp override - neutral high-contrast gray */
@@ -521,14 +486,6 @@
   --accent-gradient: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-strong)));
 }
 [data-theme="mono"].dark {
-  /* ops-dark neutrals */
-  --bg:        9 9 11;
-  --surface:   18 18 21;
-  --surface-2: 30 30 34;
-  --border:    39 39 44;
-  --text:      244 244 245;
-  --muted:     148 148 158;
-
   /* bright gray accent on dark */
   --accent:          168 168 168;
   --accent-strong:   120 120 120;

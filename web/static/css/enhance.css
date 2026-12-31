@@ -1,11 +1,10 @@
 /* Progressive a11y + perceived-speed enhancements layered on top of the
-   prebuilt Tailwind bundle. Dark-ops component overrides added 2026-06-28. */
+   prebuilt Tailwind bundle. Component looks live in tailwind.input.css. */
 
 /* Visible keyboard focus everywhere, without affecting mouse users. */
 :focus-visible {
-  outline: 2px solid rgb(var(--focus-ring));
-  outline-offset: 2px;
-  border-radius: 4px;
+  outline: 3px solid rgb(var(--focus-ring) / .7);
+  outline-offset: 1px;
 }
 
 /* Skip-to-content link: off-screen until focused. */
@@ -15,8 +14,8 @@
   top: -3rem;
   z-index: 100;
   padding: 0.5rem 0.9rem;
-  background: rgb(var(--accent));
-  color: rgb(var(--accent-on));
+  background: rgb(var(--ink));
+  color: rgb(var(--on-ink));
   border-radius: 0 0 0.5rem 0.5rem;
   font-size: 0.875rem;
   transition: top 150ms ease;
@@ -36,7 +35,7 @@
 .hpg-skel {
   position: relative;
   overflow: hidden;
-  background: rgba(148,163,184,0.18);
+  background: rgb(var(--surface-2));
   border-radius: 0.4rem;
   min-height: 0.85rem;
 }
@@ -47,7 +46,6 @@
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
   animation: hpg-shimmer 1.3s infinite;
 }
-.dark .hpg-skel { background: rgba(63,63,70,0.55); }
 .dark .hpg-skel::after { background: linear-gradient(90deg, transparent, rgba(255,255,255,0.06), transparent); }
 
 @keyframes hpg-shimmer { 100% { transform: translateX(100%); } }
@@ -64,19 +62,19 @@
   * { scroll-behavior: auto !important; }
 }
 
-/* ── Row-action kebab menu (dark-ops, always visible) ────────────────── */
+/* ── Row-action kebab menu (always visible) ────────────────── */
 /* Trigger button: three-dot icon, shown on every viewport. */
 .hpg-act-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 2rem; height: 2rem;
-  border-radius: 0.5rem;
-  border: 1px solid rgb(var(--border));
+  border-radius: 8px;
+  border: 0;
   background: transparent;
   color: rgb(var(--muted));
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 .hpg-act-toggle:hover { background: rgb(var(--surface-2)); color: rgb(var(--text)); }
 .hpg-act-toggle:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
@@ -86,11 +84,10 @@
   position: fixed;
   z-index: 50;
   min-width: 10rem;
-  border-radius: 0.75rem;
+  border-radius: 14px;
   background: rgb(var(--surface));
-  border: 1px solid rgb(var(--border));
-  box-shadow: 0 4px 6px -1px rgb(0 0 0 / .25), 0 16px 32px -8px rgb(0 0 0 / .45);
-  padding: 0.3rem;
+  box-shadow: var(--shadow-overlay);
+  padding: 6px;
   opacity: 0;
   transform: scale(0.95) translateY(-4px);
   transform-origin: top right;
@@ -111,10 +108,10 @@
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  padding: 0.45rem 0.65rem;
-  border-radius: 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 14px;
   color: rgb(var(--text));
   background: transparent;
   border: none;
@@ -661,331 +658,27 @@
   }
 }
 
-/* ── Sidebar ─────────────────────────────────────────────────────────── */
-/* Fixed nav sidebar: zinc-900 dark, slate-50 light, right border divides. */
-.hpg-sidebar {
-  background: #f8fafc;
-  border-right: 1px solid rgba(203,213,225,0.7);
-}
-.dark .hpg-sidebar {
-  background: #18181b;
-  border-right-color: rgba(63,63,70,0.6);
-}
-
-/* Nav link base: flex row, icon + label, subtle default color. */
-.hpg-nav-link {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: #64748b;
-  cursor: pointer;
-  transition: background 150ms ease, color 150ms ease;
-  white-space: nowrap;
-  text-decoration: none;
-  border-left: 2px solid transparent;
-}
-.dark .hpg-nav-link { color: #71717a; }
-.hpg-nav-link:hover { background: rgba(241,245,249,0.8); color: #1e293b; }
-.dark .hpg-nav-link:hover { background: rgba(39,39,42,0.8); color: #f4f4f5; }
-
-/* Active: indigo tint bg, lighter indigo text, 2px left border accent. */
-.hpg-nav-link.is-active {
-  background: rgba(99,102,241,0.1);
-  color: #4f46e5;
-  border-left-color: #6366f1;
-  margin-left: -1px;
-  padding-left: calc(0.75rem - 1px);
-}
-.dark .hpg-nav-link.is-active {
-  background: rgba(99,102,241,0.15);
-  color: #818cf8;
-  border-left-color: #6366f1;
-}
-
-/* Nav icon: 16x16, opacity dims inactive state, transitions with link. */
-.hpg-nav-icon {
-  flex: 0 0 auto;
-  width: 1rem;
-  height: 1rem;
-  opacity: 0.6;
-  transition: opacity 150ms ease;
-}
-.hpg-nav-link:hover .hpg-nav-icon,
-.hpg-nav-link.is-active .hpg-nav-icon { opacity: 1; }
-
-/* Section separator: 1px zinc divider between nav groups. */
-.hpg-nav-sep {
-  height: 1px;
-  background: rgba(203,213,225,0.6);
-  margin: 0.5rem 0.75rem;
-}
-.dark .hpg-nav-sep { background: rgba(63,63,70,0.5); }
-
-/* Eyebrow label above nav sections: uppercase micro-type. */
-.hpg-nav-section-label {
-  padding: 0.5rem 0.75rem 0.25rem;
-  font-size: 0.625rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  font-weight: 600;
-  color: #94a3b8;
-}
-.dark .hpg-nav-section-label { color: #52525b; }
-
-/* ── Stat cards ──────────────────────────────────────────────────────── */
-/* Elevated card for dashboard KPIs; shadow layers give depth on dark bg. */
-.hpg-stat-card {
-  border-radius: 0.875rem;
-  border: 1px solid rgba(203,213,225,0.7);
-  padding: 1.25rem;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.04);
-  transition: box-shadow 200ms ease, border-color 200ms ease;
-}
-.dark .hpg-stat-card {
-  background: #1c1c1f;
-  border-color: rgba(63,63,70,0.6);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.25);
-}
-.hpg-stat-card:hover {
-  box-shadow: 0 0 0 1px rgba(99,102,241,0.15), 0 4px 16px rgba(0,0,0,0.08);
-  border-color: rgba(99,102,241,0.2);
-}
-.dark .hpg-stat-card:hover {
-  box-shadow: 0 0 0 1px rgba(99,102,241,0.2), 0 8px 32px rgba(0,0,0,0.4);
-  border-color: rgba(99,102,241,0.25);
-}
-
-/* Large stat number: tabular-nums so digits don't shift width. */
-.hpg-stat-num {
-  font-size: 2.25rem;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  color: #0f172a;
-}
-.dark .hpg-stat-num { color: #f4f4f5; }
-
-/* ── Icon chips ──────────────────────────────────────────────────────── */
-/* Rounded chip wrapping a colored SVG icon inside stat cards. */
-.hpg-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.625rem;
-}
-.hpg-chip-indigo { background: rgba(99,102,241,0.12); color: #818cf8; }
-.hpg-chip-emerald { background: rgba(16,185,129,0.12); color: #34d399; }
-.hpg-chip-amber { background: rgba(245,158,11,0.12); color: #fbbf24; }
-.hpg-chip-rose { background: rgba(244,63,94,0.12); color: #fb7185; }
-.hpg-chip-sky { background: rgba(56,189,248,0.12); color: #38bdf8; }
-.hpg-chip-violet { background: rgba(139,92,246,0.12); color: #a78bfa; }
-
-/* ── General card ────────────────────────────────────────────────────── */
-/* Improved hpg-card: slightly lighter than body, subtle shadow in dark. */
-.hpg-card {
-  border-radius: 0.875rem;
-  border: 1px solid rgba(203,213,225,0.8);
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-  transition: box-shadow 200ms ease;
-}
-.dark .hpg-card {
-  background: #1c1c1f;
-  border-color: rgba(63,63,70,0.6);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.25);
-}
-
-/* ── Table enhancements ──────────────────────────────────────────────── */
-/* Sticky header with backdrop blur keeps column labels visible on scroll. */
-.hpg-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  backdrop-filter: blur(8px);
-  background: rgba(248,250,252,0.9);
-  font-size: 0.6875rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
-  color: #94a3b8;
-  padding: 0.6rem 0.875rem;
-  border-bottom: 1px solid rgba(203,213,225,0.7);
-}
-.dark .hpg-table thead th {
-  background: rgba(24,24,27,0.85);
-  color: #71717a;
-  border-bottom-color: rgba(63,63,70,0.6);
-}
-
-/* Zebra striping + hover: subtle visual separation without harsh contrast. */
-.hpg-table tbody tr:nth-child(odd) { background: transparent; }
-.hpg-table tbody tr:nth-child(even) { background: rgba(241,245,249,0.5); }
-.dark .hpg-table tbody tr:nth-child(odd) { background: rgba(24,24,27,0.4); }
-.dark .hpg-table tbody tr:nth-child(even) { background: rgba(39,39,42,0.3); }
-.hpg-table tbody tr {
-  transition: background 120ms ease;
-}
-.hpg-table tbody tr:hover { background: rgba(241,245,249,0.9) !important; }
-.dark .hpg-table tbody tr:hover { background: rgba(39,39,42,0.6) !important; }
-
-.hpg-table tbody td {
-  padding: 0.7rem 0.875rem;
-  font-size: 0.8125rem;
-  border-bottom: 1px solid rgba(203,213,225,0.4);
-  color: #64748b;
-}
-.dark .hpg-table tbody td {
-  border-bottom-color: rgba(63,63,70,0.3);
-  color: #a1a1aa;
-}
-/* First column: primary data, brighter color. */
-.hpg-table tbody td:first-child { color: #0f172a; font-weight: 500; }
-.dark .hpg-table tbody td:first-child { color: #f4f4f5; }
-
-/* ── Status badges ───────────────────────────────────────────────────── */
-/* Small pill badge with a leading dot indicator for online/offline states. */
-.hpg-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.6875rem;
-  font-weight: 500;
-}
-.hpg-badge::before {
-  content: '';
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 50%;
-  flex: 0 0 auto;
-}
-.hpg-badge-online {
-  background: rgba(16,185,129,0.12);
-  color: #059669;
-}
-.dark .hpg-badge-online { color: #34d399; }
-.hpg-badge-online::before {
-  background: #10b981;
-  box-shadow: 0 0 0 2px rgba(16,185,129,0.25);
-}
-.hpg-badge-offline {
-  background: rgba(244,63,94,0.12);
-  color: #be123c;
-}
-.dark .hpg-badge-offline { color: #fb7185; }
-.hpg-badge-offline::before { background: #f43f5e; }
-.hpg-badge-warning {
-  background: rgba(245,158,11,0.12);
-  color: #b45309;
-}
-.dark .hpg-badge-warning { color: #fbbf24; }
-.hpg-badge-warning::before { background: #f59e0b; }
-
-/* ── Page header ─────────────────────────────────────────────────────── */
-/* Consistent page heading block: title + optional subtitle beneath. */
-.hpg-page-header { margin-bottom: 1.5rem; }
-.hpg-page-title {
-  font-size: 1.25rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  color: #0f172a;
-}
-.dark .hpg-page-title { color: #f4f4f5; }
-.hpg-page-sub {
-  margin-top: 0.25rem;
-  font-size: 0.8125rem;
-  color: #64748b;
-  line-height: 1.5;
-}
-.dark .hpg-page-sub { color: #71717a; }
-
-/* Eyebrow: micro-uppercase label above a heading, accent color. */
-.hpg-eyebrow {
-  font-size: 0.6875rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  font-weight: 600;
-  color: #6366f1;
-  margin-bottom: 0.25rem;
-}
-
-/* === Motion tokens (Hostyt redesign) === */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
-  .hpg-sheet, .hpg-cmdk { transition: none !important; }
-}
-
-/* === Command palette (r-cmdk / hpg-cmdk) === */
-#cmdk, .hpg-cmdk {
-  position: fixed;
-  top: 20vh;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(560px, 92vw);
-  border: none;
-  border-radius: var(--r-xl, 20px);
-  padding: 0;
-  box-shadow: var(--shadow-soft);
-  background: rgb(var(--surface));
-  overflow: hidden;
-}
-#cmdk::backdrop, .hpg-cmdk::backdrop {
-  background: rgb(0 0 0 / .4);
-  backdrop-filter: blur(2px);
-}
-.hpg-cmdk-input {
-  display: block;
-  width: 100%;
-  padding: 1rem 1.25rem;
-  font-size: 1rem;
-  border: none;
-  border-bottom: 1px solid rgb(var(--border));
-  background: transparent;
-  color: rgb(var(--text));
-  outline: none;
-}
-.hpg-cmdk-input::placeholder { color: rgb(var(--muted-2)); }
-#cmdk ul, .hpg-cmdk ul {
-  list-style: none;
-  margin: 0;
-  padding: 0.5rem;
-  max-height: 320px;
-  overflow-y: auto;
-}
-#cmdk li, .hpg-cmdk li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.625rem 0.75rem;
-  border-radius: var(--r-sm, 8px);
-  cursor: pointer;
-  font-size: 0.875rem;
-  color: rgb(var(--text));
-  transition: background var(--t-fast, 150ms) var(--ease, ease);
-}
-#cmdk li:hover, .hpg-cmdk li:hover,
-#cmdk li.is-active, .hpg-cmdk li.is-active { background: rgb(var(--accent-weak)); }
+/* === Command palette === */
+#hpg-palette { align-items: flex-start !important; padding-top: 12vh !important; }
+.hpg-cmdk { width: 100%; max-width: 620px; overflow: hidden; border-radius: 20px; background: rgb(var(--surface)); box-shadow: var(--shadow-overlay); }
+.hpg-cmdk-field { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; border-bottom: 1px solid rgb(var(--border)); }
+.hpg-cmdk-field svg { flex: none; width: 18px; height: 18px; color: rgb(var(--muted)); }
+.hpg-cmdk-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 16px; color: rgb(var(--text)); }
+#hpg-palette-list { max-height: 360px; margin: 0; padding: 8px; overflow-y: auto; }
+#hpg-palette-list li { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 12px; border-radius: 10px; font-size: 14px; }
+#hpg-palette-list li[data-idx] { cursor: pointer; }
+#hpg-palette-list li.is-active { background: rgb(var(--surface-2)); }
 .hpg-cmdk-label { color: rgb(var(--text)); }
 .hpg-cmdk-sub { color: rgb(var(--muted)); }
-.hpg-cmdk-group { font-size: 0.75rem; color: rgb(var(--muted-2)); }
+.hpg-cmdk-foot { display: flex; gap: 16px; padding: 10px 20px; border-top: 1px solid rgb(var(--border)); font-size: 12px; color: rgb(var(--muted)); }
 
 /* === r-sheet (slide-over panel) === */
 .r-sheet-overlay {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(0,0,0,.45);
-  backdrop-filter: blur(2px);
+  background: var(--scrim);
+  backdrop-filter: blur(10px);
   display: none;
 }
 .r-sheet {
@@ -994,11 +687,11 @@
   right: 0;
   bottom: 0;
   z-index: 61;
-  width: min(480px, 100vw);
+  width: min(560px, 100vw);
   display: none;
   flex-direction: column;
   background: rgb(var(--surface));
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-overlay);
   transform: translateX(100%);
   transition: transform var(--t-slow) var(--ease);
 }
@@ -1043,155 +736,22 @@
 }
 @media (prefers-reduced-motion: reduce) { .r-sheet { transition: none; } }
 
-/* === nav-link tokens === */
-.nav-link {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.375rem 0.75rem;
-  border-radius: var(--r-md, 12px);
-  border-left: 2px solid transparent;
-  transition: background var(--t-fast), color var(--t-fast);
-  color: rgb(var(--muted));
-  text-decoration: none;
-  font-size: 0.875rem;
-}
-.nav-link:hover {
-  background: rgb(var(--surface-2));
-  color: rgb(var(--text));
-}
-.nav-link.is-active {
-  font-weight: 500;
-  background: rgb(var(--accent-weak) / .5);
-  color: rgb(var(--accent));
-  border-left-color: rgb(var(--accent));
-  box-shadow: 0 0 0 1px rgb(var(--accent) / .2) inset;
-}
-.nav-group-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0.25rem 0.75rem;
-  cursor: pointer;
-  user-select: none;
-  background: none;
-  border: none;
-  color: rgb(var(--muted));
-  transition: color var(--t-fast);
-}
-.nav-group-btn:hover { color: rgb(var(--text)); }
-.nav-eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.nav-chevron {
-  width: 12px;
-  height: 12px;
-  opacity: 0.5;
-  transition: transform var(--t-fast);
-  flex-shrink: 0;
-}
-@media (prefers-reduced-motion: reduce) {
-  .nav-link, .nav-group-btn, .nav-chevron { transition: none; }
-}
-
-/* ── Dark-ops component overrides ────────────────────────────────────── */
-/* These override legacy hpg-* hardcoded-hex rules above to use tokens.  */
-
-/* r-card interactive hover uses accent token. */
-.r-card:hover { border-color: rgb(var(--accent) / .25); }
-
-/* Accent-gradient for hero KPI/CTA only. */
-.accent-gradient { background: var(--accent-gradient); }
-
-/* r-btn-primary / secondary / ghost / danger: extra ensure height on <a> tags. */
-a.r-btn-primary, a.r-btn-secondary, a.r-btn-ghost, a.r-btn-danger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-  line-height: 1;
-}
-
-/* r-input select option dark bg. */
-.r-select option { background: rgb(var(--surface-2)); color: rgb(var(--text)); }
-
-/* r-table numeric column helper. */
-.r-table td.num, .r-table th.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Nav link active: use accent token. */
-.hpg-nav-link.is-active {
-  background: rgb(var(--accent) / .1);
-  color: rgb(var(--accent));
-  border-left-color: rgb(var(--accent));
-}
-
-/* Sidebar: use surface token. */
-.hpg-sidebar { background: rgb(var(--surface)); border-right-color: rgb(var(--border)); }
-
-/* Topology map: use token border. */
+/* Topology map: token overrides. */
 .hpg-topology-shell { border-color: rgb(var(--border)); }
 .hpg-topology-head { border-bottom-color: rgb(var(--border)); }
 .hpg-topology-inspector { border-top-color: rgb(var(--border)); background: rgb(var(--surface-2) / .5); }
 
-/* Stat card: use surface token. */
-.hpg-stat-card { background: rgb(var(--surface)); border-color: rgb(var(--border)); }
-.hpg-stat-card:hover { border-color: rgb(var(--accent) / .3); }
-.hpg-stat-num { color: rgb(var(--text)); }
-
-/* General card: use surface token. */
-.hpg-card { background: rgb(var(--surface)); border-color: rgb(var(--border)); }
-
-/* Icon chip: use accent token. */
-.icon-chip { background: rgb(var(--accent) / .12); color: rgb(var(--accent)); }
-
-/* Status badges: use semantic tokens. */
-.hpg-badge-online { background: rgb(var(--success) / .12); color: rgb(var(--success)); }
-.hpg-badge-offline { background: rgb(var(--danger) / .12); color: rgb(var(--danger)); }
-.hpg-badge-warning { background: rgb(var(--warning) / .12); color: rgb(var(--warning)); }
-
-/* Page header: use token colors. */
-.hpg-page-title { color: rgb(var(--text)); }
-.hpg-page-sub { color: rgb(var(--muted)); }
-.hpg-eyebrow { color: rgb(var(--accent)); }
-
-/* Skeleton: token-aware shimmer. */
-.hpg-skel { background: rgb(var(--surface-2)); }
-
-/* Skip link: use accent token. */
-.skip-link { background: rgb(var(--accent)); color: rgb(var(--accent-text-on)); }
-
-/* Table thead: use token bg. */
-.hpg-table thead th { background: rgb(var(--surface-2)); color: rgb(var(--muted)); border-bottom-color: rgb(var(--border)); }
-.hpg-table tbody td { border-bottom-color: rgb(var(--border)); color: rgb(var(--text)); }
-.hpg-table tbody tr:hover { background: rgb(var(--surface-2) / .6) !important; }
-
-/* Skel shimmer light strip stays white regardless of theme. */
-.hpg-skel::after { background: linear-gradient(90deg, transparent, rgb(255 255 255 / .06), transparent); }
-
-/* Placeholders must read as hints, not values. */
-input::placeholder, textarea::placeholder {
-  color: rgb(var(--muted));
-  opacity: .6;
-  font-style: italic;
-}
+.r-select option { background: rgb(var(--surface)); color: rgb(var(--text)); }
 
 /* ── Custom dropdown (select.js) ─────────────────────────────────────── */
 /* The native select is the trigger. Element selectors on purpose: they lose to
    utility classes, so selects without r-select get the same look for free. */
 select {
-  height: 2.25rem;
-  padding-left: .7rem;
-  border: 1px solid rgb(var(--border));
-  border-radius: 10px;
-  background-color: rgb(var(--surface-2));
-  font-size: .875rem;
+  height: 36px;
+  padding-left: 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 14px;
   cursor: pointer;
 }
 /* !important: some selects set an inline background shorthand, which would
@@ -1221,12 +781,11 @@ select[aria-expanded="true"] { border-color: rgb(var(--accent)); }
   flex-direction: column;
   max-width: min(28rem, calc(100vw - 1rem));
   overflow: hidden;
-  border: 1px solid rgb(var(--border));
-  border-radius: var(--r-md, 12px);
+  border-radius: 14px;
   background: rgb(var(--surface));
   color: rgb(var(--text));
-  box-shadow: 0 4px 6px -1px rgb(0 0 0 / .15), 0 16px 32px -8px rgb(0 0 0 / .35);
-  font-size: .8125rem;
+  box-shadow: var(--shadow-overlay);
+  font-size: 14px;
 }
 .hpg-popover[hidden], .hpg-popover [hidden] { display: none; }
 .hpg-popover .hpg-popover-search {
@@ -1254,12 +813,12 @@ select[aria-expanded="true"] { border-color: rgb(var(--accent)); }
   display: flex;
   align-items: center;
   gap: .5rem;
-  min-height: 2rem;
-  padding: .35rem .6rem;
-  border-radius: .5rem;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
   cursor: pointer;
 }
-.hpg-option.is-active { background: rgb(var(--surface-2)); box-shadow: inset 2px 0 0 rgb(var(--accent)); }
+.hpg-option.is-active { background: rgb(var(--surface-2)); }
 .hpg-option[aria-selected="true"] { font-weight: 600; }
 .hpg-option[aria-selected="true"]::after {
   content: "";
@@ -1313,9 +872,9 @@ tr[hidden] { display: none !important; }
   flex-wrap: wrap;
   align-items: center;
   gap: .5rem .625rem;
-  padding: .55rem 1rem;
-  border-block: 1px solid rgb(var(--border));
-  background: rgb(var(--surface-2));
+  min-height: 48px;
+  padding: 4px 16px 4px 20px;
+  background: color-mix(in srgb, rgb(var(--surface)) 50%, rgb(var(--bg)));
   color: rgb(var(--text));
 }
 .hpg-group-toggle {
@@ -1328,7 +887,7 @@ tr[hidden] { display: none !important; }
   color: inherit;
   cursor: pointer;
 }
-.hpg-group-title { font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+.hpg-group-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .hpg-group-chevron { flex: none; width: 1rem; height: 1rem; color: rgb(var(--muted)); transition: transform var(--t-fast, 150ms) ease; }
 [aria-expanded="false"] > .hpg-group-chevron { transform: rotate(-90deg); }
 .hpg-group-actions { display: flex; align-items: center; gap: .375rem; margin-left: auto; }
