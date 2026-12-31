@@ -67,6 +67,12 @@ type sessionRedis interface {
 	Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
 }
 
+// redisScanCount is keys examined per SCAN round trip, not keys returned. SCAN
+// walks the whole keyspace, which rate-limit counters grow by tens of
+// thousands during a login flood; small steps then outlast the readiness
+// deadline and take a healthy replica out of rotation.
+const redisScanCount = 5000
+
 // isRedisMiss reports a "key not found" as opposed to a transport failure.
 func isRedisMiss(err error) bool { return errors.Is(err, redis.Nil) }
 
@@ -372,7 +378,7 @@ func (m *Manager) destroyForUserIn(ctx context.Context, prefix string, userID in
 		errs   []error
 	)
 	for {
-		keys, next, err := m.rdb.Scan(ctx, cursor, prefix+"*", 200).Result()
+		keys, next, err := m.rdb.Scan(ctx, cursor, prefix+"*", redisScanCount).Result()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("scan: %w", err))
 			return killed, errors.Join(errs...)
