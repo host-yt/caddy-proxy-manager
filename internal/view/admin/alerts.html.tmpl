@@ -2,7 +2,7 @@
 <div class="r-page-head">
   <div>
     <h1 class="t-h1">{{T .Lang "nav.alerts"}}</h1>
-    <p>Alerts fire when a monitored condition trips, such as a node going offline or a certificate getting stuck.</p>
+    <p>{{T .Lang "ui.p7.alerts_sub"}}</p>
   </div>
   <div class="r-page-actions">
     <a href="/admin/alerts/export.csv{{if .RuleFilter}}?rule_id={{.RuleFilter}}{{end}}" class="r-btn-secondary" download>{{icon "download"}}Export CSV</a>
