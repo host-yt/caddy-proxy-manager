@@ -852,6 +852,7 @@ func (s *Server) routes() {
 			r.Get("/{id}/logs/export.csv", s.deps.Client.RouteLogsCSV)
 		})
 		r.Route("/2fa", func(r chi.Router) {
+			r.Use(mw.BlockImpersonatedWrites)
 			r.Get("/", s.deps.Client.TwoFAPage)
 			r.Post("/start", s.deps.Client.TwoFAStart)
 			r.Post("/confirm", s.deps.Client.TwoFAConfirm)
@@ -865,6 +866,7 @@ func (s *Server) routes() {
 		})
 		if s.deps.Passkey != nil {
 			r.Route("/passkeys", func(r chi.Router) {
+			r.Use(mw.BlockImpersonatedWrites)
 				r.Get("/", s.deps.Passkey.List)
 				r.Post("/register/begin", s.deps.Passkey.RegisterBegin)
 				r.Post("/register/finish", s.deps.Passkey.RegisterFinish)
@@ -872,6 +874,7 @@ func (s *Server) routes() {
 			})
 		}
 		r.Route("/api-keys", func(r chi.Router) {
+			r.Use(mw.BlockImpersonatedWrites)
 			r.Get("/", s.deps.Client.APIKeysPage)
 			r.Post("/", s.deps.Client.APIKeysCreate)
 			r.Post("/{id}/revoke", s.deps.Client.APIKeysRevoke)
@@ -889,6 +892,7 @@ func (s *Server) routes() {
 		r.Post("/geo-block", s.deps.Client.GeoBlockUpdate)
 		if s.deps.OAuthIdentity != nil {
 			r.Route("/oauth-identities", func(r chi.Router) {
+			r.Use(mw.BlockImpersonatedWrites)
 				r.Get("/", s.deps.OAuthIdentity.List)
 				r.Post("/{id}/unlink", s.deps.OAuthIdentity.Unlink)
 				r.Post("/link/oidc", s.deps.Auth.OIDCStart)
