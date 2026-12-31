@@ -232,6 +232,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- DNS steering matches IPv6 addresses regardless of how they were typed.
+
 - `install.sh -- remove` also stops background loops that lost their pid file.
 - Caddy uses the resolved visitor IP for empty rate keys at publish time
   and for limits imposed by a plan. The editor and API still save
