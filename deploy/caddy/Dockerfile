@@ -18,7 +18,8 @@ FROM caddy:2.11.9-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399
 # OWASP CRS, gated by WAF_MODULE_AVAILABLE) + maxmind-geolocation (per-route
 # country allow/deny matcher, gated by GEOIP_AVAILABLE; needs the mmdb at
 # /data/geoip auto-distributed by the panel). cache-handler uses v0.x.x - no
-# v2.x exists.
+# v2.x exists. caddy-storage-redis is the opt-in shared certificate storage
+# (per-node checkbox + Settings -> ACME / TLS).
 # Every module is pinned (@tag or @commit) for reproducible builds. The three
 # caddy-dns modules with no release (digitalocean/vultr/dnsimple) pin a commit.
 # DNS-01 wildcard providers. This caddy-dns/<module> list is kept in sync by
@@ -42,6 +43,7 @@ RUN xcaddy build \
       --with github.com/mholt/caddy-ratelimit@v0.1.0 \
       --with github.com/corazawaf/coraza-caddy/v2@v2.6.2 \
       --with github.com/porech/caddy-maxmind-geolocation@v1.0.3 \
+      --with github.com/pberkel/caddy-storage-redis@v1.9.0 \
       --with github.com/caddy-dns/cloudflare@v0.2.4 \
       --with github.com/caddy-dns/route53@v1.6.2 \
       --with github.com/caddy-dns/googleclouddns@v1.1.0 \

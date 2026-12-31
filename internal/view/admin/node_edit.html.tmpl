@@ -97,6 +97,20 @@
       </div>
       </details>
 
+      {{if eq .Role "super_admin"}}
+      <details class="r-more"{{if .SharedCerts}} open{{end}}>
+        <summary>{{T $.Lang "nodeedit.certs_title"}}</summary>
+        <div class="space-y-3">
+        <input type="hidden" name="cert_storage_form" value="1">
+        <label class="flex items-center gap-2 cursor-pointer t-body">
+          <input type="checkbox" name="shared_cert_storage" value="1" {{if .SharedCerts}}checked{{end}}>
+          {{T $.Lang "nodeedit.certs_shared"}}
+        </label>
+        <p class="t-caption -mt-1">{{T $.Lang "nodeedit.certs_hint"}}</p>
+        </div>
+      </details>
+      {{end}}
+
       <!-- Inbound PROXY protocol: node sits behind an L4 balancer (HAProxy etc.)
            that prepends a PROXY v1/v2 header so Caddy sees the real client IP. -->
       <details class="r-more"{{if .ProxyProtocolIn}} open{{end}}>

@@ -12,7 +12,7 @@ Out of scope: physical host access, kernel exploits, cloud provider compromise.
 | Database (tenants, routes, audit log) | MariaDB/MySQL or SQLite | Network-restricted; per-tenant `client_id` filtering |
 | Encrypted secrets (WG keys, DNS provider credentials, TOTP seeds, install-state DB credentials) | DB columns, `install_state.json` | AES-256-GCM, key derived from `APP_SECRET`; `cmd/rotate-secret` |
 | Passwords, API key hashes, recovery codes | DB | Argon2id |
-| TLS private keys (ACME, manual certs, mTLS CAs) | Caddy storage / DB | Node filesystem permissions; manual-cert and CA keys encrypted at rest |
+| TLS private keys (ACME, manual certs, mTLS CAs) | Caddy storage / DB | Node filesystem permissions; manual-cert and CA keys encrypted at rest; optional shared store (MULTI_NODE.md) is AES-GCM encrypted and readable by every opted-in node |
 | Node join tokens and per-node agent tokens | DB (hash), node env | Single-use, expiring join tokens; agent tokens stored as SHA-256 hashes |
 | WireGuard keys and preshared keys | DB (encrypted), node | AES-256-GCM; PSK on both mesh and customer tunnels |
 | Caddy admin API (full node config) | Node `:2019` | No auth of its own; reachability only (see risks) |

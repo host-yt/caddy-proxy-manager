@@ -742,6 +742,7 @@ func (s *Server) routes() {
 			r.Post("/database/ca", s.deps.Admin.SettingsDatabaseCandidate)
 			r.Post("/database/tls", s.deps.Admin.SettingsDatabaseEnableTLS)
 			r.Post("/acme", s.deps.Admin.SettingsACME)
+			r.Post("/cert-storage", s.deps.Admin.SettingsCertStore)
 			r.Post("/mtls", s.deps.Admin.SettingsMTLS)
 			r.Post("/analytics", s.deps.Admin.SettingsAnalytics)
 			r.Post("/geoip", s.deps.Admin.SettingsGeoIP)
