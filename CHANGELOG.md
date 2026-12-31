@@ -224,6 +224,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- **Stopping the panel cut requests after 10 seconds.** The compose files now
+  set `stop_grace_period: 45s`; add it to a custom stack file. Backup jobs left
+  "running" by a restart are marked failed after two hours.
 - **Restored backups kept wrong timestamps.** On SQLite every date column came
   back in a form SQLite cannot parse or compare; on MariaDB `TIMESTAMP` values
   moved when the dump was replayed from a session outside UTC. Archives made

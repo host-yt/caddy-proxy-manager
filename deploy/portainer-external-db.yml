@@ -30,6 +30,8 @@ services:
     image: ghcr.io/host-yt/caddy-proxy-manager:1.19.2
     pull_policy: if_not_present
     restart: unless-stopped
+    # Longer than the 35s request drain on SIGTERM.
+    stop_grace_period: 45s
     healthcheck:
       test: ["CMD", "/app/server", "healthcheck"]
       interval: 30s
