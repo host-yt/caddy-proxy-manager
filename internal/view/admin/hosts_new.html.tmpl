@@ -362,7 +362,7 @@
           var want = (j.expected_ips && j.expected_ips.length) ? j.expected_ips.join(' / ') : (j.node_hostname || 'node IP');
           if (j.proxied){
             setPill(j.cf_trusted ? 'text-success' : 'text-warning', cfText.badge+'. '+cfText.ssl+(j.cf_trusted ? '' : ' '+cfText.off+' '));
-            if (!j.cf_trusted && out && {{.Can "/admin/settings"}}){
+            if (!j.cf_trusted && out && {{not .Confined}}){
               var a = document.createElement('a');
               a.href = '/admin/settings?tab=cloudflare'; a.className = 'underline'; a.textContent = cfText.link;
               out.appendChild(a);

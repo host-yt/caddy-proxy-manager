@@ -83,7 +83,7 @@ func TestHostsListBreaksTimestampTiesByID(t *testing.T) {
 		VALUES (8, 1, 1, 'newer.example', 10002, 'active')`)
 	packageExec(t, db, "UPDATE routes SET updated_at='2025-01-01 00:00:00'")
 	h := editFormHandlers(t, db)
-	req := httptest.NewRequest(http.MethodGet, "/admin/hosts", nil)
+	req := httptest.NewRequest(http.MethodGet, "/admin/hosts?view=flat", nil)
 	ctx := middleware.ContextWithSession(req.Context(), &auth.Session{UserID: 1, Role: "super_admin"})
 	rec := httptest.NewRecorder()
 	h.HostsList(rec, req.WithContext(ctx))

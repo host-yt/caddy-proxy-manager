@@ -101,7 +101,7 @@ func TestUsersListIsPaged(t *testing.T) {
 	if n := strings.Count(first, row); n != 50 {
 		t.Errorf("first page has %d users, want 50", n)
 	}
-	if !strings.Contains(first, "120 users") || !strings.Contains(first, "page=2") || !strings.Contains(first, "q=paged-") {
+	if !strings.Contains(first, "(120)") || !strings.Contains(first, "page=2") || !strings.Contains(first, "q=paged-") {
 		t.Error("first page lacks the total or a next link that keeps the filter")
 	}
 	// Past the end shows the last page.
