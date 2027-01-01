@@ -302,6 +302,28 @@ The full and Portainer stacks default these to match their bundled edge image; L
 |---|---|---|
 | `AUDIT_SIEM_WEBHOOK` | - | URL to POST each audit event as JSON. RFC1918 and loopback targets are blocked (SSRF guard). Fire-and-forget. |
 
+### Alert recipients (optional)
+
+Set recipients in **Settings -> Alerts** (super admin only). A value saved
+there overrides the variable; an empty field falls back to it. Changes apply
+from the next check without a restart.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALERT_ADMIN_EMAIL` | first active super admin | Address for alert e-mails. Needs SMTP. |
+| `ALERT_ADMIN_PHONE` | - | E.164 number for alert SMS. Needs an SMS gateway. |
+| `ALERT_TELEGRAM_CHAT_ID` | - | Chat ID or `@channelname`. |
+| `ALERT_TELEGRAM_BOT_TOKEN` | - | Bot token from @BotFather. In the panel it is stored encrypted and never shown. |
+
+**Send a test alert** uses the saved settings and shows the result for each
+channel. Webhooks show `queued`, because they are delivered in the background.
+
+A failed backup or verification sends one `backup_failed` alert for that job. A
+later successful run of the same kind to the same destination silences an
+alert that was not sent yet. If every configured channel fails, the panel
+tries again after the cooldown for 24 hours after the failure. Webhook endpoints subscribed to all events receive
+both `backup.failed` and `alert.fired` for a failed backup.
+
 ---
 
 ## 4. Install wizard walkthrough
@@ -316,7 +338,7 @@ The wizard runs the following ordered steps (`internal/installstate/state.go`):
 
 3. **Database backend** - choose MariaDB/MySQL (default, requires bundled `mariadb` service) or SQLite (embedded, no extra service). If you set `DB_DRIVER=sqlite3` in `.env` before opening the wizard, this step is pre-selected.
 
-4. **Admin account** - create the first `super_admin` user (email + password). This account owns the panel. Store the credentials; password reset requires SMTP to be configured.
+4. **Admin account** - create the first `super_admin` user (email + password). This account owns the panel. Store the credentials; password reset requires SMTP to be configured. Without it, [recover the account from the server](TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
 
 5. **App URL** - confirm the public `APP_URL` the panel will be reachable at; the wizard later pushes a virtual host route for it.
 

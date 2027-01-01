@@ -574,18 +574,18 @@ func (h *AuthHandlers) saveProviderIdentity(ctx context.Context, uid, epoch int6
 		}
 	}
 	if fresh && h.Mailer != nil {
-		body := FormatProviderLabel(ident.provider) + " was linked to your account."
+		body := []string{FormatProviderLabel(ident.provider) + " was linked to your account."}
 		if adopt {
-			body += " Your previous password, passkeys, reset links, sessions and API keys were retired."
+			body = append(body, "Your previous password, passkeys, reset links, sessions and API keys were retired.")
 			if ident.provider == "oidc" {
-				body += " To set a password for the access portal, sign in with SSO and open Account."
+				body = append(body, "To set a password for the access portal, sign in with SSO and open Account.")
 			}
 		}
 		mailer, logger := h.Mailer, h.Logger
 		go func() {
 			noticeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
 			defer cancel()
-			loginMethodNotice(noticeCtx, mailer, logger, email, body)
+			loginMethodNotice(noticeCtx, mailer, logger, db, email, "", body...)
 		}()
 	}
 	return epoch, nil

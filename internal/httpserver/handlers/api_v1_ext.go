@@ -1116,9 +1116,8 @@ func (h *APIHandlers) ClientCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusBadRequest, "email and name required")
 		return
 	}
-	// Require at least 12-char password; callers may use a generated value.
-	if len(in.Password) < 12 {
-		apiErr(w, http.StatusBadRequest, "password must be >= 12 characters")
+	if msg := apiPasswordError("password", in.Password); msg != "" {
+		apiErr(w, http.StatusBadRequest, msg)
 		return
 	}
 	hash, err := auth.HashPassword(in.Password)

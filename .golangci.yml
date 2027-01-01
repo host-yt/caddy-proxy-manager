@@ -19,6 +19,8 @@ linters:
     - unparam
     - unused
   settings:
+    misspell:
+      ignore-rules: [adres, nowe] # Polish words in translations
     revive:
       rules:
         - name: exported

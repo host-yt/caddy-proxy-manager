@@ -132,8 +132,8 @@ claim either way - check the project's own docs before relying on it.
   provisioning integrations.
 - **Live admin stats**: KPI cards, doughnut/line/bar charts, per-node
   traffic (Prometheus-scraped from Caddy).
-- **Dark / light mode** UI with Inter font and a consistent design
-  system.
+- **Dark / light mode** UI that follows the system setting until you pick
+  one, with Inter font and a consistent design system.
 - **Dark-ops console UI**: command palette (Cmd+K), collapsible nav groups, right-sheet drawer, teal design system.
 - **AI assistant**: floating bubble, multi-provider (Anthropic / OpenAI / Gemini / OpenRouter), streaming SSE, scoped read-only tool-calling, per-user rate limit.
 - **WAF (Coraza)**: per-route toggle, rule suppression, event acknowledgement, real-time events from node-agent.

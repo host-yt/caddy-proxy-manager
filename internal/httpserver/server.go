@@ -40,6 +40,7 @@ type Deps struct {
 	API          *handlers.APIHandlers
 	APIDocs      *handlers.APIDocsHandler
 	Passkey      *handlers.PasskeyHandlers
+	SessionList  *handlers.SessionsHandlers
 	NodeJoin     *handlers.NodeJoinHandler
 	NodePSK      *handlers.NodePSKHandler
 	WGBoot       *handlers.WGBootstrapHandler
@@ -161,6 +162,31 @@ func (s *Server) admin2FARequired() (bool, error) {
 	var v string
 	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = 'security.require_admin_2fa' LIMIT 1").Scan(&v)
 	return mw.Admin2FAPolicy(v == "1", err)
+}
+
+// sessionListPerMin is the request budget of the session pages per source IP.
+// Ending one session costs two: the POST and the page it returns to.
+const sessionListPerMin = 30
+
+// sessionRoutes mounts the self-service session list in one of the panels.
+func (s *Server) sessionRoutes(r chi.Router) {
+	if s.deps.SessionList == nil {
+		return
+	}
+	r.Route("/sessions", func(r chi.Router) {
+		// Every request scans the whole Redis keyspace. Per IP, not per user:
+		// a stolen session must not use up the owner's budget to sign it out.
+		r.Use(mw.RateLimit(mw.RateLimitConfig{
+			RDB:         s.deps.RDB,
+			PerIPPerMin: sessionListPerMin,
+			KeyPrefix:   "hpg:rl:sessions",
+			GroupIPv6:   true,
+		}))
+		r.Use(mw.BlockImpersonatedWrites)
+		r.Get("/", s.deps.SessionList.Page)
+		r.Post("/revoke", s.deps.SessionList.Revoke)
+		r.Post("/revoke-others", s.deps.SessionList.RevokeOthers)
+	})
 }
 
 func (s *Server) routes() {
@@ -635,6 +661,7 @@ func (s *Server) routes() {
 			r.Get("/", s.deps.Admin.APIKeysList)
 			r.Post("/", s.deps.Admin.APIKeysCreate)
 			r.Post("/{id}/revoke", s.deps.Admin.APIKeysRevoke)
+			r.Post("/{id}/allowlist", s.deps.Admin.APIKeysAllowlist)
 		})
 		r.Route("/2fa", func(r chi.Router) {
 			r.Get("/", s.deps.Admin.TwoFAPage)
@@ -658,6 +685,7 @@ func (s *Server) routes() {
 		}
 		r.Get("/account", s.deps.Admin.AdminAccountPage)
 		r.Post("/account", s.deps.Admin.AdminAccountUpdate)
+		s.sessionRoutes(r)
 		if s.deps.OAuthIdentity != nil {
 			r.Route("/oauth-identities", func(r chi.Router) {
 				r.Get("/", s.deps.OAuthIdentity.List)
@@ -760,12 +788,14 @@ func (s *Server) routes() {
 			r.Post("/sso-jump/rotate", s.deps.Admin.SettingsSSOJumpRotate)
 			r.Post("/apidocs", s.deps.Admin.SettingsAPIDocs)
 			r.Post("/require-2fa", s.deps.Admin.SettingsRequire2FA)
+			r.Post("/session", s.deps.Admin.SettingsSession)
 			r.Post("/self-registration", s.deps.Admin.SettingsSelfRegistration)
 			r.Post("/ai", s.deps.Admin.SettingsAI)
 			r.Post("/ai/test", s.deps.Admin.SettingsAITest)
 			r.Get("/ai/models", s.deps.Admin.SettingsAIModels)
 			r.Post("/failover", s.deps.Admin.SettingsFailover)
 			r.Post("/alert", s.deps.Admin.SettingsAlert)
+			r.Post("/alert-channels", s.deps.Admin.SettingsAlertChannels)
 			r.Post("/banner", s.deps.Admin.SettingsBanner)
 			r.Post("/instances", s.deps.Admin.SlaveAdd)
 			r.Post("/instances/{id}/delete", s.deps.Admin.SlaveDelete)
@@ -824,6 +854,7 @@ func (s *Server) routes() {
 			r.Get("/", s.deps.Client.APIKeysPage)
 			r.Post("/", s.deps.Client.APIKeysCreate)
 			r.Post("/{id}/revoke", s.deps.Client.APIKeysRevoke)
+			r.Post("/{id}/allowlist", s.deps.Client.APIKeysAllowlist)
 		})
 		r.Route("/tunnels", func(r chi.Router) {
 			r.Get("/", s.deps.Client.ClientTunnelsList)
@@ -834,6 +865,7 @@ func (s *Server) routes() {
 		})
 		r.Get("/account", s.deps.Client.AccountPage)
 		r.With(mw.BlockImpersonatedWrites).Post("/account", s.deps.Client.AccountUpdate)
+		s.sessionRoutes(r)
 		r.Post("/account/portal-password", s.deps.Auth.PortalPasswordStart)
 		r.Post("/geo-block", s.deps.Client.GeoBlockUpdate)
 		if s.deps.OAuthIdentity != nil {

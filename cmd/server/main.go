@@ -120,6 +120,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(runHealthcheck())
 	}
+	// "server recover-admin" resets a locked-out administrator and exits.
+	if len(os.Args) > 1 && os.Args[1] == "recover-admin" {
+		os.Exit(runRecoverAdmin(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, stateDir))
+	}
 	doctor := flag.Bool("doctor", false, "run preflight diagnostics and exit")
 	flag.Parse()
 	if *doctor {
@@ -161,6 +165,8 @@ func startupMessage(err error) string {
 		return installstate.ErrPlaintextRemoteDB.Error()
 	case errors.Is(err, store.ErrTelemetryDrain):
 		return store.ErrTelemetryDrain.Error()
+	case errors.Is(err, store.ErrMigrationLocked):
+		return store.ErrMigrationLocked.Error()
 	default:
 		return "unexpected server failure"
 	}
@@ -189,6 +195,9 @@ func reconnectDatabase(ctx context.Context, wizard *handlers.Wizard) error {
 	if err := store.RunMigrations(ctx, wizard.DB(), wizard.Migrations, wizard.MigDir); err != nil {
 		if errors.Is(err, store.ErrTelemetryDrain) {
 			return store.ErrTelemetryDrain
+		}
+		if errors.Is(err, store.ErrMigrationLocked) {
+			return store.ErrMigrationLocked
 		}
 		return startupFailure("database migration failed, check schema and TRIGGER privileges (docs/INSTALL.md)")
 	}
@@ -353,6 +362,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	bindDBWhenReady(func(db *sql.DB) { routesSvc.DB = db })
 	// Authoritative auth-epoch source for the per-request session check.
 	bindDBWhenReady(func(db *sql.DB) { sessions.SetEpochSource(db) })
+	sessions.SetIdleSource(wizard.DB)
 	// A pre-upgrade replica still serving traffic ignores restricted-admin
 	// confinement and auth epochs; this side can only shout about it.
 	sessions.StartLegacyWatch(context.Background(), logger)
@@ -485,6 +495,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		Cfg:      alert.LoadConfig(),
 		RouteSvc: routesSvc,
 		Metrics:  mtr,
+		Decrypt:  state.Decrypt,
 	}
 	routesSvc.AutoFailoverEnabled = alertEval.Cfg.AutoFailoverEnabled
 	// DNS steering reconciler (leader-only ticker wired below): keeps A/AAAA
@@ -984,6 +995,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		API:             apiH,
 		APIDocs:         &handlers.APIDocsHandler{DB: wizard.DB, State: state},
 		Passkey:         passkeyH,
+		SessionList:     &handlers.SessionsHandlers{Sessions: sessions, Admin: adminH, Client: clientH, Logger: logger},
 		NodeJoin:        joinH,
 		NodePSK:         pskH,
 		WGBoot:          wgBootH,

@@ -284,6 +284,7 @@ var pageBreadcrumbs = map[string][]Crumb{
 	"api_keys":           {{Label: "System", URL: ""}, {Label: "Settings", URL: "/admin/settings"}, {Label: "API keys", URL: ""}},
 	"twofa":              {{Label: "System", URL: ""}, {Label: "Account", URL: "/admin/account"}, {Label: "Two-factor auth", URL: ""}},
 	"admin_account":      {{Label: "System", URL: ""}, {Label: "Account", URL: ""}},
+	"sessions":           {{Label: "System", URL: ""}, {Label: "Account", URL: "/admin/account"}, {Label: "Active sessions", URL: ""}},
 	"npm_import":         {{Label: "Tools", URL: ""}, {Label: "NPM import", URL: ""}},
 	"ai_chat":            {{Label: "AI", URL: ""}, {Label: "AI assistant", URL: ""}},
 	"worldmap":           {{Label: "Fleet", URL: ""}, {Label: "Traffic map", URL: ""}},
@@ -309,11 +310,15 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 			d.Brand = LoadBrandingFor(r.Context(), h.DB(), sess.ResellerID)
 		}
 	}
+	// An impersonating admin's browser must not set the customer's language.
+	if db := h.DB(); db != nil && sess != nil && sess.ImpersonatorUserID == 0 {
+		i18n.Remember(r, db, sess.UserID)
+	}
 	if msg := r.URL.Query().Get("flash"); msg != "" {
-		d.Flash = msg
+		d.Flash = i18n.Message(d.Lang, msg)
 	}
 	if msg := r.URL.Query().Get("err"); msg != "" {
-		d.Error = msg
+		d.Error = i18n.Message(d.Lang, msg)
 	}
 	prof := deployment.Default
 	if h.State != nil {
@@ -2884,8 +2889,8 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if invite {
 		password = randomInvitePassword()
-	} else if len(password) < 12 {
-		redirectWithFlash(w, r, "/admin/clients", "", "password must be at least 12 characters")
+	} else if msg := newPasswordError(i18n.LangFromRequest(r), password); msg != "" {
+		redirectWithFlash(w, r, "/admin/clients", "", msg)
 		return
 	}
 
@@ -2986,8 +2991,9 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 			terr = auth.ErrResetTokenInvalid
 		}
 		if terr == nil {
-			terr = h.Mailer.Send(ctx, email, "Set your Hostyt Proxy password", "password_reset", map[string]any{
-				"Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": h.invitationURL(r, token),
+			lang := i18n.Recipient(ctx, db, email, i18n.LangFromRequest(r))
+			terr = h.Mailer.Send(ctx, email, i18n.Message(lang, "Set your Hostyt Proxy password"), "password_reset", map[string]any{
+				"Lang": lang, "Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": h.invitationURL(r, token),
 				"ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			})
 		}
@@ -4001,11 +4007,13 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Optional password rotation on edit: hash + persist only when a value is
-	// typed (blank = keep current). Matches the >= 12 rule used on create.
+	// typed (blank = keep current).
 	newPass := strings.TrimSpace(r.FormValue("password"))
-	if newPass != "" && len(newPass) < 12 {
-		redirectWithFlash(w, r, "/admin/users", "", "new password must be >= 12 chars")
-		return
+	if newPass != "" {
+		if msg := newPasswordError(i18n.LangFromRequest(r), newPass); msg != "" {
+			redirectWithFlash(w, r, "/admin/users", "", msg)
+			return
+		}
 	}
 	var hash string
 	if newPass != "" {
@@ -4090,7 +4098,7 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	message := "User updated"
 	if newPass != "" {
 		middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
-		loginMethodNotice(ctx, h.Mailer, h.Logger, email, passwordResetNotice)
+		loginMethodNotice(ctx, h.Mailer, h.Logger, db, email, i18n.LangFromRequest(r), passwordResetNotice)
 		message += ". " + passwordResetNotice
 	}
 	redirectWithFlash(w, r, "/admin/users", message, "")
@@ -4120,8 +4128,12 @@ func (h *AdminHandlers) UsersCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "invalid role")
 		return
 	}
-	if fullName == "" || email == "" || len(password) < 12 {
-		redirectWithFlash(w, r, "/admin/users", "", "all fields required, password >= 12 chars")
+	if fullName == "" || email == "" {
+		redirectWithFlash(w, r, "/admin/users", "", "all fields required")
+		return
+	}
+	if msg := newPasswordError(i18n.LangFromRequest(r), password); msg != "" {
+		redirectWithFlash(w, r, "/admin/users", "", msg)
 		return
 	}
 
@@ -4444,14 +4456,7 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackLoginTx(tx, h.Logger)
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET trust_generation = trust_generation + 1, totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
-		                  sms_otp_enabled = 0, email_otp_enabled = 0
-		 WHERE id = ?`, id); err != nil {
-		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
-		return
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", id); err != nil {
+	if err := resetFactorsTx(ctx, tx, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return
 	}
@@ -4850,6 +4855,7 @@ type settingsData struct {
 	// (toggle is then locked-on in the UI).
 	Require2FA          bool
 	Require2FAEnvForced bool
+	IdleMinutes         string
 	// Branding fields for the Settings "Branding" tab. The tab's form still
 	// POSTs to the existing /admin/branding route (BrandingSave).
 	Branding Branding
@@ -4870,6 +4876,7 @@ type settingsData struct {
 	AlertManualCertDaysWarn int
 	AlertErrorRatePct       float64
 	AlertErrorRateWindowMin int
+	AlertChannels           alertChannelsView
 	// Banner tab fields.
 	SystemBannerText      string
 	SystemBannerType      string
@@ -4909,6 +4916,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 			"sms_otp_available",
 			"apidocs.public_enabled",
 			"security.require_admin_2fa",
+			auth.IdleSettingKey,
 			"analytics.rollup_retention_days",
 			"failover.auto_enabled",
 			"system.banner_text",
@@ -4937,6 +4945,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 		d.APIDocsPublic = kv["apidocs.public_enabled"] != "0"
 		d.Require2FAEnvForced = h.Enforce2FAEnv
 		d.Require2FA = d.Require2FAEnvForced || kv["security.require_admin_2fa"] == "1"
+		d.IdleMinutes = kv[auth.IdleSettingKey]
 		d.Turnstile = turnstileView{
 			Provider: kv["captcha.provider"],
 			Enabled:  kv["captcha.provider"] != "",
@@ -5027,6 +5036,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 			d.AlertErrorRatePct = alertCfg.ErrorRatePct
 		}
 		d.AlertErrorRateWindowMin = atoiOr(alertKV["alert.error_rate_window_minutes"], alertCfg.ErrorRateWindowMinutes)
+		d.AlertChannels = h.loadAlertChannelsView(ctx, r, db)
 		d.SystemBannerText = kv["system.banner_text"]
 		d.SystemBannerType = defaultStr(kv["system.banner_type"], "info")
 		d.SystemBannerLink = kv["system.banner_link"]
@@ -5590,12 +5600,16 @@ type apiKeyRow struct {
 	Revoked    bool
 	ViewAll    bool   // true when super_admin is viewing all keys
 	OwnerEmail string // populated only in ViewAll mode
+	Allowed    string // stored CIDR list; empty = any address
 }
+
+func (k apiKeyRow) Ranges() []string { return apiKeyRanges(k.Allowed) }
 
 type apiKeysData struct {
 	baseAdminData
 	Keys     []apiKeyRow
 	NewPlain string // shown ONCE after creation
+	ClientIP string // this browser as the panel sees it
 	ViewAll  bool   // true when super_admin requested all=1
 	// Pagination/sort/search.
 	Page         int
@@ -5627,6 +5641,7 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 		Sort:          lp.Sort,
 		Dir:           lp.Dir,
 		Q:             lp.Q,
+		ClientIP:      security.ClientIP(r),
 	}
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -5680,6 +5695,7 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 			        DATE_FORMAT(k.created_at,'%Y-%m-%d'),
 			        COALESCE(DATE_FORMAT(k.expires_at,'%Y-%m-%d'),''),
 			        k.revoked_at IS NOT NULL,
+			        k.allowed_cidrs,
 			        COALESCE(u.email,'')
 			 FROM ` + fromClause + ` WHERE ` + where + ` ORDER BY ` + orderCol + ` ` + dir + ` LIMIT ? OFFSET ?`
 	} else {
@@ -5689,7 +5705,8 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 			        k.use_count,
 			        DATE_FORMAT(k.created_at,'%Y-%m-%d'),
 			        COALESCE(DATE_FORMAT(k.expires_at,'%Y-%m-%d'),''),
-			        k.revoked_at IS NOT NULL
+			        k.revoked_at IS NOT NULL,
+			        k.allowed_cidrs
 			 FROM ` + fromClause + ` WHERE ` + where + ` ORDER BY ` + orderCol + ` ` + dir + ` LIMIT ? OFFSET ?`
 	}
 	queryArgs = append(args, lp.Size, lp.Offset())
@@ -5702,9 +5719,9 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 			k.ViewAll = viewAll
 			var scanErr error
 			if viewAll {
-				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.OwnerEmail)
+				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed, &k.OwnerEmail)
 			} else {
-				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked)
+				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed)
 			}
 			if scanErr == nil {
 				d.Keys = append(d.Keys, k)
@@ -5729,16 +5746,18 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "api_keys", d)
 }
 
+// Qualified: the all-users view joins users, where a bare id or created_at is
+// ambiguous and the list came back empty.
 func apiKeysSortCol(s string) string {
 	switch s {
 	case "name":
-		return "name"
+		return "k.name"
 	case "created_at":
-		return "created_at"
+		return "k.created_at"
 	case "last_used_at":
-		return "last_used_at"
+		return "k.last_used_at"
 	default:
-		return "id"
+		return "k.id"
 	}
 }
 
@@ -5747,11 +5766,12 @@ func apiKeysQueryJSON(q, sort, dir string) string {
 	return string(b)
 }
 
-// applyAPIKeyLimits stores a freshly created key's expiry and rate limit
+// applyAPIKeyLimits stores a freshly created key's expiry, rate limit and
+// address allowlist (normalized by auth.ParseAPIKeyAllowlist)
 // before its plaintext is shown. On failure the key is deleted, so a token
 // without the limits its owner chose is never handed out; should the delete
 // fail as well, nobody holds the secret.
-func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, rateLimitRPM int) error {
+func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, rateLimitRPM int, allowedCIDRs string) error {
 	var err error
 	if rateLimitRPM > 0 {
 		_, err = db.ExecContext(ctx, "UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
@@ -5762,6 +5782,9 @@ func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, r
 			q = "UPDATE api_keys SET expires_at = datetime('now', '+' || cast(? as text) || ' days') WHERE id = ?"
 		}
 		_, err = db.ExecContext(ctx, q, expiresDays, id)
+	}
+	if err == nil && allowedCIDRs != "" {
+		_, err = db.ExecContext(ctx, "UPDATE api_keys SET allowed_cidrs = ? WHERE id = ?", allowedCIDRs, id)
 	}
 	if err != nil {
 		_, _ = db.ExecContext(ctx, "DELETE FROM api_keys WHERE id = ?", id)
@@ -5812,6 +5835,11 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "rate_limit_rpm out of range")
 		return
 	}
+	allowed, _, errMsg := apiKeyAllowlistForm(r)
+	if errMsg != "" {
+		redirectWithFlash(w, r, "/admin/api-keys", "", errMsg)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
 	plain, id, prefix, err := sess.CreateAPIKey(ctx, db, name, scopes)
@@ -5820,7 +5848,7 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
 		return
 	}
-	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, rateLimitRPM); err != nil {
+	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, rateLimitRPM, allowed); err != nil {
 		h.Logger.Error("api key limits", "err", err)
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
 		return
@@ -5828,10 +5856,10 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.create", Entity: "api_key",
 		EntityID: fmt.Sprintf("%d", id),
-		Meta:     map[string]any{"name": name, "prefix": prefix},
+		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_cidrs": apiKeyRanges(allowed)},
 	})
 	// Render inline. Never put the plain key in a URL.
-	d := apiKeysData{baseAdminData: h.base(r, "API keys"), NewPlain: plain}
+	d := apiKeysData{baseAdminData: h.base(r, "API keys"), NewPlain: plain, ClientIP: security.ClientIP(r)}
 	rows, _ := db.QueryContext(ctx,
 		`SELECT id, name, key_prefix, scopes,
 		        COALESCE(DATE_FORMAT(last_used_at,'%Y-%m-%d %H:%i'),''),
@@ -5839,13 +5867,14 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		        use_count,
 		        DATE_FORMAT(created_at,'%Y-%m-%d'),
 		        COALESCE(DATE_FORMAT(expires_at,'%Y-%m-%d'),''),
-		        revoked_at IS NOT NULL
+		        revoked_at IS NOT NULL,
+		        allowed_cidrs
 		 FROM api_keys WHERE user_id = ? ORDER BY id DESC`, sess.UserID)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k apiKeyRow
-			if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked); err == nil {
+			if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed); err == nil {
 				d.Keys = append(d.Keys, k)
 			}
 		}

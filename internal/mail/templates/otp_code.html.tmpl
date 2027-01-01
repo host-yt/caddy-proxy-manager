@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{if eq (print .Lang) "pl"}}pl{{else}}en{{end}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="supported-color-schemes" content="light dark">
-<title>{{.AppName}} verification code</title>
+<title>{{printf (T .Lang "mail.otp.title") .AppName}}</title>
 <style>
   :root { color-scheme: light dark; supported-color-schemes: light dark; }
   body { margin:0; padding:0; background:#f5f5f7; }
@@ -51,18 +51,18 @@
           </td></tr>
           <tr><td class="body">
             <h1>{{.Purpose}}</h1>
-            <p>{{if .Name}}Hi {{.Name}},{{else}}Hi,{{end}}</p>
-            <p>{{.Intro}} Enter the code below to continue. It expires in <strong>{{.ExpiresMin}} minutes</strong>.</p>
+            <p>{{if .Name}}{{printf (T .Lang "mail.greeting") .Name}}{{else}}{{T .Lang "mail.greeting_anon"}}{{end}}</p>
+            <p>{{.Intro}} {{printf (T .Lang "mail.otp.enter") .ExpiresMin}}</p>
 
             <div class="code-box">{{.Code}}</div>
 
-            <p class="meta">If you didn't request this, you can ignore this email - your account is safe.</p>
+            <p class="meta">{{T .Lang "mail.otp.ignore"}}</p>
 
             <div class="divider"></div>
-            <p class="meta">Request from <strong>{{.IP}}</strong> · {{.UserAgent}}</p>
+            <p class="meta">{{T .Lang "mail.otp.from"}} <strong>{{.IP}}</strong> · {{.UserAgent}}</p>
           </td></tr>
           <tr><td class="footer">
-            Sent by {{.AppName}}{{if .PanelURL}} · <a href="{{.PanelURL}}">{{.PanelURL}}</a>{{end}}
+            {{T .Lang "mail.otp.sent_by"}} {{.AppName}}{{if .PanelURL}} · <a href="{{.PanelURL}}">{{.PanelURL}}</a>{{end}}
           </td></tr>
         </table>
       </td></tr>

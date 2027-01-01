@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -179,6 +180,35 @@ func ClearAll(ctx context.Context, db *sql.DB, r *http.Request, e Entry) (int64,
 		return 0, err
 	}
 	return n, tx.Commit()
+}
+
+// WriteTx inserts a system-side audit row inside the caller's transaction and
+// returns the error, for changes that must not happen without a record. It does
+// not forward to the SIEM: the transaction may still roll back.
+func WriteTx(ctx context.Context, tx *sql.Tx, e Entry) error {
+	var metaJSON sql.NullString
+	if len(e.Meta) > 0 {
+		b, err := json.Marshal(e.Meta)
+		if err != nil {
+			return fmt.Errorf("audit meta: %w", err)
+		}
+		metaJSON = sql.NullString{String: string(b), Valid: true}
+	}
+	var userID sql.NullInt64
+	if e.UserID != nil {
+		userID = sql.NullInt64{Int64: *e.UserID, Valid: true}
+	}
+	if e.ActorType == "" {
+		e.ActorType = ActorSystem
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO audit_log (user_id, actor_type, action, entity, entity_id, meta)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		userID, e.ActorType, e.Action, e.Entity, nullableStr(e.EntityID), metaJSON,
+	); err != nil {
+		return fmt.Errorf("audit insert: %w", err)
+	}
+	return nil
 }
 
 func nullableStr(s string) sql.NullString {

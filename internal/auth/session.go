@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 )
 
 // Session is the server-side record keyed by a random session ID.
@@ -53,6 +55,21 @@ type Session struct {
 	ExpiresAt          time.Time `json:"expires_at"`
 	ImpersonatorUserID int64     `json:"impersonator_user_id,omitempty"`
 	ImpersonatorEmail  string    `json:"impersonator_email,omitempty"`
+	// Where the session was created; empty on sessions from older versions.
+	IP        string `json:"ip,omitempty"`
+	UserAgent string `json:"ua,omitempty"` // untrusted
+}
+
+// impersonationTTL bounds how long an admin can act as a client before
+// signing in again.
+const impersonationTTL = time.Hour
+
+// capImpersonation applies the limit to records minted with the full session
+// lifetime, by an older version or by an older replica during an upgrade.
+func (s *Session) capImpersonation() {
+	if end := s.CreatedAt.Add(impersonationTTL); s.IsImpersonating() && s.ExpiresAt.After(end) {
+		s.ExpiresAt = end
+	}
 }
 
 // IsImpersonating reports whether the session is an admin acting as a client.
@@ -62,6 +79,7 @@ func (s *Session) IsImpersonating() bool { return s != nil && s.ImpersonatorUser
 // inject failures without a live server.
 type sessionRedis interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
+	MGet(ctx context.Context, keys ...string) *redis.SliceCmd
 	Set(ctx context.Context, key string, value any, expiration time.Duration) *redis.StatusCmd
 	Del(ctx context.Context, keys ...string) *redis.IntCmd
 	Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
@@ -91,6 +109,17 @@ type Manager struct {
 	// fleet holds this replica's generation heartbeat state; nil until
 	// StartGenerationHeartbeat runs.
 	fleet atomic.Pointer[fleetBeacon]
+	// idleDB is the source of the idle timeout; nil turns it off.
+	idleDB    func() *sql.DB
+	idleCache atomic.Pointer[idleSetting]
+}
+
+// ttlOf is the absolute lifetime of s.
+func (m *Manager) ttlOf(s *Session) time.Duration {
+	if s.IsImpersonating() {
+		return min(m.ttl, impersonationTTL)
+	}
+	return m.ttl
 }
 
 func NewSessionManager(rdb *redis.Client, cookieName string, secure bool, sameSite string, ttl time.Duration) *Manager {
@@ -243,10 +272,15 @@ func (m *Manager) Create(ctx context.Context, w http.ResponseWriter, r *http.Req
 		Ver:                sessionSchemaVer,
 		CSRFToken:          csrf,
 		CreatedAt:          now,
-		ExpiresAt:          now.Add(m.ttl),
 		ImpersonatorUserID: ns.ImpersonatorUserID,
 		ImpersonatorEmail:  ns.ImpersonatorEmail,
+		IP:                 security.ClientIP(r),
 	}
+	if r != nil {
+		s.UserAgent = ClipUserAgent(r.UserAgent())
+	}
+	ttl := m.ttlOf(s)
+	s.ExpiresAt = now.Add(ttl)
 	s.Binding, err = SessionBinding(ctx, m.db, ns.UserID, ns.Epoch, ns.Email)
 	if err != nil {
 		return nil, err
@@ -261,7 +295,7 @@ func (m *Manager) Create(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	if err := m.rdb.Set(ctx, sessionKeyPrefix+id, b, m.ttl).Err(); err != nil {
+	if err := m.rdb.Set(ctx, sessionKeyPrefix+id, b, ttl).Err(); err != nil {
 		return nil, fmt.Errorf("redis set: %w", err)
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -314,12 +348,24 @@ func (m *Manager) Load(ctx context.Context, r *http.Request) (*Session, error) {
 		m.rdb.Del(ctx, sessionKeyPrefix+c.Value)
 		return nil, nil
 	}
+	if s.capImpersonation(); s.IsImpersonating() && time.Now().After(s.ExpiresAt) {
+		m.rdb.Del(ctx, sessionKeyPrefix+c.Value)
+		return nil, nil
+	}
 	// Durable revocation: a stale session dies here even when the Redis purge
 	// that should have deleted it failed. An indeterminate read (DB blip) denies
 	// the request but keeps the session, so an outage cannot log everyone out.
 	ok, eerr := m.epochValid(ctx, &s)
 	if eerr != nil {
 		return nil, fmt.Errorf("epoch check: %w", eerr)
+	}
+	if !ok {
+		m.rdb.Del(ctx, sessionKeyPrefix+c.Value)
+		return nil, nil
+	}
+	ok, err = m.checkActivity(ctx, r, c.Value, &s)
+	if err != nil {
+		return nil, fmt.Errorf("idle check: %w", err)
 	}
 	if !ok {
 		m.rdb.Del(ctx, sessionKeyPrefix+c.Value)
@@ -389,12 +435,12 @@ func (m *Manager) destroyForUserIn(ctx context.Context, prefix string, userID in
 				continue // expired between SCAN and GET: already gone
 			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("read %s: %w", k, err))
+				errs = append(errs, fmt.Errorf("read session: %w", err))
 				continue
 			}
 			var owner sessionOwner
 			if uerr := json.Unmarshal(b, &owner); uerr != nil {
-				errs = append(errs, fmt.Errorf("decode %s: %w", k, uerr))
+				errs = append(errs, fmt.Errorf("decode session: %w", uerr))
 				continue
 			}
 			if !owner.owns(userID) {
@@ -402,7 +448,7 @@ func (m *Manager) destroyForUserIn(ctx context.Context, prefix string, userID in
 			}
 			n, derr := m.rdb.Del(ctx, k).Result()
 			if derr != nil {
-				errs = append(errs, fmt.Errorf("delete %s: %w", k, derr))
+				errs = append(errs, fmt.Errorf("delete session: %w", derr))
 				continue
 			}
 			killed += int(n)

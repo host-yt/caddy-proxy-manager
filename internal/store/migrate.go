@@ -155,6 +155,7 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 
 	p, err := goose.NewProvider(dialect, db, migFS,
 		goose.WithAllowOutofOrder(true),
+		goose.WithGoMigrations(goMigrations()...),
 	)
 	if err != nil {
 		return fmt.Errorf("goose provider: %w", err)
@@ -187,12 +188,8 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 			return fmt.Errorf("migrate lock conn: %w", err)
 		}
 		defer conn.Close()
-		var got sql.NullInt64
-		if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK('hpg_goose_migrate', 60)").Scan(&got); err != nil {
-			return fmt.Errorf("acquire migrate lock: %w", err)
-		}
-		if !got.Valid || got.Int64 != 1 {
-			return fmt.Errorf("migrate lock timeout: another instance is migrating")
+		if err := lockMigrations(ctx, conn, 60); err != nil {
+			return err
 		}
 		defer func() { _, _ = conn.ExecContext(context.Background(), "DO RELEASE_LOCK('hpg_goose_migrate')") }()
 		// MySQL DDL commits implicitly. A missing grant must fail before
@@ -219,6 +216,25 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 		return fmt.Errorf("goose up: %w", err)
 	}
 	return ensureTelemetryTriggers(ctx, db, nodeHistory)
+}
+
+// ErrMigrationLocked: another replica holds the migration lock. It carries no
+// database error, so startup can print it.
+var ErrMigrationLocked = errors.New("another panel instance is running the database migrations, wait until it finishes and start this one again")
+
+func lockMigrations(ctx context.Context, conn *sql.Conn, seconds int) error {
+	var got sql.NullInt64
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK('hpg_goose_migrate', ?)", seconds).Scan(&got); err != nil {
+		return fmt.Errorf("acquire migrate lock: %w", err)
+	}
+	// 0 is a timeout, NULL an error such as a killed connection.
+	if !got.Valid {
+		return errors.New("acquire migrate lock: failed")
+	}
+	if got.Int64 != 1 {
+		return ErrMigrationLocked
+	}
+	return nil
 }
 
 // ErrTelemetryDrain lets startup preserve the operator action without logging database errors.

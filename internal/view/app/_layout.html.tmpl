@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <link rel="stylesheet" href="/static/css/enhance.css">
-<script nonce="{{.Data.CSPNonce}}">(function(){var t=localStorage.getItem('theme');if(!t)t='dark';if(t==='dark')document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');})();</script>
+<script nonce="{{.Data.CSPNonce}}">{{themeScript}}</script>
 <!-- Palette theme bootstrap: client-side pick applies before paint, even before the ui_theme cookie round-trips. Allowlist-guarded so a tampered key cannot inject an arbitrary slug. -->
 <script nonce="{{.Data.CSPNonce}}">(function(){try{var ok={default:1,midnight:1,ocean:1,forest:1,violet:1,sunset:1,nord:1,mono:1};var p=localStorage.getItem('ui_theme');if(p&&ok[p]&&p!==document.documentElement.dataset.theme)document.documentElement.dataset.theme=p;}catch(e){}})();</script>
 {{if .Data.Brand.FaviconURL}}<link rel="icon" href="{{.Data.Brand.FaviconURL}}">{{end}}
@@ -49,7 +49,7 @@
 <div class="hpg-frame">
   {{if .Data.ImpersonatorEmail}}
   <div class="hpg-impersonation">
-    <span>{{T $lang "shell.viewing_as"}} <strong>{{.Data.Email}}</strong>. {{T $lang "shell.impersonated"}} {{.Data.ImpersonatorEmail}}</span>
+    <span>{{T $lang "shell.viewing_as"}} <strong>{{.Data.Email}}</strong>. {{T $lang "shell.impersonated"}} {{.Data.ImpersonatorEmail}}.{{if not .Data.ImpersonationEnds.IsZero}} {{T $lang "sessions.impersonation_ends"}} {{localTime .Data.ImpersonationEnds "15:04 MST"}}.{{end}}</span>
     <form method="POST" action="/auth/end-impersonation">
       <input type="hidden" name="csrf_token" value="{{.Data.CSRF}}">
       <button class="font-medium underline cursor-pointer">{{T $lang "shell.back_to_admin"}}</button>
@@ -73,6 +73,8 @@
         <div class="r-menu-sep"></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.accent"}}</div>
         <div class="hpg-swatches"><button type="button" data-palette="default" data-sw="default" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.blue"}}" aria-label="{{T $.Data.Lang "ux.layout.blue"}}"></button><button type="button" data-palette="midnight" data-sw="midnight" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.midnight"}}" aria-label="{{T $.Data.Lang "ux.layout.midnight"}}"></button><button type="button" data-palette="ocean" data-sw="ocean" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.ocean"}}" aria-label="{{T $.Data.Lang "ux.layout.ocean"}}"></button><button type="button" data-palette="forest" data-sw="forest" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.forest"}}" aria-label="{{T $.Data.Lang "ux.layout.forest"}}"></button><button type="button" data-palette="violet" data-sw="violet" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.violet"}}" aria-label="{{T $.Data.Lang "ux.layout.violet"}}"></button><button type="button" data-palette="sunset" data-sw="sunset" class="hpg-swatch" title="{{T $.Data.Lang "ux.layout.sunset"}}" aria-label="{{T $.Data.Lang "ux.layout.sunset"}}"></button><button type="button" data-palette="nord" data-sw="nord" class="hpg-swatch" title="Nord" aria-label="Nord"></button><button type="button" data-palette="mono" data-sw="mono" class="hpg-swatch" title="Mono" aria-label="Mono"></button></div>
+        <div class="r-menu-label">{{T .Data.Lang "shell.appearance"}}</div>
+        <div class="flex px-2 pb-1.5"><div class="r-segment" role="group" aria-label="{{T .Data.Lang "shell.appearance"}}"><button type="button" class="r-segment-item" data-theme-set="system" aria-pressed="false">{{T .Data.Lang "shell.theme_system"}}</button><button type="button" class="r-segment-item" data-theme-set="light" aria-pressed="false">{{T .Data.Lang "shell.theme_light"}}</button><button type="button" class="r-segment-item" data-theme-set="dark" aria-pressed="false">{{T .Data.Lang "shell.theme_dark"}}</button></div></div>
         <div class="r-menu-label">{{T .Data.Lang "shell.language"}}</div>
         <div class="flex gap-1.5 px-2 pb-1.5"><a href="/lang/en" class="r-chip{{if ne .Data.Lang "pl"}} is-active{{end}}" lang="en">English</a><a href="/lang/pl" class="r-chip{{if eq .Data.Lang "pl"}} is-active{{end}}" lang="pl">Polski</a></div>
         <div class="r-menu-sep"></div>
@@ -98,6 +100,7 @@
     {{if eq .Page "route_new"}}{{template "route_new" .Data}}{{end}}
     {{if eq .Page "route_edit"}}{{template "route_edit" .Data}}{{end}}
     {{if eq .Page "twofa"}}{{template "twofa" .Data}}{{end}}
+    {{if eq .Page "sessions"}}{{template "sessions" .Data}}{{end}}
     {{if eq .Page "api_keys"}}{{template "api_keys" .Data}}{{end}}
     {{if eq .Page "tunnels"}}{{template "client_tunnels" .Data}}{{end}}
     {{if eq .Page "account"}}{{template "account" .Data}}{{end}}
@@ -210,16 +213,6 @@ window.hpgPrompt = function(msg, defaultValue){
 };
 </script>
 <script nonce="{{.Data.CSPNonce}}">
-function toggleTheme(){
-  var dark = document.documentElement.classList.toggle('dark');
-  localStorage.setItem('theme', dark ? 'dark' : 'light');
-}
-
-document.addEventListener('DOMContentLoaded', function(){
-  document.querySelectorAll('[data-theme-toggle]').forEach(function(el){
-    el.addEventListener('click', toggleTheme);
-  });
-});
 
 // Confirm gates are delegated so rows inserted later (htmx, live lists) are
 // covered too. Capture phase + stopImmediatePropagation: nothing else, htmx

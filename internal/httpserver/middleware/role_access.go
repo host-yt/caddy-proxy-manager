@@ -36,6 +36,7 @@ var SupportReadPaths = []string{
 	"/admin/passkeys",
 	"/admin/passkeys/",
 	"/admin/oauth-identities",
+	"/admin/sessions",
 }
 
 // SupportWritePaths is what role=support may also write to.
@@ -49,6 +50,7 @@ var SupportWritePaths = []string{
 	"/admin/2fa/*",
 	"/admin/passkeys/*",
 	"/admin/oauth-identities/*",
+	"/admin/sessions/*",
 }
 
 // ConfinedAdminPaths is what a reseller or client-scoped admin may reach.
@@ -59,6 +61,8 @@ var ConfinedAdminPaths = []string{
 	"/admin/account",      // own account
 	"/admin/passkeys*",    // own passkeys
 	"/admin/oauth-identities*",
+	"/admin/sessions", // own sessions
+	"/admin/sessions/*",
 	"/admin/map",      // scoped by ScopeFilter to owned clients
 	"/admin/worldmap", // scoped
 	"/admin/ai/chat*", // scoped (tools filter to owned clients)

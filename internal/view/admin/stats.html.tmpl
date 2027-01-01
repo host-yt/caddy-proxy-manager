@@ -656,7 +656,14 @@
     ds[1].borderColor = tok('--chart-1');
     ds[1].backgroundColor = tok('--chart-1',0.15);
     ds[2].backgroundColor = tok('--chart-1');
-    charts.forEach(function(c){ c.update(); });
+    charts.forEach(function(c){
+      // Chart.js copies the defaults at creation; update() alone keeps them.
+      Object.keys(c.options.scales || {}).forEach(function(a){
+        c.options.scales[a].ticks.color = Chart.defaults.color;
+        c.options.scales[a].grid.color = Chart.defaults.borderColor;
+      });
+      c.update();
+    });
   }
   new MutationObserver(recolor).observe(document.documentElement, {attributes:true, attributeFilter:['class','data-theme']});
 

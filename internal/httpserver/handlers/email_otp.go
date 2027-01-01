@@ -49,9 +49,10 @@ func sendOTPEmail(ctx context.Context, m *mail.Mailer, db *sql.DB, r *http.Reque
 	if r != nil {
 		ip = security.ClientIP(r)
 	}
-	lang := i18n.LangFromRequest(r)
+	lang := i18n.Recipient(ctx, db, toEmail, i18n.LangFromRequest(r))
 	subject := fmt.Sprintf(i18n.T(lang, "otp.subject"), appName, code)
 	return m.Send(ctx, toEmail, subject, "otp_code", map[string]any{
+		"Lang":       lang,
 		"AppName":    appName,
 		"LogoURL":    logoURL,
 		"PanelURL":   panelURL,

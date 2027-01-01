@@ -29,6 +29,26 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- **New panel passwords** are checked against a bundled offline list of common
+  passwords, in addition to the minimum of 12 characters. This covers the
+  installer, signup, reset, access portal password, staff, client and
+  reseller forms, `recover-admin` and the API, which returns 400. Existing passwords keep
+  working.
+- **Self-registration** requires CAPTCHA when it is enabled. The limit of one
+  attempt per minute and IP is now shared by all panel replicas through Redis,
+  covers an IPv6 /64, and returns 429. Registration returns 503 while Redis is
+  unreachable.
+- A **GDPR erasure** no longer keeps the original email in its audit entry or
+  in the deletion log. In earlier audit entries it masks that address, older
+  addresses of the account and linked sign-in addresses, and removes the IP
+  from the account's own rows and from refused sign-ins with those addresses.
+  Audit details of the account's API keys are removed. It also removes access
+  group memberships, saved filters and cached API responses. Migration 00210
+  does the same to the audit log for users erased earlier and clears the
+  addresses in the deletion log. This cannot be undone. Rows that may belong to
+  another account are left unchanged, including refused sign-ins outside the
+  time in which the log shows the user with that address.
+
 - The SMS number can no longer be changed while SMS 2FA is on: turn it off
   first, which asks for your password. Impersonating admins cannot save the
   client account page.
@@ -237,8 +257,22 @@ startup and check SQLite integrations for 64-bit service IDs.
 - The API reference loads Scalar 1.89.0 with an integrity check. CI and
   release scans use a pinned image digest.
 
+### Changed
+
+- Users who never picked a theme no longer get dark by default: the panels
+  follow the system setting. A theme picked earlier is kept.
+
 ### Fixed
 
+- The AI assistant's system summary counted backup storage as 0 bytes.
+- **Admin -> API keys -> View all** no longer comes back empty: on SQLite always,
+  on MySQL/MariaDB when sorted by creation date.
+- The API reference (`openapi.json`) matches the served routes: service delete
+  is listed at `DELETE /api/v1/services/{id}` (and no longer claims a 409 for
+  active routes, which are deleted with the service), route listing at
+  `/api/v1/routes`, and the node PSK rekey endpoints and the form variant of
+  the WireGuard bootstrap download are documented. A test now fails on drift,
+  and CI runs the SQLite end-to-end scenario.
 - Admins who are not super admins no longer see forms and buttons the panel
   refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
   settings, global access groups, test alert, impersonate, deployment mode); they can now name
@@ -442,6 +476,30 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- **IP allowlist for API keys** (admin and client): limit a key to chosen
+  IPv4/IPv6 addresses or CIDR ranges when creating it or later. Calls from
+  other addresses get the same `401 invalid token` as a bad key and are
+  audited as `api_key.ip_denied`. Existing keys keep working from any address.
+- **Recover a locked-out administrator** from the server with
+  `/app/server recover-admin`. It sets a new password, removes second factors,
+  passkeys and linked sign-ins, marks the e-mail as unverified for SSO, ends
+  sessions and revokes API keys. No SMTP or
+  manual SQL needed, see
+  [Troubleshooting](docs/TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
+- **Account -> Active sessions** in the admin panel and client portal lists
+  where you are signed in, including access portal sessions, and ends one
+  session or all others. API keys and the current session keep working.
+- **Settings -> Security -> Idle timeout** signs users out of the panel after
+  5 to 1440 minutes without activity. Off by default; super admins only.
+- The impersonation banner shows when the impersonation ends.
+- Polish versions of the confirmation and error messages that clients and
+  resellers see in the panel and on the sign-in pages.
+- Password, verification, code and notification e-mails in English or Polish,
+  in the recipient's language. Migration 212 adds `users.lang`, filled from the
+  panel language at the next visit.
+- The admin and client panels follow the system light/dark setting, also when
+  it changes while the page is open. The account menu has a System / Light /
+  Dark choice.
 - The route API exposes load-balancing and health-check settings. Admin keys
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
@@ -453,6 +511,14 @@ startup and check SQLite integrations for 64-bit service IDs.
   release's edge image, which adds `caddy-storage-redis`. Every opted-in node
   can read every private key in the store. See
   `docs/MULTI_NODE.md#shared-certificate-storage`.
+- **Settings -> Alerts** sets where alerts go: e-mail, SMS number and Telegram
+  chat and bot. Saved values override `ALERT_ADMIN_EMAIL`, `ALERT_ADMIN_PHONE`,
+  `ALERT_TELEGRAM_CHAT_ID` and `ALERT_TELEGRAM_BOT_TOKEN` without a restart.
+  Only a super admin can see or change them.
+- The test alert waits for the result and shows it for every channel.
+- New `backup_failed` alert: one critical alert for each failed backup or
+  verification, including runs interrupted by a restart. While every channel
+  fails, it is sent again after the cooldown for up to 24 hours.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped
   by domain, lists filter while you type, dropdowns are searchable, countries
   show flags, and the tables fit phone screens better.
@@ -508,6 +574,16 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 #### Before starting the upgraded panel
 
+- **Back up the database first.** Migration 00210 masks the audit rows of users
+  erased earlier (GDPR), and that cannot be undone.
+- **Stop every panel replica of the old version before starting the new one.**
+  An old replica can still write the original address of an erased user. Start
+  one new replica and let it finish before the others. Migration 00210 reads the
+  whole audit log, so the first start can take longer. A replica that waits more
+  than a minute stops with "another panel instance is running the database
+  migrations"; start it again afterwards.
+- **Scripts that create clients or resellers through the API** must not send a
+  common password such as `password1234`. The API now refuses it with 400.
 - **Review `.env` before using the new compose files.** Values that were
   ignored so far take effect, for example `REQUIRE_ADMIN_2FA=1`,
   `CADDY_ACME_STAGING=true` or `ENABLE_AUTO_FAILOVER=1`. Compare with
@@ -547,6 +623,9 @@ startup and check SQLite integrations for 64-bit service IDs.
   with a single `https` value for HTTPS requests. Production enforces
   `SESSION_COOKIE_SECURE` and `SESSION_COOKIE_SECURE_STRICT`. Use
   `APP_ENV=development` for local HTTP testing.
+- **Impersonation now ends after one hour**, also for impersonations already
+  running during the upgrade. The admin then has to sign in again. Until now
+  it lasted as long as a normal session (12 hours).
 - Match provider registrations to the exact public callback URLs. GitHub
   and Google use `APP_URL` plus `/auth/github/callback` or
   `/auth/google/callback`. Recreate the app after environment changes.

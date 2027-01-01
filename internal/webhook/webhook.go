@@ -79,15 +79,30 @@ func New(db func() *sql.DB, state *installstate.Manager, logger *slog.Logger) *S
 // matches. Non-blocking: returns immediately after the DB insert; the
 // background dispatcher does the actual HTTP call.
 func (s *Service) Emit(ctx context.Context, eventType string, payload map[string]any) {
+	_, _ = s.Queue(ctx, eventType, payload)
+}
+
+// ErrNoDatabase: the panel has no database yet, so nothing can be queued.
+var ErrNoDatabase = errors.New("webhook: database not connected")
+
+// Queue is Emit for callers that report the outcome: it returns how many
+// deliveries were queued and the first error. Errors are already logged.
+func (s *Service) Queue(ctx context.Context, eventType string, payload map[string]any) (queued int, firstErr error) {
 	db := s.DB()
 	if db == nil {
-		return
+		return 0, ErrNoDatabase
+	}
+	lost := func(err error) {
+		s.lost(eventType, err)
+		if firstErr == nil {
+			firstErr = err
+		}
 	}
 	rows, err := db.QueryContext(ctx,
 		"SELECT id, events FROM webhook_endpoints WHERE is_enabled = 1")
 	if err != nil {
-		s.lost(eventType, err)
-		return
+		lost(err)
+		return 0, firstErr
 	}
 	type ep struct {
 		id     int64
@@ -97,13 +112,13 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 	for rows.Next() {
 		var e ep
 		if err := rows.Scan(&e.id, &e.events); err != nil {
-			s.lost(eventType, err)
+			lost(err)
 			continue
 		}
 		eps = append(eps, e)
 	}
 	if err := rows.Err(); err != nil {
-		s.lost(eventType, err)
+		lost(err)
 	}
 	rows.Close()
 	body, err := json.Marshal(map[string]any{
@@ -112,7 +127,7 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 		"data":      payload,
 	})
 	if err != nil {
-		return
+		return 0, err
 	}
 	for _, e := range eps {
 		if !eventMatches(eventType, e.events) {
@@ -122,9 +137,12 @@ func (s *Service) Emit(ctx context.Context, eventType string, payload map[string
 			`INSERT INTO webhook_deliveries (endpoint_id, event_type, payload, status, next_retry_at)
 			 VALUES (?, ?, ?, 'pending', NOW())`,
 			e.id, eventType, string(body)); err != nil {
-			s.lost(eventType, err)
+			lost(err)
+			continue
 		}
+		queued++
 	}
+	return queued, firstErr
 }
 
 // lost logs an event that never reached the delivery queue, so it is not

@@ -21,6 +21,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/obs"
 )
 
@@ -159,7 +160,7 @@ func (h *PasskeyHandlers) RegisterFinish(w http.ResponseWriter, r *http.Request)
 		Meta:     map[string]any{"name": name},
 	})
 	middleware.InvalidateAdmin2FACache(ctx, h.RDB, uid)
-	loginMethodNotice(ctx, h.Auth.Mailer, h.Logger, sess.Email, "A new passkey was added to your account.")
+	loginMethodNotice(ctx, h.Auth.Mailer, h.Logger, h.Auth.DB(), sess.Email, i18n.LangFromRequest(r), "A new passkey was added to your account.")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

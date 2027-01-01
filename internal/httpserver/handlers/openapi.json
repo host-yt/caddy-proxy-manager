@@ -81,6 +81,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Per-node agent token, `Authorization: Bearer` header only."
+      },
+      "nodePSKToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Rekey token issued for one node when an operator stages a new mesh PSK (30 min TTL), `Authorization: Bearer` header only."
       }
     },
     "schemas": {
@@ -362,7 +367,7 @@
         "tags": ["Customer Tunnels"],
         "summary": "Download WireGuard .conf",
         "operationId": "wgBootstrapConf",
-        "description": "Returns a ready-to-use WireGuard config file. The first successful download consumes the token. If a primary or HA endpoint is invalid, the panel returns 500. Correct the endpoint and retry before the token expires. Also accepts `POST` with a form field `token` (the panel's download button).",
+        "description": "Returns a ready-to-use WireGuard config file. The first successful download consumes the token. If a primary or HA endpoint is invalid, the panel returns 500. Correct the endpoint and retry before the token expires.",
         "security": [{ "wgBootstrapToken": [] }],
         "responses": {
           "200": {
@@ -374,6 +379,23 @@
               }
             }
           },
+          "403": { "description": "Token invalid, expired, or already consumed", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "429": { "description": "Rate limit exceeded", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "500": { "description": "Internal error", "content": { "text/plain": { "schema": { "type": "string" } } } }
+        }
+      },
+      "post": {
+        "tags": ["Customer Tunnels"],
+        "summary": "Download WireGuard .conf (form)",
+        "operationId": "wgBootstrapConfForm",
+        "description": "Same as the GET, with the token in a form field instead of the header (the panel's download button).",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["token"], "properties": { "token": { "type": "string" } } } } }
+        },
+        "responses": {
+          "200": { "description": "WireGuard configuration file", "content": { "text/plain": { "schema": { "type": "string" } } } },
           "403": { "description": "Token invalid, expired, or already consumed", "content": { "text/plain": { "schema": { "type": "string" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "text/plain": { "schema": { "type": "string" } } } },
           "500": { "description": "Internal error", "content": { "text/plain": { "schema": { "type": "string" } } } }
@@ -714,6 +736,25 @@
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "description": "Database error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
+      },
+      "delete": {
+        "tags": ["Services"],
+        "summary": "Delete a service",
+        "operationId": "serviceDelete",
+        "description": "Admin-only. Deletes the service together with all of its routes and streams and removes them from the nodes. Active routes do not block the deletion.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
+        ],
+        "responses": {
+          "200": { "description": "Deleted", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer" }, "deleted": { "type": "boolean" } } } } } },
+          "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Admin role required, or service outside the key's scope", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "description": "Delete failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Route service not ready", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
       }
     },
     "/api/v1/services/{id}/ports": {
@@ -786,7 +827,7 @@
         }
       }
     },
-    "/api/v1/routes/": {
+    "/api/v1/routes": {
       "get": {
         "tags": ["Routes"],
         "summary": "List routes",
@@ -820,9 +861,7 @@
           "403": { "description": "Forbidden", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limit exceeded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
-      }
-    },
-    "/api/v1/routes": {
+      },
       "post": {
         "tags": ["Routes"],
         "summary": "Create a route",
@@ -1307,25 +1346,6 @@
         }
       }
     },
-    "/api/v1/services/{id}/delete": {
-      "delete": {
-        "tags": ["Services"],
-        "summary": "Delete a service",
-        "operationId": "serviceDelete",
-        "description": "Admin-only. Deletes the service. Fails with 409 if the service has active routes.",
-        "security": [{ "bearerAuth": [] }],
-        "parameters": [
-          { "in": "path", "name": "id", "required": true, "schema": { "type": "integer", "format": "int64" } }
-        ],
-        "responses": {
-          "200": { "description": "Deleted", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer" }, "deleted": { "type": "boolean" } } } } } },
-          "401": { "description": "Auth required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "Service has active routes", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
-        }
-      }
-    },
     "/api/v1/node-pools": {
       "get": {
         "tags": ["Node Pools"],
@@ -1601,7 +1621,7 @@
                 "properties": {
                   "email": { "type": "string", "format": "email" },
                   "name": { "type": "string", "example": "Acme Corp" },
-                  "password": { "type": "string", "minLength": 12, "description": "Initial login password - at least 12 chars." },
+                  "password": { "type": "string", "minLength": 12, "description": "Initial login password - at least 12 chars, not a common password." },
                   "external_ref": { "type": "string", "example": "fossbilling-99" }
                 }
               }
@@ -1681,6 +1701,36 @@
           "403": { "description": "Admin role required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "409": { "description": "A dependent record prevents deletion", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/node/psk": {
+      "get": {
+        "tags": ["Node Agent"],
+        "summary": "Fetch the staged mesh PSK",
+        "operationId": "nodePskFetch",
+        "description": "Called by the rekey script on an already joined node. Returns the staged preshared key and the panel's WireGuard public key. Can be retried until the key is confirmed.",
+        "security": [{ "nodePSKToken": [] }],
+        "responses": {
+          "200": { "description": "Staged key", "content": { "application/json": { "schema": { "type": "object", "properties": { "psk": { "type": "string" }, "peer_public_key": { "type": "string" } } } } } },
+          "404": { "description": "Token invalid or expired, or no staged key", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "429": { "description": "Rate limit exceeded", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "500": { "description": "Staged key or panel public key unavailable", "content": { "text/plain": { "schema": { "type": "string" } } } }
+        }
+      }
+    },
+    "/api/node/psk/confirm": {
+      "post": {
+        "tags": ["Node Agent"],
+        "summary": "Confirm the new mesh PSK",
+        "operationId": "nodePskConfirm",
+        "description": "Called after the node has applied the staged key. The panel switches its own side to it. A repeated call answers 204. On 500 the node should roll back and retry.",
+        "security": [{ "nodePSKToken": [] }],
+        "responses": {
+          "204": { "description": "Key is active on the panel" },
+          "404": { "description": "Token invalid or expired, or no staged key", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "429": { "description": "Rate limit exceeded", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "500": { "description": "Confirm failed", "content": { "text/plain": { "schema": { "type": "string" } } } }
         }
       }
     },

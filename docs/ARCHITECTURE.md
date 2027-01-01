@@ -95,7 +95,8 @@ return 404.
 ### `internal/store/`
 Opens the MariaDB connection pool (`go-sql-driver/mysql`) and runs goose
 migrations at boot. Migrations are embedded in the binary (`embed.go`) so
-the binary is self-contained. The pool is lazy: a nil-pool is normal pre-
+the binary is self-contained. Migration 210 is Go code (`mig210.go`) and has no
+SQL file, so the goose CLI skips it and the panel applies it at boot. The pool is lazy: a nil-pool is normal pre-
 install.
 
 ### `internal/domain/`
@@ -172,9 +173,10 @@ Route groups:
 ### `internal/auth/`
 - `argon2.go` - Argon2id password hashing (PHC format, 64 MiB / 3 passes /
   2 threads). TOTP secrets and API key hashes use the same verify path.
-- `session.go` - Redis-backed sessions keyed `hpg:sess:<id>`. Random 24-byte
+- `session.go` - Redis-backed sessions keyed `hpg:sess2:<id>`. Random 32-byte
   ID, 12-hour TTL, rotated on login. Carries `ImpersonatorUserID` during
-  admin impersonation.
+  admin impersonation, which ends after 60 minutes. Users list and end their
+  own sessions under Account (`session_list.go`, `session_idle.go`).
 - `apikey.go` - API key issue (Argon2id hash) + fast HMAC pre-screen derived
   from `APP_SECRET`.
 - `totp.go`, `emailotp.go`, `smsotp.go` - TOTP (HOTP/TOTP RFC 6238),
@@ -585,11 +587,11 @@ the panel gates the WSS config on `tunnel_wstunnel_healthy`.
 | Sessions | Random 24-byte ID, Redis-backed, 12-hour TTL, rotated on login |
 | CSRF | Per-session synchronizer token; `crypto/subtle.ConstantTimeCompare`; skips `/api/*` and safe methods |
 | API key auth | Argon2id hash; HMAC pre-screen from `APP_SECRET` for fast rejection |
-| Rate limiting | Redis limits for panel and portal login per (email, IP), `/internal/ask` per IP, global unauthenticated POST cap |
+| Rate limiting | Redis limits for panel and portal login per (email, IP), `/internal/ask` per IP, self-registration per IP, global unauthenticated POST cap |
 | Brute-force lockout | [Shared password and second-factor limits](SECURITY.md#rate-limiting) for the panel and portal |
 | Secrets at rest | AES-256-GCM (NONCE prepended, HKDF-SHA256 key from `APP_SECRET`) for DB password in wizard state, WG private keys, DNS provider credentials, customer tunnel server keys, external route proxy secrets |
 | TLS | Caddy on-demand TLS; Let's Encrypt (ACME HTTP-01 default, DNS-01 for wildcards); staging flag for testing |
-| CAPTCHA | Optional Turnstile, hCaptcha or reCAPTCHA on panel login and password reset requests. Portal login uses a delay and a stricter per-IP limit after repeated failures. |
+| CAPTCHA | Optional Turnstile, hCaptcha or reCAPTCHA on panel login, self-registration and password reset requests. Portal login uses a delay and a stricter per-IP limit after repeated failures. |
 | 2FA | TOTP (pquerna/otp), SMS OTP, email OTP, recovery codes (stored as argon2id hashes), WebAuthn/passkeys |
 | OIDC | coreos/go-oidc/v3; provider config in `settings` table |
 | IP trust | Configured proxies and approved, enabled mesh nodes on portal paths can relay `X-Forwarded-For`. `CloudflareIP` has a separate gate. |

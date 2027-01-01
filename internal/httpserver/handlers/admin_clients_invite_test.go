@@ -58,7 +58,7 @@ func TestClientsCreateInviteNeedsSMTP(t *testing.T) {
 	h.Mailer = &mail.Mailer{DB: db, Logger: h.Logger}
 
 	for _, pw := range []string{"", "short"} {
-		if loc := postClientCreate(h, pw); !strings.Contains(loc, "password") {
+		if loc := postClientCreate(h, pw); !strings.Contains(strings.ToLower(loc), "password") {
 			t.Errorf("pw %q: want password error, got %q", pw, loc)
 		}
 	}

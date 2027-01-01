@@ -506,23 +506,70 @@ Also confirm the node's own firewall allows outbound UDP 51820.
 
 During 2FA enrollment the panel displays 8 one-time recovery codes. Each code is single-use and bypasses the TOTP requirement. Use one on the login screen by entering it in place of the 6-digit code.
 
-Recovery codes are stored in the database (table `totp_recovery_codes`). If you did not save them:
+If you did not save them, recover the account from the server.
 
-**Super-admin break-glass procedure (requires DB access):**
+### Lost admin password or second factor
+
+Anyone who can run commands in the `app` container can recover an `admin` or
+`super_admin` account. SMTP and Redis are not needed.
 
 ```bash
-# Open a MariaDB shell
-docker exec -it $(docker ps -qf name=mariadb) mysql -u root -p hostyt_proxy
+# Find the account
+docker compose -f deploy/docker-compose.yml --env-file .env exec app \
+  /app/server recover-admin --list
 
--- Find the locked-out user
-SELECT id, email FROM users WHERE email = 'admin@example.com';
+# Set a generated password, printed once
+docker compose -f deploy/docker-compose.yml --env-file .env exec app \
+  /app/server recover-admin --email admin@example.com
 
--- Disable 2FA for that user (lets them log in, then re-enroll)
-UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE email = 'admin@example.com';
-DELETE FROM totp_recovery_codes WHERE user_id = <id from above>;
+# Or read your own password (at least 12 bytes, not a common one, one line) from a file
+docker compose -f deploy/docker-compose.yml --env-file .env exec -T app \
+  /app/server recover-admin --email admin@example.com --password-stdin --yes < file
 ```
 
-After logging in, re-enroll 2FA immediately and save the new recovery codes.
+The command asks you to type the e-mail address before it changes anything.
+`--yes` skips the question and is required with `--password-stdin`. Add
+`--lang pl` for Polish messages.
+
+In one transaction it:
+
+- sets the new password
+- removes TOTP, SMS and e-mail codes, recovery codes, trusted devices,
+  passkeys and linked sign-in providers
+- marks the e-mail address as unverified, so a provider account with the same
+  address cannot link itself again. To use SSO, sign in with the password and
+  link the provider from the account page
+- ends all sessions, revokes the account's API keys and cancels its reset links
+- writes `admin.recovery.cli` to the audit log
+
+If any step fails, the account stays as it was. Other accounts, the role and
+the client scope do not change. An inactive account is refused unless you add
+`--activate`.
+
+Afterwards sign in, change the password on the **Users** page and set up a
+second factor again. Notes:
+
+- Only the password goes to standard output, messages go to standard error.
+  Prefer `exec`: Docker can keep the output of `run` containers in its logs.
+  If the panel does not stay up, use
+  `run --rm --no-deps app recover-admin ...` and change the password after
+  signing in.
+- After too many failed sign-ins the login form can stay blocked for up to 15
+  minutes. The panel can use the old 2FA status for up to a minute.
+- With mandatory admin 2FA the new password still works. The panel then sends
+  you to `/admin/2fa/required` to enroll a factor before anything else.
+- `admin` and `super_admin` can use a password in SSO-only mode. Expand
+  **Admin password sign-in** on the login page.
+- The command uses the database saved by the install wizard and never runs
+  migrations. If it reports a missing column, start the panel once on the same
+  version first.
+- On an instance with `HPG_SLAVE=1` the panel is read-only, so you cannot
+  change the password or enroll a factor there. Recovery changes the database
+  this instance uses, instance sync does not copy accounts. If the master uses
+  the same database, sign in on the master.
+- Changing the password on the **Users** page removes passkeys. Change it
+  before you add one, or enroll TOTP first when 2FA is mandatory. Restricted
+  admins cannot open that page: use `--password-stdin` for their own password.
 
 ### REQUIRE_ADMIN_2FA enforcement locked everyone out
 

@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -26,14 +26,25 @@ import (
 // emailRegexp validates the basic shape of an email address.
 var emailRegexp = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
-// registerRateMu guards registerRateMap.
-var registerRateMu sync.Mutex
+const registerRateWindow = time.Minute
 
-// registerRateMap tracks last registration attempt time per IP.
-// Simple in-memory 1-per-minute-per-IP gate; resets on restart.
-var registerRateMap = map[string]time.Time{}
+// registerRateKey is shared by all panel replicas. IPv6 clients count per /64.
+func registerRateKey(ip string) string { return "hpg:rl:register:" + security.AuthIPKey(ip) }
+
+// registerAllowed admits one attempt per client network per window. Without a
+// Redis client (tests) there is no limit. An error must refuse the sign-up:
+// every accepted one mails an address the visitor picked.
+func (h *AuthHandlers) registerAllowed(ctx context.Context, ip string) (bool, error) {
+	if h.RDB == nil || ip == "" {
+		return true, nil
+	}
+	n, err := middleware.IncrWithTTL(ctx, h.RDB, registerRateKey(ip), registerRateWindow)
+	return n == 1, err
+}
 
 type registerViewData struct {
+	captchaViewData
+	Email    string
 	Error    string
 	Flash    string
 	CSPNonce string
@@ -50,6 +61,8 @@ func (h *AuthHandlers) stampRegister(r *http.Request, d registerViewData) regist
 }
 
 func (h *AuthHandlers) renderRegister(w http.ResponseWriter, status int, data registerViewData) {
+	data.captchaViewData = h.captchaView()
+	data.Flash, data.Error = i18n.Message(data.Lang, data.Flash), i18n.Message(data.Lang, data.Error)
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "register.html.tmpl", data); err != nil {
 		h.Logger.Error("render register", "err", err)
@@ -104,27 +117,32 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 
-	renderErr := func(msg string) {
-		h.renderRegister(w, http.StatusBadRequest, h.stampRegister(r, registerViewData{Error: msg}))
+	lang := i18n.LangFromRequest(r)
+	renderErr := func(status int, key string) {
+		h.renderRegister(w, status, h.stampRegister(r, registerViewData{Email: email, Error: i18n.T(lang, key)}))
 	}
 	if len(email) > 254 || !emailRegexp.MatchString(email) {
-		renderErr("Invalid email address.")
+		renderErr(http.StatusBadRequest, "register.bad_email")
 		return
 	}
 
-	// Per-IP rate limit: 1 registration attempt per minute.
+	// Before the limit, so that a failed CAPTCHA does not cost the minute.
+	if !h.captchaOK(ctx, r) {
+		renderErr(http.StatusBadRequest, "err.captcha")
+		return
+	}
+
 	ip := security.ClientIP(r)
-	if ip != "" {
-		registerRateMu.Lock()
-		last, ok := registerRateMap[ip]
-		now := time.Now()
-		if ok && now.Sub(last) < time.Minute {
-			registerRateMu.Unlock()
-			renderErr("Too many registration attempts. Try again in a minute.")
-			return
-		}
-		registerRateMap[ip] = now
-		registerRateMu.Unlock()
+	allowed, err := h.registerAllowed(ctx, ip)
+	if err != nil {
+		h.Logger.Error("register rate limit", "err", err)
+		renderErr(http.StatusServiceUnavailable, "err.unavailable")
+		return
+	}
+	if !allowed {
+		w.Header().Set("Retry-After", "60")
+		renderErr(http.StatusTooManyRequests, "register.too_many")
+		return
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
@@ -196,17 +214,18 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 				internalErr("register commit", err)
 				return
 			}
-			h.sendVerification(ctx, existing, storedEmail, token)
+			h.sendVerification(ctx, existing, storedEmail, token, i18n.LangFromRequest(r))
 			http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 			return
 		}
 		rollbackLoginTx(tx, h.Logger)
 		if h.Mailer != nil {
 			loginURL := strings.TrimRight(h.AppURL, "/") + "/auth/login"
-			if serr := h.Mailer.Send(ctx, storedEmail, "Hostyt Proxy sign-up attempt", "notice", map[string]any{
-				"Subject": "You already have an account",
-				"Body": "Someone tried to register a new account with this email address, which already has one. " +
-					"If it was you, sign in or reset your password at:\n\n" + loginURL + "\n\nOtherwise you can ignore this email.",
+			lang := i18n.Recipient(ctx, h.DB(), storedEmail, i18n.LangFromRequest(r))
+			if serr := h.Mailer.Send(ctx, storedEmail, i18n.Message(lang, "Hostyt Proxy sign-up attempt"), "notice", map[string]any{
+				"Subject": i18n.Message(lang, "You already have an account"),
+				"Body": i18n.Message(lang, "Someone tried to register a new account with this email address, which already has one. "+
+					"If it was you, sign in or reset your password at:\n\n"+loginURL+"\n\nOtherwise you can ignore this email."),
 			}); serr != nil {
 				h.Logger.Warn("register existing-account notice send", "err", serr, "user_id", existing)
 			}
@@ -261,18 +280,19 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"ip": ip, "actor": actor, "default_plan_id": defaultPlanID},
 	})
 
-	h.sendVerification(ctx, userID, email, token)
+	h.sendVerification(ctx, userID, email, token, i18n.LangFromRequest(r))
 	http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 }
 
 const signupVerificationBody = "Set a password to verify your email and activate your account:\n\n"
 
-func (h *AuthHandlers) sendVerification(ctx context.Context, userID int64, email, token string) {
+func (h *AuthHandlers) sendVerification(ctx context.Context, userID int64, email, token, fallback string) {
 	if h.Mailer != nil {
 		verifyURL := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
-		if serr := h.Mailer.Send(ctx, email, "Verify your Hostyt Proxy email", "notice", map[string]any{
-			"Subject": "Verify your email",
-			"Body":    signupVerificationBody + verifyURL + "\n\nThis link expires in 30 minutes.",
+		lang := i18n.Recipient(ctx, h.DB(), email, fallback)
+		if serr := h.Mailer.Send(ctx, email, i18n.Message(lang, "Verify your Hostyt Proxy email"), "notice", map[string]any{
+			"Subject": i18n.Message(lang, "Verify your email"),
+			"Body":    i18n.Message(lang, signupVerificationBody+verifyURL+"\n\nThis link expires in 30 minutes."),
 		}); serr != nil {
 			h.Logger.Warn("register verify email send", "err", serr, "user_id", userID)
 		}
@@ -356,7 +376,7 @@ func (h *AuthHandlers) mailboxTokenIfDue(ctx context.Context, db *sql.DB, email 
 	return destination, token, tx.Commit()
 }
 
-func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, email string) {
+func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, email, fallback string) {
 	if h.Mailer == nil {
 		return
 	}
@@ -374,9 +394,10 @@ func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, 
 		body = "Confirm your email to allow SSO sign-in to your existing account. This link expires in 30 minutes. " +
 			"If you did not request it, ignore this message.\n\n" + link
 	}
-	if err := h.Mailer.Send(ctx, destination, "Verify your Hostyt Proxy email", "notice", map[string]any{
-		"Subject": "Verify your email",
-		"Body":    body,
+	lang := i18n.Recipient(ctx, db, destination, fallback)
+	if err := h.Mailer.Send(ctx, destination, i18n.Message(lang, "Verify your Hostyt Proxy email"), "notice", map[string]any{
+		"Subject": i18n.Message(lang, "Verify your email"),
+		"Body":    i18n.Message(lang, body),
 	}); err != nil {
 		h.Logger.Warn("send mailbox verification", "err", err)
 	}
@@ -402,11 +423,15 @@ func (h *AuthHandlers) VerifyEmailSubmit(w http.ResponseWriter, r *http.Request)
 	token := strings.TrimSpace(r.PostForm.Get("token"))
 	mailbox := strings.HasPrefix(token, mailboxTokenPrefix)
 	password := r.PostForm.Get("password")
-	if !mailbox && (token == "" || len(password) < 12 || password != r.PostForm.Get("password_confirm")) {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{
-			Verify: true, Token: token, Error: "Enter the same password of at least 12 characters twice.",
-		}))
-		return
+	if !mailbox {
+		msg := newPasswordError(i18n.LangFromRequest(r), password)
+		if token == "" || password != r.PostForm.Get("password_confirm") {
+			msg = "Enter the same password of at least 12 characters twice."
+		}
+		if msg != "" {
+			h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Verify: true, Token: token, Error: msg}))
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()

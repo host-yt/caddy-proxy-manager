@@ -54,7 +54,8 @@ func CommonFuncs() template.FuncMap {
 			}
 			return v
 		},
-		"icon": icon,
+		"icon":        icon,
+		"themeScript": themeScript,
 		// tint picks one of the five avatar tints, stable per id or name.
 		"tint": func(v any) int {
 			n := 0

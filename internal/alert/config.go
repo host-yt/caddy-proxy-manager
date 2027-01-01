@@ -5,7 +5,8 @@ import (
 	"strconv"
 )
 
-// Config holds tunable thresholds, loaded once from env at boot.
+// Config holds tunable thresholds and recipients, loaded once from env at
+// boot. Values saved in the panel are overlaid on every tick.
 type Config struct {
 	// A node must be unhealthy for at least this long before alerting.
 	NodeOfflineMinutes int // ALERT_NODE_OFFLINE_MIN, default 5
@@ -45,6 +46,12 @@ type Config struct {
 	WAFSurgeWindowMinutes int // ALERT_WAF_SURGE_WINDOW_MIN, default 5
 	// Number of WAF blocks in the window that triggers a waf_attack_surge alert.
 	WAFSurgeThreshold int // ALERT_WAF_SURGE_THRESHOLD, default 50
+
+	// Set when a token is saved in the panel but cannot be decrypted.
+	telegramTokenUnreadable bool
+	// Set when the panel's settings could not be read, so it is unknown whether
+	// they name another bot or chat.
+	telegramSettingsUnread bool
 }
 
 // LoadConfig reads env with sane defaults. Invalid numerics fall back to

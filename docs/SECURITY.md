@@ -9,10 +9,10 @@ Primary threats considered:
 | Threat | Mitigation |
 |--------|-----------|
 | Credential theft / brute force | Argon2id hashing, Redis brute-force counter, TOTP/passkey 2FA |
-| Session hijacking | HttpOnly cookie, 24-byte random session ID, 12 h TTL, rotated on login |
+| Session hijacking | HttpOnly cookie, 32-byte random session ID, 12 h TTL, optional idle timeout, rotated on login, self-service sign-out |
 | CSRF | Synchronizer token (`crypto/subtle.ConstantTimeCompare`), checked on all non-safe non-API routes |
 | Cross-tenant data access | Privilege changes revoke live sessions immediately; client handlers filter by `client_id`; backend IPs never exposed to clients |
-| API key compromise | Argon2id hash + HMAC pre-screen; per-key RPM cap; key disable takes effect immediately |
+| API key compromise | Argon2id hash + HMAC pre-screen; per-key RPM cap; optional per-key IP allowlist; key disable takes effect immediately |
 | Config injection to Caddy | Panel is the only writer to Caddy Admin API; nodes are firewalled behind WireGuard; raw custom handler JSON is allow-listed and a failing chain is quarantined behind a 503 |
 | Reaching the node control plane through tenant config | Custom-handler allow-list (no `reverse_proxy`/`templates`, no env/file placeholders); the same allow-list applies to every other tenant-editable field Caddy expands (redirect URL, upstream host header/SNI, custom headers, location rules) - see [ROUTES.md](ROUTES.md#12-tenant-placeholder-allow-list); L4 stream destinations screened against an infrastructure deny set incl. port 2019 - see "Caddy Admin API - known limitation" |
 | Hostname takeover (claiming someone else's domain) | Per-route and **per-alias** DNS-TXT proof at `_hpg-verify.<host>`; unproven hosts are neither emitted into the host matcher nor certificate-eligible - see [ROUTES.md](ROUTES.md) |
@@ -47,16 +47,26 @@ to settings and enable SSO-only mode. Leave the secret field blank to keep
 the tested secret. Changing the client, callback, secret, scopes or sign-in
 policy requires another successful OIDC login.
 
-When enabled, CAPTCHA applies to panel password sign-in, password reset
-requests and mailbox verification requests. The access portal serves tenant
-hostnames outside the panel's CAPTCHA registration, so it never loads or
-requires CAPTCHA.
+When enabled, CAPTCHA applies to panel password sign-in, self-registration,
+password reset requests and mailbox verification requests. The access portal
+serves tenant hostnames outside the panel's CAPTCHA registration, so it never
+loads or requires CAPTCHA.
 
 Panel and portal password and recovery checks have separate pools of two
 to four slots per process, sized from `GOMAXPROCS`. A client can have one
 verification running or waiting across both pools. A request waits up to
 2.5 seconds for a slot within its deadline. Busy checks return HTTP 429
 without counting a failed password or recovery code.
+
+### Password policy
+
+A new panel password needs at least 12 characters and must not appear in the
+bundled list of common passwords (46,146 entries of that length from the
+SecLists top million, compared without letter case). The check runs offline
+wherever a password is set: installer, signup, reset, access portal password,
+staff and client forms, resellers and the API. Existing passwords keep
+working. Basic Auth accounts on proxied hosts are not panel accounts and keep
+their own minimum of eight characters.
 
 ### TOTP
 
@@ -95,6 +105,10 @@ address, sets the password and activates an untouched signup. A suspension
 remains in effect. Migration `00178` invalidates links without a recorded
 address. Register again to get a new link for a pending signup. Completing
 one link retires all of that signup's links.
+
+Each client IP can submit the form once per minute, counted in Redis for all
+panel replicas together. IPv6 clients share the limit within a /64. If Redis
+cannot be reached, registration returns 503. A failed CAPTCHA does not count.
 
 ### Password reset
 
@@ -159,6 +173,18 @@ and ends sessions. Sign in with the new password and enroll a new factor at
 `/admin/2fa/required`. If password sign-in is disabled for your role or SMTP
 is unavailable, contact the panel operator.
 
+### Server-side admin recovery
+
+`/app/server recover-admin` sets a new password for an `admin` or
+`super_admin` and removes the account's second factors, passkeys, linked
+providers, sessions and API keys. See
+[Troubleshooting](TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
+It has no login of its own: access to the container, its `APP_SECRET` and the
+database is the proof. Treat Docker access on the panel host as `super_admin`
+access. Each recovery is written to the audit log as `admin.recovery.cli` in
+the same transaction and forwarded to `AUDIT_SIEM_WEBHOOK` when set. A
+forwarding failure does not undo the recovery.
+
 ### OAuth2 / OIDC
 
 - On the panel, an existing link takes precedence over the provider email.
@@ -195,6 +221,11 @@ is unavailable, contact the panel operator.
 - Format: `hpg_live_<random>`
 - Stored as Argon2id hash; HMAC pre-screen avoids full Argon2 on invalid keys
 - Per-key RPM cap in Redis; disabling a key takes effect on the next request
+- Optional [IP allowlist](API.md#ip-allowlist) per key, checked before the
+  secret. It fails closed: an unreadable client address or a damaged stored
+  list denies the request. Refusals are audited as `api_key.ip_denied`. It
+  relies on the resolved client IP, so `APP_TRUSTED_PROXIES` must list only
+  proxies you control
 
 ---
 
@@ -267,6 +298,41 @@ Redis session purging is an optimisation. First provider login skips the
 session scan and lets stale keys expire. The epoch check rejects old sessions
 on the next request even if a purge fails. Provider notifications and
 per-user Redis cleanup run in the background with separate timeouts.
+
+### Active sessions
+
+Every panel user can open **Account -> Active sessions** (`/admin/sessions`,
+`/app/sessions`), see their panel and access portal sessions, end one of them
+or end all others.
+
+- The Redis key of a session contains the cookie value. Pages, URLs, logs and
+  audit entries never carry it; the browser gets a SHA-256 of the key instead.
+- A session can be ended only by its own user. An unknown and a foreign
+  identifier get the same answer.
+- An admin acting as a client appears in the client's list as "Support access",
+  without the admin's e-mail, IP or browser. The client can end it.
+- **Sign out all others** keeps the current session and does not touch API keys.
+  If Redis fails part way, the page says that sessions may still be active.
+  Devices remembered for 2FA stay trusted until the password changes, so change
+  it when a device was lost or stolen.
+- Ending a "Support access" session writes `admin.impersonate.end` with the
+  reason under the admin's account. An impersonation that only expires leaves
+  no end entry; it lasts at most 60 minutes from `admin.impersonate.start`.
+- The session pages allow 30 requests a minute per source IP. They also work on
+  a read-only slave instance.
+- An impersonating admin can look at the list but not end sessions from it.
+
+Limits on session lifetime:
+
+- Impersonation ends after 60 minutes, checked on the server. The admin then
+  signs in again. The banner shows the end time.
+- **Settings -> Security -> Idle timeout** (`session.idle_minutes`, super_admin
+  only) signs users out of the panel after 5 to 1440 minutes without activity;
+  0, the default, turns it off. Instances cache the value for 30 seconds.
+  Requests that a page sends on its own (`*.json` feeds, the live log stream,
+  the backups page refresh, `/api/`) do not count as activity. If Redis or the
+  setting cannot be read, the request is refused and the session is kept.
+  Access portal sessions keep their own lifetime.
 
 API keys are epoch-checked too (since 1.4.6, migration `00139`): a key carries
 the owner's epoch from issue time, the lookup joins `users`, and any epoch bump,
@@ -622,8 +688,18 @@ All write operations by admins and clients are logged to the `audit_log` table:
 - Source IP
 - Timestamp
 
-The application never updates or deletes individual audit rows. A single
-bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
+The application never deletes individual audit rows. It changes them only for
+a GDPR erasure, which replaces the user's email address, older addresses of the
+account and linked sign-in addresses with `deleted-user-<id>@hpg.invalid`. It
+blanks the IP and user agent of the user's own rows and of refused sign-ins with
+those addresses, and removes the details of their API keys. Refused sign-ins name
+no account, so they are changed only between the user's first and last logged use
+of the address, and only if nobody else used it in that time. Rows that may
+belong to another account stay unchanged. The `gdpr.delete` entry and the
+deletion log identify the user by ID only. Copies already sent to a SIEM or
+stored in backups are not changed.
+
+A single bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
 wipes the table and, in the same transaction, writes an `audit.cleared`
 tombstone recording the actor, IP, user agent and purged row count - so a
 clear cannot itself go untraced. For tamper-evident retention beyond this,

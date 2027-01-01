@@ -20,6 +20,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/caddyapi"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -258,7 +259,7 @@ func (h *AdminHandlers) StreamsList(w http.ResponseWriter, r *http.Request) {
 		 ORDER BY sr.listen_port ASC, sr.id ASC`, streamArgs...)
 	if err != nil {
 		h.Logger.Warn("streams list", "err", err)
-		d.Error = "Could not load L4 streams. Refresh to retry; if it persists, check the panel logs for 'streams list'."
+		d.Error = i18n.Message(d.Lang, "Could not load L4 streams. Refresh to retry; if it persists, check the panel logs for 'streams list'.")
 		h.render(w, "streams", d)
 		return
 	}

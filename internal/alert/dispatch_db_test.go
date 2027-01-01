@@ -120,10 +120,12 @@ func TestPoolAlertCountsOnlyCheckedOutConnections(t *testing.T) {
 
 func TestManualAlertCanRepeatDuringCooldown(t *testing.T) {
 	db := openAlertDB(t)
-	e := &Evaluator{Cfg: Config{CooldownSeconds: 1800}}
+	e := &Evaluator{DB: func() *sql.DB { return db }, Cfg: Config{CooldownSeconds: 1800}}
 	a := Alert{RuleID: "test_fire", Severity: SeverityWarning, Title: "Test"}
 	for range 2 {
-		e.dispatch(context.Background(), db, e.Cfg, a)
+		if _, err := e.TestFire(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := countAlertLog(t, db, a.RuleID); got != 2 {
 		t.Fatalf("recorded %d manual alerts, want 2", got)
