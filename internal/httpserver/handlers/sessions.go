@@ -141,13 +141,14 @@ func (h *SessionsHandlers) audit(r *http.Request, sess *auth.Session, action str
 		if s.ImpersonatorUserID == 0 {
 			continue
 		}
-		reason := "ended_by_client"
+		// The admin's own row must not carry the client's address and browser.
+		reason, req := "ended_by_client", (*http.Request)(nil)
 		if s.ImpersonatorUserID == sess.UserID {
-			reason = "ended_by_admin"
+			reason, req = "ended_by_admin", r
 		}
 		// The admin's own row: the client can export the audit rows that carry
 		// the client's user id and must not learn who the admin is.
-		audit.Write(r.Context(), db, h.Logger, r, audit.Entry{
+		audit.Write(r.Context(), db, h.Logger, req, audit.Entry{
 			UserID: &s.ImpersonatorUserID, Action: "admin.impersonate.end", Entity: "user",
 			EntityID: strconv.FormatInt(s.UserID, 10), Meta: map[string]any{"reason": reason},
 		})

@@ -279,6 +279,11 @@ func TestSessionsPageImpersonation(t *testing.T) {
 		Scan(&meta); err != nil || !strings.Contains(meta, "ended_by_client") {
 		t.Errorf("impersonation end: %q, %v", meta, err)
 	}
+	var traced int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'admin.impersonate.end' AND user_id = 9100006
+		AND (ip IS NOT NULL OR user_agent IS NOT NULL)`).Scan(&traced); err != nil || traced != 0 {
+		t.Errorf("the admin's row carries the client's address or browser: %d, %v", traced, err)
+	}
 	if err := f.db.QueryRow(`SELECT meta FROM audit_log WHERE action = 'session.revoke' AND user_id = 9100001`).
 		Scan(&meta); err != nil || !strings.Contains(meta, `"impersonation":1`) || strings.Contains(meta, "9100006") {
 		t.Errorf("revoke: %q, %v", meta, err)
