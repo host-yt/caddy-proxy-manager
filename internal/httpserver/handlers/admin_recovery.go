@@ -12,16 +12,11 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 )
 
-// MinPasswordLen is the shortest password accepted, in bytes.
-const MinPasswordLen = 12
-
 var (
 	// ErrRecoveryAccount: no admin or super_admin has this e-mail.
 	ErrRecoveryAccount = errors.New("no admin or super_admin account with this e-mail")
 	// ErrRecoveryInactive: the account is disabled and Activate was not set.
 	ErrRecoveryInactive = errors.New("account is inactive")
-	// ErrRecoveryPassword: the new password is too short.
-	ErrRecoveryPassword = errors.New("password is too short")
 )
 
 // AdminAccount is one row of the recovery command's account list.
@@ -77,8 +72,8 @@ func (a AdminAccount) recoverable(email string) bool {
 // every other way into the account, in one transaction with its audit row.
 // Only server-side tooling may call it: it checks no permissions.
 func RecoverAdmin(ctx context.Context, db *sql.DB, in AdminRecovery) (*AdminRecoveryResult, error) {
-	if len(in.Password) < MinPasswordLen {
-		return nil, ErrRecoveryPassword
+	if err := auth.CheckNewPassword(in.Password); err != nil {
+		return nil, err
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	var acc AdminAccount

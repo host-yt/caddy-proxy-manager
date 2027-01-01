@@ -135,6 +135,7 @@ func TestRecoverAdminRefusals(t *testing.T) {
 		{"language", "", []string{"--list", "--lang", "de"}, exitUsage, "Unsupported language"},
 		{"stdin without yes", secretArg, []string{"--email", recoverEmail, "--password-stdin"}, exitUsage, "needs --yes"},
 		{"short", "elevenbytes\n", []string{"--email", recoverEmail, "--password-stdin", "--yes"}, exitFailed, "at least 12"},
+		{"common", "password1234\n", []string{"--email", recoverEmail, "--password-stdin", "--yes"}, exitFailed, "too common"},
 		{"two lines", secretArg + "\nmore\n", []string{"--email", recoverEmail, "--password-stdin", "--yes"}, exitFailed, "single line"},
 		{"too long", strings.Repeat("a", 5000), []string{"--email", recoverEmail, "--password-stdin", "--yes"}, exitFailed, "single line"},
 		{"closed stdin", "", []string{"--email", recoverEmail}, exitFailed, "does not match"},

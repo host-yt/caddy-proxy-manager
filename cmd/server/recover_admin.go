@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
+	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/config"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/handlers"
 	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
@@ -224,8 +225,12 @@ func (c *recoverCLI) readPassword() (string, int) {
 	if len(p) > maxStdinPassword || strings.ContainsAny(p, "\r\n") {
 		return "", c.fail(exitFailed, "stdin_line")
 	}
-	if len(p) < handlers.MinPasswordLen {
-		return "", c.fail(exitFailed, "short", handlers.MinPasswordLen)
+	switch err := auth.CheckNewPassword(p); {
+	case errors.Is(err, auth.ErrPasswordCommon):
+		fmt.Fprintln(c.stderr, i18n.T(c.lang, "password.common"))
+		return "", exitFailed
+	case err != nil:
+		return "", c.fail(exitFailed, "short", auth.MinPasswordLength)
 	}
 	return p, 0
 }

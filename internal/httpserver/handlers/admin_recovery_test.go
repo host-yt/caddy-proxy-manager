@@ -189,8 +189,10 @@ func TestRecoverAdminRejectsClientAndUnknown(t *testing.T) {
 				t.Fatalf("%q: err = %v", bad, err)
 			}
 		}
-		if _, err := RecoverAdmin(t.Context(), db, AdminRecovery{Email: email, Password: "elevenbytes"}); !errors.Is(err, ErrRecoveryPassword) {
-			t.Fatalf("short password: %v", err)
+		for password, want := range map[string]error{"elevenbytes": auth.ErrPasswordTooShort, "password1234": auth.ErrPasswordCommon} {
+			if _, err := RecoverAdmin(t.Context(), db, AdminRecovery{Email: email, Password: password}); !errors.Is(err, want) {
+				t.Fatalf("%s: %v", password, err)
+			}
 		}
 		if after := recoverySnapshot(t, db, uid); after != before {
 			t.Fatalf("admin changed: %s", after)

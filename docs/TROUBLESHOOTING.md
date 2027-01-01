@@ -522,7 +522,7 @@ docker compose -f deploy/docker-compose.yml --env-file .env exec app \
 docker compose -f deploy/docker-compose.yml --env-file .env exec app \
   /app/server recover-admin --email admin@example.com
 
-# Or read your own password (at least 12 bytes, one line) from a file
+# Or read your own password (at least 12 bytes, not a common one, one line) from a file
 docker compose -f deploy/docker-compose.yml --env-file .env exec -T app \
   /app/server recover-admin --email admin@example.com --password-stdin --yes < file
 ```
