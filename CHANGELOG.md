@@ -239,6 +239,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- **Admin -> API keys -> View all** no longer comes back empty: on SQLite always,
+  on MySQL/MariaDB when sorted by creation date.
 - Admins who are not super admins no longer see forms and buttons the panel
   refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
   settings, global access groups, test alert, impersonate, deployment mode); they can now name
@@ -442,6 +444,10 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Added
 
+- **IP allowlist for API keys** (admin and client): limit a key to chosen
+  IPv4/IPv6 addresses or CIDR ranges when creating it or later. Calls from
+  other addresses get the same `401 invalid token` as a bad key and are
+  audited as `api_key.ip_denied`. Existing keys keep working from any address.
 - The route API exposes load-balancing and health-check settings. Admin keys
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to

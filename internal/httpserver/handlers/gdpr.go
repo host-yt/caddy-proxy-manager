@@ -81,7 +81,7 @@ func (h *AdminHandlers) GDPRExport(w http.ResponseWriter, r *http.Request) {
 	out["user"] = user
 
 	out["api_keys"] = selectRows(ctx, db,
-		"SELECT id, name, key_prefix, scopes, created_at, last_used_at, expires_at, revoked_at FROM api_keys WHERE user_id = ?",
+		"SELECT id, name, key_prefix, scopes, allowed_cidrs, created_at, last_used_at, expires_at, revoked_at FROM api_keys WHERE user_id = ?",
 		id)
 	out["audit_log"] = selectRows(ctx, db,
 		"SELECT id, action, entity, entity_id, ip, user_agent, meta, created_at FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 5000",

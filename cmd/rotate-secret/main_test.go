@@ -224,7 +224,7 @@ func openIsolatedTestDB(t *testing.T) *sql.DB {
 		`CREATE TABLE api_keys (
 			id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, name VARCHAR(128) NOT NULL,
 			key_prefix CHAR(8) NOT NULL UNIQUE, key_hash VARCHAR(255) NOT NULL, key_hmac VARCHAR(64) NULL,
-			scopes VARCHAR(512) NOT NULL, revoked_at TIMESTAMP NULL, expires_at TIMESTAMP NULL,
+			scopes VARCHAR(512) NOT NULL, allowed_cidrs VARCHAR(2048) NOT NULL DEFAULT '', revoked_at TIMESTAMP NULL, expires_at TIMESTAMP NULL,
 			auth_epoch BIGINT NOT NULL, last_used_at TIMESTAMP NULL, use_count BIGINT NOT NULL DEFAULT 0)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {

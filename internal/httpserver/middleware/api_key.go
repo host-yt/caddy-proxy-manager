@@ -84,13 +84,19 @@ func APIKeyAuth(db func() *sql.DB) func(http.Handler) http.Handler {
 				// or absent headers are too noisy to be actionable.
 				if strings.HasPrefix(token, "hpg_") && len(token) > 12 {
 					prefix := token[4:12] // 8-char prefix after "hpg_"
+					action := "api_key.auth_failure"
+					if errors.Is(err, auth.ErrAPIKeyIPDenied) {
+						action = "api_key.ip_denied"
+					}
 					audit.Write(authCtx, d, nil, r, audit.Entry{
 						ActorType: audit.ActorAPI,
-						Action:    "api_key.auth_failure",
+						Action:    action,
 						Entity:    "api_key",
 						Meta:      map[string]any{"prefix": prefix},
 					})
 				}
+				// Same answer for a denied address, so it does not confirm that
+				// the prefix exists.
 				writeJSONErr(w, http.StatusUnauthorized, "invalid token")
 				return
 			}

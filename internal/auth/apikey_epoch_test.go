@@ -28,6 +28,7 @@ CREATE TABLE api_keys (
   key_hash TEXT NOT NULL,
   key_hmac TEXT,
   scopes TEXT NOT NULL DEFAULT '',
+  allowed_cidrs TEXT NOT NULL DEFAULT '',
   last_used_at TIMESTAMP NULL,
   last_used_ip TEXT NOT NULL DEFAULT '',
   use_count INTEGER NOT NULL DEFAULT 0,

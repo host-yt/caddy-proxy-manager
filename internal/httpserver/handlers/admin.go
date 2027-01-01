@@ -5592,12 +5592,16 @@ type apiKeyRow struct {
 	Revoked    bool
 	ViewAll    bool   // true when super_admin is viewing all keys
 	OwnerEmail string // populated only in ViewAll mode
+	Allowed    string // stored CIDR list; empty = any address
 }
+
+func (k apiKeyRow) Ranges() []string { return apiKeyRanges(k.Allowed) }
 
 type apiKeysData struct {
 	baseAdminData
 	Keys     []apiKeyRow
 	NewPlain string // shown ONCE after creation
+	ClientIP string // this browser as the panel sees it
 	ViewAll  bool   // true when super_admin requested all=1
 	// Pagination/sort/search.
 	Page         int
@@ -5629,6 +5633,7 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 		Sort:          lp.Sort,
 		Dir:           lp.Dir,
 		Q:             lp.Q,
+		ClientIP:      security.ClientIP(r),
 	}
 	db := h.DB()
 	if db == nil || sess == nil {
@@ -5682,6 +5687,7 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 			        DATE_FORMAT(k.created_at,'%Y-%m-%d'),
 			        COALESCE(DATE_FORMAT(k.expires_at,'%Y-%m-%d'),''),
 			        k.revoked_at IS NOT NULL,
+			        k.allowed_cidrs,
 			        COALESCE(u.email,'')
 			 FROM ` + fromClause + ` WHERE ` + where + ` ORDER BY ` + orderCol + ` ` + dir + ` LIMIT ? OFFSET ?`
 	} else {
@@ -5691,7 +5697,8 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 			        k.use_count,
 			        DATE_FORMAT(k.created_at,'%Y-%m-%d'),
 			        COALESCE(DATE_FORMAT(k.expires_at,'%Y-%m-%d'),''),
-			        k.revoked_at IS NOT NULL
+			        k.revoked_at IS NOT NULL,
+			        k.allowed_cidrs
 			 FROM ` + fromClause + ` WHERE ` + where + ` ORDER BY ` + orderCol + ` ` + dir + ` LIMIT ? OFFSET ?`
 	}
 	queryArgs = append(args, lp.Size, lp.Offset())
@@ -5704,9 +5711,9 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 			k.ViewAll = viewAll
 			var scanErr error
 			if viewAll {
-				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.OwnerEmail)
+				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed, &k.OwnerEmail)
 			} else {
-				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked)
+				scanErr = rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed)
 			}
 			if scanErr == nil {
 				d.Keys = append(d.Keys, k)
@@ -5731,16 +5738,18 @@ func (h *AdminHandlers) APIKeysList(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "api_keys", d)
 }
 
+// Qualified: the all-users view joins users, where a bare id or created_at is
+// ambiguous and the list came back empty.
 func apiKeysSortCol(s string) string {
 	switch s {
 	case "name":
-		return "name"
+		return "k.name"
 	case "created_at":
-		return "created_at"
+		return "k.created_at"
 	case "last_used_at":
-		return "last_used_at"
+		return "k.last_used_at"
 	default:
-		return "id"
+		return "k.id"
 	}
 }
 
@@ -5749,11 +5758,12 @@ func apiKeysQueryJSON(q, sort, dir string) string {
 	return string(b)
 }
 
-// applyAPIKeyLimits stores a freshly created key's expiry and rate limit
+// applyAPIKeyLimits stores a freshly created key's expiry, rate limit and
+// address allowlist (normalized by auth.ParseAPIKeyAllowlist)
 // before its plaintext is shown. On failure the key is deleted, so a token
 // without the limits its owner chose is never handed out; should the delete
 // fail as well, nobody holds the secret.
-func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, rateLimitRPM int) error {
+func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, rateLimitRPM int, allowedCIDRs string) error {
 	var err error
 	if rateLimitRPM > 0 {
 		_, err = db.ExecContext(ctx, "UPDATE api_keys SET rate_limit_rpm = ? WHERE id = ?", rateLimitRPM, id)
@@ -5764,6 +5774,9 @@ func applyAPIKeyLimits(ctx context.Context, db *sql.DB, id int64, expiresDays, r
 			q = "UPDATE api_keys SET expires_at = datetime('now', '+' || cast(? as text) || ' days') WHERE id = ?"
 		}
 		_, err = db.ExecContext(ctx, q, expiresDays, id)
+	}
+	if err == nil && allowedCIDRs != "" {
+		_, err = db.ExecContext(ctx, "UPDATE api_keys SET allowed_cidrs = ? WHERE id = ?", allowedCIDRs, id)
 	}
 	if err != nil {
 		_, _ = db.ExecContext(ctx, "DELETE FROM api_keys WHERE id = ?", id)
@@ -5814,6 +5827,11 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "rate_limit_rpm out of range")
 		return
 	}
+	allowed, _, errMsg := apiKeyAllowlistForm(r)
+	if errMsg != "" {
+		redirectWithFlash(w, r, "/admin/api-keys", "", errMsg)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5_000_000_000)
 	defer cancel()
 	plain, id, prefix, err := sess.CreateAPIKey(ctx, db, name, scopes)
@@ -5822,7 +5840,7 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
 		return
 	}
-	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, rateLimitRPM); err != nil {
+	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, rateLimitRPM, allowed); err != nil {
 		h.Logger.Error("api key limits", "err", err)
 		redirectWithFlash(w, r, "/admin/api-keys", "", "create failed")
 		return
@@ -5830,10 +5848,10 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.create", Entity: "api_key",
 		EntityID: fmt.Sprintf("%d", id),
-		Meta:     map[string]any{"name": name, "prefix": prefix},
+		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_count": len(apiKeyRanges(allowed))},
 	})
 	// Render inline. Never put the plain key in a URL.
-	d := apiKeysData{baseAdminData: h.base(r, "API keys"), NewPlain: plain}
+	d := apiKeysData{baseAdminData: h.base(r, "API keys"), NewPlain: plain, ClientIP: security.ClientIP(r)}
 	rows, _ := db.QueryContext(ctx,
 		`SELECT id, name, key_prefix, scopes,
 		        COALESCE(DATE_FORMAT(last_used_at,'%Y-%m-%d %H:%i'),''),
@@ -5841,13 +5859,14 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		        use_count,
 		        DATE_FORMAT(created_at,'%Y-%m-%d'),
 		        COALESCE(DATE_FORMAT(expires_at,'%Y-%m-%d'),''),
-		        revoked_at IS NOT NULL
+		        revoked_at IS NOT NULL,
+		        allowed_cidrs
 		 FROM api_keys WHERE user_id = ? ORDER BY id DESC`, sess.UserID)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k apiKeyRow
-			if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked); err == nil {
+			if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed); err == nil {
 				d.Keys = append(d.Keys, k)
 			}
 		}

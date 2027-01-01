@@ -33,6 +33,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
+	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	"github.com/host-yt/caddy-proxy-manager/internal/view"
 )
@@ -1581,16 +1582,20 @@ type clientAPIKeyRow struct {
 	CreatedAt  string
 	ExpiresAt  string
 	Revoked    bool
+	Allowed    string // stored CIDR list; empty = any address
 }
+
+func (k clientAPIKeyRow) Ranges() []string { return apiKeyRanges(k.Allowed) }
 
 type clientAPIKeysData struct {
 	baseAppData
 	Keys     []clientAPIKeyRow
 	NewPlain string
+	ClientIP string // this browser as the panel sees it
 }
 
 func (h *ClientHandlers) APIKeysPage(w http.ResponseWriter, r *http.Request) {
-	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys"))}
+	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys")), ClientIP: security.ClientIP(r)}
 	d.Keys = h.loadClientAPIKeys(r.Context())
 	h.render(w, "api_keys", d)
 }
@@ -1611,6 +1616,11 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	expiresDays, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("expires_days")))
 	if expiresDays < 0 || expiresDays > 3650 {
 		redirectWithFlash(w, r, "/app/api-keys", "", "expires_days must be 0..3650")
+		return
+	}
+	allowed, _, errMsg := apiKeyAllowlistForm(r)
+	if errMsg != "" {
+		redirectWithFlash(w, r, "/app/api-keys", "", errMsg)
 		return
 	}
 	// Build scopes from checkboxes; default both if neither is checked.
@@ -1636,8 +1646,8 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/app/api-keys", "", "create failed")
 		return
 	}
-	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, 0); err != nil {
-		h.Logger.Error("client api key expiry", "err", err)
+	if err := applyAPIKeyLimits(ctx, db, id, expiresDays, 0, allowed); err != nil {
+		h.Logger.Error("client api key limits", "err", err)
 		redirectWithFlash(w, r, "/app/api-keys", "", "create failed")
 		return
 	}
@@ -1645,9 +1655,9 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "api_key.create.client", Entity: "api_key",
 		EntityID: strconv.FormatInt(id, 10),
-		Meta:     map[string]any{"name": name, "prefix": prefix},
+		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_count": len(apiKeyRanges(allowed))},
 	})
-	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys")), NewPlain: plain}
+	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys")), NewPlain: plain, ClientIP: security.ClientIP(r)}
 	d.Keys = h.loadClientAPIKeys(r.Context())
 	h.render(w, "api_keys", d)
 }
@@ -1690,7 +1700,8 @@ func (h *ClientHandlers) loadClientAPIKeys(ctx context.Context) []clientAPIKeyRo
 		        use_count,
 		        DATE_FORMAT(created_at,'%Y-%m-%d'),
 		        COALESCE(DATE_FORMAT(expires_at,'%Y-%m-%d'),''),
-		        revoked_at IS NOT NULL
+		        revoked_at IS NOT NULL,
+		        allowed_cidrs
 		 FROM api_keys WHERE user_id = ? ORDER BY id DESC`, sess.UserID)
 	if err != nil {
 		return nil
@@ -1699,7 +1710,7 @@ func (h *ClientHandlers) loadClientAPIKeys(ctx context.Context) []clientAPIKeyRo
 	var out []clientAPIKeyRow
 	for rows.Next() {
 		var k clientAPIKeyRow
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked); err == nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.LastUsedAt, &k.LastUsedIP, &k.UseCount, &k.CreatedAt, &k.ExpiresAt, &k.Revoked, &k.Allowed); err == nil {
 			out = append(out, k)
 		}
 	}
