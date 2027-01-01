@@ -13,6 +13,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/customfields"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
 
@@ -464,7 +465,7 @@ func (h *AdminHandlers) HostsCreate(w http.ResponseWriter, r *http.Request) {
 
 func (h *AdminHandlers) renderHostsNewErr(w http.ResponseWriter, r *http.Request, form hostsNewForm, msg string) {
 	d := hostsNewData{baseAdminData: h.base(r, "Add host"), Form: form}
-	d.Error = msg
+	d.Error = i18n.Message(d.Lang, msg)
 	d.NodeGroups = h.loadNodeGroupOptions(r.Context())
 	db := h.DB()
 	if db != nil {

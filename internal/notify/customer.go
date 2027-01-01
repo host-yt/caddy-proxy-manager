@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"log/slog"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/sms"
 )
@@ -32,15 +33,16 @@ func (c *Customer) Notify(ctx context.Context, clientID int64, subject, body str
 	if db == nil {
 		return
 	}
-	var email string
+	var email, lang string
 	var phone sql.NullString
 	if err := db.QueryRowContext(ctx,
-		`SELECT u.email, u.phone_e164
+		`SELECT u.email, u.phone_e164, u.lang
 		   FROM clients cl JOIN users u ON u.id = cl.user_id WHERE cl.id = ?`,
-		clientID).Scan(&email, &phone); err != nil {
+		clientID).Scan(&email, &phone, &lang); err != nil {
 		c.Logger.Debug("notify: client lookup", "client_id", clientID, "err", err)
 		return
 	}
+	subject, body = i18n.Message(lang, subject), i18n.Message(lang, body)
 	if email != "" && c.Mail != nil {
 		if err := c.Mail.Send(ctx, email, subject, "notice", map[string]any{
 			"Subject": subject,
@@ -52,8 +54,8 @@ func (c *Customer) Notify(ctx context.Context, clientID int64, subject, body str
 	if phone.Valid && phone.String != "" && c.SMS != nil {
 		// SMS gets a stripped-down body — keep under 160 chars total.
 		short := subject
-		if len(short) > 140 {
-			short = short[:140]
+		if r := []rune(short); len(r) > 140 {
+			short = string(r[:140])
 		}
 		if err := c.SMS.Send(ctx, phone.String, short); err != nil {
 			c.Logger.Debug("notify: sms send", "to", phone.String, "err", err)

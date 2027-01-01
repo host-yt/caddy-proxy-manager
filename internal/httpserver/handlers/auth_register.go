@@ -62,6 +62,7 @@ func (h *AuthHandlers) stampRegister(r *http.Request, d registerViewData) regist
 
 func (h *AuthHandlers) renderRegister(w http.ResponseWriter, status int, data registerViewData) {
 	data.captchaViewData = h.captchaView()
+	data.Flash, data.Error = i18n.Message(data.Lang, data.Flash), i18n.Message(data.Lang, data.Error)
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "register.html.tmpl", data); err != nil {
 		h.Logger.Error("render register", "err", err)
@@ -213,17 +214,18 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 				internalErr("register commit", err)
 				return
 			}
-			h.sendVerification(ctx, existing, storedEmail, token)
+			h.sendVerification(ctx, existing, storedEmail, token, i18n.LangFromRequest(r))
 			http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 			return
 		}
 		rollbackLoginTx(tx, h.Logger)
 		if h.Mailer != nil {
 			loginURL := strings.TrimRight(h.AppURL, "/") + "/auth/login"
-			if serr := h.Mailer.Send(ctx, storedEmail, "Hostyt Proxy sign-up attempt", "notice", map[string]any{
-				"Subject": "You already have an account",
-				"Body": "Someone tried to register a new account with this email address, which already has one. " +
-					"If it was you, sign in or reset your password at:\n\n" + loginURL + "\n\nOtherwise you can ignore this email.",
+			lang := i18n.Recipient(ctx, h.DB(), storedEmail, i18n.LangFromRequest(r))
+			if serr := h.Mailer.Send(ctx, storedEmail, i18n.Message(lang, "Hostyt Proxy sign-up attempt"), "notice", map[string]any{
+				"Subject": i18n.Message(lang, "You already have an account"),
+				"Body": i18n.Message(lang, "Someone tried to register a new account with this email address, which already has one. "+
+					"If it was you, sign in or reset your password at:\n\n"+loginURL+"\n\nOtherwise you can ignore this email."),
 			}); serr != nil {
 				h.Logger.Warn("register existing-account notice send", "err", serr, "user_id", existing)
 			}
@@ -278,18 +280,19 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]any{"ip": ip, "actor": actor, "default_plan_id": defaultPlanID},
 	})
 
-	h.sendVerification(ctx, userID, email, token)
+	h.sendVerification(ctx, userID, email, token, i18n.LangFromRequest(r))
 	http.Redirect(w, r, registerDoneURL, http.StatusSeeOther)
 }
 
 const signupVerificationBody = "Set a password to verify your email and activate your account:\n\n"
 
-func (h *AuthHandlers) sendVerification(ctx context.Context, userID int64, email, token string) {
+func (h *AuthHandlers) sendVerification(ctx context.Context, userID int64, email, token, fallback string) {
 	if h.Mailer != nil {
 		verifyURL := strings.TrimRight(h.AppURL, "/") + "/auth/verify?token=" + token
-		if serr := h.Mailer.Send(ctx, email, "Verify your Hostyt Proxy email", "notice", map[string]any{
-			"Subject": "Verify your email",
-			"Body":    signupVerificationBody + verifyURL + "\n\nThis link expires in 30 minutes.",
+		lang := i18n.Recipient(ctx, h.DB(), email, fallback)
+		if serr := h.Mailer.Send(ctx, email, i18n.Message(lang, "Verify your Hostyt Proxy email"), "notice", map[string]any{
+			"Subject": i18n.Message(lang, "Verify your email"),
+			"Body":    i18n.Message(lang, signupVerificationBody+verifyURL+"\n\nThis link expires in 30 minutes."),
 		}); serr != nil {
 			h.Logger.Warn("register verify email send", "err", serr, "user_id", userID)
 		}
@@ -373,7 +376,7 @@ func (h *AuthHandlers) mailboxTokenIfDue(ctx context.Context, db *sql.DB, email 
 	return destination, token, tx.Commit()
 }
 
-func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, email string) {
+func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, email, fallback string) {
 	if h.Mailer == nil {
 		return
 	}
@@ -391,9 +394,10 @@ func (h *AuthHandlers) sendMailboxVerification(ctx context.Context, db *sql.DB, 
 		body = "Confirm your email to allow SSO sign-in to your existing account. This link expires in 30 minutes. " +
 			"If you did not request it, ignore this message.\n\n" + link
 	}
-	if err := h.Mailer.Send(ctx, destination, "Verify your Hostyt Proxy email", "notice", map[string]any{
-		"Subject": "Verify your email",
-		"Body":    body,
+	lang := i18n.Recipient(ctx, db, destination, fallback)
+	if err := h.Mailer.Send(ctx, destination, i18n.Message(lang, "Verify your Hostyt Proxy email"), "notice", map[string]any{
+		"Subject": i18n.Message(lang, "Verify your email"),
+		"Body":    i18n.Message(lang, body),
 	}); err != nil {
 		h.Logger.Warn("send mailbox verification", "err", err)
 	}

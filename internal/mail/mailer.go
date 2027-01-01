@@ -19,6 +19,7 @@ import (
 
 	gomail "github.com/wneessen/go-mail"
 
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/installstate"
 )
 
@@ -244,7 +245,12 @@ func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
 
 func (m *Mailer) render(name string, data any) (htmlBody, textBody string, err error) {
 	m.tplOnce.Do(func() {
-		m.tpl, m.tplErr = template.New("").ParseFS(emailFS, "templates/*.html.tmpl")
+		// A template without a language renders in English.
+		funcs := template.FuncMap{"T": func(lang any, key string) string {
+			s, _ := lang.(string)
+			return i18n.T(s, key)
+		}}
+		m.tpl, m.tplErr = template.New("").Funcs(funcs).ParseFS(emailFS, "templates/*.html.tmpl")
 	})
 	if m.tplErr != nil {
 		return "", "", m.tplErr

@@ -310,11 +310,15 @@ func (h *AdminHandlers) base(r *http.Request, title string) baseAdminData {
 			d.Brand = LoadBrandingFor(r.Context(), h.DB(), sess.ResellerID)
 		}
 	}
+	// An impersonating admin's browser must not set the customer's language.
+	if db := h.DB(); db != nil && sess != nil && sess.ImpersonatorUserID == 0 {
+		i18n.Remember(r, db, sess.UserID)
+	}
 	if msg := r.URL.Query().Get("flash"); msg != "" {
-		d.Flash = msg
+		d.Flash = i18n.Message(d.Lang, msg)
 	}
 	if msg := r.URL.Query().Get("err"); msg != "" {
-		d.Error = msg
+		d.Error = i18n.Message(d.Lang, msg)
 	}
 	prof := deployment.Default
 	if h.State != nil {
@@ -2987,8 +2991,9 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 			terr = auth.ErrResetTokenInvalid
 		}
 		if terr == nil {
-			terr = h.Mailer.Send(ctx, email, "Set your Hostyt Proxy password", "password_reset", map[string]any{
-				"Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": h.invitationURL(r, token),
+			lang := i18n.Recipient(ctx, db, email, i18n.LangFromRequest(r))
+			terr = h.Mailer.Send(ctx, email, i18n.Message(lang, "Set your Hostyt Proxy password"), "password_reset", map[string]any{
+				"Lang": lang, "Name": displayName, "AppName": "Hostyt Proxy", "ResetURL": h.invitationURL(r, token),
 				"ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			})
 		}
@@ -4093,7 +4098,7 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	message := "User updated"
 	if newPass != "" {
 		middleware.InvalidateAdmin2FACache(ctx, h.RDB, id)
-		loginMethodNotice(ctx, h.Mailer, h.Logger, email, passwordResetNotice)
+		loginMethodNotice(ctx, h.Mailer, h.Logger, db, email, i18n.LangFromRequest(r), passwordResetNotice)
 		message += ". " + passwordResetNotice
 	}
 	redirectWithFlash(w, r, "/admin/users", message, "")

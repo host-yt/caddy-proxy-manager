@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 )
 
 // ---- Host edit (per-row advanced settings) -----------------------------
@@ -456,7 +457,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 		d.PQBlockingNode, d.PQBlockingVersion = d.NodeName, d.NodeCaddyVersion
 	}
 	if err != nil {
-		d.Error = "host not found"
+		d.Error = i18n.Message(d.Lang, "host not found")
 		h.render(w, "hosts_edit", d)
 		return
 	}
@@ -856,7 +857,7 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 	d := submittedHostEditData(r, h.Routes)
 	d.baseAdminData = h.base(r, "Edit host")
 	d.RouteID = id
-	d.FieldErrors = map[string]string{field: msg}
+	d.FieldErrors = map[string]string{field: i18n.Message(d.Lang, msg)}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()

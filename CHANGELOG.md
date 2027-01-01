@@ -482,6 +482,11 @@ startup and check SQLite integrations for 64-bit service IDs.
 - **Settings -> Security -> Idle timeout** signs users out of the panel after
   5 to 1440 minutes without activity. Off by default; super admins only.
 - The impersonation banner shows when the impersonation ends.
+- Polish versions of the confirmation and error messages that clients and
+  resellers see in the panel and on the sign-in pages.
+- Password, verification, code and notification e-mails in English or Polish,
+  in the recipient's language. Migration 212 adds `users.lang`, filled from the
+  panel language at the next visit.
 - The route API exposes load-balancing and health-check settings. Admin keys
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to

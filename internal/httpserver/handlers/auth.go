@@ -284,6 +284,7 @@ func (h *AuthHandlers) verifyLoginCSRF(r *http.Request) bool {
 }
 
 func (h *AuthHandlers) renderLogin(w http.ResponseWriter, r *http.Request, status int, data loginViewData) {
+	data.Flash, data.Error = i18n.Message(data.Lang, data.Flash), i18n.Message(data.Lang, data.Error)
 	data.LoginCSRF = h.loginCSRFToken(w, r)
 	data.captchaViewData = h.captchaView()
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
@@ -825,6 +826,7 @@ func (h *AuthHandlers) twoFAOptions(ctx context.Context, userID int64) (hasTOTP,
 // middleware put on the chain. When the request isn't available we leave
 // the fields empty (will be blocked by CSP - that's the contract).
 func (h *AuthHandlers) renderTOTP(w http.ResponseWriter, status int, d totpViewData) {
+	d.Error = i18n.Message(d.Lang, d.Error)
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "totp_challenge.html.tmpl", d); err != nil {
 		h.Logger.Error("render totp", "err", err)
@@ -1458,6 +1460,7 @@ type forgotViewData struct {
 }
 
 func (h *AuthHandlers) renderForgot(w http.ResponseWriter, status int, d forgotViewData) {
+	d.Flash, d.Error = i18n.Message(d.Lang, d.Flash), i18n.Message(d.Lang, d.Error)
 	d.captchaViewData = h.captchaView()
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "forgot.html.tmpl", d); err != nil {
@@ -1511,7 +1514,7 @@ func (h *AuthHandlers) ForgotSubmit(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(base, 35*time.Second)
 			defer cancel()
 			if verify {
-				h.sendMailboxVerification(ctx, db, email)
+				h.sendMailboxVerification(ctx, db, email, lang)
 				return
 			}
 			h.sendPasswordReset(ctx, db, meta, email, lang)
@@ -1540,12 +1543,13 @@ func (h *AuthHandlers) sendPasswordReset(ctx context.Context, db *sql.DB, r *htt
 		token, terr := auth.CreateResetTokenIfDue(ctx, db, userID, storedEmail, clientIPFromReq(r))
 		if terr == nil && token != "" && h.Mailer != nil {
 			resetURL := strings.TrimRight(h.AppURL, "/") + "/auth/reset?token=" + token
-			name := "there"
+			name := ""
+			mailLang := i18n.Recipient(ctx, db, storedEmail, lang)
 			if fullName.Valid && fullName.String != "" {
 				name = fullName.String
 			}
-			if sendErr := h.Mailer.Send(ctx, storedEmail, i18n.T(lang, "reset.subject"), "password_reset", map[string]any{
-				"Name": name, "AppName": "Hostyt Proxy", "ResetURL": resetURL, "ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
+			if sendErr := h.Mailer.Send(ctx, storedEmail, i18n.T(mailLang, "reset.subject"), "password_reset", map[string]any{
+				"Lang": mailLang, "Name": name, "AppName": "Hostyt Proxy", "ResetURL": resetURL, "ExpiresMin": int(auth.ResetTokenTTL.Minutes()),
 			}); sendErr != nil {
 				h.Logger.Warn("password reset email send", "err", sendErr, "user_id", userID)
 			}
@@ -1567,6 +1571,7 @@ type resetViewData struct {
 }
 
 func (h *AuthHandlers) renderReset(w http.ResponseWriter, status int, d resetViewData) {
+	d.Error = i18n.Message(d.Lang, d.Error)
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "reset.html.tmpl", d); err != nil {
 		http.Error(w, "render failed", http.StatusInternalServerError)
@@ -2658,6 +2663,7 @@ func (h *AuthHandlers) SMSOTPVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) renderSMSOTP(w http.ResponseWriter, status int, d smsOTPViewData) {
+	d.Error = i18n.Message(d.Lang, d.Error)
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "sms_otp_challenge.html.tmpl", d); err != nil {
 		h.Logger.Error("render sms otp", "err", err)
@@ -2811,6 +2817,7 @@ func (h *AuthHandlers) EmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) renderEmailOTP(w http.ResponseWriter, status int, d emailOTPViewData) {
+	d.Error = i18n.Message(d.Lang, d.Error)
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "email_otp_challenge.html.tmpl", d); err != nil {
 		h.Logger.Error("render email otp", "err", err)

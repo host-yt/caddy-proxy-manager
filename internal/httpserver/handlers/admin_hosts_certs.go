@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 )
 
 // ---- Certs (per-route SSL cockpit) -------------------------------------
@@ -64,7 +66,7 @@ func (h *AdminHandlers) CertsList(w http.ResponseWriter, r *http.Request) {
 		 LIMIT 500`)
 	if err != nil {
 		h.Logger.Error("certs list", "err", err)
-		d.Error = "Could not load the certificate list. Refresh to retry; if it persists, check the panel logs for 'certs list'."
+		d.Error = i18n.Message(d.Lang, "Could not load the certificate list. Refresh to retry; if it persists, check the panel logs for 'certs list'.")
 		h.render(w, "certs", d)
 		return
 	}
@@ -79,7 +81,7 @@ func (h *AdminHandlers) CertsList(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := rows.Err(); err != nil {
 		h.Logger.Error("certs list", "err", err)
-		d.Error = "The certificate list may be incomplete. Refresh to retry; if it persists, check the panel logs for 'certs list'."
+		d.Error = i18n.Message(d.Lang, "The certificate list may be incomplete. Refresh to retry; if it persists, check the panel logs for 'certs list'.")
 	}
 	d.Total = len(d.Certs)
 	h.render(w, "certs", d)
