@@ -257,6 +257,12 @@ startup and check SQLite integrations for 64-bit service IDs.
 - The AI assistant's system summary counted backup storage as 0 bytes.
 - **Admin -> API keys -> View all** no longer comes back empty: on SQLite always,
   on MySQL/MariaDB when sorted by creation date.
+- The API reference (`openapi.json`) matches the served routes: service delete
+  is listed at `DELETE /api/v1/services/{id}` (and no longer claims a 409 for
+  active routes, which are deleted with the service), route listing at
+  `/api/v1/routes`, and the node PSK rekey endpoints and the form variant of
+  the WireGuard bootstrap download are documented. A test now fails on drift,
+  and CI runs the SQLite end-to-end scenario.
 - Admins who are not super admins no longer see forms and buttons the panel
   refuses (sign-in, mail, SMS, WireGuard, mTLS, SSO jump and instance
   settings, global access groups, test alert, impersonate, deployment mode); they can now name
