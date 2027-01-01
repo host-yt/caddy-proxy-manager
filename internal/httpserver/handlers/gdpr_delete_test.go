@@ -11,12 +11,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/store"
 	_ "modernc.org/sqlite"
 )
 
 // openGDPRDeleteDB builds the schema GDPRDelete touches, minus skip.
 func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 	t.Helper()
+	prev := store.Driver()
+	store.SetDriver("sqlite3")
+	t.Cleanup(func() { store.SetDriver(prev) })
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
