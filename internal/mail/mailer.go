@@ -43,8 +43,15 @@ func (c Config) IsZero() bool {
 
 // Configured reports whether SMTP settings are complete enough to send.
 func (m *Mailer) Configured(ctx context.Context) bool {
+	ok, err := m.CheckConfigured(ctx)
+	return err == nil && ok
+}
+
+// CheckConfigured is Configured for callers that must tell unreadable settings
+// from missing ones.
+func (m *Mailer) CheckConfigured(ctx context.Context) (bool, error) {
 	cfg, err := m.loadConfig(ctx)
-	return err == nil && !cfg.IsZero()
+	return !cfg.IsZero(), err
 }
 
 // Mailer renders + sends emails using settings stored in DB.
@@ -210,6 +217,9 @@ func (m *Mailer) loadConfig(ctx context.Context) (Config, error) {
 				c.FromName = v
 			}
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return c, err
 	}
 	// Fall back to install state if settings rows missing (post-install).
 	if c.Host == "" && m.State != nil {

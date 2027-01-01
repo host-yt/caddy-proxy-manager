@@ -14,21 +14,20 @@ import (
 
 const maxBackupErrorRunes = 300
 
-// backupFailed fires when the newest finished job of a destination and kind
-// failed within the last 24 hours. Newest means highest id: the scheduler
-// closes interrupted jobs hours late, so finished_at would rank an old broken
-// run above a later good backup.
+// backupFailed returns every job that failed within the last 24 hours and has
+// no later successful job of the same destination and kind. Later means higher
+// id: the scheduler closes interrupted jobs hours late, so finished_at would
+// rank an old broken run above a later good backup.
 func backupFailed(ctx context.Context, db *sql.DB, log *slog.Logger) []Alert {
 	rows, err := db.QueryContext(ctx, `
 		SELECT j.id, j.destination_id, j.kind, COALESCE(d.name, ''), COALESCE(j.error_text, ''), j.created_at
-		  FROM (SELECT MAX(id) AS id
-		          FROM backup_jobs
-		         WHERE status IN ('succeeded', 'failed')
-		         GROUP BY destination_id, kind) newest
-		  JOIN backup_jobs j ON j.id = newest.id
+		  FROM backup_jobs j
 		  LEFT JOIN backup_destinations d ON d.id = j.destination_id
 		 WHERE j.status = 'failed'
 		   AND j.finished_at > (`+store.DateSub(24, "HOUR")+`)
+		   AND NOT EXISTS (SELECT 1 FROM backup_jobs s
+		                    WHERE s.destination_id = j.destination_id AND s.kind = j.kind
+		                      AND s.status = 'succeeded' AND s.id > j.id)
 		 ORDER BY j.id`)
 	if err != nil {
 		var me *mysql.MySQLError

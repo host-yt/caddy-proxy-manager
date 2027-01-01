@@ -195,14 +195,15 @@ func (e *Evaluator) sendWebhooks(ctx context.Context, a Alert) (status, reason s
 		"labels":   a.Labels,
 	})
 	switch {
+	case queued > 0:
+		// A retry would duplicate these; Queue already logged the lost ones.
+		return StatusQueued, ""
 	case errors.Is(err, webhook.ErrNoDatabase):
 		return StatusFailed, ReasonNoDatabase
 	case err != nil:
 		return StatusFailed, ReasonNotQueued
-	case queued == 0:
-		return StatusNotConfigured, ""
 	}
-	return StatusQueued, ""
+	return StatusNotConfigured, ""
 }
 
 func (e *Evaluator) sendEmail(ctx context.Context, db *sql.DB, cfg Config, a Alert) (status, reason string) {
@@ -213,10 +214,15 @@ func (e *Evaluator) sendEmail(ctx context.Context, db *sql.DB, cfg Config, a Ale
 	if to == "" {
 		return StatusNotConfigured, ReasonNoRecipient
 	}
-	if !e.Mailer.Configured(ctx) {
-		if ctx.Err() != nil {
-			return StatusFailed, ReasonTimeout
-		}
+	configured, err := e.Mailer.CheckConfigured(ctx)
+	if ctx.Err() != nil {
+		return StatusFailed, ReasonTimeout
+	}
+	if err != nil {
+		e.warn("smtp settings not read", "err", err)
+		return StatusFailed, ReasonSettingsUnread
+	}
+	if !configured {
 		return StatusNotConfigured, ReasonNoSMTP
 	}
 	if err := e.Mailer.Send(ctx, to, "[HPG Alert] "+a.Title, "alert", map[string]any{"Alert": a}); err != nil {

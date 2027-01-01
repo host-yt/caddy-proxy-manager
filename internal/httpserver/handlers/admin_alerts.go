@@ -60,7 +60,7 @@ var ruleDescriptions = map[string]string{
 	"wg_tunnel_stale":    "WG peer handshake older than threshold",
 	"db_pool_saturated":  "DB connection pool near saturation ratio",
 	"drill_stale":        "No successful restore drill within configured days",
-	"backup_failed":      "Newest backup of a destination failed in the last 24 hours",
+	"backup_failed":      "Backup failed in the last 24 hours with no later success",
 	"wg_key_not_fetched": "Bootstrap token unconsumed after key rotation grace period",
 	"manual_cert_expiry": "Manually imported cert nearing expiry or already expired",
 	"high_error_rate":    "5xx ratio above threshold in rolling window",

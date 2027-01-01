@@ -123,7 +123,7 @@ func TestBackupFailedAlertsOncePerJob(t *testing.T) {
 
 		// Each kind is tracked separately.
 		f.job("verification", "failed", "sha256 mismatch", 0)
-		if got := f.firing(); len(got) != 2 || !strings.HasPrefix(got[1].Title, "Backup verification failed: ") {
+		if got := f.firing(); len(got) != 3 || !strings.HasPrefix(got[2].Title, "Backup verification failed: ") {
 			t.Fatalf("verification alert = %+v", got)
 		}
 		f.ticks(3)
@@ -233,6 +233,34 @@ func TestBackupFailedRetriedUntilDelivered(t *testing.T) {
 		cooldownOver()
 		f.ticks(3)
 		want("delivered", 2)
+	})
+}
+
+func TestBackupFailedKeepsEveryFailureSinceSuccess(t *testing.T) {
+	eachAlertDB(t, func(t *testing.T, db *sql.DB) {
+		f := newBackupFixture(t, db)
+		f.e.Cfg.TelegramBotToken, f.e.Cfg.TelegramChatID = "1:a", "7"
+		sent, code := 0, 500
+		fakeTelegram(t, func(*http.Request) (*http.Response, error) {
+			sent++
+			return reply(code, `{}`)
+		})
+		f.job("scheduled", "failed", "before the success", 3)
+		f.job("scheduled", "succeeded", "", 2)
+		f.job("scheduled", "failed", "a", 1)
+		f.job("scheduled", "failed", "b", 1)
+		f.ticks(1)
+		f.wantLogged("two failures before one tick", 2)
+
+		// A newer failure must not drop the retry of the undelivered ones.
+		f.job("scheduled", "failed", "c", 0)
+		mustExec(t, db, `UPDATE alert_log SET fired_at = (`+store.DateSubParam("HOUR")+`) WHERE labels_json LIKE ?`, 1, f.labelPattern())
+		sent, code = 0, 200
+		f.ticks(2)
+		f.wantLogged("channel back", 3)
+		if sent != 3 {
+			t.Fatalf("%d deliveries, want 3", sent)
+		}
 	})
 }
 

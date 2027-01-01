@@ -303,3 +303,31 @@ func TestUnreadSettingsSkipTelegram(t *testing.T) {
 		t.Errorf("telegram = %+v", r)
 	}
 }
+
+func TestSendWebhooksKeepsPartialSuccess(t *testing.T) {
+	db := openAlertDB(t)
+	dbf := func() *sql.DB { return db }
+	e := &Evaluator{Webhooks: webhook.New(dbf, nil, slog.Default())}
+	mustExec(t, db, `INSERT INTO webhook_endpoints (id, name, url, events) VALUES
+		(1, 'a', 'https://example.com/a', '*'), (2, 'b', 'https://example.com/b', '*')`)
+	mustExec(t, db, `CREATE TRIGGER lose BEFORE INSERT ON webhook_deliveries WHEN NEW.endpoint_id = 2
+		BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	if status, reason := e.sendWebhooks(t.Context(), Alert{}); status != StatusQueued || reason != "" {
+		t.Errorf("one of two queued: %s %q", status, reason)
+	}
+	mustExec(t, db, `UPDATE webhook_endpoints SET is_enabled = 0 WHERE id = 1`)
+	if status, reason := e.sendWebhooks(t.Context(), Alert{}); status != StatusFailed || reason != ReasonNotQueued {
+		t.Errorf("none queued: %s %q", status, reason)
+	}
+}
+
+func TestSendEmailRetriesUnreadableSMTPSettings(t *testing.T) {
+	db := openAlertDB(t)
+	broken := openAlertDB(t)
+	broken.Close()
+	e := &Evaluator{Mailer: &mail.Mailer{DB: broken}}
+	status, reason := e.sendEmail(t.Context(), db, Config{AdminEmail: "ops@example.com"}, Alert{})
+	if status != StatusFailed || reason != ReasonSettingsUnread {
+		t.Errorf("%s %q", status, reason)
+	}
+}
