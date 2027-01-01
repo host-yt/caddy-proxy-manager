@@ -95,13 +95,14 @@ func TestAPIKeyAllowlistUpdate(t *testing.T) {
 		t.Fatalf("audit meta %s", meta)
 	}
 
+	const page = "/app/api-keys"
 	// The owner can repair a corrupt list.
 	packageExec(t, h.DB(), "UPDATE api_keys SET allowed_cidrs = 'broken' WHERE id = 7")
-	if _, msg := post(client.APIKeysAllowlist, "/app/api-keys", "allowed_cidrs=192.0.2.1"); msg != "" || storedAllowlist(t, h) != "192.0.2.1/32" {
+	if _, msg := post(client.APIKeysAllowlist, page, "allowed_cidrs=192.0.2.1"); msg != "" || storedAllowlist(t, h) != "192.0.2.1/32" {
 		t.Fatalf("repair failed: %q", msg)
 	}
 	packageExec(t, h.DB(), "UPDATE api_keys SET revoked_at = CURRENT_TIMESTAMP WHERE id = 7")
-	if _, msg := post(client.APIKeysAllowlist, "/app/api-keys", "allowed_cidrs="); !strings.Contains(msg, "revoked") || storedAllowlist(t, h) != "192.0.2.1/32" {
+	if _, msg := post(client.APIKeysAllowlist, page, "allowed_cidrs="); !strings.Contains(msg, "revoked") || storedAllowlist(t, h) != "192.0.2.1/32" {
 		t.Fatalf("revoked key changed: %q", msg)
 	}
 }

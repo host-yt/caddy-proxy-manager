@@ -1,2 +1,5 @@
 # False positive: public sample Cloudflare token from caddy-dns/cloudflare tests, replaced in the next commit.
 b611701cade4a34c555b82b385af1bd105e812c4:internal/caddyapi/wildcard_automate_test.go:generic-api-key:17
+# False positive: a test passes the form body "allowed_cidrs=..." next to the "/app/api-keys" path, reworded later on the branch.
+f952b9e00189b158804782eda03c8d7e70adcd9c:internal/httpserver/handlers/api_key_allowlist_test.go:generic-api-key:100
+f952b9e00189b158804782eda03c8d7e70adcd9c:internal/httpserver/handlers/api_key_allowlist_test.go:generic-api-key:104
