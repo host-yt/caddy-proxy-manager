@@ -2885,8 +2885,8 @@ func (h *AdminHandlers) ClientsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if invite {
 		password = randomInvitePassword()
-	} else if len(password) < 12 {
-		redirectWithFlash(w, r, "/admin/clients", "", "password must be at least 12 characters")
+	} else if msg := newPasswordError(i18n.LangFromRequest(r), password); msg != "" {
+		redirectWithFlash(w, r, "/admin/clients", "", msg)
 		return
 	}
 
@@ -4002,11 +4002,13 @@ func (h *AdminHandlers) UsersUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Optional password rotation on edit: hash + persist only when a value is
-	// typed (blank = keep current). Matches the >= 12 rule used on create.
+	// typed (blank = keep current).
 	newPass := strings.TrimSpace(r.FormValue("password"))
-	if newPass != "" && len(newPass) < 12 {
-		redirectWithFlash(w, r, "/admin/users", "", "new password must be >= 12 chars")
-		return
+	if newPass != "" {
+		if msg := newPasswordError(i18n.LangFromRequest(r), newPass); msg != "" {
+			redirectWithFlash(w, r, "/admin/users", "", msg)
+			return
+		}
 	}
 	var hash string
 	if newPass != "" {
@@ -4121,8 +4123,12 @@ func (h *AdminHandlers) UsersCreate(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, "/admin/users", "", "invalid role")
 		return
 	}
-	if fullName == "" || email == "" || len(password) < 12 {
-		redirectWithFlash(w, r, "/admin/users", "", "all fields required, password >= 12 chars")
+	if fullName == "" || email == "" {
+		redirectWithFlash(w, r, "/admin/users", "", "all fields required")
+		return
+	}
+	if msg := newPasswordError(i18n.LangFromRequest(r), password); msg != "" {
+		redirectWithFlash(w, r, "/admin/users", "", msg)
 		return
 	}
 

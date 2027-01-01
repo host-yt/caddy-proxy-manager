@@ -1217,7 +1217,7 @@ Create a reseller and its owner login in one atomic operation.
 | `name` | string | yes | Display name |
 | `slug` | string | yes | Lowercase alphanumeric/dashes; unique |
 | `owner_email` | string | yes | Login for the reseller-admin owner account |
-| `owner_password` | string | yes | >= 12 characters |
+| `owner_password` | string | yes | >= 12 characters, not a common password |
 | `brand_name` | string | no | White-label brand name |
 | `support_email` | string | no | Support contact shown to the reseller's own clients |
 | `status` | string | no | `active` (default) or `suspended` |
@@ -1248,7 +1248,7 @@ The owner account is created with `role=reseller` and `users.reseller_id` set to
 
 | Code | Meaning |
 |------|---------|
-| 400 | Missing/invalid `name`, `slug`, `owner_email`, or `owner_password` too short |
+| 400 | Missing/invalid `name`, `slug`, `owner_email`, or `owner_password` too short or too common |
 | 401 | Auth required |
 | 403 | Admin role required, or caller is not a global-scope admin |
 | 409 | `slug` or `owner_email` already exists |

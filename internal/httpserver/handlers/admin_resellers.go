@@ -14,6 +14,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/quota"
 	"github.com/host-yt/caddy-proxy-manager/internal/reseller"
 )
@@ -200,8 +201,8 @@ func (h *AdminHandlers) ResellersCreate(w http.ResponseWriter, r *http.Request) 
 		redirectWithFlash(w, r, "/admin/resellers", "", "owner email required")
 		return
 	}
-	if len(ownerPass) < 12 {
-		redirectWithFlash(w, r, "/admin/resellers", "", "owner password must be >= 12 characters")
+	if msg := newPasswordError(i18n.LangFromRequest(r), ownerPass); msg != "" {
+		redirectWithFlash(w, r, "/admin/resellers", "", msg)
 		return
 	}
 	hash, err := auth.HashPassword(ownerPass)

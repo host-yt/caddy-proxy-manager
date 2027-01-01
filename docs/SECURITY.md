@@ -47,16 +47,26 @@ to settings and enable SSO-only mode. Leave the secret field blank to keep
 the tested secret. Changing the client, callback, secret, scopes or sign-in
 policy requires another successful OIDC login.
 
-When enabled, CAPTCHA applies to panel password sign-in, password reset
-requests and mailbox verification requests. The access portal serves tenant
-hostnames outside the panel's CAPTCHA registration, so it never loads or
-requires CAPTCHA.
+When enabled, CAPTCHA applies to panel password sign-in, self-registration,
+password reset requests and mailbox verification requests. The access portal
+serves tenant hostnames outside the panel's CAPTCHA registration, so it never
+loads or requires CAPTCHA.
 
 Panel and portal password and recovery checks have separate pools of two
 to four slots per process, sized from `GOMAXPROCS`. A client can have one
 verification running or waiting across both pools. A request waits up to
 2.5 seconds for a slot within its deadline. Busy checks return HTTP 429
 without counting a failed password or recovery code.
+
+### Password policy
+
+A new panel password needs at least 12 characters and must not appear in the
+bundled list of common passwords (46,146 entries of that length from the
+SecLists top million, compared without letter case). The check runs offline
+wherever a password is set: installer, signup, reset, access portal password,
+staff and client forms, resellers and the API. Existing passwords keep
+working. Basic Auth accounts on proxied hosts are not panel accounts and keep
+their own minimum of eight characters.
 
 ### TOTP
 
@@ -95,6 +105,10 @@ address, sets the password and activates an untouched signup. A suspension
 remains in effect. Migration `00178` invalidates links without a recorded
 address. Register again to get a new link for a pending signup. Completing
 one link retires all of that signup's links.
+
+Each client IP can submit the form once per minute, counted in Redis for all
+panel replicas together. IPv6 clients share the limit within a /64. If Redis
+cannot be reached, registration returns 503. A failed CAPTCHA does not count.
 
 ### Password reset
 
@@ -674,8 +688,13 @@ All write operations by admins and clients are logged to the `audit_log` table:
 - Source IP
 - Timestamp
 
-The application never updates or deletes individual audit rows. A single
-bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
+The application never deletes individual audit rows. It changes them only for
+a GDPR erasure, which replaces the user's email address with
+`deleted-user-<id>@hpg.invalid` and blanks the IP and user agent of the user's
+own rows. The `gdpr.delete` entry and the deletion log identify the user by ID
+only. Copies already sent to a SIEM or stored in backups are not changed.
+
+A single bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
 wipes the table and, in the same transaction, writes an `audit.cleared`
 tombstone recording the actor, IP, user agent and purged row count - so a
 clear cannot itself go untraced. For tamper-evident retention beyond this,

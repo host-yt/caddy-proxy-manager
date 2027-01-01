@@ -33,6 +33,9 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 		"email_verifications":  `CREATE TABLE email_verifications (user_id INTEGER)`,
 		"oauth_identities":     `CREATE TABLE oauth_identities (user_id INTEGER, email TEXT, subject TEXT)`,
 		"webauthn_credentials": `CREATE TABLE webauthn_credentials (user_id INTEGER)`,
+		"access_group_members": `CREATE TABLE access_group_members (user_id INTEGER)`,
+		"saved_filters":        `CREATE TABLE saved_filters (user_id INTEGER)`,
+		"idempotency_keys":     `CREATE TABLE idempotency_keys (user_id INTEGER)`,
 		"ai_chat_sessions":     `CREATE TABLE ai_chat_sessions (id INTEGER PRIMARY KEY, user_id INTEGER)`,
 		"ai_chat_messages":     `CREATE TABLE ai_chat_messages (session_id INTEGER, content TEXT)`,
 		"clients":              `CREATE TABLE clients (user_id INTEGER, display_name TEXT, notes TEXT, custom_fields TEXT)`,
@@ -40,7 +43,7 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 		"api_keys":             `CREATE TABLE api_keys (user_id INTEGER)`,
 		"recovery_codes":       `CREATE TABLE recovery_codes (user_id INTEGER)`,
 		"password_resets":      `CREATE TABLE password_resets (user_id INTEGER)`,
-		"audit_log":            `CREATE TABLE audit_log (user_id INTEGER, ip TEXT, user_agent TEXT)`,
+		"audit_log":            `CREATE TABLE audit_log (id INTEGER PRIMARY KEY, user_id INTEGER, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT)`,
 	}
 	for name, ddl := range tables {
 		if name == skip {

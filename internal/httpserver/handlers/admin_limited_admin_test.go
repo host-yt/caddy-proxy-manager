@@ -93,7 +93,7 @@ func TestClientsCreateDeniedForRestrictedAdmin(t *testing.T) {
 	db := openLimitedAdminDB(t)
 	h := limitedAdminHandlers(db)
 
-	body := "display_name=x&email=new@x&password=passwordpassword"
+	body := "display_name=x&email=new@x&password=a-fine-test-phrase"
 	r := httptest.NewRequest("POST", "/admin/clients", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r = r.WithContext(middleware.ContextWithSession(r.Context(), restrictedSess))
