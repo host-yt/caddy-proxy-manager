@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -33,6 +34,13 @@ func sqliteTables(t *testing.T, db *sql.DB) map[string][]string {
 	return out
 }
 
+// oldAccounts moves the accounts before the audit rows of the test.
+func oldAccounts(t *testing.T, db *sql.DB) {
+	t.Helper()
+	packageExec(t, db, "UPDATE users SET created_at = '2026-01-01 00:00:00'")
+	packageExec(t, db, "UPDATE clients SET created_at = '2026-01-01 00:00:00'")
+}
+
 // No column of any table may still hold the address after an erasure.
 func TestGDPRDeleteLeavesNoEmail(t *testing.T) {
 	_, db := registerTestHandlers(t, "erasure.db")
@@ -57,6 +65,7 @@ func TestGDPRDeleteLeavesNoEmail(t *testing.T) {
 	} {
 		packageExec(t, db, q.stmt, q.args...)
 	}
+	oldAccounts(t, db)
 	if code := runGDPRDelete(t, db); code != http.StatusSeeOther {
 		t.Fatalf("status %d", code)
 	}
@@ -135,10 +144,16 @@ func TestGDPRDeleteMasksOlderIdentity(t *testing.T) {
 			(10, 1, 'user', 'route.update', 'route', '3', NULL, '{"impersonated_user_id":5,"impersonated_email":"old@example.test"}'),
 			(11, 5, 'user', 'oauth.unlink', 'user', '5', NULL, '{"email":"unlinked@example.test"}'),
 			(12, NULL, 'user', 'oidc.login.denied', 'auth', 'unlinked@example.test', '192.0.2.1', NULL),
-			(13, NULL, 'user', 'broken', 'x', '1', NULL, 'now@example.test {')`,
+			(13, NULL, 'user', 'broken', 'x', '1', NULL, 'now@example.test {'),
+			(14, NULL, 'user', 'broken', 'x', '1', NULL, 'renow@example.test, now@example.test.pl {'),
+			(15, 5, 'user', 'api_key.create.client', 'api_key', '3', '192.0.2.1', '{"prefix":"abcdefgh","allowed_cidrs":["192.0.2.1/32"]}'),
+			(16, 1, 'user', 'api_key.allowlist.update', 'api_key', '3', '198.51.100.1', '{"new":["192.0.2.1/32"],"impersonated_user_id":5}'),
+			(17, 6, 'user', 'api_key.create.client', 'api_key', '4', '192.0.2.6', '{"prefix":"other678"}'),
+			(18, 1, 'user', 'logout', 'auth', 'old@example.test', '198.51.100.1', '{"impersonated_user_id":5}')`,
 	} {
 		packageExec(t, db, q)
 	}
+	oldAccounts(t, db)
 	if code := runGDPRDelete(t, db); code != http.StatusSeeOther {
 		t.Fatalf("status %d", code)
 	}
@@ -157,10 +172,130 @@ func TestGDPRDeleteMasksOlderIdentity(t *testing.T) {
 		"id = 11 AND meta LIKE '%" + mask + "%'",
 		"id = 12 AND entity_id = '" + mask + "' AND ip IS NULL",
 		"id = 13 AND meta IS NULL",
+		"id = 14 AND meta LIKE 'renow@%'",
+		"id = 15 AND meta IS NULL AND ip IS NULL",
+		"id = 16 AND meta = '{\"impersonated_user_id\":5}' AND ip = '198.51.100.1'",
+		"id = 17 AND meta LIKE '%other678%' AND ip = '192.0.2.6'",
+		"id = 18 AND entity_id = '" + mask + "' AND ip = '198.51.100.1'",
 	} {
 		if countRows(t, db, "SELECT COUNT(*) FROM audit_log WHERE "+cond) != 1 {
 			t.Errorf("not met: %s", cond)
 		}
+	}
+}
+
+// SQLite gives the id of a deleted account to the next one, and a free address
+// can go from one account to another.
+func TestGDPRDeleteKeepsPreviousOwners(t *testing.T) {
+	_, db := registerTestHandlers(t, "erasure-reused.db")
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, role, created_at) VALUES
+			(5, 'me@example.test', 'x', 'client', '2026-03-01 00:00:00'), (6, 'moved@example.test', 'x', 'client', '2026-01-01 00:00:00')`,
+		"INSERT INTO clients (id, user_id, created_at) VALUES (50, 5, '2026-03-01 00:00:00')",
+		`INSERT INTO audit_log (id, user_id, actor_type, action, entity, entity_id, ip, meta, created_at) VALUES
+			(1, 5, 'user', 'login.success', 'auth', 'previous@example.test', '192.0.2.5', NULL, '2026-02-01 00:00:00'),
+			(2, 1, 'user', 'client.update', 'client', '50', NULL, '{"email":"previous@example.test"}', '2026-02-01 00:00:00'),
+			(3, 5, 'user', 'api_key.create.client', 'api_key', '1', '192.0.2.5', '{"prefix":"previous"}', '2026-02-01 00:00:00'),
+			(4, 6, 'user', 'login.success', 'auth', 'me@example.test', '192.0.2.6', NULL, '2026-02-01 00:00:00'),
+			(5, NULL, 'user', 'oidc.login.denied', 'auth', 'me@example.test', '192.0.2.6', NULL, '2026-02-02 00:00:00'),
+			(6, 5, 'user', 'login.success', 'auth', 'previous@example.test', '192.0.2.5', NULL, '2026-03-01 00:00:00'),
+			(7, 5, 'user', 'auth.register', 'user', 'me@example.test', '192.0.2.1', NULL, '2026-03-01 00:00:00'),
+			(8, NULL, 'user', 'oidc.login.denied', 'auth', 'me@example.test', '192.0.2.1', NULL, '2026-03-02 00:00:00')`,
+	} {
+		packageExec(t, db, q)
+	}
+	if code := runGDPRDelete(t, db); code != http.StatusSeeOther {
+		t.Fatalf("status %d", code)
+	}
+	for _, cond := range []string{
+		"id IN (1, 6) AND entity_id = 'previous@example.test' AND ip = '192.0.2.5'",
+		"id = 2 AND meta LIKE '%previous@example.test%'",
+		"id = 3 AND meta LIKE '%previous%' AND ip = '192.0.2.5'",
+		"id IN (4, 5) AND entity_id = 'me@example.test' AND ip = '192.0.2.6'",
+		"id IN (7, 8) AND entity_id = 'deleted-user-5@hpg.invalid' AND ip IS NULL",
+	} {
+		want := 1 + strings.Count(cond, ", ")
+		if n := countRows(t, db, "SELECT COUNT(*) FROM audit_log WHERE "+cond); n != want {
+			t.Errorf("%d rows, want %d: %s", n, want, cond)
+		}
+	}
+}
+
+// The account can be deleted, and its id given away, while the log is read.
+func TestGDPRDeleteStopsWhenAccountChanged(t *testing.T) {
+	for _, change := range []string{"email = 'new@example.test'", "created_at = '2026-05-05 00:00:00'"} {
+		_, db := registerTestHandlers(t, "erasure-swapped.db")
+		db.SetMaxOpenConns(1)
+		packageExec(t, db, "INSERT INTO users (id, email, password_hash, role, full_name) VALUES (5, 'a@example.test', 'x', 'client', 'Jan')")
+		oldAccounts(t, db)
+		// Fires on the statement that locks the account.
+		packageExec(t, db, "CREATE TRIGGER swap AFTER UPDATE OF role ON users BEGIN UPDATE users SET "+change+" WHERE id = 5; END")
+		if code := runGDPRDelete(t, db); code != http.StatusConflict {
+			t.Errorf("%s: status %d", change, code)
+		}
+		if countRows(t, db, "SELECT COUNT(*) FROM users WHERE id = 5 AND full_name = 'Jan' AND email = 'a@example.test'") != 1 ||
+			countRows(t, db, "SELECT COUNT(*) FROM data_deletions") != 0 {
+			t.Errorf("%s: account was erased", change)
+		}
+	}
+}
+
+// Two erasures that rewrite one row must not restore each other's address.
+func TestEraseAuditConcurrentMySQL(t *testing.T) {
+	db := openTestDBHandlers(t)
+	prev := store.Driver()
+	store.SetDriver("mysql")
+	t.Cleanup(func() { store.SetDriver(prev) })
+	ctx := t.Context()
+	res, err := db.Exec(`INSERT INTO audit_log (actor_type, action, entity, entity_id, meta)
+		VALUES ('user', 'test', 'user', 'bulk', '{"list":["first@erase.test","second@erase.test"]}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM audit_log WHERE id = ?", id) })
+	var txs [2]*sql.Tx
+	for i := range txs {
+		if txs[i], err = db.BeginTx(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		defer txs[i].Rollback() //nolint:errcheck
+		// Both read the log before either changes it.
+		var n int
+		if err := txs[i].QueryRow("SELECT COUNT(*) FROM audit_log").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	erase := func(i int, email string) error {
+		return store.EraseAudit(ctx, txs[i], []store.AuditErasure{{UserID: int64(987001 + i), Email: email, Through: store.AllAuditRows}}, nil)
+	}
+	if err := erase(0, "first@erase.test"); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() { second <- erase(1, "second@erase.test") }()
+	select {
+	case err := <-second:
+		t.Fatalf("second erasure did not wait for the row: %v", err)
+	case <-time.After(time.Second):
+	}
+	if err := txs[0].Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if err := txs[1].Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var meta string
+	if err := db.QueryRow("SELECT meta FROM audit_log WHERE id = ?", id).Scan(&meta); err != nil ||
+		strings.Contains(meta, "erase.test") || strings.Count(meta, "@hpg.invalid") != 2 {
+		t.Errorf("meta %s, %v", meta, err)
 	}
 }
 

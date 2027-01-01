@@ -33,7 +33,8 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 			is_active INTEGER, auth_epoch INTEGER DEFAULT 0, phone_e164 TEXT, email_verified INTEGER, signup_pending INTEGER DEFAULT 0,
 			has_passkey INTEGER, totp_pending_secret TEXT, totp_pending_exp TEXT, totp_pending_attempts INTEGER,
 			sms_otp_enabled INTEGER, sms_otp_pending_hash TEXT, sms_otp_pending_exp TEXT,
-			email_otp_enabled INTEGER, email_otp_pending_hash TEXT, email_otp_pending_exp TEXT)`,
+			email_otp_enabled INTEGER, email_otp_pending_hash TEXT, email_otp_pending_exp TEXT,
+			created_at TIMESTAMP DEFAULT '2026-01-01 00:00:00')`,
 		"email_verifications":  `CREATE TABLE email_verifications (user_id INTEGER)`,
 		"oauth_identities":     `CREATE TABLE oauth_identities (user_id INTEGER, email TEXT, subject TEXT)`,
 		"webauthn_credentials": `CREATE TABLE webauthn_credentials (user_id INTEGER)`,
@@ -42,12 +43,14 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 		"idempotency_keys":     `CREATE TABLE idempotency_keys (user_id INTEGER)`,
 		"ai_chat_sessions":     `CREATE TABLE ai_chat_sessions (id INTEGER PRIMARY KEY, user_id INTEGER)`,
 		"ai_chat_messages":     `CREATE TABLE ai_chat_messages (session_id INTEGER, content TEXT)`,
-		"clients":              `CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, display_name TEXT, notes TEXT, custom_fields TEXT)`,
-		"data_deletions":       `CREATE TABLE data_deletions (user_id INTEGER, email TEXT, requested_by INTEGER, completed_at TEXT)`,
-		"api_keys":             `CREATE TABLE api_keys (user_id INTEGER)`,
-		"recovery_codes":       `CREATE TABLE recovery_codes (user_id INTEGER)`,
-		"password_resets":      `CREATE TABLE password_resets (user_id INTEGER)`,
-		"audit_log":            `CREATE TABLE audit_log (id INTEGER PRIMARY KEY, user_id INTEGER, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT)`,
+		"clients": `CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, display_name TEXT, notes TEXT, custom_fields TEXT,
+			created_at TIMESTAMP DEFAULT '2026-01-01 00:00:00')`,
+		"data_deletions":  `CREATE TABLE data_deletions (user_id INTEGER, email TEXT, requested_by INTEGER, completed_at TEXT)`,
+		"api_keys":        `CREATE TABLE api_keys (user_id INTEGER)`,
+		"recovery_codes":  `CREATE TABLE recovery_codes (user_id INTEGER)`,
+		"password_resets": `CREATE TABLE password_resets (user_id INTEGER)`,
+		"audit_log": `CREATE TABLE audit_log (id INTEGER PRIMARY KEY, user_id INTEGER, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
 	}
 	for name, ddl := range tables {
 		if name == skip {
@@ -67,7 +70,7 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 			`INSERT INTO email_verifications VALUES (5)`,
 			`INSERT INTO ai_chat_sessions VALUES (7, 5)`,
 			`INSERT INTO ai_chat_messages VALUES (7, 'hi')`,
-			`INSERT INTO clients VALUES (1, 5, 'Jan Kowalski', 'n', '{}')`,
+			`INSERT INTO clients (id, user_id, display_name, notes, custom_fields) VALUES (1, 5, 'Jan Kowalski', 'n', '{}')`,
 		} {
 			if _, err := db.Exec(q); err != nil {
 				t.Fatalf("exec %q: %v", q, err)

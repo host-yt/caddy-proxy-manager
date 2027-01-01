@@ -134,8 +134,10 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gdprDeleteTimeout + 30*time.Second))
 
-	var role string
-	if err := db.QueryRowContext(ctx, "SELECT role FROM users WHERE id = ?", id).Scan(&role); err != nil {
+	account := "SELECT role, email, created_at FROM users WHERE id = ?"
+	var role, email string
+	var created time.Time
+	if err := db.QueryRowContext(ctx, account, id).Scan(&role, &email, &created); err != nil {
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
 	}
@@ -172,8 +174,22 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	// Again under a lock: the role or address may have changed during the scan.
-	if err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id = ?"+store.ForUpdate(), id).Scan(&role); err != nil {
+	// A write first: it locks the account on both databases, and on SQLite a
+	// transaction that starts with a read fails when another writer gets ahead.
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET role = role WHERE id = ?", id); err != nil {
+		auditFailed(err)
+		return
+	}
+	// The scan took a while: the role may have changed, and SQLite can have given
+	// the id of a deleted account to somebody else.
+	var emailNow string
+	var createdNow time.Time
+	err = tx.QueryRowContext(ctx, account, id).Scan(&role, &emailNow, &createdNow)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (emailNow != email || !createdNow.Equal(created))) {
+		http.Error(w, "the account changed during the erasure; check it and try again", http.StatusConflict)
+		return
+	}
+	if err != nil {
 		auditFailed(err)
 		return
 	}
@@ -181,9 +197,14 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot delete a super_admin via GDPR; demote first", http.StatusForbidden)
 		return
 	}
+	scanned := erasure
 	if erasure, err = auditErasure(ctx, tx, id); err != nil {
 		auditFailed(err)
 		return
+	}
+	// The scan is only good for the same rows.
+	if erasure.ClientID != scanned.ClientID || erasure.From != scanned.From || erasure.ClientFrom != scanned.ClientFrom {
+		prescan = nil
 	}
 	// Keep the id for FK integrity; the mask stands in for the address everywhere.
 	mask := store.ErasedEmail(id)
@@ -222,7 +243,6 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 		"DELETE FROM ai_chat_messages WHERE session_id IN (SELECT id FROM ai_chat_sessions WHERE user_id = ?)",
 		"DELETE FROM ai_chat_sessions WHERE user_id = ?",
 		"UPDATE clients SET display_name = NULL, notes = NULL, custom_fields = NULL WHERE user_id = ?",
-		"UPDATE audit_log SET ip = NULL, user_agent = NULL WHERE user_id = ?",
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
 			h.Logger.Warn("gdpr cleanup failed", "id", id, "err", err)
@@ -270,6 +290,9 @@ func auditErasure(ctx context.Context, q interface {
 	e := store.AuditErasure{UserID: id, Through: store.AllAuditRows}
 	if err := q.QueryRowContext(ctx, `SELECT u.email, COALESCE(c.id, 0) FROM users u
 		LEFT JOIN clients c ON c.user_id = u.id WHERE u.id = ?`, id).Scan(&e.Email, &e.ClientID); err != nil {
+		return e, err
+	}
+	if err := e.BoundByAccount(ctx, q); err != nil {
 		return e, err
 	}
 	rows, err := q.QueryContext(ctx, "SELECT COALESCE(email, '') FROM oauth_identities WHERE user_id = ?", id)

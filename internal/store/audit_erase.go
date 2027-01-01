@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -17,8 +20,7 @@ const AllAuditRows int64 = math.MaxInt64
 const (
 	erasedDomain     = "@hpg.invalid"
 	auditEraseWindow = 5000
-	// Signed by the impersonating admin, so the address is somebody else's.
-	notImpersonated = `(meta IS NULL OR INSTR(CAST(meta AS CHAR), '"impersonated_user_id"') = 0)`
+	auditRowColumns  = `id, COALESCE(user_id, 0), action, entity, COALESCE(entity_id, ''), COALESCE(CAST(meta AS CHAR), '')`
 )
 
 // ErasedEmail stands in for the address of an erased user.
@@ -26,15 +28,18 @@ func ErasedEmail(userID int64) string {
 	return fmt.Sprintf("deleted-user-%d%s", userID, erasedDomain)
 }
 
-// AuditErasure is one person whose identity leaves audit_log.
+// AuditErasure is one person whose identity leaves audit_log. User ids, client
+// ids (SQLite) and addresses can belong to different people over time, so an id
+// counts only between From and Through.
 type AuditErasure struct {
-	UserID   int64
-	ClientID int64 // 0 without a client record
-	Email    string
-	Linked   []string // other sign-in addresses of the same person
-	// Through is the last audit row that can be about this person: user ids
-	// (SQLite) and addresses can be given to somebody else later.
-	Through int64
+	UserID     int64
+	ClientID   int64 // 0 without a client record
+	Email      string
+	Linked     []string // other sign-in addresses of the same person
+	From       int64    // first audit row of the account
+	ClientFrom int64    // first audit row of the client record
+	Through    int64    // last audit row that can be about this person
+	reused     bool     // the account row is gone or is somebody else's
 }
 
 type auditQuerier interface {
@@ -42,47 +47,371 @@ type auditQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-type auditAddr struct {
-	raw, mask string
-	through   int64
-	free      bool // nobody uses the address now, so later rows are masked too
+// BoundByAccount sets From and ClientFrom from the creation times of the
+// account and its client record.
+func (e *AuditErasure) BoundByAccount(ctx context.Context, q auditQuerier) (err error) {
+	if e.From, err = firstAuditRow(ctx, q, "users", e.UserID); err == nil && e.ClientID != 0 {
+		e.ClientFrom, err = firstAuditRow(ctx, q, "clients", e.ClientID)
+	}
+	return err
 }
 
-type auditEraser struct {
-	list           []AuditErasure
-	users, clients map[int64][]AuditErasure
-	addrs          map[string][]auditAddr // by lowercased address, oldest first
+// firstAuditRow returns the first row after the second the record was created
+// in. Rows of that second can belong to a previous owner of the id, so they
+// count only from the entry that records the creation.
+func firstAuditRow(ctx context.Context, q auditQuerier, table string, id int64) (int64, error) {
+	var first int64
+	created := "(SELECT created_at FROM " + table + " WHERE id = ?)"
+	//nolint:gosec // table is a constant of the caller
+	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) + 1 FROM audit_log WHERE created_at <= "+created, id).Scan(&first); err != nil {
+		return 0, err
+	}
+	rows, err := auditRows(ctx, q, "created_at = "+created+" ORDER BY id DESC", id)
+	for _, r := range rows {
+		if r.creates(table == "clients", id) {
+			return min(first, r.id), err
+		}
+	}
+	return first, err
 }
 
-type auditMetaRow struct {
+type auditRow struct {
 	id, userID                     int64
 	action, entity, entityID, meta string
+	doc                            any
+	fields                         map[string]any // doc, when it is an object
+	broken                         bool           // meta is not JSON (possible on SQLite)
 }
 
-// AuditPrescan holds rows found before the transaction, so that reading a large
-// log does not block other writers.
-type AuditPrescan struct {
-	ids     []int64
-	through int64
-	addrs   map[string][]auditAddr
+func (r *auditRow) parse() {
+	if r.meta == "" {
+		return
+	}
+	dec := json.NewDecoder(strings.NewReader(r.meta))
+	dec.UseNumber() // float64 would round large ids
+	if dec.Decode(&r.doc) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
+		r.broken = true
+		return
+	}
+	r.fields, _ = r.doc.(map[string]any)
 }
 
-// PrescanAudit finds the rows EraseAudit will have to rewrite.
-func PrescanAudit(ctx context.Context, db *sql.DB, e AuditErasure) (*AuditPrescan, error) {
-	er, err := newAuditEraser(ctx, db, []AuditErasure{e}, false)
+func (r *auditRow) impersonated() bool {
+	_, ok := r.fields["impersonated_user_id"]
+	return ok || (r.broken && strings.Contains(r.meta, "impersonated_user_id"))
+}
+
+// actor is the account the row was written for: 0 for none, -1 when unreadable.
+// An impersonating admin signs the row, but acts as somebody else.
+func (r *auditRow) actor() int64 {
+	if !r.impersonated() {
+		return r.userID
+	}
+	if n, ok := r.fields["impersonated_user_id"].(json.Number); ok {
+		if id, err := n.Int64(); err == nil && id > 0 {
+			return id
+		}
+	}
+	return -1
+}
+
+func (r *auditRow) signIn() bool { return r.entity == "auth" || r.entity == "user" }
+
+// subject returns the user or client record the row is about, 0 for none.
+func (r *auditRow) subject() (id int64, client bool) {
+	switch {
+	case r.entity == "user", r.action == "client.create": // logs the user id
+	case r.action == "client.update", r.action == "fossbilling.client.create":
+		client = true
+	default:
+		return 0, false
+	}
+	id, err := strconv.ParseInt(r.entityID, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, client
+}
+
+func (r *auditRow) creates(client bool, id int64) bool {
+	subject, isClient := r.subject()
+	switch r.action {
+	case "auth.register":
+		return !client && r.actor() == id
+	case "user.create", "client.create", "oauth.user.provisioned", "oidc.user.provisioned":
+		return !client && subject == id
+	case "fossbilling.client.create":
+		return client && isClient && subject == id
+	}
+	return false
+}
+
+// auditHolder is an address the row ties to a user or client record. Key is the
+// meta field holding it, "" for entity_id.
+type auditHolder struct {
+	id     int64
+	client bool
+	key    string
+	addr   string
+}
+
+func (r *auditRow) holders() []auditHolder {
+	var out []auditHolder
+	add := func(id int64, client bool, key string) {
+		addr := r.entityID
+		if key != "" {
+			addr, _ = r.fields[key].(string)
+		}
+		if id != 0 && strings.Contains(addr, "@") {
+			out = append(out, auditHolder{id, client, key, addr})
+		}
+	}
+	actor := r.actor()
+	if r.signIn() {
+		add(actor, false, "")
+	}
+	switch r.action {
+	case "oauth.link", "oauth.unlink", "portal.access.deny":
+		add(actor, false, "email")
+	default:
+		if r.entity == "auth" {
+			add(actor, false, "email")
+		}
+	}
+	id, client := r.subject()
+	add(id, client, "email")
+	add(id, client, "original_email")
+	if r.impersonated() {
+		id, client = actor, false
+	}
+	add(id, client, "impersonated_email")
+	return out
+}
+
+func auditRows(ctx context.Context, q auditQuerier, where string, args ...any) ([]*auditRow, error) {
+	//nolint:gosec // where is built from constants of this package
+	rows, err := q.QueryContext(ctx, "SELECT "+auditRowColumns+" FROM audit_log WHERE "+where, args...)
 	if err != nil {
 		return nil, err
 	}
-	pre := &AuditPrescan{addrs: er.addrs}
-	pre.through, err = auditWindows(ctx, db, 0, func(lo, hi int64) error {
-		rows, err := auditMetaRows(ctx, db, "id BETWEEN ? AND ?", lo, hi)
+	defer rows.Close()
+	var out []*auditRow
+	for rows.Next() {
+		r := &auditRow{}
+		if err := rows.Scan(&r.id, &r.userID, &r.action, &r.entity, &r.entityID, &r.meta); err != nil {
+			return nil, err
+		}
+		r.parse()
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// scanAudit visits every row after the given id that can hold an address, a
+// client IP or API key details, and returns the last id of the log.
+func scanAudit(ctx context.Context, q auditQuerier, after int64, fn func(*auditRow)) (int64, error) {
+	var lo, last int64
+	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MIN(id), 0), COALESCE(MAX(id), 0) FROM audit_log WHERE id > ?",
+		after).Scan(&lo, &last); err != nil {
+		return 0, err
+	}
+	for ; lo > 0 && lo <= last; lo += auditEraseWindow {
+		rows, err := auditRows(ctx, q, `id BETWEEN ? AND ? AND (INSTR(entity_id, '@') > 0
+			OR INSTR(CAST(meta AS CHAR), '@') > 0 OR INSTR(CAST(meta AS CHAR), '"ip"') > 0
+			OR (entity = 'api_key' AND meta IS NOT NULL))`, lo, min(lo+auditEraseWindow-1, last))
+		if err != nil {
+			return 0, err
+		}
 		for _, r := range rows {
-			if _, changed := er.maskMeta(r); changed {
-				pre.ids = append(pre.ids, r.id)
+			fn(r)
+		}
+	}
+	return max(after, last), nil
+}
+
+// auditOwner is who held an address: an erasure (index + 1), or any other user
+// or client record.
+type auditOwner struct {
+	erasure int
+	client  bool
+	id      int64
+}
+
+type auditRange struct{ first, last int64 }
+
+type auditSpan struct {
+	auditRange
+	erasure int
+}
+
+type auditEraser struct {
+	list []AuditErasure
+	// held has the rows that prove who used an address, by lowercased address.
+	// Compared in Go: the databases disagree about case and accents.
+	held map[string]map[auditOwner]auditRange
+	// spans has the rows in which an address can only mean the erased person.
+	spans map[string][]auditSpan
+}
+
+func newAuditEraser(list []AuditErasure) *auditEraser {
+	er := &auditEraser{list: list, held: map[string]map[auditOwner]auditRange{}}
+	for i, e := range list {
+		for _, addr := range append([]string{e.Email}, e.Linked...) {
+			er.saw(addr, auditOwner{erasure: i + 1}, e.Through)
+		}
+	}
+	return er
+}
+
+func (er *auditEraser) saw(addr string, by auditOwner, rowID int64) {
+	key := strings.ToLower(addr)
+	// A pre-masked "j***@example.com" can stand for several people.
+	if !strings.Contains(key, "@") || strings.Contains(key, "*") || strings.HasSuffix(key, erasedDomain) {
+		return
+	}
+	if er.held[key] == nil {
+		er.held[key] = map[auditOwner]auditRange{}
+	}
+	got, ok := er.held[key][by]
+	if !ok {
+		got = auditRange{rowID, rowID}
+	}
+	er.held[key][by] = auditRange{min(got.first, rowID), max(got.last, rowID)}
+}
+
+// erased returns the index of the erasure an id stood for in the given row.
+func (er *auditEraser) erased(id int64, client bool, rowID int64) (int, bool) {
+	if id <= 0 {
+		return 0, false
+	}
+	for i, e := range er.list {
+		own, from := e.UserID, e.From
+		if client {
+			own, from = e.ClientID, max(e.From, e.ClientFrom)
+		}
+		if own == id && from <= rowID && rowID <= e.Through {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (er *auditEraser) note(r *auditRow) {
+	for _, h := range r.holders() {
+		by := auditOwner{client: h.client, id: h.id}
+		if i, ok := er.erased(h.id, h.client, r.id); ok {
+			by = auditOwner{erasure: i + 1}
+		}
+		er.saw(h.addr, by, r.id)
+	}
+}
+
+// noteCurrent adds the accounts that use an address now.
+func (er *auditEraser) noteCurrent(ctx context.Context, q auditQuerier) error {
+	rows, err := q.QueryContext(ctx, `SELECT id, email FROM users
+		UNION ALL SELECT user_id, email FROM oauth_identities WHERE email IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var addr string
+		if err := rows.Scan(&id, &addr); err != nil {
+			return err
+		}
+		if er.held[strings.ToLower(addr)] == nil ||
+			slices.ContainsFunc(er.list, func(e AuditErasure) bool { return e.UserID == id && !e.reused }) {
+			continue
+		}
+		er.saw(addr, auditOwner{id: id}, AllAuditRows)
+	}
+	return rows.Err()
+}
+
+// resolve decides which rows an address may be masked in without an id to go
+// by. That is the time the person demonstrably used it, and the time before and
+// after as long as nobody else did. In doubt the rows stay as they are.
+func (er *auditEraser) resolve() {
+	er.spans = map[string][]auditSpan{}
+	for addr, owners := range er.held {
+		for by, own := range owners {
+			if by.erasure == 0 {
+				continue
+			}
+			span, clear := auditSpan{auditRange{0, AllAuditRows}, by.erasure - 1}, true
+			for other, seen := range owners {
+				switch {
+				case other == by:
+				case seen.last < own.first:
+					span.first = own.first
+				case seen.first > own.last:
+					span.last = own.last
+				default:
+					clear = false
+				}
+			}
+			if clear {
+				er.spans[addr] = append(er.spans[addr], span)
 			}
 		}
-		return err
+	}
+}
+
+func (er *auditEraser) maskFor(addr string, rowID int64) string {
+	for _, s := range er.spans[strings.ToLower(addr)] {
+		if s.first <= rowID && rowID <= s.last {
+			return ErasedEmail(er.list[s.erasure].UserID)
+		}
+	}
+	return ""
+}
+
+func (er *auditEraser) candidates(ctx context.Context, q auditQuerier, after int64) ([]int64, error) {
+	var ids []int64
+	_, err := scanAudit(ctx, q, after, func(r *auditRow) {
+		if er.rewrite(r) != (auditChange{}) {
+			ids = append(ids, r.id)
+		}
 	})
+	return ids, err
+}
+
+// AuditPrescan holds what was read before the transaction, so that a large log
+// does not block other writers.
+type AuditPrescan struct {
+	through int64
+	held    map[string]map[auditOwner]auditRange
+	known   map[string]bool // addresses of the person ids was collected for
+	ids     []int64
+}
+
+func (er *auditEraser) known() map[string]bool {
+	out := map[string]bool{}
+	for addr, owners := range er.held {
+		for by := range owners {
+			if by.erasure != 0 {
+				out[addr] = true
+			}
+		}
+	}
+	return out
+}
+
+// PrescanAudit reads the log for an EraseAudit of the same erasure.
+func PrescanAudit(ctx context.Context, db *sql.DB, e AuditErasure) (*AuditPrescan, error) {
+	er := newAuditEraser([]AuditErasure{e})
+	through, err := scanAudit(ctx, db, 0, er.note)
+	if err != nil {
+		return nil, err
+	}
+	pre := &AuditPrescan{through: through, held: er.held, known: er.known()}
+	// Every row with such an address: who else held it is settled in the transaction.
+	er.spans = map[string][]auditSpan{}
+	for addr := range pre.known {
+		er.spans[addr] = []auditSpan{{auditRange: auditRange{0, AllAuditRows}}}
+	}
+	pre.ids, err = er.candidates(ctx, db, 0)
 	return pre, err
 }
 
@@ -91,234 +420,126 @@ func PrescanAudit(ctx context.Context, db *sql.DB, e AuditErasure) (*AuditPresca
 // oauth_identities no longer hold the addresses: one that is still there is
 // taken to belong to somebody else.
 func EraseAudit(ctx context.Context, tx *sql.Tx, list []AuditErasure, pre *AuditPrescan) error {
-	er, err := newAuditEraser(ctx, tx, list, true)
-	if err != nil {
-		return err
-	}
-	if err := er.maskEntityIDs(ctx, tx); err != nil {
-		return err
-	}
+	er := newAuditEraser(list)
 	var after int64
-	if pre != nil && er.coveredBy(pre) {
-		after = pre.through
-		for _, id := range pre.ids {
-			if err := er.rewriteMeta(ctx, tx, "id = ?", id); err != nil {
-				return err
+	var ids []int64
+	if pre != nil {
+		// A row can become visible after one with a higher id.
+		after = max(0, pre.through-auditEraseWindow)
+		for addr, owners := range pre.held {
+			for by, seen := range owners {
+				er.saw(addr, by, seen.first)
+				er.saw(addr, by, seen.last)
 			}
 		}
 	}
-	_, err = auditWindows(ctx, tx, after, func(lo, hi int64) error {
-		return er.rewriteMeta(ctx, tx, "id BETWEEN ? AND ?", lo, hi)
-	})
-	return err
-}
-
-func newAuditEraser(ctx context.Context, q auditQuerier, list []AuditErasure, checkHeld bool) (*auditEraser, error) {
-	er := &auditEraser{
-		list: slices.Clone(list), users: map[int64][]AuditErasure{},
-		clients: map[int64][]AuditErasure{}, addrs: map[string][]auditAddr{},
+	// All evidence first: masking destroys it.
+	if _, err := scanAudit(ctx, tx, after, er.note); err != nil {
+		return err
 	}
-	slices.SortStableFunc(er.list, func(a, b AuditErasure) int {
-		switch {
-		case a.Through < b.Through:
-			return -1
-		case a.Through > b.Through:
-			return 1
-		}
-		return 0
-	})
-	for _, e := range er.list {
-		er.users[e.UserID] = append(er.users[e.UserID], e)
-		if e.ClientID != 0 {
-			er.clients[e.ClientID] = append(er.clients[e.ClientID], e)
-		}
-		logged, err := loggedAddresses(ctx, q, e)
-		if err != nil {
-			return nil, err
-		}
-		for i, addr := range slices.Concat([]string{e.Email}, e.Linked, logged) {
-			key, mask := strings.ToLower(addr), ErasedEmail(e.UserID)
-			// A pre-masked "j***@example.com" can stand for several people.
-			if !strings.Contains(key, "@") || strings.Contains(key, "*") || strings.HasSuffix(key, erasedDomain) ||
-				slices.ContainsFunc(er.addrs[key], func(a auditAddr) bool { return a.mask == mask && a.through == e.Through }) {
-				continue
-			}
-			free := true
-			if checkHeld {
-				if free, err = addressFree(ctx, q, addr); err != nil {
-					return nil, err
-				}
-			}
-			if i > 0 && !free {
-				continue
-			}
-			er.addrs[key] = append(er.addrs[key], auditAddr{raw: addr, mask: mask, through: e.Through, free: free})
+	if err := er.noteCurrent(ctx, tx); err != nil {
+		return err
+	}
+	er.resolve()
+	if pre != nil {
+		if maps.Equal(er.known(), pre.known) {
+			ids = slices.Clone(pre.ids)
+		} else {
+			after = 0
 		}
 	}
-	return er, nil
-}
-
-// loggedAddresses returns what the person signed in with or linked earlier.
-func loggedAddresses(ctx context.Context, q auditQuerier, e AuditErasure) ([]string, error) {
-	//nolint:gosec // constant condition
-	out, err := auditStrings(ctx, q, `SELECT DISTINCT entity_id FROM audit_log
-		WHERE user_id = ? AND id <= ? AND entity IN ('auth', 'user') AND entity_id LIKE '%@%' AND `+notImpersonated, e.UserID, e.Through)
+	found, err := er.candidates(ctx, tx, after)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	//nolint:gosec // constant condition
-	metas, err := auditStrings(ctx, q, `SELECT CAST(meta AS CHAR) FROM audit_log
-		WHERE user_id = ? AND id <= ? AND meta IS NOT NULL AND `+notImpersonated+`
-		AND action IN ('oauth.link', 'oauth.unlink', 'oauth.user.provisioned', 'oidc.user.provisioned')`, e.UserID, e.Through)
-	if err != nil {
-		return nil, err
-	}
-	for _, raw := range metas {
-		var m struct {
-			Email string `json:"email"`
-		}
-		if json.Unmarshal([]byte(raw), &m) == nil {
-			out = append(out, m.Email)
-		}
-	}
-	return out, nil
-}
-
-func auditStrings(ctx context.Context, q auditQuerier, query string, args ...any) ([]string, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
-
-func addressFree(ctx context.Context, q auditQuerier, addr string) (bool, error) {
-	var n int
-	err := q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM users WHERE LOWER(email) = LOWER(?)) +
-		(SELECT COUNT(*) FROM oauth_identities WHERE LOWER(email) = LOWER(?))`, addr, addr).Scan(&n)
-	return n == 0, err
-}
-
-func (er *auditEraser) coveredBy(pre *AuditPrescan) bool {
-	for addr := range er.addrs {
-		if _, ok := pre.addrs[addr]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func (er *auditEraser) maskEntityIDs(ctx context.Context, tx *sql.Tx) error {
-	for _, e := range er.list {
-		//nolint:gosec // constant condition
-		if _, err := tx.ExecContext(ctx, `UPDATE audit_log SET entity_id = ?
-			WHERE user_id = ? AND id <= ? AND entity IN ('auth', 'user') AND entity_id LIKE '%@%' AND `+notImpersonated,
-			ErasedEmail(e.UserID), e.UserID, e.Through); err != nil {
+	ids = append(ids, found...)
+	slices.Sort(ids) // one lock order for concurrent erasures
+	for _, id := range slices.Compact(ids) {
+		if err := er.update(ctx, tx, id); err != nil {
 			return err
 		}
 	}
-	// Refused sign-ins name no user. Once labelled with the account they must
-	// not keep an IP; rows with a user carry that user's own.
-	mask := func(a auditAddr, through int64) error {
-		_, err := tx.ExecContext(ctx, `UPDATE audit_log SET
-			ip = CASE WHEN user_id IS NULL THEN NULL ELSE ip END,
-			user_agent = CASE WHEN user_id IS NULL THEN NULL ELSE user_agent END,
-			entity_id = ?
-			WHERE entity IN ('auth', 'user') AND entity_id IN (?, ?) AND id <= ?`,
-			a.mask, a.raw, strings.ToLower(a.raw), through)
-		return err
-	}
-	for _, addrs := range er.addrs {
-		for _, a := range addrs {
-			if err := mask(a, a.through); err != nil {
-				return err
-			}
-		}
-		if last := addrs[len(addrs)-1]; last.free {
-			if err := mask(last, AllAuditRows); err != nil {
-				return err
-			}
+	for _, e := range er.list {
+		if _, err := tx.ExecContext(ctx, `UPDATE audit_log SET ip = NULL, user_agent = NULL
+			WHERE user_id = ? AND id BETWEEN ? AND ?`, e.UserID, e.From, e.Through); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func auditWindows(ctx context.Context, q auditQuerier, after int64, fn func(lo, hi int64) error) (int64, error) {
-	var lo, last int64
-	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MIN(id), 0), COALESCE(MAX(id), 0) FROM audit_log WHERE id > ?",
-		after).Scan(&lo, &last); err != nil {
-		return 0, err
-	}
-	for ; lo > 0 && lo <= last; lo += auditEraseWindow {
-		if err := fn(lo, min(lo+auditEraseWindow-1, last)); err != nil {
-			return 0, err
-		}
-	}
-	return max(after, last), nil
-}
-
-func auditMetaRows(ctx context.Context, q auditQuerier, where string, args ...any) ([]auditMetaRow, error) {
-	//nolint:gosec // where is a constant of this file
-	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(user_id, 0), action, entity, COALESCE(entity_id, ''), CAST(meta AS CHAR)
-		FROM audit_log WHERE `+where+` AND meta IS NOT NULL
-		AND (INSTR(CAST(meta AS CHAR), '@') > 0 OR INSTR(CAST(meta AS CHAR), '"ip"') > 0)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []auditMetaRow
-	for rows.Next() {
-		var r auditMetaRow
-		if err := rows.Scan(&r.id, &r.userID, &r.action, &r.entity, &r.entityID, &r.meta); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (er *auditEraser) rewriteMeta(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
-	rows, err := auditMetaRows(ctx, tx, where, args...)
-	if err != nil {
+// update rewrites one row from its locked state: another erasure may have
+// changed it since it was read.
+func (er *auditEraser) update(ctx context.Context, tx *sql.Tx, id int64) error {
+	rows, err := auditRows(ctx, tx, "id = ?"+ForUpdate(), id)
+	if err != nil || len(rows) == 0 { // pruned meanwhile
 		return err
 	}
-	for _, r := range rows {
-		if meta, changed := er.maskMeta(r); changed {
-			if _, err := tx.ExecContext(ctx, "UPDATE audit_log SET meta = ? WHERE id = ?", meta, r.id); err != nil {
-				return err
-			}
+	c := er.rewrite(rows[0])
+	if c.entityID != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE audit_log SET entity_id = ? WHERE id = ?", c.entityID, id); err != nil {
+			return err
+		}
+	}
+	if c.metaChanged {
+		if _, err := tx.ExecContext(ctx, "UPDATE audit_log SET meta = ? WHERE id = ?", c.meta, id); err != nil {
+			return err
+		}
+	}
+	if c.dropClient {
+		if _, err := tx.ExecContext(ctx, "UPDATE audit_log SET ip = NULL, user_agent = NULL WHERE id = ?", id); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// maskMeta returns the new meta value, nil for NULL.
-func (er *auditEraser) maskMeta(r auditMetaRow) (any, bool) {
-	dec := json.NewDecoder(strings.NewReader(r.meta))
-	dec.UseNumber() // float64 would round large ids
-	var v any
-	if dec.Decode(&v) != nil {
+type auditChange struct {
+	entityID    string // "" when it stays
+	metaChanged bool
+	meta        sql.NullString
+	dropClient  bool // ip and user_agent
+}
+
+func (er *auditEraser) rewrite(r *auditRow) (c auditChange) {
+	own, isOwn := er.erased(r.actor(), false, r.id)
+	// A refused sign-in names no user, so only the address tells whose it is.
+	// Once labelled with the account it must not keep an IP.
+	if r.signIn() && r.actor() == 0 {
+		c.entityID = er.maskFor(r.entityID, r.id)
+		c.dropClient = c.entityID != ""
+	}
+	if r.signIn() && isOwn && strings.Contains(r.entityID, "@") && r.entityID != ErasedEmail(er.list[own].UserID) {
+		c.entityID = ErasedEmail(er.list[own].UserID)
+	}
+	if r.meta == "" {
+		return c
+	}
+	if r.broken {
 		// Cannot be edited safely, and must not block the erasure.
-		lower := strings.ToLower(r.meta)
-		for addr := range er.addrs {
-			if strings.Contains(lower, addr) && er.maskFor(addr, r.id) != "" {
-				return nil, true
+		c.metaChanged = (r.entity == "api_key" && isOwn) || er.mentioned(r)
+		return c
+	}
+
+	for _, h := range r.holders() {
+		if i, ok := er.erased(h.id, h.client, r.id); ok && h.key != "" {
+			if mask := ErasedEmail(er.list[i].UserID); h.addr != mask {
+				r.fields[h.key], c.metaChanged = mask, true
 			}
 		}
-		return nil, false
 	}
-	changed := false
-	if m, ok := v.(map[string]any); ok {
-		changed = er.maskKeys(m, r)
+	if r.entity == "api_key" && isOwn {
+		for k := range r.fields { // key prefix, name, allowed addresses
+			if k != "impersonated_user_id" && k != "impersonated_email" {
+				delete(r.fields, k)
+				c.metaChanged = true
+			}
+		}
+	}
+	// Elsewhere "ip" is a backend or tunnel address.
+	if _, ok := r.fields["ip"]; ok && r.signIn() && (c.dropClient || (isOwn && !r.impersonated())) {
+		delete(r.fields, "ip")
+		c.metaChanged = true
 	}
 	// Only whole strings: a longer one may be another person's address.
 	var walk func(any) any
@@ -326,7 +547,7 @@ func (er *auditEraser) maskMeta(r auditMetaRow) (any, bool) {
 		switch t := v.(type) {
 		case string:
 			if mask := er.maskFor(t, r.id); mask != "" {
-				changed = true
+				c.metaChanged = true
 				return mask
 			}
 		case []any:
@@ -340,74 +561,37 @@ func (er *auditEraser) maskMeta(r auditMetaRow) (any, bool) {
 		}
 		return v
 	}
-	v = walk(v)
-	if !changed {
-		return nil, false
+	r.doc = walk(r.doc)
+	if c.metaChanged && (r.fields == nil || len(r.fields) > 0) {
+		b, err := json.Marshal(r.doc)
+		c.meta = sql.NullString{String: string(b), Valid: err == nil}
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, true // unreachable for decoded JSON
-	}
-	return string(b), true
+	return c
 }
 
-// maskKeys handles addresses we do not know: what matters is who the row is about.
-func (er *auditEraser) maskKeys(m map[string]any, r auditMetaRow) bool {
-	changed := false
-	mask := func(key string, e *AuditErasure) {
-		if s, _ := m[key].(string); e != nil && strings.Contains(s, "@") && s != ErasedEmail(e.UserID) {
-			m[key], changed = ErasedEmail(e.UserID), true
+// mentioned looks for an address in meta that is not JSON.
+func (er *auditEraser) mentioned(r *auditRow) bool {
+	text := strings.ToLower(r.meta)
+	if !strings.Contains(text, "@") {
+		return false
+	}
+	// Not a dot, quote or plus sign: those can continue a longer address.
+	edge := func(s string) bool { return s == "" || strings.ContainsAny(s, "\" \t\r\n,:;<>()[]") }
+	for addr := range er.spans {
+		if er.maskFor(addr, r.id) == "" {
+			continue
+		}
+		for at := 0; ; at++ {
+			i := strings.Index(text[at:], addr)
+			if i < 0 {
+				break
+			}
+			at += i
+			end := at + len(addr)
+			if edge(text[max(0, at-1):at]) && edge(text[end:min(len(text), end+1)]) {
+				return true
+			}
 		}
 	}
-	about := er.subject(r)
-	mask("email", about)
-	if n, ok := m["impersonated_user_id"].(json.Number); ok {
-		id, _ := n.Int64()
-		mask("impersonated_email", erasureAt(er.users[id], r.id))
-	} else {
-		mask("impersonated_email", about)
-	}
-	// Elsewhere "ip" is a backend or tunnel address.
-	if _, ok := m["ip"]; ok && (r.entity == "auth" || r.entity == "user") && erasureAt(er.users[r.userID], r.id) != nil {
-		delete(m, "ip")
-		changed = true
-	}
-	return changed
-}
-
-// subject returns the erased person the row is about.
-func (er *auditEraser) subject(r auditMetaRow) *AuditErasure {
-	id, err := strconv.ParseInt(r.entityID, 10, 64)
-	if err != nil {
-		return nil
-	}
-	switch {
-	case r.entity == "user", r.action == "client.create": // logs the user id
-		return erasureAt(er.users[id], r.id)
-	case r.action == "client.update", r.action == "fossbilling.client.create":
-		return erasureAt(er.clients[id], r.id)
-	}
-	return nil
-}
-
-func erasureAt(list []AuditErasure, rowID int64) *AuditErasure {
-	for i := range list {
-		if rowID <= list[i].Through {
-			return &list[i]
-		}
-	}
-	return nil
-}
-
-func (er *auditEraser) maskFor(addr string, rowID int64) string {
-	list := er.addrs[strings.ToLower(addr)]
-	for _, a := range list {
-		if rowID <= a.through {
-			return a.mask
-		}
-	}
-	if len(list) > 0 && list[len(list)-1].free {
-		return list[len(list)-1].mask
-	}
-	return ""
+	return false
 }

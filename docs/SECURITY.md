@@ -692,8 +692,9 @@ The application never deletes individual audit rows. It changes them only for
 a GDPR erasure, which replaces the user's email address, older addresses of the
 account and linked sign-in addresses with `deleted-user-<id>@hpg.invalid`. It
 blanks the IP and user agent of the user's own rows and of refused sign-ins with
-those addresses. An older or linked address that another account uses now is
-masked only in rows about the erased user. The `gdpr.delete` entry and the
+those addresses, and removes the details of their API keys. Rows that cannot be
+told apart from another account stay unchanged, for example a refused sign-in
+with an address that somebody else used at the same time. The `gdpr.delete` entry and the
 deletion log identify the user by ID only. Copies already sent to a SIEM or
 stored in backups are not changed.
 
