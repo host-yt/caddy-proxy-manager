@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -30,12 +31,17 @@ func loginProofMatches(expected, received string) bool {
 	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(received)) == 1
 }
 
-func loginMethodNotice(ctx context.Context, mailer *mail.Mailer, logger *slog.Logger, email, body string) {
+// Each sentence is translated on its own, into the recipient's language.
+func loginMethodNotice(ctx context.Context, mailer *mail.Mailer, logger *slog.Logger, db *sql.DB, email, fallback string, sentences ...string) {
 	if mailer == nil {
 		return
 	}
-	const subject = "Hostyt Proxy sign-in methods changed"
-	if err := mailer.Send(ctx, email, subject, "notice", map[string]string{"Subject": subject, "Body": body}); err != nil {
+	lang := i18n.Recipient(ctx, db, email, fallback)
+	subject := i18n.Message(lang, "Hostyt Proxy sign-in methods changed")
+	for i, s := range sentences {
+		sentences[i] = i18n.Message(lang, s)
+	}
+	if err := mailer.Send(ctx, email, subject, "notice", map[string]string{"Subject": subject, "Body": strings.Join(sentences, " ")}); err != nil {
 		logger.Warn("sign-in method notice", "err", err)
 	}
 }
@@ -341,7 +347,9 @@ func (h *AuthHandlers) confirmLoginMethod(ctx context.Context, w http.ResponseWr
 	if method == secondFactor {
 		subject, what = "Confirm a security change", "change two-factor authentication"
 	}
-	body := "To " + what + ", enter this code within five minutes. " + code
+	lang := i18n.Recipient(ctx, h.DB(), email, i18n.LangFromRequest(r))
+	subject = i18n.Message(lang, subject)
+	body := i18n.Message(lang, "To "+what+", enter this code within five minutes. "+code)
 	if h.Mailer == nil || h.RDB.Set(ctx, key, auth.EmailOTPHash(code), 5*time.Minute).Err() != nil ||
 		h.Mailer.Send(ctx, email, subject, "notice", map[string]string{"Subject": subject, "Body": body}) != nil {
 		http.Error(w, "Unable to send confirmation email.", http.StatusServiceUnavailable)

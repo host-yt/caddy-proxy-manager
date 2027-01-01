@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/geoip"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 )
 
 // ---- Host edit (per-row advanced settings) -----------------------------
@@ -856,7 +857,7 @@ func (h *AdminHandlers) renderHostEditValidationError(w http.ResponseWriter, r *
 	d := submittedHostEditData(r, h.Routes)
 	d.baseAdminData = h.base(r, "Edit host")
 	d.RouteID = id
-	d.FieldErrors = map[string]string{field: msg}
+	d.FieldErrors = map[string]string{field: i18n.Message(d.Lang, msg)}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()

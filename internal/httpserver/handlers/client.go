@@ -113,11 +113,15 @@ func (h *ClientHandlers) base(r *http.Request, title string) baseAppData {
 			}
 		}
 	}
+	// An impersonating admin's browser must not set the customer's language.
+	if db := h.DB(); db != nil && sess != nil && sess.ImpersonatorUserID == 0 {
+		i18n.Remember(r, db, sess.UserID)
+	}
 	if msg := r.URL.Query().Get("flash"); msg != "" {
-		d.Flash = msg
+		d.Flash = i18n.Message(d.Lang, msg)
 	}
 	if msg := r.URL.Query().Get("err"); msg != "" {
-		d.Error = msg
+		d.Error = i18n.Message(d.Lang, msg)
 	}
 	prof := deployment.Default
 	if h.State != nil {
