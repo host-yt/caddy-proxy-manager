@@ -171,7 +171,15 @@
     Chart.defaults.color = dark ? '#94a3b8' : '#475569';
     Chart.defaults.borderColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
     Object.keys(clnCharts).forEach(function(id){
-      clnCharts[id].forEach(function(c){ if (c && c.canvas) c.update(); });
+      clnCharts[id].forEach(function(c){
+        if (!c || !c.canvas) return;
+        // Chart.js copies the defaults at creation; update() alone keeps them.
+        ['x','y'].forEach(function(a){
+          c.options.scales[a].ticks.color = Chart.defaults.color;
+          c.options.scales[a].grid.color = Chart.defaults.borderColor;
+        });
+        c.update();
+      });
     });
   }
   paint();
