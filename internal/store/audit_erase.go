@@ -346,9 +346,9 @@ func (er *auditEraser) noteCurrent(ctx context.Context, q auditQuerier) error {
 }
 
 // resolve decides which rows an address may be masked in without an id to go
-// by. That is the time the person demonstrably used it, and the time around it
-// as long as nobody else did, but never past the erasure: the next owner of a
-// free address need not show in the log. In doubt the rows stay as they are.
+// by: those between the person's first and last logged use of it, unless somebody
+// else used it in between. Other owners need not show in the log, so outside
+// that range the rows stay as they are.
 func (er *auditEraser) resolve() {
 	er.spans = map[string][]auditSpan{}
 	for addr, owners := range er.held {
@@ -356,20 +356,14 @@ func (er *auditEraser) resolve() {
 			if by.erasure == 0 {
 				continue
 			}
-			span, clear := auditSpan{auditRange{0, er.list[by.erasure-1].Through}, by.erasure - 1}, true
+			clear := true
 			for other, seen := range owners {
-				switch {
-				case other == by:
-				case seen.last < own.first:
-					span.first = own.first
-				case seen.first > own.last:
-					span.last = own.last
-				default:
+				if other != by && seen.first <= own.last && own.first <= seen.last {
 					clear = false
 				}
 			}
 			if clear {
-				er.spans[addr] = append(er.spans[addr], span)
+				er.spans[addr] = append(er.spans[addr], auditSpan{own, by.erasure - 1})
 			}
 		}
 	}

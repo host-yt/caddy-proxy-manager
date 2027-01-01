@@ -145,11 +145,18 @@ func TestGDPRDeleteMasksOlderIdentity(t *testing.T) {
 			(11, 5, 'user', 'oauth.unlink', 'user', '5', NULL, '{"email":"unlinked@example.test"}'),
 			(12, NULL, 'user', 'oidc.login.denied', 'auth', 'unlinked@example.test', '192.0.2.1', NULL),
 			(13, NULL, 'user', 'broken', 'x', '1', NULL, 'now@example.test {'),
-			(14, NULL, 'user', 'broken', 'x', '1', NULL, 'renow@example.test, now@example.test.pl {'),
+			(26, NULL, 'user', 'broken', 'x', '1', NULL, 'renow@example.test, now@example.test.pl {'),
 			(15, 5, 'user', 'api_key.create.client', 'api_key', '3', '192.0.2.1', '{"prefix":"abcdefgh","allowed_cidrs":["192.0.2.1/32"]}'),
 			(16, 1, 'user', 'api_key.allowlist.update', 'api_key', '3', '198.51.100.1', '{"new":["192.0.2.1/32"],"impersonated_user_id":5}'),
 			(17, 6, 'user', 'api_key.create.client', 'api_key', '4', '192.0.2.6', '{"prefix":"other678"}'),
-			(18, 1, 'user', 'logout', 'auth', 'old@example.test', '198.51.100.1', '{"impersonated_user_id":5}')`,
+			(18, 1, 'user', 'logout', 'auth', 'old@example.test', '198.51.100.1', '{"impersonated_user_id":5}'),
+			(19, NULL, 'user', 'oidc.login.denied', 'auth', 'else2@example.test', '192.0.2.1', NULL),
+			(20, 5, 'user', 'login.success', 'auth', 'else2@example.test', '192.0.2.1', NULL),
+			(21, NULL, 'user', 'oidc.login.denied', 'auth', 'else2@example.test', '192.0.2.1', NULL),
+			(22, 5, 'user', 'login.success', 'auth', 'else2@example.test', '192.0.2.1', NULL),
+			(23, NULL, 'user', 'oidc.login.denied', 'auth', 'else2@example.test', '192.0.2.1', NULL),
+			(24, 5, 'user', 'login.success', 'auth', 'now@example.test', '192.0.2.1', NULL),
+			(25, NULL, 'user', 'broken', 'x', '1', NULL, 'now@example.test {')`,
 	} {
 		packageExec(t, db, q)
 	}
@@ -159,7 +166,7 @@ func TestGDPRDeleteMasksOlderIdentity(t *testing.T) {
 	}
 	const mask = "deleted-user-5@hpg.invalid"
 	for _, cond := range []string{
-		"id = 1 AND entity_id = '" + mask + "' AND ip IS NULL",
+		"id = 1 AND entity_id = 'sso@example.test' AND ip = '192.0.2.1'",
 		"id = 2 AND meta LIKE '%" + mask + "%' AND ip = '198.51.100.1'",
 		"id = 3 AND meta LIKE '%" + mask + "%'",
 		"id = 4 AND meta LIKE '%" + mask + "%'",
@@ -170,13 +177,17 @@ func TestGDPRDeleteMasksOlderIdentity(t *testing.T) {
 		"id = 9 AND entity_id = 'else@example.test' AND meta LIKE '%else@example.test%'",
 		"id = 10 AND meta LIKE '%" + mask + "%'",
 		"id = 11 AND meta LIKE '%" + mask + "%'",
-		"id = 12 AND entity_id = '" + mask + "' AND ip IS NULL",
-		"id = 13 AND meta IS NULL",
-		"id = 14 AND meta LIKE 'renow@%'",
+		"id = 12 AND entity_id = 'unlinked@example.test' AND ip = '192.0.2.1'",
+		"id = 13 AND meta LIKE 'now@%'",
+		"id = 26 AND meta LIKE 'renow@%'",
 		"id = 15 AND meta IS NULL AND ip IS NULL",
 		"id = 16 AND meta = '{\"impersonated_user_id\":5}' AND ip = '198.51.100.1'",
 		"id = 17 AND meta LIKE '%other678%' AND ip = '192.0.2.6'",
 		"id = 18 AND entity_id = '" + mask + "' AND ip = '198.51.100.1'",
+		"id = 19 AND entity_id = 'else2@example.test' AND ip = '192.0.2.1'",
+		"id = 21 AND entity_id = '" + mask + "' AND ip IS NULL",
+		"id = 23 AND entity_id = 'else2@example.test' AND ip = '192.0.2.1'",
+		"id = 25 AND meta IS NULL",
 	} {
 		if countRows(t, db, "SELECT COUNT(*) FROM audit_log WHERE "+cond) != 1 {
 			t.Errorf("not met: %s", cond)
@@ -273,6 +284,11 @@ func TestEraseAuditConcurrentMySQL(t *testing.T) {
 	store.SetDriver("mysql")
 	t.Cleanup(func() { store.SetDriver(prev) })
 	ctx := t.Context()
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM audit_log WHERE user_id IN (987001, 987002)") })
+	if _, err := db.Exec(`INSERT INTO audit_log (user_id, actor_type, action, entity, entity_id) VALUES
+		(987001, 'user', 'login.success', 'auth', 'first@erase.test'), (987002, 'user', 'login.success', 'auth', 'second@erase.test')`); err != nil {
+		t.Fatal(err)
+	}
 	res, err := db.Exec(`INSERT INTO audit_log (actor_type, action, entity, entity_id, meta)
 		VALUES ('user', 'test', 'user', 'bulk', '{"list":["first@erase.test","second@erase.test"]}')`)
 	if err != nil {
@@ -337,7 +353,9 @@ func TestEraseAuditAfterPrescan(t *testing.T) {
 	}
 	for _, late := range []string{"", "late@example.test"} {
 		packageExec(t, db, "DELETE FROM audit_log")
-		add(1, e.Email)
+		signIn := `INSERT INTO audit_log (id, user_id, actor_type, action, entity, entity_id) VALUES (?, 5, 'user', 'login.success', 'auth', ?)`
+		packageExec(t, db, signIn, 1, e.Email)
+		add(2, e.Email)
 		add(12000, "late@example.test") // another scan window
 		pre, err := store.PrescanAudit(ctx, db, e)
 		if err != nil {
@@ -348,6 +366,7 @@ func TestEraseAuditAfterPrescan(t *testing.T) {
 		erasure := e
 		if late != "" {
 			erasure.Linked, want = []string{late}, 3
+			packageExec(t, db, signIn, 11999, late)
 		}
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -385,6 +404,9 @@ func TestEraseAuditMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		return id
+	}
+	if _, err := tx.Exec(`INSERT INTO audit_log (user_id, actor_type, action, entity, entity_id) VALUES (987654, 'user', 'login.success', 'auth', ?)`, email); err != nil {
+		t.Fatal(err)
 	}
 	own := insert(email, `{"email":"mask\u0026me@example.test","n":9007199254740993}`)
 	other := insert("xmask&me@example.test", `{"email":"xmask&me@example.test"}`)

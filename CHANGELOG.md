@@ -46,7 +46,8 @@ startup and check SQLite integrations for 64-bit service IDs.
   group memberships, saved filters and cached API responses. Migration 00210
   does the same to the audit log for users erased earlier and clears the
   addresses in the deletion log. This cannot be undone. Rows that may belong to
-  another account are left unchanged.
+  another account are left unchanged, including refused sign-ins outside the
+  time in which the log shows the user with that address.
 
 - The SMS number can no longer be changed while SMS 2FA is on: turn it off
   first, which asks for your password. Impersonating admins cannot save the
