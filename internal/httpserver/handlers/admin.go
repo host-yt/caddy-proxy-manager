@@ -4870,6 +4870,7 @@ type settingsData struct {
 	AlertManualCertDaysWarn int
 	AlertErrorRatePct       float64
 	AlertErrorRateWindowMin int
+	AlertChannels           alertChannelsView
 	// Banner tab fields.
 	SystemBannerText      string
 	SystemBannerType      string
@@ -5027,6 +5028,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 			d.AlertErrorRatePct = alertCfg.ErrorRatePct
 		}
 		d.AlertErrorRateWindowMin = atoiOr(alertKV["alert.error_rate_window_minutes"], alertCfg.ErrorRateWindowMinutes)
+		d.AlertChannels = h.loadAlertChannelsView(ctx, r, db)
 		d.SystemBannerText = kv["system.banner_text"]
 		d.SystemBannerType = defaultStr(kv["system.banner_type"], "info")
 		d.SystemBannerLink = kv["system.banner_link"]

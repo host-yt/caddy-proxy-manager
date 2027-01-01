@@ -35,6 +35,7 @@ type Alert struct {
 	Labels   map[string]string // e.g. {"node_id":"3","node_name":"eu-1"}
 
 	routeBinding string
+	once         bool // fire a single time per dedupe key, not once per cooldown
 }
 
 // NodeResyncer is the narrow interface the failover logic needs from routes.Service.
@@ -59,6 +60,8 @@ type Evaluator struct {
 	Cfg      Config
 	RouteSvc NodeResyncer // nil-safe; needed only when AutoFailoverEnabled
 	Metrics  alertMetrics // nil-safe
+	// Decrypt opens the Telegram token saved in settings.
+	Decrypt func(string) (string, error)
 }
 
 // Tick is the per-interval entry point called by the leader ticker.
@@ -102,6 +105,7 @@ func (e *Evaluator) mergedCfg(ctx context.Context, db *sql.DB) Config {
 	readInt("alert.manual_cert_days_warn", &cfg.ManualCertDaysWarn)
 	readInt("alert.error_rate_window_minutes", &cfg.ErrorRateWindowMinutes)
 	readFloat("alert.error_rate_pct", &cfg.ErrorRatePct)
+	e.overlayChannels(ctx, db, &cfg)
 	return cfg
 }
 
@@ -114,6 +118,7 @@ func (e *Evaluator) evaluate(ctx context.Context, db *sql.DB, cfg Config) []Aler
 	out = append(out, wgTunnelStale(ctx, db, cfg)...)
 	out = append(out, dbPoolSaturated(ctx, db, cfg)...)
 	out = append(out, drillStale(ctx, db, cfg)...)
+	out = append(out, backupFailed(ctx, db, e.Logger)...)
 	out = append(out, wgKeyNotFetched(ctx, db, cfg, e.Logger)...)
 	out = append(out, manualCertExpiry(ctx, db, cfg, e.Logger)...)
 	out = append(out, highErrorRate(ctx, db, cfg)...)

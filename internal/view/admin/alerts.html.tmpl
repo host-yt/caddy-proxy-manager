@@ -74,7 +74,7 @@
     <dl class="mt-4">
       <div class="flex items-center gap-3">
         <dt class="r-stat-label w-24 shrink-0">Telegram</dt>
-        <dd>{{if .AlertCfg.TelegramChatID}}<span class="r-pill r-pill-success">{{.AlertCfg.TelegramChatID}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "alerts.not_configured"}}</span>{{end}}</dd>
+        <dd>{{if .TelegramReady}}<span class="r-pill r-pill-success">{{T $.Lang "st.configured"}}</span>{{else}}<span class="r-pill r-pill-neutral">{{T $.Lang "alerts.not_configured"}}</span>{{end}}</dd>
       </div>
     </dl>
     <p class="t-caption mt-3">{{T $.Lang "alerts.config_hint"}}</p>

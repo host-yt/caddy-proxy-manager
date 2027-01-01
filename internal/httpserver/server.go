@@ -766,6 +766,7 @@ func (s *Server) routes() {
 			r.Get("/ai/models", s.deps.Admin.SettingsAIModels)
 			r.Post("/failover", s.deps.Admin.SettingsFailover)
 			r.Post("/alert", s.deps.Admin.SettingsAlert)
+			r.Post("/alert-channels", s.deps.Admin.SettingsAlertChannels)
 			r.Post("/banner", s.deps.Admin.SettingsBanner)
 			r.Post("/instances", s.deps.Admin.SlaveAdd)
 			r.Post("/instances/{id}/delete", s.deps.Admin.SlaveDelete)

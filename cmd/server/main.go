@@ -485,6 +485,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		Cfg:      alert.LoadConfig(),
 		RouteSvc: routesSvc,
 		Metrics:  mtr,
+		Decrypt:  state.Decrypt,
 	}
 	routesSvc.AutoFailoverEnabled = alertEval.Cfg.AutoFailoverEnabled
 	// DNS steering reconciler (leader-only ticker wired below): keeps A/AAAA
