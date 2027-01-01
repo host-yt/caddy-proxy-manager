@@ -95,7 +95,8 @@ return 404.
 ### `internal/store/`
 Opens the MariaDB connection pool (`go-sql-driver/mysql`) and runs goose
 migrations at boot. Migrations are embedded in the binary (`embed.go`) so
-the binary is self-contained. The pool is lazy: a nil-pool is normal pre-
+the binary is self-contained. Migration 210 is Go code (`mig210.go`) and has no
+SQL file, so the goose CLI skips it and the panel applies it at boot. The pool is lazy: a nil-pool is normal pre-
 install.
 
 ### `internal/domain/`

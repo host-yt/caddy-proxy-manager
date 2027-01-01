@@ -38,12 +38,12 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 		"idempotency_keys":     `CREATE TABLE idempotency_keys (user_id INTEGER)`,
 		"ai_chat_sessions":     `CREATE TABLE ai_chat_sessions (id INTEGER PRIMARY KEY, user_id INTEGER)`,
 		"ai_chat_messages":     `CREATE TABLE ai_chat_messages (session_id INTEGER, content TEXT)`,
-		"clients":              `CREATE TABLE clients (user_id INTEGER, display_name TEXT, notes TEXT, custom_fields TEXT)`,
+		"clients":              `CREATE TABLE clients (id INTEGER PRIMARY KEY, user_id INTEGER, display_name TEXT, notes TEXT, custom_fields TEXT)`,
 		"data_deletions":       `CREATE TABLE data_deletions (user_id INTEGER, email TEXT, requested_by INTEGER, completed_at TEXT)`,
 		"api_keys":             `CREATE TABLE api_keys (user_id INTEGER)`,
 		"recovery_codes":       `CREATE TABLE recovery_codes (user_id INTEGER)`,
 		"password_resets":      `CREATE TABLE password_resets (user_id INTEGER)`,
-		"audit_log":            `CREATE TABLE audit_log (id INTEGER PRIMARY KEY, user_id INTEGER, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT)`,
+		"audit_log":            `CREATE TABLE audit_log (id INTEGER PRIMARY KEY, user_id INTEGER, action TEXT, entity TEXT, entity_id TEXT, ip TEXT, user_agent TEXT, meta TEXT)`,
 	}
 	for name, ddl := range tables {
 		if name == skip {
@@ -63,7 +63,7 @@ func openGDPRDeleteDB(t *testing.T, skip string) *sql.DB {
 			`INSERT INTO email_verifications VALUES (5)`,
 			`INSERT INTO ai_chat_sessions VALUES (7, 5)`,
 			`INSERT INTO ai_chat_messages VALUES (7, 'hi')`,
-			`INSERT INTO clients VALUES (5, 'Jan Kowalski', 'n', '{}')`,
+			`INSERT INTO clients VALUES (1, 5, 'Jan Kowalski', 'n', '{}')`,
 		} {
 			if _, err := db.Exec(q); err != nil {
 				t.Fatalf("exec %q: %v", q, err)

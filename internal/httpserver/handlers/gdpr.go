@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -108,6 +107,8 @@ func (h *AdminHandlers) GDPRExport(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+const gdprDeleteTimeout = 10 * time.Minute
+
 // GDPRDelete erases all PII for a user. Audit rows and aggregated counters
 // stay, with the e-mail masked and the client address blanked. Cannot delete
 // super_admin accounts to avoid lockouts.
@@ -127,13 +128,14 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	// Reading a large audit log outlasts the 30 s server limit, and a closed tab
+	// must not cancel the erasure.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), gdprDeleteTimeout)
 	defer cancel()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gdprDeleteTimeout + 30*time.Second))
 
-	var email, role string
-	if err := db.QueryRowContext(ctx,
-		"SELECT email, role FROM users WHERE id = ?", id,
-	).Scan(&email, &role); err != nil {
+	var role string
+	if err := db.QueryRowContext(ctx, "SELECT role FROM users WHERE id = ?", id).Scan(&role); err != nil {
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
 	}
@@ -148,6 +150,21 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 		requestedBy = sql.NullInt64{Int64: sess.UserID, Valid: true}
 	}
 
+	auditFailed := func(err error) {
+		h.Logger.Warn("gdpr audit mask failed", "id", id, "err", err)
+		http.Error(w, "audit mask failed", http.StatusInternalServerError)
+	}
+	erasure, err := auditErasure(ctx, db, id)
+	if err != nil {
+		auditFailed(err)
+		return
+	}
+	prescan, err := store.PrescanAudit(ctx, db, erasure)
+	if err != nil {
+		auditFailed(err)
+		return
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		http.Error(w, "tx begin failed", http.StatusInternalServerError)
@@ -155,8 +172,13 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	// Again, as the address may have changed since the scan.
+	if erasure, err = auditErasure(ctx, tx, id); err != nil {
+		auditFailed(err)
+		return
+	}
 	// Keep the id for FK integrity; the mask stands in for the address everywhere.
-	mask := fmt.Sprintf("deleted-user-%d@hpg.invalid", id)
+	mask := store.ErasedEmail(id)
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO data_deletions (user_id, email, requested_by, completed_at) VALUES (?, ?, ?, NOW())",
 		id, mask, requestedBy); err != nil {
@@ -200,9 +222,8 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := maskAuditEmail(ctx, tx, id, email, mask); err != nil {
-		h.Logger.Warn("gdpr audit mask failed", "id", id, "err", err)
-		http.Error(w, "audit mask failed", http.StatusInternalServerError)
+	if err := store.EraseAudit(ctx, tx, []store.AuditErasure{erasure}, prescan); err != nil {
+		auditFailed(err)
 		return
 	}
 	// The epoch bump belongs to the same commit: a masked account whose bump
@@ -232,94 +253,30 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, "/admin/users", fmt.Sprintf("User %d data erased (GDPR).", id), "")
 }
 
-// maskAuditEmail replaces the erased address in audit rows, whoever wrote them.
-func maskAuditEmail(ctx context.Context, tx *sql.Tx, id int64, email, mask string) error {
-	// The user's own rows may carry an address used before an e-mail change.
-	if _, err := tx.ExecContext(ctx, `UPDATE audit_log SET entity_id = ?
-		WHERE user_id = ? AND entity IN ('auth', 'user') AND entity_id LIKE '%@%'`, mask, id); err != nil {
-		return err
+// auditErasure collects what identifies the user in the audit log. Read it
+// before the account is masked.
+func auditErasure(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id int64) (store.AuditErasure, error) {
+	e := store.AuditErasure{UserID: id, Through: store.AllAuditRows}
+	if err := q.QueryRowContext(ctx, `SELECT u.email, COALESCE(c.id, 0) FROM users u
+		LEFT JOIN clients c ON c.user_id = u.id WHERE u.id = ?`, id).Scan(&e.Email, &e.ClientID); err != nil {
+		return e, err
 	}
-	if email == "" {
-		return nil
-	}
-	lower := strings.ToLower(email) // sign-in rows log the lowercased form
-	if _, err := tx.ExecContext(ctx, `UPDATE audit_log SET entity_id = ?
-		WHERE entity IN ('auth', 'user') AND entity_id IN (?, ?)`, mask, email, lower); err != nil {
-		return err
-	}
-	// Read first: an UPDATE scanning the whole log would lock out other writers.
-	// json.Marshal escapes &, < and >, so look for that spelling too.
-	escaped, err := json.Marshal(lower)
+	rows, err := q.QueryContext(ctx, "SELECT COALESCE(email, '') FROM oauth_identities WHERE user_id = ?", id)
 	if err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, meta FROM audit_log WHERE meta IS NOT NULL
-		AND (INSTR(LOWER(CAST(meta AS CHAR)), ?) > 0 OR INSTR(LOWER(CAST(meta AS CHAR)), ?) > 0)`,
-		lower, strings.Trim(string(escaped), `"`))
-	if err != nil {
-		return err
+		return e, err
 	}
 	defer rows.Close()
-	masked := map[int64]string{}
 	for rows.Next() {
-		var rowID int64
-		var raw string
-		if err := rows.Scan(&rowID, &raw); err != nil {
-			return err
+		var email string
+		if err := rows.Scan(&email); err != nil {
+			return e, err
 		}
-		meta, changed, err := maskJSONValue(raw, email, mask)
-		if err != nil {
-			return fmt.Errorf("audit row %d: %w", rowID, err)
-		}
-		if changed {
-			masked[rowID] = meta
-		}
+		e.Linked = append(e.Linked, email)
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	// The connection must be free before the updates.
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for rowID, meta := range masked {
-		if _, err := tx.ExecContext(ctx, "UPDATE audit_log SET meta = ? WHERE id = ?", meta, rowID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// maskJSONValue replaces every string equal to old, at any depth. Longer
-// strings that merely contain it may be another user's address and stay.
-func maskJSONValue(raw, old, mask string) (out string, changed bool, err error) {
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber() // float64 would round large ids
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return "", false, err
-	}
-	var walk func(any) any
-	walk = func(v any) any {
-		switch t := v.(type) {
-		case string:
-			if strings.EqualFold(t, old) {
-				changed = true
-				return mask
-			}
-		case []any:
-			for i := range t {
-				t[i] = walk(t[i])
-			}
-		case map[string]any:
-			for k := range t {
-				t[k] = walk(t[k])
-			}
-		}
-		return v
-	}
-	b, err := json.Marshal(walk(v))
-	return string(b), changed, err
+	return e, rows.Err()
 }
 
 // selectUser returns a non-sensitive user dump.

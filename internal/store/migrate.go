@@ -155,6 +155,7 @@ func runMigrations(ctx context.Context, db *sql.DB, fsys embed.FS, dir string, u
 
 	p, err := goose.NewProvider(dialect, db, migFS,
 		goose.WithAllowOutofOrder(true),
+		goose.WithGoMigrations(goMigrations()...),
 	)
 	if err != nil {
 		return fmt.Errorf("goose provider: %w", err)
