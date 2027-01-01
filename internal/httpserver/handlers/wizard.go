@@ -670,8 +670,9 @@ func (w *Wizard) AdminSubmit(rw http.ResponseWriter, r *http.Request) {
 		w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "All fields are required."))
 		return
 	}
-	if len(password) < 12 {
-		w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "Password must be at least 12 characters."))
+	lang := i18n.LangFromRequest(r)
+	if len(password) < auth.MinPasswordLength {
+		w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, i18n.T(lang, "password.short")))
 		return
 	}
 	if password != confirm {
@@ -683,6 +684,10 @@ func (w *Wizard) AdminSubmit(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	admin, err := installAdmin(ctx, db, form, password)
 	if err != nil {
+		if errors.Is(err, auth.ErrPasswordCommon) {
+			w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, i18n.T(lang, "password.common")))
+			return
+		}
 		if errors.Is(err, errAdminInactive) {
 			w.renderR(rw, r, installstate.StepAdmin, w.view(installstate.StepAdmin, form, "The existing super admin account is inactive. Reactivate that account before continuing installation."))
 			return
@@ -741,6 +746,10 @@ func installAdmin(ctx context.Context, db *sql.DB, form adminForm, password stri
 		return &admin, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	// Only for a new admin: resuming must accept the password already stored.
+	if err := auth.CheckNewPassword(password); err != nil {
 		return nil, err
 	}
 	hash, err = auth.HashPassword(password)

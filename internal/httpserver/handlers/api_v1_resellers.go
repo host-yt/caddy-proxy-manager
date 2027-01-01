@@ -149,8 +149,8 @@ func (h *APIHandlers) ResellerCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusBadRequest, "owner_email required")
 		return
 	}
-	if len(in.OwnerPassword) < 12 {
-		apiErr(w, http.StatusBadRequest, "owner_password must be >= 12 characters")
+	if msg := apiPasswordError("owner_password", in.OwnerPassword); msg != "" {
+		apiErr(w, http.StatusBadRequest, msg)
 		return
 	}
 	hash, err := auth.HashPassword(in.OwnerPassword)

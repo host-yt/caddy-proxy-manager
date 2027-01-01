@@ -1602,8 +1602,8 @@ func (h *AuthHandlers) ResetSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.mismatch")}))
 		return
 	}
-	if len(password) < 12 {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: i18n.T(lang, "reset.short")}))
+	if msg := newPasswordError(lang, password); msg != "" {
+		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Token: token, Error: msg}))
 		return
 	}
 

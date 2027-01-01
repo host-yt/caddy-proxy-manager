@@ -1601,7 +1601,7 @@
                 "properties": {
                   "email": { "type": "string", "format": "email" },
                   "name": { "type": "string", "example": "Acme Corp" },
-                  "password": { "type": "string", "minLength": 12, "description": "Initial login password - at least 12 chars." },
+                  "password": { "type": "string", "minLength": 12, "description": "Initial login password - at least 12 chars, not a common password." },
                   "external_ref": { "type": "string", "example": "fossbilling-99" }
                 }
               }

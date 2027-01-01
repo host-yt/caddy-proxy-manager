@@ -16,6 +16,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/mail"
 	"github.com/host-yt/caddy-proxy-manager/internal/oauth2x"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
@@ -73,8 +74,12 @@ func (h *AuthHandlers) preparePortalPassword(ctx context.Context, w http.Respons
 		return false
 	}
 	password := r.PostFormValue("password")
-	if len(password) < 12 || !loginProofMatches(password, r.PostFormValue("password_confirm")) {
+	if !loginProofMatches(password, r.PostFormValue("password_confirm")) {
 		clientRedirectFlash(w, r, "/app/account", "", "Enter the same password twice, using at least 12 characters.")
+		return false
+	}
+	if msg := newPasswordError(i18n.LangFromRequest(r), password); msg != "" {
+		clientRedirectFlash(w, r, "/app/account", "", msg)
 		return false
 	}
 	// Only the hash goes into the single-use, server-side OIDC state.
