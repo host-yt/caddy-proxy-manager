@@ -252,6 +252,11 @@ startup and check SQLite integrations for 64-bit service IDs.
 - The API reference loads Scalar 1.89.0 with an integrity check. CI and
   release scans use a pinned image digest.
 
+### Changed
+
+- Users who never picked a theme no longer get dark by default: the panels
+  follow the system setting. A theme picked earlier is kept.
+
 ### Fixed
 
 - The AI assistant's system summary counted backup storage as 0 bytes.
@@ -487,6 +492,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 - Password, verification, code and notification e-mails in English or Polish,
   in the recipient's language. Migration 212 adds `users.lang`, filled from the
   panel language at the next visit.
+- The admin and client panels follow the system light/dark setting, also when
+  it changes while the page is open. The account menu has a System / Light /
+  Dark choice.
 - The route API exposes load-balancing and health-check settings. Admin keys
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to

@@ -16,8 +16,8 @@
  * group, the focus ring and the gradients.
  *
  * DEFAULT MECHANISM: :root = LIGHT parity; .dark = dark ops values.
- * Layouts add class="dark" by default (no localStorage pref) so first
- * load = dark ops look. User picking light removes .dark from <html>.
+ * Layouts set class="dark" before first paint: from the user's pick, or from
+ * the system preference when there is none.
  * ========================================================================= */
 
 :root {
@@ -142,7 +142,7 @@
 /* =========================================================================
  * Semantic token layer.
  * Channels only (space-separated RGB), never hex - keeps /<alpha-value>.
- * :root = light; .dark = dark (the default look). Default accent = blue.
+ * :root = light; .dark = dark. Default accent = blue.
  * ========================================================================= */
 :root {
   /* neutrals */

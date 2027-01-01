@@ -164,11 +164,26 @@
 <script nonce="{{.CSPNonce}}">
 (function(){
   if (!window.Chart) return;
-  var dark = document.documentElement.classList.contains('dark');
-  Chart.defaults.color = dark ? '#94a3b8' : '#475569';
-  Chart.defaults.borderColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
-
   var clnCharts = {};
+
+  function paint() {
+    var dark = document.documentElement.classList.contains('dark');
+    Chart.defaults.color = dark ? '#94a3b8' : '#475569';
+    Chart.defaults.borderColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+    Object.keys(clnCharts).forEach(function(id){
+      clnCharts[id].forEach(function(c){
+        if (!c || !c.canvas) return;
+        // Chart.js copies the defaults at creation; update() alone keeps them.
+        ['x','y'].forEach(function(a){
+          c.options.scales[a].ticks.color = Chart.defaults.color;
+          c.options.scales[a].grid.color = Chart.defaults.borderColor;
+        });
+        c.update();
+      });
+    });
+  }
+  paint();
+  new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
   function fmtBytes(n) {
     if (n >= 1073741824) return (n/1073741824).toFixed(1)+' GB';
