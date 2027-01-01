@@ -19,6 +19,7 @@ func TestMessage(t *testing.T) {
 		{LangPL, "3 host(s) enabled; 1 failed", "Włączone hosty: 3; nieudane: 1"},
 		{LangPL, "Your route a.example.com lives on a node that went down", "Your route a.example.com lives on a node that went down"},
 		{LangPL, "[Hostyt] a.example.com moved to a backup node", "[Hostyt] a.example.com przeniesiono na węzeł zapasowy"},
+		{LangPL, "backend 10.0.0.1 is a managed node or control-plane address", "backend: 10.0.0.1 to adres zarządzanego węzła lub panelu"},
 		{LangPL, "Utworzono klienta", "Utworzono klienta"},
 		{LangPL, "", ""},
 		{LangPL, "To add passkey to your account, enter this code within five minutes. X1", "Aby dodać klucz dostępu do swojego konta, wpisz w ciągu pięciu minut ten kod: X1"},

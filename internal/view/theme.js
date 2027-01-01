@@ -1,8 +1,10 @@
 (function(){
   var root=document.documentElement,mq=window.matchMedia('(prefers-color-scheme: dark)');
   var pick='';
-  try{pick=localStorage.getItem('theme');}catch(e){}
-  if(pick!=='light'&&pick!=='dark')pick='';
+  function read(){
+    try{pick=localStorage.getItem('theme');}catch(e){}
+    if(pick!=='light'&&pick!=='dark')pick='';
+  }
   function apply(){
     root.classList.toggle('dark',pick?pick==='dark':mq.matches);
     document.querySelectorAll('[data-theme-set]').forEach(function(b){
@@ -11,7 +13,10 @@
       b.setAttribute('aria-pressed',String(on));
     });
   }
+  read();
   apply();
+  // Another tab changed the pick; a null key means the storage was cleared.
+  window.addEventListener('storage',function(e){if(e.key==='theme'||e.key===null){read();apply();}});
   mq.addEventListener('change',apply);
   document.addEventListener('DOMContentLoaded',apply);
   document.addEventListener('click',function(e){

@@ -425,6 +425,8 @@ var messages = [][2]string{
 	{"cidr_allow: invalid CIDR", "cidr_allow: nieprawidłowy zakres CIDR"},
 	{"cidr_deny: invalid CIDR", "cidr_deny: nieprawidłowy zakres CIDR"},
 	{"stream listeners are outside your package bounds", "porty strumieni wykraczają poza Twój pakiet"},
+	{"backend port %s is reserved for the node admin API", "backend: port %s jest zarezerwowany dla API administracyjnego węzła"},
+	{"backend %s is a managed node or control-plane address", "backend: %s to adres zarządzanego węzła lub panelu"},
 	{"backend screening unavailable, try again", "sprawdzanie backendu jest niedostępne, spróbuj ponownie"},
 	{"node not found, not approved, disabled or draining", "węzeł nie istnieje, nie jest zatwierdzony, jest wyłączony albo opróżniany"},
 	{"could not create stream", "nie udało się utworzyć strumienia"},

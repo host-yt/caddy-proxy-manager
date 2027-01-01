@@ -42,6 +42,9 @@ func (c *Customer) Notify(ctx context.Context, clientID int64, subject, body str
 		c.Logger.Debug("notify: client lookup", "client_id", clientID, "err", err)
 		return
 	}
+	// Polish letters cut an SMS segment from 160 to 70 characters, so texts stay
+	// English like the sign-in codes.
+	short := subject
 	subject, body = i18n.Message(lang, subject), i18n.Message(lang, body)
 	if email != "" && c.Mail != nil {
 		if err := c.Mail.Send(ctx, email, subject, "notice", map[string]any{
@@ -53,7 +56,6 @@ func (c *Customer) Notify(ctx context.Context, clientID int64, subject, body str
 	}
 	if phone.Valid && phone.String != "" && c.SMS != nil {
 		// SMS gets a stripped-down body — keep under 160 chars total.
-		short := subject
 		if r := []rune(short); len(r) > 140 {
 			short = string(r[:140])
 		}
