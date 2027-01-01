@@ -40,8 +40,9 @@ startup and check SQLite integrations for 64-bit service IDs.
   unreachable.
 - A **GDPR erasure** no longer keeps the original email in its audit entry or
   in the deletion log, and masks it in earlier audit entries. It also removes
-  access group memberships, saved filters and cached API responses. Migration 00210
-  cleans the entries left by past erasures. This cannot be undone.
+  access group memberships, saved filters and cached API responses. Migration
+  00210 clears the address from the deletion log, the erasure entries and the
+  sign-in entries of users erased earlier. This cannot be undone.
 
 - The SMS number can no longer be changed while SMS 2FA is on: turn it off
   first, which asks for your password. Impersonating admins cannot save the

@@ -48,9 +48,9 @@ the tested secret. Changing the client, callback, secret, scopes or sign-in
 policy requires another successful OIDC login.
 
 When enabled, CAPTCHA applies to panel password sign-in, self-registration,
-password reset requests and mailbox verification requests. The access portal serves tenant
-hostnames outside the panel's CAPTCHA registration, so it never loads or
-requires CAPTCHA.
+password reset requests and mailbox verification requests. The access portal
+serves tenant hostnames outside the panel's CAPTCHA registration, so it never
+loads or requires CAPTCHA.
 
 Panel and portal password and recovery checks have separate pools of two
 to four slots per process, sized from `GOMAXPROCS`. A client can have one
@@ -640,9 +640,9 @@ The application never deletes individual audit rows. It changes them only for
 a GDPR erasure, which replaces the user's email address with
 `deleted-user-<id>@hpg.invalid` and blanks the IP and user agent of the user's
 own rows. The `gdpr.delete` entry and the deletion log identify the user by ID
-only. Copies already sent to a SIEM or stored in backups are not changed. A
-single
-bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
+only. Copies already sent to a SIEM or stored in backups are not changed.
+
+A single bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
 wipes the table and, in the same transaction, writes an `audit.cleared`
 tombstone recording the actor, IP, user agent and purged row count - so a
 clear cannot itself go untraced. For tamper-evident retention beyond this,
