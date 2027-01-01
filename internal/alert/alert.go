@@ -35,7 +35,10 @@ type Alert struct {
 	Labels   map[string]string // e.g. {"node_id":"3","node_name":"eu-1"}
 
 	routeBinding string
-	once         bool // fire a single time per dedupe key, not once per cooldown
+	jobCreated   string // backup_failed only: when the job row was created
+	// once: deliver a single time per dedupe key, not once per cooldown. While
+	// every channel fails it is retried after the cooldown.
+	once bool
 }
 
 // NodeResyncer is the narrow interface the failover logic needs from routes.Service.

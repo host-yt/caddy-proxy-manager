@@ -91,7 +91,7 @@ func TestAPIKeyAllowlistUpdate(t *testing.T) {
 	if err := h.DB().QueryRow("SELECT meta FROM audit_log WHERE action='api_key.allowlist.update' ORDER BY id LIMIT 1").Scan(&meta); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(meta, `"old_count":1`) || !strings.Contains(meta, `"new_count":2`) {
+	if !strings.Contains(meta, `"old":["`) || !strings.Contains(meta, `"new":["`) {
 		t.Fatalf("audit meta %s", meta)
 	}
 

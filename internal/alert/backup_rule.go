@@ -20,7 +20,7 @@ const maxBackupErrorRunes = 300
 // run above a later good backup.
 func backupFailed(ctx context.Context, db *sql.DB, log *slog.Logger) []Alert {
 	rows, err := db.QueryContext(ctx, `
-		SELECT j.id, j.destination_id, j.kind, COALESCE(d.name, ''), COALESCE(j.error_text, '')
+		SELECT j.id, j.destination_id, j.kind, COALESCE(d.name, ''), COALESCE(j.error_text, ''), j.created_at
 		  FROM (SELECT MAX(id) AS id
 		          FROM backup_jobs
 		         WHERE status IN ('succeeded', 'failed')
@@ -42,8 +42,8 @@ func backupFailed(ctx context.Context, db *sql.DB, log *slog.Logger) []Alert {
 	var out []Alert
 	for rows.Next() {
 		var id, destID int64
-		var kind, name, errText string
-		if err := rows.Scan(&id, &destID, &kind, &name, &errText); err != nil {
+		var kind, name, errText, created string
+		if err := rows.Scan(&id, &destID, &kind, &name, &errText, &created); err != nil {
 			if log != nil {
 				log.Warn("backup_failed alert scan failed", "err", err)
 			}
@@ -71,7 +71,8 @@ func backupFailed(ctx context.Context, db *sql.DB, log *slog.Logger) []Alert {
 				"destination_name": name,
 				"kind":             kind,
 			},
-			once: true,
+			jobCreated: created,
+			once:       true,
 		})
 	}
 	if err := rows.Err(); err != nil && log != nil {

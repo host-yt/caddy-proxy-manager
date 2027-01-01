@@ -223,6 +223,8 @@ var alertReasonKeys = map[string]string{
 	alert.ReasonNoSMSGateway:    "alch.why_no_sms_gateway",
 	alert.ReasonInsecureGateway: "alch.why_insecure_gateway",
 	alert.ReasonTokenUnreadable: "alch.why_token_unreadable",
+	alert.ReasonSettingsUnread:  "alch.why_settings_unread",
+	alert.ReasonInternal:        "alch.why_internal",
 	alert.ReasonNoToken:         "alch.why_no_token",
 	alert.ReasonNoChat:          "alch.why_no_chat",
 }

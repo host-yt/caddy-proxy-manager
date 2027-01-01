@@ -18,6 +18,7 @@ Options:
   --activate         also enable the account if it is inactive
   --yes              do not ask for confirmation
   --lang en|pl       language of the messages`,
+		"recover.flags":          "Invalid option. Never pass a password as an argument, use --password-stdin.",
 		"recover.args":           "Unexpected argument. Never pass a password as an argument, use --password-stdin.",
 		"recover.mode":           "Use either --list or --email ADDRESS.",
 		"recover.lang":           "Unsupported language. Use --lang en or --lang pl.",
@@ -60,6 +61,7 @@ Opcje:
   --activate         włącz też konto, jeśli jest nieaktywne
   --yes              nie pytaj o potwierdzenie
   --lang en|pl       język komunikatów`,
+		"recover.flags":          "Nieprawidłowa opcja. Nigdy nie podawaj hasła jako argumentu, użyj --password-stdin.",
 		"recover.args":           "Nieoczekiwany argument. Nigdy nie podawaj hasła jako argumentu, użyj --password-stdin.",
 		"recover.mode":           "Użyj --list albo --email ADRES.",
 		"recover.lang":           "Nieobsługiwany język. Użyj --lang en albo --lang pl.",

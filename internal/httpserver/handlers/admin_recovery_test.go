@@ -63,11 +63,11 @@ func seedRecoveryUser(t *testing.T, db *sql.DB, role string, active bool) (int64
 	tag := fmt.Sprintf("%s-%d", strings.ReplaceAll(role, "_", ""), time.Now().UnixNano())
 	email := tag + "@example.test"
 	exp := time.Now().UTC().Add(time.Hour).Format("2006-01-02 15:04:05")
-	uid := mustExec(t, db, `INSERT INTO users (email, password_hash, password_set, role, full_name, is_active, is_restricted,
+	uid := mustExec(t, db, `INSERT INTO users (email, password_hash, password_set, role, full_name, is_active, is_restricted, email_verified,
 		totp_secret, totp_secret_enc, totp_enabled, totp_pending_secret, totp_pending_exp, totp_pending_attempts,
 		sms_otp_enabled, sms_otp_pending_hash, sms_otp_pending_exp,
 		email_otp_enabled, email_otp_pending_hash, email_otp_pending_exp, has_passkey)
-		VALUES (?, 'old', 0, ?, 'Name', ?, 1, 's', 'e', 1, 'p', ?, 3, 1, 'h', ?, 1, 'h', ?, 1)`,
+		VALUES (?, 'old', 0, ?, 'Name', ?, 1, 1, 's', 'e', 1, 'p', ?, 3, 1, 'h', ?, 1, 'h', ?, 1)`,
 		email, role, active, exp, exp, exp)
 	t.Cleanup(func() {
 		del := func(q string, arg any) {
@@ -93,7 +93,7 @@ func seedRecoveryUser(t *testing.T, db *sql.DB, role string, active bool) (int64
 func recoverySnapshot(t *testing.T, db *sql.DB, uid int64) string {
 	t.Helper()
 	queries := []string{
-		`SELECT CONCAT_WS('|', email, password_hash, password_set, role, is_active, is_restricted, totp_enabled,
+		`SELECT CONCAT_WS('|', email, password_hash, password_set, role, is_active, is_restricted, email_verified, totp_enabled,
 			totp_secret, totp_secret_enc, totp_pending_secret, totp_pending_attempts, totp_pending_exp IS NULL,
 			sms_otp_enabled, sms_otp_pending_hash, sms_otp_pending_exp IS NULL,
 			email_otp_enabled, email_otp_pending_hash, email_otp_pending_exp IS NULL,
@@ -135,7 +135,7 @@ func TestRecoverAdminResetsEverything(t *testing.T) {
 					t.Fatalf("new password does not verify: %v", err)
 				}
 				// Scope flag is_restricted stays 1, everything else is reset.
-				want := fmt.Sprintf("%s|%s|1|%s|1|1|0|0|1|0|1|0|1|0|%d|%d / 0 / 0 / 0 / 0 / 0", email, hash, role, run, run)
+				want := fmt.Sprintf("%s|%s|1|%s|1|1|0|0|0|1|0|1|0|1|0|%d|%d / 0 / 0 / 0 / 0 / 0", email, hash, role, run, run)
 				if got := recoverySnapshot(t, db, uid); got != want {
 					t.Fatalf("%s run %d:\n got %s\nwant %s", role, run, got, want)
 				}

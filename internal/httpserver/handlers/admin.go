@@ -5845,7 +5845,7 @@ func (h *AdminHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.create", Entity: "api_key",
 		EntityID: fmt.Sprintf("%d", id),
-		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_count": len(apiKeyRanges(allowed))},
+		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_cidrs": apiKeyRanges(allowed)},
 	})
 	// Render inline. Never put the plain key in a URL.
 	d := apiKeysData{baseAdminData: h.base(r, "API keys"), NewPlain: plain, ClientIP: security.ClientIP(r)}

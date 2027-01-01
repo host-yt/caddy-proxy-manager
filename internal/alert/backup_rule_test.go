@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -182,4 +183,75 @@ func TestBackupFailedInterruptedAndDeletedDestination(t *testing.T) {
 			t.Fatalf("orphaned job: %+v", got)
 		}
 	})
+}
+
+// SQLite hands out the id of a deleted job again.
+func TestBackupFailedReusedJobID(t *testing.T) {
+	db := openAlertDB(t)
+	f := newBackupFixture(t, db)
+	first := f.job("scheduled", "failed", "x", 2)
+	mustExec(t, db, `UPDATE backup_jobs SET created_at = (`+store.DateSubParam("HOUR")+`) WHERE id = ?`, 3, first)
+	f.ticks(2)
+	f.wantLogged("first destination", 1)
+
+	mustExec(t, db, `DELETE FROM backup_destinations WHERE id = ?`, f.dest)
+	mustExec(t, db, `INSERT INTO backup_destinations (id, name, kind, config_enc) VALUES (?, ?, 'local', 'x')`, f.dest, f.name)
+	if second := f.job("scheduled", "failed", "x", 0); second != first {
+		t.Fatalf("job id = %d, want the reused %d", second, first)
+	}
+	f.ticks(2)
+	f.wantLogged("recreated destination", 2)
+}
+
+func TestBackupFailedRetriedUntilDelivered(t *testing.T) {
+	eachAlertDB(t, func(t *testing.T, db *sql.DB) {
+		f := newBackupFixture(t, db)
+		f.e.Cfg.TelegramBotToken, f.e.Cfg.TelegramChatID = "1:a", "7"
+		sent, code := 0, 500
+		fakeTelegram(t, func(*http.Request) (*http.Response, error) {
+			sent++
+			return reply(code, `{}`)
+		})
+		cooldownOver := func() {
+			mustExec(t, db, `UPDATE alert_log SET fired_at = (`+store.DateSubParam("HOUR")+`) WHERE labels_json LIKE ?`, 1, f.labelPattern())
+		}
+		want := func(step string, n int) {
+			t.Helper()
+			if sent != n {
+				t.Fatalf("%s: %d attempts, want %d", step, sent, n)
+			}
+			f.wantLogged(step, 1)
+		}
+
+		f.job("scheduled", "failed", "x", 1)
+		f.ticks(3)
+		want("channel down", 1)
+		cooldownOver()
+		code = 200
+		f.ticks(3)
+		want("channel back", 2)
+		cooldownOver()
+		f.ticks(3)
+		want("delivered", 2)
+	})
+}
+
+func TestUndelivered(t *testing.T) {
+	for _, tc := range []struct {
+		want     bool
+		statuses []string
+	}{
+		{false, []string{StatusNotConfigured, StatusNotConfigured}},
+		{true, []string{StatusNotConfigured, StatusFailed}},
+		{false, []string{StatusFailed, StatusSent}},
+		{false, []string{StatusQueued, StatusFailed}},
+	} {
+		var rs []ChannelResult
+		for _, s := range tc.statuses {
+			rs = append(rs, ChannelResult{Status: s})
+		}
+		if got := undelivered(rs); got != tc.want {
+			t.Errorf("%v: %v", tc.statuses, got)
+		}
+	}
 }

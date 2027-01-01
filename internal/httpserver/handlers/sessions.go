@@ -83,7 +83,7 @@ func (h *SessionsHandlers) Revoke(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
-	err := h.Sessions.RevokeSession(r.Context(), r, sess.UserID, r.PostFormValue("session"))
+	ended, err := h.Sessions.RevokeSession(r.Context(), r, sess.UserID, r.PostFormValue("session"))
 	lang := i18n.LangFromRequest(r)
 	fail := func(key string) { redirectWithFlash(w, r, sessionsPath(r), "", i18n.T(lang, key)) }
 	switch {
@@ -95,7 +95,7 @@ func (h *SessionsHandlers) Revoke(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Error("revoke session", "user_id", sess.UserID, "err", err)
 		fail("sessions.revoke_failed")
 	default:
-		h.audit(r, sess, "session.revoke", 1)
+		h.audit(r, sess, "session.revoke", ended)
 		redirectWithFlash(w, r, sessionsPath(r), i18n.T(lang, "sessions.revoked"), "")
 	}
 }
@@ -107,9 +107,10 @@ func (h *SessionsHandlers) RevokeOthers(w http.ResponseWriter, r *http.Request) 
 		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 		return
 	}
-	n, err := h.Sessions.RevokeOtherSessions(r.Context(), r, sess.UserID)
+	ended, err := h.Sessions.RevokeOtherSessions(r.Context(), r, sess.UserID)
+	n := len(ended)
 	if n > 0 || err == nil {
-		h.audit(r, sess, "session.revoke_others", n)
+		h.audit(r, sess, "session.revoke_others", ended...)
 	}
 	lang := i18n.LangFromRequest(r)
 	if err != nil {
@@ -120,10 +121,37 @@ func (h *SessionsHandlers) RevokeOthers(w http.ResponseWriter, r *http.Request) 
 	redirectWithFlash(w, r, sessionsPath(r), fmt.Sprintf(i18n.T(lang, "sessions.revoked_others"), n), "")
 }
 
-func (h *SessionsHandlers) audit(r *http.Request, sess *auth.Session, action string, n int) {
-	audit.Write(r.Context(), h.Admin.DB(), h.Logger, r, audit.Entry{
-		UserID: &sess.UserID, Action: action, Entity: "session", Meta: map[string]any{"count": n},
+// audit writes the caller's row and closes each impersonation that was ended.
+func (h *SessionsHandlers) audit(r *http.Request, sess *auth.Session, action string, ended ...auth.RevokedSession) {
+	var portal, support int
+	for _, s := range ended {
+		switch {
+		case s.Portal:
+			portal++
+		case s.ImpersonatorUserID != 0:
+			support++
+		}
+	}
+	db := h.Admin.DB()
+	audit.Write(r.Context(), db, h.Logger, r, audit.Entry{
+		UserID: &sess.UserID, Action: action, Entity: "session",
+		Meta: map[string]any{"count": len(ended), "portal": portal, "impersonation": support},
 	})
+	for _, s := range ended {
+		if s.ImpersonatorUserID == 0 {
+			continue
+		}
+		reason := "ended_by_client"
+		if s.ImpersonatorUserID == sess.UserID {
+			reason = "ended_by_admin"
+		}
+		// The admin's own row: the client can export the audit rows that carry
+		// the client's user id and must not learn who the admin is.
+		audit.Write(r.Context(), db, h.Logger, r, audit.Entry{
+			UserID: &s.ImpersonatorUserID, Action: "admin.impersonate.end", Entity: "user",
+			EntityID: strconv.FormatInt(s.UserID, 10), Meta: map[string]any{"reason": reason},
+		})
+	}
 }
 
 // SettingsSession handles POST /admin/settings/session. super_admin only: the

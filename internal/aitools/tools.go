@@ -263,7 +263,7 @@ func (r *Registry) systemSummary(ctx context.Context, _ json.RawMessage) (string
 		{`SELECT COUNT(*) FROM clients`, &s.ClientsTotal},
 		{`SELECT COUNT(*) FROM alert_log WHERE fired_at >= ` + store.DateSub(24, "HOUR"), &s.OpenAlerts},
 		{`SELECT COUNT(*) FROM waf_events WHERE action='blocked' AND ts >= ` + store.DateSub(24, "HOUR"), &s.WAFBlocks24h},
-		{`SELECT COALESCE(SUM(size_bytes),0) FROM backup_jobs WHERE status='success'`, &s.BackupBytes},
+		{`SELECT COALESCE(SUM(size_bytes),0) FROM backup_jobs WHERE status='succeeded'`, &s.BackupBytes},
 	}
 	for _, p := range pairs {
 		_ = r.db.QueryRowContext(ctx, p.q).Scan(p.dest)

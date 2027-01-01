@@ -28,14 +28,17 @@ const eventAlertFired = "alert.fired"
 // Telegram unless the rule+label dedupe key is still within its cooldown window.
 func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Alert) {
 	key := dedupeKey(a)
+	pending := key + pendingSuffix
 
 	// Cooldown: suppress if the same dedupe key fired within the window.
 	// COUNT, not MAX(fired_at): SQLite returns aggregates as text, which Go 1.27
 	// no longer scans into time.Time, and a failed read must not bypass the cooldown.
-	q, args := `SELECT COUNT(*) FROM alert_log WHERE dedupe_key = ?`, []any{key}
-	if !a.once {
-		q += ` AND fired_at > (` + store.DateSubParam("SECOND") + `)`
-		args = append(args, cfg.CooldownSeconds)
+	q := `SELECT COUNT(*) FROM alert_log WHERE dedupe_key = ? AND fired_at > (` + store.DateSubParam("SECOND") + `)`
+	args := []any{key, cfg.CooldownSeconds}
+	if a.once {
+		q = `SELECT COUNT(*) FROM alert_log WHERE dedupe_key = ?
+			OR (dedupe_key = ? AND fired_at > (` + store.DateSubParam("SECOND") + `))`
+		args = []any{key, pending, cfg.CooldownSeconds}
 	}
 	var recent int
 	if err := db.QueryRowContext(ctx, q, args...).Scan(&recent); err != nil {
@@ -47,7 +50,13 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 	}
 
 	// Log first so the row always lands even if a fanout channel fails.
-	if err := e.record(ctx, db, a, key); err != nil {
+	var err error
+	if a.once {
+		err = e.recordPending(ctx, db, a, pending)
+	} else {
+		err = e.record(ctx, db, a, key)
+	}
+	if err != nil {
 		e.warn("alert log insert failed", "rule", a.RuleID, "err", err)
 		return // do not fan out if we could not record - avoids un-deduped repeat
 	}
@@ -59,7 +68,11 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 		}
 	}
 
-	for _, r := range e.fanout(ctx, db, cfg, a) {
+	results := e.fanout(ctx, db, cfg, a)
+	if a.once && !undelivered(results) {
+		e.settle(ctx, db, a, pending, key)
+	}
+	for _, r := range results {
 		if r.Status == StatusFailed || r.Reason != "" {
 			e.warn("alert not delivered", "rule", a.RuleID, "channel", r.Channel, "status", r.Status, "reason", r.Reason)
 		}
@@ -73,6 +86,47 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 			}
 		}
 	}
+}
+
+// pendingSuffix marks the alert_log row of a once-only alert that has not left
+// the panel yet. The rule may send it again after the cooldown.
+const pendingSuffix = "|pending"
+
+// recordPending logs a once-only alert before sending. A retry reuses the row,
+// so one alert stays one line in the log.
+func (e *Evaluator) recordPending(ctx context.Context, db *sql.DB, a Alert, pending string) error {
+	res, err := db.ExecContext(ctx, `UPDATE alert_log SET fired_at = `+store.Now()+` WHERE dedupe_key = ?`, pending)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return e.record(ctx, db, a, pending)
+}
+
+// settle stops retries of a delivered alert. It must also run when ctx ended
+// during the fanout, or a delivered alert would be sent again.
+func (e *Evaluator) settle(ctx context.Context, db *sql.DB, a Alert, pending, key string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := db.ExecContext(ctx, `UPDATE alert_log SET dedupe_key = ? WHERE dedupe_key = ?`, key, pending); err != nil {
+		e.warn("alert delivery mark failed; it may be sent again", "rule", a.RuleID, "err", err)
+	}
+}
+
+// undelivered reports that every configured channel failed.
+func undelivered(results []ChannelResult) bool {
+	failed := false
+	for _, r := range results {
+		switch r.Status {
+		case StatusSent, StatusQueued:
+			return false
+		case StatusFailed:
+			failed = true
+		}
+	}
+	return failed
 }
 
 // record writes the alert_log row and counts the alert.
@@ -200,7 +254,8 @@ func dedupeKey(a Alert) string {
 	}
 	// Renaming the destination must not repeat an alert already sent.
 	if a.RuleID == "backup_failed" {
-		return a.RuleID + "|job_id=" + a.Labels["job_id"]
+		// SQLite reuses the id of a deleted job, so the id alone is not enough.
+		return a.RuleID + "|job_id=" + a.Labels["job_id"] + "|created=" + a.jobCreated
 	}
 	keys := make([]string, 0, len(a.Labels))
 	for k := range a.Labels {

@@ -227,45 +227,61 @@ func (rec *storedSession) describe(prefix string, cur *Session) (SessionInfo, bo
 	return SessionInfo{}, false
 }
 
+// RevokedSession tells the audit log what was ended.
+type RevokedSession struct {
+	Portal bool
+	UserID int64 // whose panel it showed: the client during impersonation
+	// ImpersonatorUserID is the admin who was acting as UserID, or 0.
+	ImpersonatorUserID int64
+}
+
+func (o sessionOwner) revoked() RevokedSession {
+	if o.PortalUserID != 0 {
+		return RevokedSession{Portal: true, UserID: o.PortalUserID}
+	}
+	return RevokedSession{UserID: o.UserID, ImpersonatorUserID: o.ImpersonatorUserID}
+}
+
 // RevokeSession ends one session of userID, named by SessionInfo.Hash.
-func (m *Manager) RevokeSession(ctx context.Context, r *http.Request, userID int64, hash string) error {
+func (m *Manager) RevokeSession(ctx context.Context, r *http.Request, userID int64, hash string) (RevokedSession, error) {
+	var none RevokedSession
 	if m == nil || m.rdb == nil {
-		return ErrSessionStore
+		return none, ErrSessionStore
 	}
 	if len(hash) != sha256.Size*2 {
-		return ErrSessionNotFound
+		return none, ErrSessionNotFound
 	}
 	ctx, cancel := context.WithTimeout(ctx, sessionScanTimeout)
 	defer cancel()
 	for _, prefix := range []string{sessionKeyPrefix, PortalSessionKeyPrefix} {
 		key, err := m.findByHash(ctx, prefix, hash)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrSessionStore, err)
+			return none, fmt.Errorf("%w: %w", ErrSessionStore, err)
 		}
 		if key == "" {
 			continue
 		}
 		b, err := m.rdb.Get(ctx, key).Bytes()
 		if isRedisMiss(err) {
-			return ErrSessionNotFound
+			return none, ErrSessionNotFound
 		}
 		if err != nil {
-			return fmt.Errorf("%w: read: %w", ErrSessionStore, err)
+			return none, fmt.Errorf("%w: read: %w", ErrSessionStore, err)
 		}
 		var owner sessionOwner
 		if json.Unmarshal(b, &owner) != nil || !owner.owns(userID) {
-			return ErrSessionNotFound
+			return none, ErrSessionNotFound
 		}
 		if key == m.currentKey(r) {
-			return ErrCurrentSession
+			return none, ErrCurrentSession
 		}
 		// Zero deleted keys means someone else ended it first: same outcome.
 		if err := m.rdb.Del(ctx, key).Err(); err != nil {
-			return fmt.Errorf("%w: delete: %w", ErrSessionStore, err)
+			return none, fmt.Errorf("%w: delete: %w", ErrSessionStore, err)
 		}
-		return nil
+		return owner.revoked(), nil
 	}
-	return ErrSessionNotFound
+	return none, ErrSessionNotFound
 }
 
 func (m *Manager) findByHash(ctx context.Context, prefix, hash string) (string, error) {
@@ -288,19 +304,19 @@ func (m *Manager) findByHash(ctx context.Context, prefix, hash string) (string, 
 
 // RevokeOtherSessions ends every session of userID except the one that sent r.
 // The epoch stays: bumping it would end the current session and retire the
-// user's API keys. The count holds confirmed deletions even with an error.
-func (m *Manager) RevokeOtherSessions(ctx context.Context, r *http.Request, userID int64) (int, error) {
+// user's API keys. The list holds confirmed deletions even with an error.
+func (m *Manager) RevokeOtherSessions(ctx context.Context, r *http.Request, userID int64) ([]RevokedSession, error) {
 	if m == nil || m.rdb == nil {
-		return 0, ErrSessionStore
+		return nil, ErrSessionStore
 	}
 	current := m.currentKey(r)
 	if current == "" {
-		return 0, ErrSessionNotFound
+		return nil, ErrSessionNotFound
 	}
 	ctx, cancel := context.WithTimeout(ctx, sessionScanTimeout)
 	defer cancel()
 	var (
-		killed int
+		killed []RevokedSession
 		errs   []error
 	)
 	for _, prefix := range revokablePrefixes {
@@ -314,7 +330,9 @@ func (m *Manager) RevokeOtherSessions(ctx context.Context, r *http.Request, user
 				errs = append(errs, fmt.Errorf("delete: %w", err))
 				return
 			}
-			killed += int(n)
+			if n > 0 {
+				killed = append(killed, owner.revoked())
+			}
 		})
 		if err != nil {
 			errs = append(errs, err)

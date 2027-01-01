@@ -239,6 +239,7 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Fixed
 
+- The AI assistant's system summary counted backup storage as 0 bytes.
 - **Admin -> API keys -> View all** no longer comes back empty: on SQLite always,
   on MySQL/MariaDB when sorted by creation date.
 - Admins who are not super admins no longer see forms and buttons the panel
@@ -450,7 +451,8 @@ startup and check SQLite integrations for 64-bit service IDs.
   audited as `api_key.ip_denied`. Existing keys keep working from any address.
 - **Recover a locked-out administrator** from the server with
   `/app/server recover-admin`. It sets a new password, removes second factors,
-  passkeys and linked sign-ins, ends sessions and revokes API keys. No SMTP or
+  passkeys and linked sign-ins, marks the e-mail as unverified for SSO, ends
+  sessions and revokes API keys. No SMTP or
   manual SQL needed, see
   [Troubleshooting](docs/TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
 - **Account -> Active sessions** in the admin panel and client portal lists
@@ -476,7 +478,8 @@ startup and check SQLite integrations for 64-bit service IDs.
   Only a super admin can see or change them.
 - The test alert waits for the result and shows it for every channel.
 - New `backup_failed` alert: one critical alert for each failed backup or
-  verification, including runs interrupted by a restart.
+  verification, including runs interrupted by a restart. While every channel
+  fails, it is sent again after the cooldown for up to 24 hours.
 - **Redesigned lists** in the admin panel and client portal: hosts are grouped
   by domain, lists filter while you type, dropdowns are searchable, countries
   show flags, and the tables fit phone screens better.

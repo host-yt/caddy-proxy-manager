@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -184,18 +185,18 @@ func TestRevokeSessionForeignHash(t *testing.T) {
 		"", "x", strings.Repeat("0", 64), panelHash("other"), sha256Hex(PortalSessionKeyPrefix + "portal-other"),
 		sha256Hex("phone"),
 	} {
-		if err := m.RevokeSession(t.Context(), r, 7, hash); !errors.Is(err, ErrSessionNotFound) {
+		if _, err := m.RevokeSession(t.Context(), r, 7, hash); !errors.Is(err, ErrSessionNotFound) {
 			t.Errorf("hash %q: %v", hash, err)
 		}
 	}
-	if err := m.RevokeSession(t.Context(), r, 7, panelHash("mine")); !errors.Is(err, ErrCurrentSession) {
+	if _, err := m.RevokeSession(t.Context(), r, 7, panelHash("mine")); !errors.Is(err, ErrCurrentSession) {
 		t.Errorf("current session: %v", err)
 	}
 	if len(f.vals) != 6 {
 		t.Fatalf("a refused revoke deleted something: %d keys left", len(f.vals))
 	}
 	for _, key := range []string{sessionKeyPrefix + "phone", sessionKeyPrefix + "support", PortalSessionKeyPrefix + "portal"} {
-		if err := m.RevokeSession(t.Context(), r, 7, sha256Hex(key)); err != nil {
+		if _, err := m.RevokeSession(t.Context(), r, 7, sha256Hex(key)); err != nil {
 			t.Errorf("own session: %v", err)
 		}
 		if _, ok := f.vals[key]; ok {
@@ -222,8 +223,11 @@ func TestRevokeOthersKeepsCurrent(t *testing.T) {
 		t.Error("must refuse without a current session")
 	}
 	n, err := m.RevokeOtherSessions(t.Context(), reqWithSession("mine"), 7)
-	if err != nil || n != 4 {
-		t.Fatalf("revoked = %d, err = %v", n, err)
+	if err != nil || len(n) != 4 {
+		t.Fatalf("revoked = %+v, err = %v", n, err)
+	}
+	if !slices.Contains(n, RevokedSession{UserID: 7, ImpersonatorUserID: 2}) || !slices.Contains(n, RevokedSession{Portal: true, UserID: 7}) {
+		t.Errorf("kinds: %+v", n)
 	}
 	for _, id := range []string{"mine", "other", "junk"} {
 		if _, ok := f.vals[sessionKeyPrefix+id]; !ok {
@@ -244,13 +248,13 @@ func TestRevokeReportsRedisFailure(t *testing.T) {
 			storeSession(t, f, "mine", liveSession(7))
 			storeSession(t, f, "phone", liveSession(7))
 			fail(f)
-			err := m.RevokeSession(t.Context(), reqWithSession("mine"), 7, panelHash("phone"))
+			_, err := m.RevokeSession(t.Context(), reqWithSession("mine"), 7, panelHash("phone"))
 			if !errors.Is(err, ErrSessionStore) || strings.Contains(err.Error(), "phone") {
 				t.Errorf("revoke: %v", err)
 			}
 			n, err := m.RevokeOtherSessions(t.Context(), reqWithSession("mine"), 7)
-			if n != 0 || !errors.Is(err, ErrSessionStore) || strings.Contains(err.Error(), "phone") {
-				t.Errorf("revoke others: n = %d, err = %v", n, err)
+			if len(n) != 0 || !errors.Is(err, ErrSessionStore) || strings.Contains(err.Error(), "phone") {
+				t.Errorf("revoke others: n = %v, err = %v", n, err)
 			}
 		})
 	}

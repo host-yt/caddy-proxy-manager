@@ -271,3 +271,35 @@ func TestFanoutReturnsAtDeadline(t *testing.T) {
 		t.Errorf("results = %+v", got)
 	}
 }
+
+func TestFanoutSurvivesPanic(t *testing.T) {
+	db := openAlertDB(t)
+	fakeTelegram(t, func(*http.Request) (*http.Response, error) { panic("boom") })
+	var logs bytes.Buffer
+	e := &Evaluator{Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	got := resultMap(e.fanout(t.Context(), db, Config{TelegramBotToken: "1:a", TelegramChatID: "7"}, Alert{}))
+	if r := got[ChannelTelegram]; r.Status != StatusFailed || r.Reason != ReasonInternal {
+		t.Errorf("telegram = %+v", r)
+	}
+	if got[ChannelSMS].Status != StatusNotConfigured || !strings.Contains(logs.String(), "boom") {
+		t.Errorf("results = %+v, log = %s", got, logs.String())
+	}
+}
+
+// The saved bot is unknown when settings cannot be read, so env must not be used.
+func TestUnreadSettingsSkipTelegram(t *testing.T) {
+	db := openAlertDB(t)
+	mustExec(t, db, `ALTER TABLE settings RENAME TO settings_gone`)
+	fakeTelegram(t, func(*http.Request) (*http.Response, error) {
+		t.Error("Telegram was called")
+		return reply(200, "{}")
+	})
+	e := &Evaluator{Cfg: Config{AdminEmail: "env@example.com", TelegramBotToken: "1:env", TelegramChatID: "7"}}
+	cfg := e.mergedCfg(t.Context(), db)
+	if cfg.AdminEmail != "env@example.com" {
+		t.Errorf("e-mail = %q", cfg.AdminEmail)
+	}
+	if r := resultMap(e.fanout(t.Context(), db, cfg, Alert{}))[ChannelTelegram]; r.Status != StatusFailed || r.Reason != ReasonSettingsUnread {
+		t.Errorf("telegram = %+v", r)
+	}
+}

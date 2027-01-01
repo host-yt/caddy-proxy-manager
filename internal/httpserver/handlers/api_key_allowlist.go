@@ -115,7 +115,7 @@ func updateAPIKeyAllowlist(w http.ResponseWriter, r *http.Request, db *sql.DB, l
 	audit.Write(ctx, db, logger, r, audit.Entry{
 		UserID: &sess.UserID, Action: "api_key.allowlist.update", Entity: "api_key",
 		EntityID: strconv.FormatInt(id, 10),
-		Meta:     map[string]any{"old_count": len(apiKeyRanges(old)), "new_count": len(apiKeyRanges(list))},
+		Meta:     map[string]any{"old": apiKeyRanges(old), "new": apiKeyRanges(list)},
 	})
 	redirectWithFlash(w, r, back, i18n.T(lang, "apikey_allow.saved"), "")
 }

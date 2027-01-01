@@ -62,7 +62,8 @@ func (c *recoverCLI) fail(code int, key string, args ...any) int {
 func runRecoverAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer, dir string) int {
 	c := &recoverCLI{lang: i18n.LangEN, stdin: stdin, stdout: stdout, stderr: stderr}
 	flags := flag.NewFlagSet("recover-admin", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	// The package's own errors quote the bad value, which could be a password.
+	flags.SetOutput(io.Discard)
 	flags.Usage = func() { c.say("usage") }
 	flags.StringVar(&c.lang, "lang", c.lang, "")
 	list := flags.Bool("list", false, "")
@@ -73,7 +74,10 @@ func runRecoverAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer, d
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return 0
 	} else if err != nil {
-		return exitUsage
+		if c.lang != i18n.LangPL {
+			c.lang = i18n.LangEN
+		}
+		return c.fail(exitUsage, "flags")
 	}
 	if c.lang != i18n.LangEN && c.lang != i18n.LangPL {
 		return c.fail(exitUsage, "lang")

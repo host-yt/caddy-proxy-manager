@@ -536,6 +536,9 @@ In one transaction it:
 - sets the new password
 - removes TOTP, SMS and e-mail codes, recovery codes, trusted devices,
   passkeys and linked sign-in providers
+- marks the e-mail address as unverified, so a provider account with the same
+  address cannot link itself again. To use SSO, sign in with the password and
+  link the provider from the account page
 - ends all sessions, revokes the account's API keys and cancels its reset links
 - writes `admin.recovery.cli` to the audit log
 

@@ -47,6 +47,8 @@ func init() {
 		"alch.why_no_sms_gateway":   "SMS gateway is not set up",
 		"alch.why_insecure_gateway": "SMS gateway URL must use https://",
 		"alch.why_token_unreadable": "saved bot token cannot be decrypted",
+		"alch.why_settings_unread":  "saved alert settings could not be read",
+		"alch.why_internal":         "internal error, see the panel log",
 		"alch.why_no_token":         "bot token is missing",
 		"alch.why_no_chat":          "chat ID is missing",
 	}, map[string]string{
@@ -94,6 +96,8 @@ func init() {
 		"alch.why_no_sms_gateway":   "bramka SMS nie jest skonfigurowana",
 		"alch.why_insecure_gateway": "adres bramki SMS musi zaczynać się od https://",
 		"alch.why_token_unreadable": "nie można odszyfrować zapisanego tokenu bota",
+		"alch.why_settings_unread":  "nie można odczytać zapisanych ustawień alertów",
+		"alch.why_internal":         "błąd wewnętrzny, sprawdź log panelu",
 		"alch.why_no_token":         "brak tokenu bota",
 		"alch.why_no_chat":          "brak ID czatu",
 	})

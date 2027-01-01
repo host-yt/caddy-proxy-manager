@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unicode"
@@ -50,6 +51,8 @@ const (
 	ReasonNoSMSGateway    = "SMS gateway is not set up"
 	ReasonInsecureGateway = "SMS gateway URL must use https://"
 	ReasonTokenUnreadable = "saved bot token cannot be decrypted"
+	ReasonSettingsUnread  = "saved alert settings could not be read"
+	ReasonInternal        = "internal error"
 	ReasonNoToken         = "bot token is missing"
 	ReasonNoChat          = "chat ID is missing"
 )
@@ -68,12 +71,16 @@ const testTimeout = 20 * time.Second
 const maxReasonRunes = 160
 
 // overlayChannels applies the recipients saved in the panel on top of env.
+// When they cannot be read, Telegram is skipped: the env bot may not be the one
+// in use. E-mail and SMS keep the env values, since both reach the operator and
+// a lost alert is worse than one at the older address.
 func (e *Evaluator) overlayChannels(ctx context.Context, db *sql.DB, cfg *Config) {
 	rows, err := db.QueryContext(ctx,
 		"SELECT `key`, value, is_encrypted FROM settings WHERE `key` IN (?,?,?,?)",
 		KeyAdminEmail, KeyAdminPhone, KeyTelegramChatID, KeyTelegramBotToken)
 	if err != nil {
-		e.warn("alert channel settings not read; using environment values", "err", err)
+		e.warn("alert channel settings not read", "err", err)
+		cfg.telegramSettingsUnread = true
 		return
 	}
 	defer rows.Close()
@@ -82,6 +89,7 @@ func (e *Evaluator) overlayChannels(ctx context.Context, db *sql.DB, cfg *Config
 		var encrypted bool
 		if err := rows.Scan(&key, &val, &encrypted); err != nil {
 			e.warn("alert channel setting not read", "err", err)
+			cfg.telegramSettingsUnread = true
 			continue
 		}
 		if val = strings.TrimSpace(val); val == "" {
@@ -106,6 +114,7 @@ func (e *Evaluator) overlayChannels(ctx context.Context, db *sql.DB, cfg *Config
 	}
 	if err := rows.Err(); err != nil {
 		e.warn("alert channel settings not fully read", "err", err)
+		cfg.telegramSettingsUnread = true
 	}
 }
 
@@ -143,8 +152,15 @@ func (e *Evaluator) fanout(ctx context.Context, db *sql.DB, cfg Config, a Alert)
 	for i, s := range senders {
 		results[i] = ChannelResult{Channel: s.channel, Status: StatusFailed, Reason: ReasonTimeout}
 		go func() {
-			status, reason := s.send()
-			done <- outcome{i, status, reason}
+			// A panic here is outside the ticker's guard and would stop the panel.
+			o := outcome{i, StatusFailed, ReasonInternal}
+			defer func() {
+				if p := recover(); p != nil {
+					e.warn("alert sender panicked", "channel", s.channel, "panic", p, "stack", string(debug.Stack()))
+				}
+				done <- o
+			}()
+			o.status, o.reason = s.send()
 		}()
 	}
 	apply := func(o outcome) { results[o.i].Status, results[o.i].Reason = o.status, o.reason }
@@ -231,6 +247,8 @@ func (e *Evaluator) sendSMS(ctx context.Context, cfg Config, a Alert) (status, r
 
 func (e *Evaluator) sendTelegramAlert(ctx context.Context, cfg Config, a Alert) (status, reason string) {
 	switch {
+	case cfg.telegramSettingsUnread:
+		return StatusFailed, ReasonSettingsUnread
 	case cfg.telegramTokenUnreadable:
 		return StatusFailed, ReasonTokenUnreadable
 	case cfg.TelegramBotToken == "" && cfg.TelegramChatID == "":

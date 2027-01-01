@@ -164,12 +164,24 @@ func (s *Server) admin2FARequired() (bool, error) {
 	return mw.Admin2FAPolicy(v == "1", err)
 }
 
+// sessionListPerMin is the request budget of the session pages per source IP.
+// Ending one session costs two: the POST and the page it returns to.
+const sessionListPerMin = 30
+
 // sessionRoutes mounts the self-service session list in one of the panels.
 func (s *Server) sessionRoutes(r chi.Router) {
 	if s.deps.SessionList == nil {
 		return
 	}
 	r.Route("/sessions", func(r chi.Router) {
+		// Every request scans the whole Redis keyspace. Per IP, not per user:
+		// a stolen session must not use up the owner's budget to sign it out.
+		r.Use(mw.RateLimit(mw.RateLimitConfig{
+			RDB:         s.deps.RDB,
+			PerIPPerMin: sessionListPerMin,
+			KeyPrefix:   "hpg:rl:sessions",
+			GroupIPv6:   true,
+		}))
 		r.Use(mw.BlockImpersonatedWrites)
 		r.Get("/", s.deps.SessionList.Page)
 		r.Post("/revoke", s.deps.SessionList.Revoke)

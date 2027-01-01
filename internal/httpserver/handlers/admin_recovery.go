@@ -118,7 +118,9 @@ func RecoverAdmin(ctx context.Context, db *sql.DB, in AdminRecovery) (*AdminReco
 	if !acc.Active && !in.Activate {
 		return nil, ErrRecoveryInactive
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_set = 1, is_active = 1,
+	// email_verified = 0: a verified address would let any provider account with
+	// the same e-mail link itself again, now without a second factor.
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_set = 1, is_active = 1, email_verified = 0,
 		totp_pending_secret = NULL, totp_pending_exp = NULL, totp_pending_attempts = 0,
 		sms_otp_pending_hash = NULL, sms_otp_pending_exp = NULL,
 		email_otp_pending_hash = NULL, email_otp_pending_exp = NULL

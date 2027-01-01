@@ -49,6 +49,9 @@ type Config struct {
 
 	// Set when a token is saved in the panel but cannot be decrypted.
 	telegramTokenUnreadable bool
+	// Set when the panel's settings could not be read, so it is unknown whether
+	// they name another bot or chat.
+	telegramSettingsUnread bool
 }
 
 // LoadConfig reads env with sane defaults. Invalid numerics fall back to

@@ -320,7 +320,8 @@ channel. Webhooks show `queued`, because they are delivered in the background.
 
 A failed backup or verification sends one `backup_failed` alert for that job. A
 later successful run of the same kind to the same destination silences an
-alert that was not sent yet. Webhook endpoints subscribed to all events receive
+alert that was not sent yet. If every configured channel fails, the panel
+tries again after the cooldown for 24 hours after the failure. Webhook endpoints subscribed to all events receive
 both `backup.failed` and `alert.fired` for a failed backup.
 
 ---

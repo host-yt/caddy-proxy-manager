@@ -299,6 +299,13 @@ or end all others.
   without the admin's e-mail, IP or browser. The client can end it.
 - **Sign out all others** keeps the current session and does not touch API keys.
   If Redis fails part way, the page says that sessions may still be active.
+  Devices remembered for 2FA stay trusted until the password changes, so change
+  it when a device was lost or stolen.
+- Ending a "Support access" session writes `admin.impersonate.end` with the
+  reason under the admin's account. An impersonation that only expires leaves
+  no end entry; it lasts at most 60 minutes from `admin.impersonate.start`.
+- The session pages allow 30 requests a minute per source IP. They also work on
+  a read-only slave instance.
 - An impersonating admin can look at the list but not end sessions from it.
 
 Limits on session lifetime:

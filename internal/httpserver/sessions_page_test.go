@@ -273,6 +273,50 @@ func TestSessionsPageImpersonation(t *testing.T) {
 	if !f.signedOut(support, "/app") {
 		t.Error("client could not end the support session")
 	}
+	// The admin's row records the end; the client's row does not name the admin.
+	var meta string
+	if err := f.db.QueryRow(`SELECT meta FROM audit_log WHERE action = 'admin.impersonate.end' AND user_id = 9100006 AND entity_id = '9100001'`).
+		Scan(&meta); err != nil || !strings.Contains(meta, "ended_by_client") {
+		t.Errorf("impersonation end: %q, %v", meta, err)
+	}
+	if err := f.db.QueryRow(`SELECT meta FROM audit_log WHERE action = 'session.revoke' AND user_id = 9100001`).
+		Scan(&meta); err != nil || !strings.Contains(meta, `"impersonation":1`) || strings.Contains(meta, "9100006") {
+		t.Errorf("revoke: %q, %v", meta, err)
+	}
+}
+
+func TestSessionsPageRateLimit(t *testing.T) {
+	f := newSessionsFixture(t)
+	b := f.signIn(auth.NewSession{UserID: 9100001, Email: "client@example.test", Role: "client"}, "x")
+	rdb := redis.NewClient(&redis.Options{Addr: os.Getenv("HPG_TEST_REDIS_ADDR")})
+	t.Cleanup(func() { _ = rdb.Close() })
+	deps := f.srv.deps
+	deps.RDB = rdb
+	srv := New(deps)
+	const ip = "198.51.100.77"
+	_ = rdb.Del(t.Context(), "hpg:rl:sessions:"+ip).Err()
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), "hpg:rl:sessions:"+ip).Err() })
+	get := func(addr string) int {
+		r := httptest.NewRequest(http.MethodGet, "/app/sessions", nil)
+		r.RemoteAddr = addr + ":1234"
+		r.AddCookie(b.cookie)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, r)
+		return rec.Code
+	}
+	for i := range sessionListPerMin {
+		if code := get(ip); code != http.StatusOK {
+			t.Fatalf("request %d: %d", i+1, code)
+		}
+	}
+	if code := get(ip); code != http.StatusTooManyRequests {
+		t.Errorf("over the limit: %d", code)
+	}
+	// Another address keeps its own budget, so a thief cannot block the owner.
+	if code := get("198.51.100.78"); code != http.StatusOK {
+		t.Errorf("other address: %d", code)
+	}
+	_ = rdb.Del(t.Context(), "hpg:rl:sessions:198.51.100.78").Err()
 }
 
 func TestSettingsSessionIdle(t *testing.T) {

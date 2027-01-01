@@ -21,6 +21,11 @@ var slaveWriteExact = map[string]bool{
 	"/auth/email-otp":            true,
 	"/auth/passkey/login/begin":  true,
 	"/auth/passkey/login/finish": true,
+	// Login works here, so ending a stolen session must work too.
+	"/admin/sessions/revoke":        true,
+	"/admin/sessions/revoke-others": true,
+	"/app/sessions/revoke":          true,
+	"/app/sessions/revoke-others":   true,
 }
 
 // slaveWritePrefixes: node-agent telemetry (bearer node_token), the

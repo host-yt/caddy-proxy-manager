@@ -1657,7 +1657,7 @@ func (h *ClientHandlers) APIKeysCreate(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: &uid, Action: "api_key.create.client", Entity: "api_key",
 		EntityID: strconv.FormatInt(id, 10),
-		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_count": len(apiKeyRanges(allowed))},
+		Meta:     map[string]any{"name": name, "prefix": prefix, "allowed_cidrs": apiKeyRanges(allowed)},
 	})
 	d := clientAPIKeysData{baseAppData: h.base(r, i18n.T(i18n.LangFromRequest(r), "nav.api_keys")), NewPlain: plain, ClientIP: security.ClientIP(r)}
 	d.Keys = h.loadClientAPIKeys(r.Context())
