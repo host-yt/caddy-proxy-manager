@@ -172,7 +172,15 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	// Again, as the address may have changed since the scan.
+	// Again under a lock: the role or address may have changed during the scan.
+	if err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id = ?"+store.ForUpdate(), id).Scan(&role); err != nil {
+		auditFailed(err)
+		return
+	}
+	if role == "super_admin" {
+		http.Error(w, "cannot delete a super_admin via GDPR; demote first", http.StatusForbidden)
+		return
+	}
 	if erasure, err = auditErasure(ctx, tx, id); err != nil {
 		auditFailed(err)
 		return

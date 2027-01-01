@@ -571,6 +571,9 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 #### Before starting the upgraded panel
 
+- **Users erased earlier (GDPR):** migration 00210 reads the whole audit log
+  once, so the first start can take longer with a large log. Back up first: the
+  masking cannot be undone. Let one replica finish before starting others.
 - **Scripts that create clients or resellers through the API** must not send a
   common password such as `password1234`. The API now refuses it with 400.
 - **Review `.env` before using the new compose files.** Values that were

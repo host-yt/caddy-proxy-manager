@@ -692,9 +692,10 @@ The application never deletes individual audit rows. It changes them only for
 a GDPR erasure, which replaces the user's email address, older addresses of the
 account and linked sign-in addresses with `deleted-user-<id>@hpg.invalid`. It
 blanks the IP and user agent of the user's own rows and of refused sign-ins with
-those addresses. An address that another account uses is masked only in rows
-about the erased user. The `gdpr.delete` entry and the deletion log identify the user by ID
-only. Copies already sent to a SIEM or stored in backups are not changed.
+those addresses. An older or linked address that another account uses now is
+masked only in rows about the erased user. The `gdpr.delete` entry and the
+deletion log identify the user by ID only. Copies already sent to a SIEM or
+stored in backups are not changed.
 
 A single bulk-purge exists (`POST /admin/audit/clear`, super_admin + CSRF only): it
 wipes the table and, in the same transaction, writes an `audit.cleared`
