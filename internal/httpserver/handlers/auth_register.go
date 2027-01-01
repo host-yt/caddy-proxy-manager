@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/auth"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/security"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
@@ -26,14 +26,25 @@ import (
 // emailRegexp validates the basic shape of an email address.
 var emailRegexp = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
-// registerRateMu guards registerRateMap.
-var registerRateMu sync.Mutex
+const registerRateWindow = time.Minute
 
-// registerRateMap tracks last registration attempt time per IP.
-// Simple in-memory 1-per-minute-per-IP gate; resets on restart.
-var registerRateMap = map[string]time.Time{}
+// registerRateKey is shared by all panel replicas. IPv6 clients count per /64.
+func registerRateKey(ip string) string { return "hpg:rl:register:" + security.AuthIPKey(ip) }
+
+// registerAllowed admits one attempt per client network per window. Without a
+// Redis client (tests) there is no limit. An error must refuse the sign-up:
+// every accepted one mails an address the visitor picked.
+func (h *AuthHandlers) registerAllowed(ctx context.Context, ip string) (bool, error) {
+	if h.RDB == nil || ip == "" {
+		return true, nil
+	}
+	n, err := middleware.IncrWithTTL(ctx, h.RDB, registerRateKey(ip), registerRateWindow)
+	return n == 1, err
+}
 
 type registerViewData struct {
+	captchaViewData
+	Email    string
 	Error    string
 	Flash    string
 	CSPNonce string
@@ -50,6 +61,7 @@ func (h *AuthHandlers) stampRegister(r *http.Request, d registerViewData) regist
 }
 
 func (h *AuthHandlers) renderRegister(w http.ResponseWriter, status int, data registerViewData) {
+	data.captchaViewData = h.captchaView()
 	var buf bytes.Buffer
 	if err := h.Templates.Render(&buf, "register.html.tmpl", data); err != nil {
 		h.Logger.Error("render register", "err", err)
@@ -104,27 +116,32 @@ func (h *AuthHandlers) RegisterSubmit(w http.ResponseWriter, r *http.Request) {
 
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 
-	renderErr := func(msg string) {
-		h.renderRegister(w, http.StatusBadRequest, h.stampRegister(r, registerViewData{Error: msg}))
+	lang := i18n.LangFromRequest(r)
+	renderErr := func(status int, key string) {
+		h.renderRegister(w, status, h.stampRegister(r, registerViewData{Email: email, Error: i18n.T(lang, key)}))
 	}
 	if len(email) > 254 || !emailRegexp.MatchString(email) {
-		renderErr("Invalid email address.")
+		renderErr(http.StatusBadRequest, "register.bad_email")
 		return
 	}
 
-	// Per-IP rate limit: 1 registration attempt per minute.
+	// Before the limit, so that a failed CAPTCHA does not cost the minute.
+	if !h.captchaOK(ctx, r) {
+		renderErr(http.StatusBadRequest, "err.captcha")
+		return
+	}
+
 	ip := security.ClientIP(r)
-	if ip != "" {
-		registerRateMu.Lock()
-		last, ok := registerRateMap[ip]
-		now := time.Now()
-		if ok && now.Sub(last) < time.Minute {
-			registerRateMu.Unlock()
-			renderErr("Too many registration attempts. Try again in a minute.")
-			return
-		}
-		registerRateMap[ip] = now
-		registerRateMu.Unlock()
+	allowed, err := h.registerAllowed(ctx, ip)
+	if err != nil {
+		h.Logger.Error("register rate limit", "err", err)
+		renderErr(http.StatusServiceUnavailable, "err.unavailable")
+		return
+	}
+	if !allowed {
+		w.Header().Set("Retry-After", "60")
+		renderErr(http.StatusTooManyRequests, "register.too_many")
+		return
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
@@ -402,11 +419,15 @@ func (h *AuthHandlers) VerifyEmailSubmit(w http.ResponseWriter, r *http.Request)
 	token := strings.TrimSpace(r.PostForm.Get("token"))
 	mailbox := strings.HasPrefix(token, mailboxTokenPrefix)
 	password := r.PostForm.Get("password")
-	if !mailbox && (token == "" || len(password) < 12 || password != r.PostForm.Get("password_confirm")) {
-		h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{
-			Verify: true, Token: token, Error: "Enter the same password of at least 12 characters twice.",
-		}))
-		return
+	if !mailbox {
+		msg := newPasswordError(i18n.LangFromRequest(r), password)
+		if token == "" || password != r.PostForm.Get("password_confirm") {
+			msg = "Enter the same password of at least 12 characters twice."
+		}
+		if msg != "" {
+			h.renderReset(w, http.StatusBadRequest, h.stampReset(r, resetViewData{Verify: true, Token: token, Error: msg}))
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()

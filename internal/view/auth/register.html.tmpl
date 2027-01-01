@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/static/css/tailwind.css">
 <script nonce="{{.CSPNonce}}">(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');if(t==='dark')document.documentElement.classList.add('dark')})();</script>
 {{if .Brand.FaviconURL}}<link rel="icon" href="{{.Brand.FaviconURL}}">{{end}}
+{{template "captchaScripts" .}}
 </head>
 <body class="r-auth">
 <main class="r-auth-col">
@@ -28,10 +29,11 @@
     <form method="POST" action="/auth/register" class="r-auth-form">
       <div>
         <label class="r-label mb-1.5">{{T $.Lang "login.email"}}</label>
-        <input name="email" type="email" required autofocus autocomplete="username"
+        <input name="email" type="email" required autofocus autocomplete="username" value="{{.Email}}"
                class="r-input w-full">
       </div>
       <p class="r-help">{{T $.Lang "auth.register.help"}}</p>
+      {{template "captchaWidget" .}}
       <button class="r-btn-primary r-auth-btn">{{T $.Lang "auth.forgot.send_verify"}}</button>
     </form>
 

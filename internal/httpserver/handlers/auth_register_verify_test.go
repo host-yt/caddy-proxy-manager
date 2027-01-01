@@ -45,12 +45,6 @@ func registerTestHandlers(t *testing.T, name string) (*AuthHandlers, *sql.DB) {
 // The sign-up form must answer a taken address exactly like a free one.
 func TestRegisterSubmitHidesExistingAccounts(t *testing.T) {
 	h, db := registerTestHandlers(t, "register.db")
-	// The per-IP limiter is package-global; another test may have used these IPs.
-	registerRateMu.Lock()
-	delete(registerRateMap, "192.0.2.10")
-	delete(registerRateMap, "192.0.2.11")
-	delete(registerRateMap, "192.0.2.12")
-	registerRateMu.Unlock()
 	for _, q := range []string{
 		"INSERT INTO settings (`key`, value) VALUES ('auth.allow_self_registration', '1')",
 		"INSERT INTO users (email, password_hash, role) VALUES ('taken@example.com', 'x', 'client')",
@@ -175,7 +169,6 @@ func TestUsersTogglePreservesPendingSignup(t *testing.T) {
 
 func submitRegistration(h *AuthHandlers, email string) *httptest.ResponseRecorder {
 	req := portalPost("/auth/register", url.Values{"email": {email}})
-	req.RemoteAddr = "" // Skip the package-wide per-IP limiter.
 	rec := httptest.NewRecorder()
 	h.RegisterSubmit(rec, req)
 	return rec
