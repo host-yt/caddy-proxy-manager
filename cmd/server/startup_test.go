@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -60,6 +61,9 @@ func TestStartupMessages(t *testing.T) {
 	}
 	if !strings.Contains(startupMessage(store.ErrTelemetryDrain), "HPG_TELEMETRY_DRAINED=1") {
 		t.Fatal("missing drain instructions")
+	}
+	if got := startupMessage(fmt.Errorf("x: %w", store.ErrMigrationLocked)); !strings.Contains(got, "another panel instance") {
+		t.Fatalf("lock timeout: %s", got)
 	}
 }
 

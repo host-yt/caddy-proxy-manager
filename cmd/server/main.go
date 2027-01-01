@@ -165,6 +165,8 @@ func startupMessage(err error) string {
 		return installstate.ErrPlaintextRemoteDB.Error()
 	case errors.Is(err, store.ErrTelemetryDrain):
 		return store.ErrTelemetryDrain.Error()
+	case errors.Is(err, store.ErrMigrationLocked):
+		return store.ErrMigrationLocked.Error()
 	default:
 		return "unexpected server failure"
 	}
@@ -193,6 +195,9 @@ func reconnectDatabase(ctx context.Context, wizard *handlers.Wizard) error {
 	if err := store.RunMigrations(ctx, wizard.DB(), wizard.Migrations, wizard.MigDir); err != nil {
 		if errors.Is(err, store.ErrTelemetryDrain) {
 			return store.ErrTelemetryDrain
+		}
+		if errors.Is(err, store.ErrMigrationLocked) {
+			return store.ErrMigrationLocked
 		}
 		return startupFailure("database migration failed, check schema and TRIGGER privileges (docs/INSTALL.md)")
 	}
