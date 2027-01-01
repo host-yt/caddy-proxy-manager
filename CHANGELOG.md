@@ -32,7 +32,7 @@ startup and check SQLite integrations for 64-bit service IDs.
 - **New panel passwords** are checked against a bundled offline list of common
   passwords, in addition to the minimum of 12 characters. This covers the
   installer, signup, reset, access portal password, staff, client and
-  reseller forms and the API, which returns 400. Existing passwords keep
+  reseller forms, `recover-admin` and the API, which returns 400. Existing passwords keep
   working.
 - **Self-registration** requires CAPTCHA when it is enabled. The limit of one
   attempt per minute and IP is now shared by all panel replicas through Redis,
@@ -41,10 +41,12 @@ startup and check SQLite integrations for 64-bit service IDs.
 - A **GDPR erasure** no longer keeps the original email in its audit entry or
   in the deletion log. In earlier audit entries it masks that address, older
   addresses of the account and linked sign-in addresses, and removes the IP
-  from the account's own sign-in details and from refused sign-ins with those
-  addresses. It also removes access group memberships, saved filters and cached
-  API responses. Migration 00210 does the same to the audit log for users erased
-  earlier and clears the deletion log. This cannot be undone.
+  from the account's own rows and from refused sign-ins with those addresses.
+  Audit details of the account's API keys are removed. It also removes access
+  group memberships, saved filters and cached API responses. Migration 00210
+  does the same to the audit log for users erased earlier and clears the
+  addresses in the deletion log. This cannot be undone. Rows that may belong to
+  another account are left unchanged.
 
 - The SMS number can no longer be changed while SMS 2FA is on: turn it off
   first, which asks for your password. Impersonating admins cannot save the
@@ -571,9 +573,14 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 #### Before starting the upgraded panel
 
-- **Users erased earlier (GDPR):** migration 00210 reads the whole audit log
-  once, so the first start can take longer with a large log. Back up first: the
-  masking cannot be undone. Let one replica finish before starting others.
+- **Back up the database first.** Migration 00210 masks the audit rows of users
+  erased earlier (GDPR), and that cannot be undone.
+- **Stop every panel replica of the old version before starting the new one.**
+  An old replica can still write the original address of an erased user. Start
+  one new replica and let it finish before the others. Migration 00210 reads the
+  whole audit log, so the first start can take longer. A replica that waits more
+  than a minute stops with "another panel instance is running the database
+  migrations"; start it again afterwards.
 - **Scripts that create clients or resellers through the API** must not send a
   common password such as `password1234`. The API now refuses it with 400.
 - **Review `.env` before using the new compose files.** Values that were
