@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -107,9 +108,9 @@ func (h *AdminHandlers) GDPRExport(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// GDPRDelete erases all PII for a user. Audit and aggregated counters stay
-// (entity_id is masked). Cannot delete super_admin accounts to avoid
-// lockouts.
+// GDPRDelete erases all PII for a user. Audit rows and aggregated counters
+// stay, with the e-mail masked and the client address blanked. Cannot delete
+// super_admin accounts to avoid lockouts.
 func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	// Destructive + cross-tenant: super_admin only, regardless of scope wiring.
 	if sess := middleware.SessionFromContext(r.Context()); sess == nil || sess.Role != "super_admin" {
@@ -154,14 +155,14 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	// Keep the id for FK integrity; the mask stands in for the address everywhere.
+	mask := fmt.Sprintf("deleted-user-%d@hpg.invalid", id)
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO data_deletions (user_id, email, requested_by, completed_at) VALUES (?, ?, ?, NOW())",
-		id, email, requestedBy); err != nil {
+		id, mask, requestedBy); err != nil {
 		http.Error(w, "log failed", http.StatusInternalServerError)
 		return
 	}
-	// Mask the user row (keep id for FK integrity).
-	mask := fmt.Sprintf("deleted-user-%d@hpg.invalid", id)
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET email = ?, password_hash = '', password_set = 0, full_name = NULL,
 		 phone_e164 = NULL, email_verified = 0, signup_pending = 0, has_passkey = 0,
@@ -184,6 +185,9 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 		"DELETE FROM email_verifications WHERE user_id = ?",
 		"DELETE FROM oauth_identities WHERE user_id = ?",
 		"DELETE FROM webauthn_credentials WHERE user_id = ?",
+		"DELETE FROM access_group_members WHERE user_id = ?",
+		"DELETE FROM saved_filters WHERE user_id = ?",
+		"DELETE FROM idempotency_keys WHERE user_id = ?", // cached API responses
 		// Explicit child delete: SQLite may run without FK cascades.
 		"DELETE FROM ai_chat_messages WHERE session_id IN (SELECT id FROM ai_chat_sessions WHERE user_id = ?)",
 		"DELETE FROM ai_chat_sessions WHERE user_id = ?",
@@ -195,6 +199,11 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "cleanup failed", http.StatusInternalServerError)
 			return
 		}
+	}
+	if err := maskAuditEmail(ctx, tx, id, email, mask); err != nil {
+		h.Logger.Warn("gdpr audit mask failed", "id", id, "err", err)
+		http.Error(w, "audit mask failed", http.StatusInternalServerError)
+		return
 	}
 	// The epoch bump belongs to the same commit: a masked account whose bump
 	// was lost would keep serving its old session until TTL.
@@ -219,9 +228,98 @@ func (h *AdminHandlers) GDPRDelete(w http.ResponseWriter, r *http.Request) {
 	audit.Write(ctx, db, h.Logger, r, audit.Entry{
 		UserID: actorUserID(sess), Action: "gdpr.delete", Entity: "user",
 		EntityID: strconv.FormatInt(id, 10),
-		Meta:     map[string]any{"original_email": email},
 	})
 	redirectWithFlash(w, r, "/admin/users", fmt.Sprintf("User %d data erased (GDPR).", id), "")
+}
+
+// maskAuditEmail replaces the erased address in audit rows, whoever wrote them.
+func maskAuditEmail(ctx context.Context, tx *sql.Tx, id int64, email, mask string) error {
+	// The user's own rows may carry an address used before an e-mail change.
+	if _, err := tx.ExecContext(ctx, `UPDATE audit_log SET entity_id = ?
+		WHERE user_id = ? AND entity IN ('auth', 'user') AND entity_id LIKE '%@%'`, mask, id); err != nil {
+		return err
+	}
+	if email == "" {
+		return nil
+	}
+	lower := strings.ToLower(email) // sign-in rows log the lowercased form
+	if _, err := tx.ExecContext(ctx, `UPDATE audit_log SET entity_id = ?
+		WHERE entity IN ('auth', 'user') AND entity_id IN (?, ?)`, mask, email, lower); err != nil {
+		return err
+	}
+	// Read first: an UPDATE scanning the whole log would lock out other writers.
+	// json.Marshal escapes &, < and >, so look for that spelling too.
+	escaped, err := json.Marshal(lower)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, meta FROM audit_log WHERE meta IS NOT NULL
+		AND (INSTR(LOWER(CAST(meta AS CHAR)), ?) > 0 OR INSTR(LOWER(CAST(meta AS CHAR)), ?) > 0)`,
+		lower, strings.Trim(string(escaped), `"`))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	masked := map[int64]string{}
+	for rows.Next() {
+		var rowID int64
+		var raw string
+		if err := rows.Scan(&rowID, &raw); err != nil {
+			return err
+		}
+		meta, changed, err := maskJSONValue(raw, email, mask)
+		if err != nil {
+			return fmt.Errorf("audit row %d: %w", rowID, err)
+		}
+		if changed {
+			masked[rowID] = meta
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// The connection must be free before the updates.
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for rowID, meta := range masked {
+		if _, err := tx.ExecContext(ctx, "UPDATE audit_log SET meta = ? WHERE id = ?", meta, rowID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// maskJSONValue replaces every string equal to old, at any depth. Longer
+// strings that merely contain it may be another user's address and stay.
+func maskJSONValue(raw, old, mask string) (out string, changed bool, err error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber() // float64 would round large ids
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return "", false, err
+	}
+	var walk func(any) any
+	walk = func(v any) any {
+		switch t := v.(type) {
+		case string:
+			if strings.EqualFold(t, old) {
+				changed = true
+				return mask
+			}
+		case []any:
+			for i := range t {
+				t[i] = walk(t[i])
+			}
+		case map[string]any:
+			for k := range t {
+				t[k] = walk(t[k])
+			}
+		}
+		return v
+	}
+	b, err := json.Marshal(walk(v))
+	return string(b), changed, err
 }
 
 // selectUser returns a non-sensitive user dump.
