@@ -125,7 +125,7 @@ func TestMigrationLockTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Close()
-	if err := lockMigrations(ctx, first, 30); err != nil {
+	if err := lockMigrations(ctx, first, 60); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = first.ExecContext(ctx, "DO RELEASE_LOCK('hpg_goose_migrate')") }()

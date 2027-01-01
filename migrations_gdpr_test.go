@@ -35,7 +35,8 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 			// 5 linked another address; 7's id and address were both given to new
 			// people, and 8 has changed the address since; 9 is known only from its
 			// erasure entry; 10 uses an address that 11 had before and has an accent
-			// twin; 12 got the id of a deleted account.
+			// twin; 12 got the id of a deleted account; 14 was created by FOSSBilling,
+			// which logs only the client id, and client 140 had another owner before.
 			for _, q := range []string{
 				`INSERT INTO users (id, email, password_hash, role, created_at) VALUES
 					(5, 'deleted-user-5@hpg.invalid', 'x', 'client', '2026-01-01 00:00:00'),
@@ -44,13 +45,16 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 					(8, 'changed@example.test', 'x', 'client', '2026-04-01 00:00:00'),
 					(10, 'deleted-user-10@hpg.invalid', 'x', 'client', '2026-01-01 00:00:00'),
 					(11, 'moved@example.test', 'x', 'client', '2026-01-01 00:00:00'),
-					(12, 'deleted-user-12@hpg.invalid', 'x', 'client', '2026-04-03 12:00:00')`,
-				`INSERT INTO clients (id, user_id, created_at) VALUES (50, 5, '2026-01-01 00:00:00'), (60, 6, '2026-01-01 00:00:00')`,
+					(12, 'deleted-user-12@hpg.invalid', 'x', 'client', '2026-04-03 12:00:00'),
+					(14, 'deleted-user-14@hpg.invalid', 'x', 'client', '2026-04-05 00:00:00')`,
+				`INSERT INTO clients (id, user_id, created_at) VALUES (50, 5, '2026-01-01 00:00:00'), (60, 6, '2026-01-01 00:00:00'),
+					(140, 14, '2026-04-05 00:00:00')`,
 				`INSERT INTO data_deletions (user_id, email, requested_at, completed_at) VALUES
 					(5, 'gone@example.test', '2026-03-02 00:00:00', '2026-03-02 00:00:00'),
 					(7, 'again@example.test', '2026-03-01 00:00:00', NULL),
 					(10, 'JÓSE@example.test', '2026-04-03 00:00:00', '2026-04-03 00:00:00'),
-					(12, 'twelve@example.test', '2026-04-04 00:00:00', '2026-04-04 00:00:00')`,
+					(12, 'twelve@example.test', '2026-04-04 00:00:00', '2026-04-04 00:00:00'),
+					(14, 'billing@example.test', '2026-04-07 00:00:00', '2026-04-07 00:00:00')`,
 				`INSERT INTO audit_log (id, user_id, actor_type, action, entity, entity_id, ip, user_agent, meta, created_at) VALUES
 					(1, 5, 'user', 'login.success', 'auth', 'gone@example.test', '192.0.2.1', 'ua', NULL, '2026-02-01 00:00:00'),
 					(2, NULL, 'user', 'oidc.login.denied', 'auth', 'gone@example.test', '192.0.2.1', 'ua', NULL, '2026-02-01 00:00:00'),
@@ -77,7 +81,10 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 					(23, 12, 'user', 'login.success', 'auth', 'before@example.test', '192.0.2.12', NULL, NULL, '2026-04-03 00:00:00'),
 					(24, 12, 'user', 'login.success', 'auth', 'twelve@example.test', '192.0.2.13', NULL, NULL, '2026-04-03 13:00:00'),
 					(25, 1, 'user', 'gdpr.delete', 'user', 'x', NULL, NULL, '{"original_email":"odd@example.test"}', '2026-04-04 00:00:00'),
-					(26, 1, 'user', 'gdpr.delete', 'user', '13', NULL, NULL, '{"note":"no address"}', '2026-04-04 00:00:00')`,
+					(26, 1, 'user', 'gdpr.delete', 'user', '13', NULL, NULL, '{"note":"no address"}', '2026-04-04 00:00:00'),
+					(27, 1, 'user', 'client.update', 'client', '140', NULL, NULL, '{"email":"owner@example.test"}', '2026-04-05 00:00:00'),
+					(28, 1, 'api', 'fossbilling.client.create', 'client', '140', NULL, NULL, '{"email":"billing@example.test"}', '2026-04-05 00:00:00'),
+					(29, NULL, 'user', 'oidc.login.denied', 'auth', 'billing@example.test', '192.0.2.14', NULL, NULL, '2026-04-06 00:00:00')`,
 			} {
 				if _, err := db.ExecContext(ctx, q); err != nil {
 					t.Fatal(err)
@@ -114,6 +121,9 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 				"id = 24 AND entity_id = 'deleted-user-12@hpg.invalid' AND ip IS NULL",
 				"id = 25 AND meta LIKE '%odd@example.test%'",
 				"id = 26 AND meta LIKE '%no address%'",
+				"id = 27 AND meta LIKE '%owner@example.test%'",
+				"id = 28 AND meta LIKE '%deleted-user-14@hpg.invalid%'",
+				"id = 29 AND entity_id = 'deleted-user-14@hpg.invalid' AND ip IS NULL",
 			} {
 				var n int
 				if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_log WHERE "+cond).Scan(&n); err != nil || n != 1 {

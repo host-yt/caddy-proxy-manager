@@ -287,7 +287,7 @@ func (er *auditEraser) erased(id int64, client bool, rowID int64) (int, bool) {
 	for i, e := range er.list {
 		own, from := e.UserID, e.From
 		if client {
-			own, from = e.ClientID, max(e.From, e.ClientFrom)
+			own, from = e.ClientID, e.ClientFrom
 		}
 		if own == id && from <= rowID && rowID <= e.Through {
 			return i, true

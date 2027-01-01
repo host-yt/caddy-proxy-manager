@@ -222,6 +222,31 @@ func TestGDPRDeleteKeepsPreviousOwners(t *testing.T) {
 	}
 }
 
+// FOSSBilling logs the client id only, in the second both records are created.
+func TestGDPRDeleteFossbillingClient(t *testing.T) {
+	_, db := registerTestHandlers(t, "erasure-fossbilling.db")
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		"INSERT INTO users (id, email, password_hash, role, created_at) VALUES (5, 'me@example.test', 'x', 'client', '2026-03-01 00:00:00')",
+		"INSERT INTO clients (id, user_id, created_at) VALUES (50, 5, '2026-03-01 00:00:00')",
+		`INSERT INTO audit_log (id, user_id, actor_type, action, entity, entity_id, meta, created_at) VALUES
+			(1, 1, 'api', 'fossbilling.client.create', 'client', '50', '{"email":"previous@example.test"}', '2026-02-01 00:00:00'),
+			(2, 1, 'user', 'client.update', 'client', '50', '{"email":"previous@example.test"}', '2026-03-01 00:00:00'),
+			(3, 1, 'api', 'fossbilling.client.create', 'client', '50', '{"email":"me@example.test"}', '2026-03-01 00:00:00')`,
+	} {
+		packageExec(t, db, q)
+	}
+	if code := runGDPRDelete(t, db); code != http.StatusSeeOther {
+		t.Fatalf("status %d", code)
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM audit_log WHERE id IN (1, 2) AND meta LIKE '%previous@example.test%'") != 2 {
+		t.Error("rows of the previous client were changed")
+	}
+	if countRows(t, db, "SELECT COUNT(*) FROM audit_log WHERE id = 3 AND meta LIKE '%deleted-user-5@hpg.invalid%'") != 1 {
+		t.Error("the client's own creation keeps the address")
+	}
+}
+
 // The account can be deleted, and its id given away, while the log is read.
 func TestGDPRDeleteStopsWhenAccountChanged(t *testing.T) {
 	for _, change := range []string{"email = 'new@example.test'", "created_at = '2026-05-05 00:00:00'"} {
