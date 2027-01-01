@@ -457,7 +457,7 @@ func (h *AdminHandlers) HostsEdit(w http.ResponseWriter, r *http.Request) {
 		d.PQBlockingNode, d.PQBlockingVersion = d.NodeName, d.NodeCaddyVersion
 	}
 	if err != nil {
-		d.Error = "host not found"
+		d.Error = i18n.Message(d.Lang, "host not found")
 		h.render(w, "hosts_edit", d)
 		return
 	}

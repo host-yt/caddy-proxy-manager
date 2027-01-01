@@ -51,11 +51,22 @@ var messagePatterns = sync.OnceValue(func() []messagePattern {
 
 // Message returns english in lang, or unchanged when there is no entry.
 func Message(lang, english string) string {
-	if lang == LangEN || english == "" {
+	return message(lang, english, 2)
+}
+
+// Flash text comes from the query string: bound both the input and the
+// recursion, or a crafted URL costs quadratic time.
+const maxMessageLen = 4096
+
+func message(lang, english string, depth int) string {
+	if lang == LangEN || english == "" || len(english) > maxMessageLen {
 		return english
 	}
 	if v, ok := catalog[lang][msgPrefix+english]; ok {
 		return v
+	}
+	if depth == 0 {
+		return english
 	}
 	for _, p := range messagePatterns() {
 		m := p.re.FindStringSubmatch(english)
@@ -71,7 +82,7 @@ func Message(lang, english string) string {
 		for i, part := range parts {
 			b.WriteString(part)
 			if i+1 < len(parts) && i+1 < len(m) {
-				b.WriteString(Message(lang, m[i+1]))
+				b.WriteString(message(lang, m[i+1], depth-1))
 			}
 		}
 		return b.String()

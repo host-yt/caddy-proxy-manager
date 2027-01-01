@@ -15,6 +15,7 @@ import (
 	"github.com/host-yt/caddy-proxy-manager/internal/audit"
 	"github.com/host-yt/caddy-proxy-manager/internal/domain/routes"
 	"github.com/host-yt/caddy-proxy-manager/internal/httpserver/middleware"
+	"github.com/host-yt/caddy-proxy-manager/internal/i18n"
 	"github.com/host-yt/caddy-proxy-manager/internal/store"
 )
 
@@ -298,7 +299,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	if !d.Flat {
 		if err := h.loadHostZones(ctx, db, &d, whereSQL, args, seeAll); err != nil {
 			h.Logger.Error("hosts list zones", "err", err)
-			d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list zones'."
+			d.Error = i18n.Message(d.Lang, "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list zones'.")
 		}
 		h.render(w, "hosts", d)
 		return
@@ -308,7 +309,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	// reused below for the page query (LIMIT/OFFSET are appended separately).
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) `+hostsFromSQL+` WHERE `+whereSQL, args...).Scan(&d.Total); err != nil {
 		h.Logger.Error("hosts list count", "err", err)
-		d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list count'."
+		d.Error = i18n.Message(d.Lang, "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list count'.")
 		h.render(w, "hosts", d)
 		return
 	}
@@ -318,7 +319,7 @@ func (h *AdminHandlers) HostsList(w http.ResponseWriter, r *http.Request) {
 	d.Hosts, err = h.loadHostRows(ctx, db, whereSQL+" ORDER BY r.updated_at DESC, r.id DESC LIMIT ? OFFSET ?", pageArgs, seeAll)
 	if err != nil {
 		h.Logger.Error("hosts list query", "err", err)
-		d.Error = "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list query'."
+		d.Error = i18n.Message(d.Lang, "Could not load the hosts list. Refresh to retry; if it persists, check the panel logs for 'hosts list query'.")
 	}
 	h.render(w, "hosts", d)
 }

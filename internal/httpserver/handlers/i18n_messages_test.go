@@ -17,7 +17,8 @@ import (
 // Files whose every message a client or reseller can see.
 var translatedFiles = []string{
 	"client*.go", "auth*.go", "login_methods.go", "oauth_providers.go", "oauth_identity.go",
-	"passkey.go", "admin_hosts*.go", "admin_streams.go", "admin_tunnels.go",
+	"passkey.go", "portal*.go", "email_otp.go",
+	"../../domain/routes/health.go", "../../jobs/wg_key_rotation.go", "admin_hosts*.go", "admin_streams.go", "admin_tunnels.go",
 	"admin_account.go", "admin_2fa.go", "admin_clients.go", "admin_backend_servers.go",
 	"admin_saved_filters.go", "admin.go",
 }
@@ -46,7 +47,9 @@ func TestPanelMessagesHavePolish(t *testing.T) {
 }
 
 // Too generic to match by pattern: the catalog lists their concrete values.
-var composed = []string{"Host %s", "WAF: %s", "Maintenance mode %s", "backend %s", "%s: %s", "%s host(s) %sd", "%s is unavailable.", "%s: %s done, %s failed", "email=%s&exp=%s"}
+var composed = []string{"Host %s", "WAF: %s", "Maintenance mode %s", "backend %s", "%s: %s", "%s host(s) %sd", "%s is unavailable.", "%s: %s done, %s failed",
+	// Built from parts at run time; the catalog holds the whole sentence.
+	"%s%s\n\nThis link expires in 30 minutes.", "To %s, enter this code within five minutes. %s", "email=%s&exp=%s"}
 
 // admin.go is mostly platform-admin surface; these prefixes are the functions a
 // reseller can reach.
@@ -87,6 +90,17 @@ func panelMessages(t *testing.T, name string) []string {
 					add(v.Args[4])
 				case "renderHostsNewErr", "renderHostEditValidationError", "renderTOTPRetry":
 					add(v.Args[len(v.Args)-1])
+				case "Message":
+					add(v.Args[1])
+				case "loginMethodNotice":
+					for _, a := range v.Args[6:] {
+						add(a)
+					}
+				case "Notify":
+					if len(v.Args) == 4 {
+						add(v.Args[2])
+						add(v.Args[3])
+					}
 				}
 			case *ast.AssignStmt:
 				for i, l := range v.Lhs {

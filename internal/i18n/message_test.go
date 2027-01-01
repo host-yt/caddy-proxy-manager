@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -20,10 +21,24 @@ func TestMessage(t *testing.T) {
 		{LangPL, "[Hostyt] a.example.com moved to a backup node", "[Hostyt] a.example.com przeniesiono na węzeł zapasowy"},
 		{LangPL, "Utworzono klienta", "Utworzono klienta"},
 		{LangPL, "", ""},
+		{LangPL, "To add passkey to your account, enter this code within five minutes. X1", "Aby dodać klucz dostępu do swojego konta, wpisz w ciągu pięciu minut ten kod: X1"},
+		{LangPL, "Set a password to verify your email and activate your account:\n\nhttps://p.example/v\n\nThis link expires in 30 minutes.", "Ustaw hasło, aby zweryfikować adres e-mail i aktywować konto:\n\nhttps://p.example/v\n\nLink wygasa po 30 minutach."},
 	} {
 		if got := Message(c[0], c[1]); got != c[2] {
 			t.Errorf("Message(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
+	}
+}
+
+// A crafted flash parameter must not buy recursion or long scans.
+func TestMessageBounds(t *testing.T) {
+	deep := strings.Repeat("delete failed: ", 20) + "x"
+	if got := Message(LangPL, deep); strings.Count(got, "nie udało się usunąć") > 3 {
+		t.Errorf("unbounded recursion: %q", got)
+	}
+	long := "delete failed: " + strings.Repeat("a; ", 100000)
+	if got := Message(LangPL, long); got != long {
+		t.Error("oversized input must pass through")
 	}
 }
 

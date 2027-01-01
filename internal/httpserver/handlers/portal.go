@@ -894,6 +894,7 @@ func (h *PortalHandlers) clearPortal2FACookie(w http.ResponseWriter) {
 }
 
 func (h *PortalHandlers) render2FA(w http.ResponseWriter, r *http.Request, status int, d portal2FAViewData) {
+	d.Error = i18n.Message(i18n.LangFromRequest(r), d.Error)
 	if h.portalGateExpired(r.Context(), d.Gate) {
 		h.clearPortal2FACookie(w)
 		restartPortalVerification(w, r, d.Back)
@@ -1345,6 +1346,7 @@ func portalOAuthProviders(ctx context.Context, db *sql.DB, social *oauth2x.Servi
 // renderLogin writes the portal login page. Inline-template (no panel layout)
 // since it is served on the customer host; CSP nonce is applied to the form.
 func (h *PortalHandlers) renderLogin(w http.ResponseWriter, r *http.Request, status int, d portalViewData) {
+	d.Error = i18n.Message(i18n.LangFromRequest(r), d.Error)
 	if d.Gate == "" {
 		d.Gate = r.FormValue("gate")
 	}

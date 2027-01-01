@@ -195,6 +195,25 @@ var messages = [][2]string{
 	{"Enter the code from your email and submit again.", "Wpisz kod z wiadomości e-mail i wyślij formularz ponownie."},
 	{"Enter the code from your email and select the same provider again.", "Wpisz kod z wiadomości e-mail i wybierz ponownie tego samego dostawcę."},
 
+	// Access portal.
+	{"Session expired. Please try again.", "Sesja wygasła. Spróbuj ponownie."},
+	{"Could not send a code. Try again later.", "Nie udało się wysłać kodu. Spróbuj później."},
+	{"Please wait before requesting another code.", "Poczekaj chwilę przed zamówieniem kolejnego kodu."},
+	{"Select an enabled method and enter a code.", "Wybierz włączoną metodę i wpisz kod."},
+	{"Sign-in was cancelled.", "Logowanie anulowano."},
+	{"Sign-in failed. Try again.", "Logowanie nie powiodło się. Spróbuj ponownie."},
+	{"Email not verified at the sign-in provider.", "Adres e-mail nie jest zweryfikowany u dostawcy logowania."},
+	{"No account found for this email. Contact your administrator.", "Nie ma konta dla tego adresu. Skontaktuj się z administratorem."},
+	{"Your account is disabled.", "Twoje konto jest wyłączone."},
+	{"Your account is not authorized for this application.", "Twoje konto nie ma dostępu do tej aplikacji."},
+	{"Sign-in expired. Please try again.", "Logowanie wygasło. Spróbuj ponownie."},
+	{"Sign-in could not be verified. Please try again.", "Nie udało się zweryfikować logowania. Spróbuj ponownie."},
+	{"Could not start 2FA challenge.", "Nie udało się rozpocząć weryfikacji dwuetapowej."},
+	{"GitHub is unavailable.", "GitHub jest niedostępny."},
+	{"Google is unavailable.", "Google jest niedostępny."},
+	{"OIDC is unavailable.", "OIDC jest niedostępne."},
+	{"SSO is unavailable.", "SSO jest niedostępne."},
+
 	// Reseller: clients, services, plans, backend servers, saved filters.
 	{"email already exists", "ten adres e-mail już istnieje"},
 	{"password required (SMTP is not configured)", "podaj hasło (SMTP nie jest skonfigurowany)"},
