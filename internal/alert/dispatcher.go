@@ -145,17 +145,20 @@ func (e *Evaluator) record(ctx context.Context, db *sql.DB, a Alert, key string)
 }
 
 // resolveAdminEmail returns the configured override or the first active
-// super_admin email from DB.
-func (e *Evaluator) resolveAdminEmail(ctx context.Context, db *sql.DB, cfg Config) string {
+// super_admin email from DB, "" when there is none.
+func (e *Evaluator) resolveAdminEmail(ctx context.Context, db *sql.DB, cfg Config) (string, error) {
 	if cfg.AdminEmail != "" {
-		return cfg.AdminEmail
+		return cfg.AdminEmail, nil
 	}
 	var email string
-	_ = db.QueryRowContext(ctx,
+	err := db.QueryRowContext(ctx,
 		`SELECT email FROM users
 		  WHERE role = 'super_admin' AND is_active = 1
 		  ORDER BY id LIMIT 1`).Scan(&email)
-	return email
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return email, err
 }
 
 // TestFire sends a one-off alert now and reports what each channel did. It

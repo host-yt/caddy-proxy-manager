@@ -210,7 +210,15 @@ func (e *Evaluator) sendEmail(ctx context.Context, db *sql.DB, cfg Config, a Ale
 	if e.Mailer == nil {
 		return StatusNotConfigured, ""
 	}
-	to := e.resolveAdminEmail(ctx, db, cfg)
+	to, err := e.resolveAdminEmail(ctx, db, cfg)
+	if ctx.Err() != nil {
+		return StatusFailed, ReasonTimeout
+	}
+	if err != nil {
+		// Failed, not "no recipient": a once-only alert is then sent again.
+		e.warn("alert recipient not read", "err", err)
+		return StatusFailed, ReasonSettingsUnread
+	}
 	if to == "" {
 		return StatusNotConfigured, ReasonNoRecipient
 	}

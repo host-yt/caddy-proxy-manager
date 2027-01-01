@@ -134,8 +134,46 @@ func TestResolveAdminEmailFallsBackToSuperAdmin(t *testing.T) {
 	mustExec(t, db, `INSERT INTO users (email, password_hash, role, is_active) VALUES
 		('off@example.com', 'x', 'super_admin', 0), ('admin@example.com', 'x', 'admin', 1), ('owner@example.com', 'x', 'super_admin', 1)`)
 	e := &Evaluator{}
-	if got := e.resolveAdminEmail(t.Context(), db, e.mergedCfg(t.Context(), db)); got != "owner@example.com" {
+	resolve := func() string {
+		t.Helper()
+		got, err := e.resolveAdminEmail(t.Context(), db, e.mergedCfg(t.Context(), db))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := resolve(); got != "owner@example.com" {
 		t.Errorf("recipient = %q", got)
+	}
+	mustExec(t, db, `UPDATE users SET is_active = 0`)
+	if got := resolve(); got != "" {
+		t.Errorf("recipient without an active owner = %q", got)
+	}
+}
+
+// An alert whose recipient could not be read was not delivered.
+func TestUnreadRecipientKeepsAlertPending(t *testing.T) {
+	db := openAlertDB(t)
+	e := &Evaluator{Mailer: &mail.Mailer{DB: db, Logger: slog.Default()}, Cfg: Config{CooldownSeconds: 1800}}
+	a := Alert{RuleID: "backup_failed", Title: "t", Labels: map[string]string{"job_id": "1"}, once: true}
+	pending := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM alert_log WHERE dedupe_key LIKE '%|pending'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	mustExec(t, db, `ALTER TABLE users RENAME TO users_gone`)
+	e.dispatch(t.Context(), db, e.Cfg, a)
+	if pending() != 1 || countAlertLog(t, db, a.RuleID) != 1 {
+		t.Fatal("alert marked delivered although its recipient was not read")
+	}
+	mustExec(t, db, `ALTER TABLE users_gone RENAME TO users`)
+	mustExec(t, db, `UPDATE alert_log SET fired_at = (`+store.DateSubParam("HOUR")+`)`, 1)
+	e.dispatch(t.Context(), db, e.Cfg, a)
+	if pending() != 0 || countAlertLog(t, db, a.RuleID) != 1 {
+		t.Error("alert not retried")
 	}
 }
 
