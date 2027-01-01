@@ -29,6 +29,20 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 ### Security
 
+- **New panel passwords** are checked against a bundled offline list of common
+  passwords, in addition to the minimum of 12 characters. This covers the
+  installer, signup, reset, access portal password, staff, client and
+  reseller forms and the API, which returns 400. Existing passwords keep
+  working.
+- **Self-registration** requires CAPTCHA when it is enabled. The limit of one
+  attempt per minute and IP is now shared by all panel replicas through Redis,
+  covers an IPv6 /64, and returns 429. Registration returns 503 while Redis is
+  unreachable.
+- A **GDPR erasure** no longer keeps the original email in its audit entry or
+  in the deletion log, and masks it in earlier audit entries. It also removes
+  access group memberships, saved filters and cached API responses. Migration 00210
+  cleans the entries left by past erasures. This cannot be undone.
+
 - The SMS number can no longer be changed while SMS 2FA is on: turn it off
   first, which asks for your password. Impersonating admins cannot save the
   client account page.
@@ -508,6 +522,8 @@ startup and check SQLite integrations for 64-bit service IDs.
 
 #### Before starting the upgraded panel
 
+- **Scripts that create clients or resellers through the API** must not send a
+  common password such as `password1234`. The API now refuses it with 400.
 - **Review `.env` before using the new compose files.** Values that were
   ignored so far take effect, for example `REQUIRE_ADMIN_2FA=1`,
   `CADDY_ACME_STAGING=true` or `ENABLE_AUTO_FAILOVER=1`. Compare with
