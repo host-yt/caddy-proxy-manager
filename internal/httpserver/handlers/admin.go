@@ -4444,14 +4444,7 @@ func (h *AdminHandlers) UsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollbackLoginTx(tx, h.Logger)
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET trust_generation = trust_generation + 1, totp_secret = NULL, totp_secret_enc = NULL, totp_enabled = 0,
-		                  sms_otp_enabled = 0, email_otp_enabled = 0
-		 WHERE id = ?`, id); err != nil {
-		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
-		return
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM recovery_codes WHERE user_id = ?", id); err != nil {
+	if err := resetFactorsTx(ctx, tx, id); err != nil {
 		redirectWithFlash(w, r, "/admin/users", "", "reset failed")
 		return
 	}

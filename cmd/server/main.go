@@ -120,6 +120,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(runHealthcheck())
 	}
+	// "server recover-admin" resets a locked-out administrator and exits.
+	if len(os.Args) > 1 && os.Args[1] == "recover-admin" {
+		os.Exit(runRecoverAdmin(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, stateDir))
+	}
 	doctor := flag.Bool("doctor", false, "run preflight diagnostics and exit")
 	flag.Parse()
 	if *doctor {

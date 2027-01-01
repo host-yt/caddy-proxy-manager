@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -72,39 +73,62 @@ func (f *Forwarder) Send(e Entry, ip, ua string) {
 	}
 	go func() {
 		defer func() { <-f.sem }()
-		p := siemPayload{
-			Source:    "hostyt-proxy-gateway",
-			ActorType: e.ActorType,
-			Action:    e.Action,
-			Entity:    e.Entity,
-			EntityID:  e.EntityID,
-			UserID:    e.UserID,
-			IP:        ip,
-			UA:        ua,
-			Meta:      e.Meta,
-			Timestamp: time.Now().UTC().Format(time.RFC3339),
-		}
-		body, err := json.Marshal(p)
-		if err != nil {
-			return
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.url, bytes.NewReader(body))
-		if err != nil {
+		status, err := f.post(ctx, e, ip, ua)
+		if f.logger == nil {
 			return
 		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := f.client.Do(req)
 		if err != nil {
-			if f.logger != nil {
-				f.logger.Warn("siem forward failed", "err", err)
-			}
-			return
-		}
-		resp.Body.Close()
-		if resp.StatusCode >= 400 && f.logger != nil {
-			f.logger.Warn("siem returned error", "status", resp.StatusCode)
+			f.logger.Warn("siem forward failed", "err", err)
+		} else if status >= 400 {
+			f.logger.Warn("siem returned error", "status", status)
 		}
 	}()
+}
+
+// Deliver posts one event and waits for the answer. For short-lived commands,
+// which would exit before Send's goroutine runs. The returned error can contain
+// the webhook URL, so do not print it.
+func (f *Forwarder) Deliver(ctx context.Context, e Entry) error {
+	if f == nil {
+		return nil
+	}
+	status, err := f.post(ctx, e, "", "")
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		return fmt.Errorf("siem returned status %d", status)
+	}
+	return nil
+}
+
+func (f *Forwarder) post(ctx context.Context, e Entry, ip, ua string) (int, error) {
+	body, err := json.Marshal(siemPayload{
+		Source:    "hostyt-proxy-gateway",
+		ActorType: e.ActorType,
+		Action:    e.Action,
+		Entity:    e.Entity,
+		EntityID:  e.EntityID,
+		UserID:    e.UserID,
+		IP:        ip,
+		UA:        ua,
+		Meta:      e.Meta,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.url, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
 }

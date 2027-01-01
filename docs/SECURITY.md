@@ -159,6 +159,18 @@ and ends sessions. Sign in with the new password and enroll a new factor at
 `/admin/2fa/required`. If password sign-in is disabled for your role or SMTP
 is unavailable, contact the panel operator.
 
+### Server-side admin recovery
+
+`/app/server recover-admin` sets a new password for an `admin` or
+`super_admin` and removes the account's second factors, passkeys, linked
+providers, sessions and API keys. See
+[Troubleshooting](TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
+It has no login of its own: access to the container, its `APP_SECRET` and the
+database is the proof. Treat Docker access on the panel host as `super_admin`
+access. Each recovery is written to the audit log as `admin.recovery.cli` in
+the same transaction and forwarded to `AUDIT_SIEM_WEBHOOK` when set. A
+forwarding failure does not undo the recovery.
+
 ### OAuth2 / OIDC
 
 - On the panel, an existing link takes precedence over the provider email.

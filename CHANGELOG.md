@@ -448,6 +448,11 @@ startup and check SQLite integrations for 64-bit service IDs.
   IPv4/IPv6 addresses or CIDR ranges when creating it or later. Calls from
   other addresses get the same `401 invalid token` as a bad key and are
   audited as `api_key.ip_denied`. Existing keys keep working from any address.
+- **Recover a locked-out administrator** from the server with
+  `/app/server recover-admin`. It sets a new password, removes second factors,
+  passkeys and linked sign-ins, ends sessions and revokes API keys. No SMTP or
+  manual SQL needed, see
+  [Troubleshooting](docs/TROUBLESHOOTING.md#lost-admin-password-or-second-factor).
 - The route API exposes load-balancing and health-check settings. Admin keys
   can set them when creating or updating a route.
 - The certificate alert now also fires when a served certificate is close to
