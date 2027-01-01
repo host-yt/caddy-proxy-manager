@@ -35,7 +35,7 @@ func storedAllowlist(t *testing.T, h *AdminHandlers) (s string) {
 	return s
 }
 
-func flashOf(t *testing.T, loc string) (flash, errMsg string) {
+func flashOfLocation(t *testing.T, loc string) (flash, errMsg string) {
 	t.Helper()
 	u, err := url.Parse(loc)
 	if err != nil {
@@ -50,7 +50,7 @@ func TestAPIKeyAllowlistOwnerOnly(t *testing.T) {
 		// Not even a super admin (2) edits another user's key.
 		for _, uid := range []int64{2, 4, 5} {
 			rec := visibilityRequest(handler, uid, "POST", path+"/7/allowlist", "allowed_cidrs=198.51.100.0/24")
-			if _, msg := flashOf(t, rec.Header().Get("Location")); msg != "API key not found." {
+			if _, msg := flashOfLocation(t, rec.Header().Get("Location")); msg != "API key not found." {
 				t.Errorf("%s user %d: err %q", path, uid, msg)
 			}
 			if got := storedAllowlist(t, h); got != "192.0.2.1/32" {
@@ -70,7 +70,7 @@ func TestAPIKeyAllowlistUpdate(t *testing.T) {
 		if !strings.HasPrefix(rec.Header().Get("Location"), path) {
 			t.Fatalf("%q: status %d, location %q", body, rec.Code, rec.Header().Get("Location"))
 		}
-		return flashOf(t, rec.Header().Get("Location"))
+		return flashOfLocation(t, rec.Header().Get("Location"))
 	}
 	for _, tc := range []struct{ body, stored, err string }{
 		{"allowed_cidrs=203.0.113.9/24%0D%0A2001:db8::1", "203.0.113.0/24,2001:db8::1/128", ""},
@@ -112,7 +112,7 @@ func TestAPIKeyCreateWithAllowlist(t *testing.T) {
 	h, client := allowlistHandlers(t)
 	create := func(handler http.HandlerFunc, path, list string) (string, string) {
 		rec := keyCreateRequest(handler, path, "name=new&scope_routes=1&scope_client_read=1&allowed_cidrs="+url.QueryEscape(list))
-		_, msg := flashOf(t, rec.Header().Get("Location"))
+		_, msg := flashOfLocation(t, rec.Header().Get("Location"))
 		return rec.Body.String(), msg
 	}
 	packageExec(t, h.DB(), "UPDATE users SET session_binding = 'b' WHERE id = 3")
@@ -174,7 +174,7 @@ func TestAPIKeyCreateRollsBackOnAllowlistError(t *testing.T) {
 			BEGIN SELECT RAISE(ABORT, 'allowlist write failed'); END`)
 	for path, handler := range map[string]http.HandlerFunc{"/admin/api-keys": h.APIKeysCreate, "/app/api-keys": client.APIKeysCreate} {
 		rec := keyCreateRequest(handler, path, "name=new&scope_routes=1&allowed_cidrs=203.0.113.0/24")
-		if _, msg := flashOf(t, rec.Header().Get("Location")); msg != "create failed" {
+		if _, msg := flashOfLocation(t, rec.Header().Get("Location")); msg != "create failed" {
 			t.Fatalf("%s: err %q", path, msg)
 		}
 		if tokenRe.MatchString(rec.Body.String() + rec.Header().Get("Location")) {
