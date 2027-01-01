@@ -61,6 +61,11 @@ print_summary() {
 cleanup() {
 	local ec=$?
 	log "tearing down compose stack (exit code so far: $ec)"
+	# The stack is gone after this, so keep the evidence of a failed run.
+	if [[ "$ec" != "0" ]]; then
+		"${COMPOSE[@]}" ps -a >&2 || true
+		"${COMPOSE[@]}" logs --tail 200 >&2 || true
+	fi
 	"${COMPOSE[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
 	rm -f "$COOKIE_JAR"
 	exit "$ec"
@@ -207,7 +212,8 @@ record_pass "REST API serves route list on sqlite"
 # array in a helper so poll_until's check runs in this shell (a bash -c subshell
 # can't see the COMPOSE array).
 panel_log_has() {
-	"${COMPOSE[@]}" logs panel 2>/dev/null | grep -q "$1"
+	# Not grep -q: closing the pipe early fails the pipeline under pipefail.
+	"${COMPOSE[@]}" logs panel 2>/dev/null | grep "$1" >/dev/null
 }
 
 log "creating a local backup destination and running a backup"
