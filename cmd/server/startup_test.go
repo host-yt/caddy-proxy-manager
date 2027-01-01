@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -21,30 +22,30 @@ func TestRetentionRunsOnLeadershipAndWaitsForCompletion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		calls := 0
+		var calls atomic.Int32 // the sweep runs on another goroutine
 		go runRetention(ctx, func(context.Context) {
-			calls++
+			calls.Add(1)
 			time.Sleep(70 * time.Minute)
 		})
 		synctest.Wait()
-		if calls != 1 {
-			t.Fatalf("initial sweeps = %d, want 1", calls)
+		if calls.Load() != 1 {
+			t.Fatalf("initial sweeps = %d, want 1", calls.Load())
 		}
 		time.Sleep(129 * time.Minute)
 		synctest.Wait()
-		if calls != 1 {
-			t.Fatalf("early repeat after slow sweep, calls = %d", calls)
+		if calls.Load() != 1 {
+			t.Fatalf("early repeat after slow sweep, calls = %d", calls.Load())
 		}
 		time.Sleep(2 * time.Minute)
 		synctest.Wait()
-		if calls != 2 {
-			t.Fatalf("hourly sweeps = %d, want 2", calls)
+		if calls.Load() != 2 {
+			t.Fatalf("hourly sweeps = %d, want 2", calls.Load())
 		}
 		cancel()
 		time.Sleep(2 * time.Hour)
 		synctest.Wait()
-		if calls != 2 {
-			t.Fatalf("swept after leadership ended, calls = %d", calls)
+		if calls.Load() != 2 {
+			t.Fatalf("swept after leadership ended, calls = %d", calls.Load())
 		}
 	})
 }

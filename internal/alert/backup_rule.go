@@ -19,6 +19,7 @@ const maxBackupErrorRunes = 300
 // id: the scheduler closes interrupted jobs hours late, so finished_at would
 // rank an old broken run above a later good backup.
 func backupFailed(ctx context.Context, db *sql.DB, log *slog.Logger) []Alert {
+	//nolint:gosec // DateSub returns fixed SQL
 	rows, err := db.QueryContext(ctx, `
 		SELECT j.id, j.destination_id, j.kind, COALESCE(d.name, ''), COALESCE(j.error_text, ''), j.created_at
 		  FROM backup_jobs j

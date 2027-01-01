@@ -11,4 +11,4 @@ import (
 //go:embed theme.js
 var themeJS string
 
-func themeScript() template.JS { return template.JS(themeJS) }
+func themeScript() template.JS { return template.JS(themeJS) } //nolint:gosec // embedded at build time, no user input

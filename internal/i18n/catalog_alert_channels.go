@@ -2,6 +2,7 @@ package i18n
 
 // Alert recipients: the form in Settings -> Alerts and the test result line.
 func init() {
+	//nolint:gosec // UI texts that mention tokens and keys, no credentials
 	register(map[string]string{
 		"alch.title":                "Where alerts are sent",
 		"alch.intro":                "Set who gets alerts. Changes work from the next check, without a restart. An empty field uses the environment variable, if there is one.",

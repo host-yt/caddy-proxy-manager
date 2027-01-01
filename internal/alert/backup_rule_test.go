@@ -274,7 +274,7 @@ func TestUndelivered(t *testing.T) {
 		{false, []string{StatusFailed, StatusSent}},
 		{false, []string{StatusQueued, StatusFailed}},
 	} {
-		var rs []ChannelResult
+		rs := make([]ChannelResult, 0, len(tc.statuses))
 		for _, s := range tc.statuses {
 			rs = append(rs, ChannelResult{Status: s})
 		}

@@ -2,6 +2,7 @@ package i18n
 
 // Per-key IP allowlist on both API key pages.
 func init() {
+	//nolint:gosec // UI texts that mention tokens and keys, no credentials
 	register(map[string]string{
 		"apikey_allow.col":           "Allowed addresses",
 		"apikey_allow.any":           "Any address",

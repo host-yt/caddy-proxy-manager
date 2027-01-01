@@ -28,7 +28,7 @@ func apiKeyAllowlistForm(r *http.Request) (list string, present bool, errMsg str
 	// Read the same sources as the handlers' other fields (query and any body
 	// form), or a list sent there would be dropped and the key left open.
 	// ParseMultipartForm also runs ParseForm.
-	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) { //nolint:gosec // VerifyCSRF caps the body of every session request
 		return "", false, i18n.T(lang, "apikey_allow.err_missing")
 	}
 	values, present := r.Form[apiKeyAllowlistField]

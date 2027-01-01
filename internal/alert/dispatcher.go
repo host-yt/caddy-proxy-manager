@@ -63,6 +63,7 @@ func (e *Evaluator) dispatch(ctx context.Context, db *sql.DB, cfg Config, a Aler
 	// Mark only once recorded, so a failed insert leaves the rule free to retry.
 	if a.RuleID == "wg_key_not_fetched" {
 		if _, err := db.ExecContext(ctx,
+			//nolint:gosec // Now returns fixed SQL
 			`UPDATE customer_wg_peer SET rotation_alert_sent_at=`+store.Now()+` WHERE id=?`, a.Labels["peer_id"]); err != nil {
 			e.warn("wg rotation alert mark failed", "peer", a.Labels["peer_id"], "err", err)
 		}
@@ -95,7 +96,7 @@ const pendingSuffix = "|pending"
 // recordPending logs a once-only alert before sending. A retry reuses the row,
 // so one alert stays one line in the log.
 func (e *Evaluator) recordPending(ctx context.Context, db *sql.DB, a Alert, pending string) error {
-	res, err := db.ExecContext(ctx, `UPDATE alert_log SET fired_at = `+store.Now()+` WHERE dedupe_key = ?`, pending)
+	res, err := db.ExecContext(ctx, `UPDATE alert_log SET fired_at = `+store.Now()+` WHERE dedupe_key = ?`, pending) //nolint:gosec // Now returns fixed SQL
 	if err != nil {
 		return err
 	}
@@ -133,6 +134,7 @@ func undelivered(results []ChannelResult) bool {
 func (e *Evaluator) record(ctx context.Context, db *sql.DB, a Alert, key string) error {
 	labelsJSON, _ := json.Marshal(a.Labels)
 	if _, err := db.ExecContext(ctx,
+		//nolint:gosec // Now returns fixed SQL
 		`INSERT INTO alert_log (rule_id, severity, title, detail, labels_json, dedupe_key, fired_at)
 		 VALUES (?, ?, ?, ?, ?, ?, `+store.Now()+`)`,
 		a.RuleID, string(a.Severity), a.Title, a.Detail, string(labelsJSON), key); err != nil {

@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,7 +21,7 @@ func TestMig209APIKeyAllowedCIDRs(t *testing.T) {
 			ctx := t.Context()
 
 			var db *sql.DB
-			var migFS fs.FS = os.DirFS("../../migrations")
+			migFS := os.DirFS("../../migrations")
 			dialect := goose.DialectMySQL
 			if driver == "mysql" {
 				db = openIsolatedMySQLTestDB126(t)

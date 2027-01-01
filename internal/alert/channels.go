@@ -50,10 +50,10 @@ const (
 	ReasonNoSMTP          = "SMTP is not set up"
 	ReasonNoSMSGateway    = "SMS gateway is not set up"
 	ReasonInsecureGateway = "SMS gateway URL must use https://"
-	ReasonTokenUnreadable = "saved bot token cannot be decrypted"
+	ReasonTokenUnreadable = "saved bot token cannot be decrypted" //nolint:gosec // status text, not a credential
 	ReasonSettingsUnread  = "saved alert settings could not be read"
 	ReasonInternal        = "internal error"
-	ReasonNoToken         = "bot token is missing"
+	ReasonNoToken         = "bot token is missing" //nolint:gosec // status text, not a credential
 	ReasonNoChat          = "chat ID is missing"
 )
 
