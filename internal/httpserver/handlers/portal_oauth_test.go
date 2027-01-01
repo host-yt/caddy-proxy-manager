@@ -233,7 +233,7 @@ func TestPortalLogoutRevalidatesNamedRoute(t *testing.T) {
 	target := portalGate{Host: "app.example", Back: "/", RouteID: 11}
 	for _, live := range []bool{true, false} {
 		rec := httptest.NewRecorder()
-		if err := f.h.createPortalSession(t.Context(), rec, target, f.uid, 0, f.email, "S", false); err != nil {
+		if err := f.h.createPortalSession(t.Context(), rec, httptest.NewRequest(http.MethodPost, "/", nil), target, f.uid, 0, f.email, "S", false); err != nil {
 			t.Fatal(err)
 		}
 		session := cookieNamed(rec, portalCookie)

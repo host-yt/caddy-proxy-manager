@@ -76,6 +76,27 @@
     {{if ne $.Role "super_admin"}}</fieldset>{{end}}
   </section>
 
+  <!-- ── Idle timeout ──────────────────────────────────────── -->
+  <section data-settings-pane="security" class="hpg-settings-pane hidden r-card">
+    <h2 class="t-h3 mb-2">{{T $.Lang "sessions.idle_title"}}</h2>
+    <p class="t-small mb-4">{{T $.Lang "sessions.idle_help"}}</p>
+    {{if ne $.Role "super_admin"}}
+      <p class="t-small mb-3">{{T $.Lang "st.readonly_note"}}</p>
+    <fieldset disabled class="min-w-0">{{end}}
+    <form {{if eq $.Role "super_admin"}}method="POST" action="/admin/settings/session"{{end}} class="space-y-4">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="r-label">{{T $.Lang "sessions.idle_label"}}
+        <input type="number" name="idle_minutes" min="0" max="1440" required value="{{or .IdleMinutes "0"}}" class="r-input mt-1.5 w-full tabular-nums">
+      </label>
+      {{if eq $.Role "super_admin"}}
+      <div class="flex justify-end">
+        <button class="r-btn-primary">{{T $.Lang "common.save"}}</button>
+      </div>
+      {{end}}
+    </form>
+    {{if ne $.Role "super_admin"}}</fieldset>{{end}}
+  </section>
+
   <!-- ── Self-registration ─────────────────────────────────── -->
   <section data-settings-pane="self-registration" class="hpg-settings-pane hidden r-card">
     <h2 class="t-h3 mb-2">{{T $.Lang "st.allow_reg"}}</h2>

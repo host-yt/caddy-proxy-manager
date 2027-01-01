@@ -307,14 +307,14 @@ func TestPortalSessionBoundToProofEpoch(t *testing.T) {
 	// Direct issuance (password-only and OAuth paths) with a stale proof epoch.
 	rec := httptest.NewRecorder()
 	target := portalGate{Host: "app.example", Back: "/"}
-	if err := f.h.createPortalSession(ctx, rec, target, f.uid, 0, f.email, "S", false); err != errPortalProofStale {
+	if err := f.h.createPortalSession(ctx, rec, httptest.NewRequest(http.MethodPost, "/", nil), target, f.uid, 0, f.email, "S", false); err != errPortalProofStale {
 		t.Fatalf("stale proof: err = %v, want errPortalProofStale", err)
 	}
 	if cookieNamed(rec, portalCookie) != nil {
 		t.Fatal("stale proof set a session cookie")
 	}
 	rec = httptest.NewRecorder()
-	if err := f.h.createPortalSession(ctx, rec, target, f.uid, 1, f.email, "S", false); err != nil {
+	if err := f.h.createPortalSession(ctx, rec, httptest.NewRequest(http.MethodPost, "/", nil), target, f.uid, 1, f.email, "S", false); err != nil {
 		t.Fatalf("current proof: %v", err)
 	}
 	if cookieNamed(rec, portalCookie) == nil {

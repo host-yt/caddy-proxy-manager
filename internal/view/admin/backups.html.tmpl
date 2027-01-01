@@ -265,7 +265,8 @@
   }
   sel.addEventListener("change",sync); sync();
   if("{{range .Jobs}}{{if or (eq .Status "running") (eq .Status "pending")}}1{{end}}{{end}}"){
-    setTimeout(function(){location.reload();},5000);
+    // auto=1: this refresh must not count as user activity.
+    setTimeout(function(){var u=new URL(location.href);u.searchParams.set("auto","1");location.replace(u.href);},5000);
   }
 })();
 </script>

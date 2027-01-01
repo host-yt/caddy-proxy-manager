@@ -357,6 +357,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	bindDBWhenReady(func(db *sql.DB) { routesSvc.DB = db })
 	// Authoritative auth-epoch source for the per-request session check.
 	bindDBWhenReady(func(db *sql.DB) { sessions.SetEpochSource(db) })
+	sessions.SetIdleSource(wizard.DB)
 	// A pre-upgrade replica still serving traffic ignores restricted-admin
 	// confinement and auth epochs; this side can only shout about it.
 	sessions.StartLegacyWatch(context.Background(), logger)
@@ -989,6 +990,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		API:             apiH,
 		APIDocs:         &handlers.APIDocsHandler{DB: wizard.DB, State: state},
 		Passkey:         passkeyH,
+		SessionList:     &handlers.SessionsHandlers{Sessions: sessions, Admin: adminH, Client: clientH, Logger: logger},
 		NodeJoin:        joinH,
 		NodePSK:         pskH,
 		WGBoot:          wgBootH,

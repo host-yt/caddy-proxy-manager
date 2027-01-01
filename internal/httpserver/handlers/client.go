@@ -75,6 +75,7 @@ type baseAppData struct {
 	Lang              string
 	Theme             string
 	ImpersonatorEmail string // non-empty when an admin is viewing as this client
+	ImpersonationEnds time.Time
 	Brand             Branding
 	ClientChatEnabled bool
 	// Features gates client nav items by install profile (e.g. tunnels, api_tokens).
@@ -100,6 +101,7 @@ func (h *ClientHandlers) base(r *http.Request, title string) baseAppData {
 		d.Role = sess.Role
 		d.CSRF = sess.CSRFToken
 		d.ImpersonatorEmail = sess.ImpersonatorEmail
+		d.ImpersonationEnds = sess.ExpiresAt
 		// Reseller overlay: a client owned by a reseller sees that reseller's
 		// brand (name/logo) over the global one. clients.reseller_id, not
 		// users.reseller_id (the latter marks reseller-admins).

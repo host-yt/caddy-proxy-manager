@@ -284,6 +284,7 @@ var pageBreadcrumbs = map[string][]Crumb{
 	"api_keys":           {{Label: "System", URL: ""}, {Label: "Settings", URL: "/admin/settings"}, {Label: "API keys", URL: ""}},
 	"twofa":              {{Label: "System", URL: ""}, {Label: "Account", URL: "/admin/account"}, {Label: "Two-factor auth", URL: ""}},
 	"admin_account":      {{Label: "System", URL: ""}, {Label: "Account", URL: ""}},
+	"sessions":           {{Label: "System", URL: ""}, {Label: "Account", URL: "/admin/account"}, {Label: "Active sessions", URL: ""}},
 	"npm_import":         {{Label: "Tools", URL: ""}, {Label: "NPM import", URL: ""}},
 	"ai_chat":            {{Label: "AI", URL: ""}, {Label: "AI assistant", URL: ""}},
 	"worldmap":           {{Label: "Fleet", URL: ""}, {Label: "Traffic map", URL: ""}},
@@ -4843,6 +4844,7 @@ type settingsData struct {
 	// (toggle is then locked-on in the UI).
 	Require2FA          bool
 	Require2FAEnvForced bool
+	IdleMinutes         string
 	// Branding fields for the Settings "Branding" tab. The tab's form still
 	// POSTs to the existing /admin/branding route (BrandingSave).
 	Branding Branding
@@ -4903,6 +4905,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 			"sms_otp_available",
 			"apidocs.public_enabled",
 			"security.require_admin_2fa",
+			auth.IdleSettingKey,
 			"analytics.rollup_retention_days",
 			"failover.auto_enabled",
 			"system.banner_text",
@@ -4931,6 +4934,7 @@ func (h *AdminHandlers) SettingsPage(w http.ResponseWriter, r *http.Request) {
 		d.APIDocsPublic = kv["apidocs.public_enabled"] != "0"
 		d.Require2FAEnvForced = h.Enforce2FAEnv
 		d.Require2FA = d.Require2FAEnvForced || kv["security.require_admin_2fa"] == "1"
+		d.IdleMinutes = kv[auth.IdleSettingKey]
 		d.Turnstile = turnstileView{
 			Provider: kv["captcha.provider"],
 			Enabled:  kv["captcha.provider"] != "",

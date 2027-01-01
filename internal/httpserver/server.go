@@ -40,6 +40,7 @@ type Deps struct {
 	API          *handlers.APIHandlers
 	APIDocs      *handlers.APIDocsHandler
 	Passkey      *handlers.PasskeyHandlers
+	SessionList  *handlers.SessionsHandlers
 	NodeJoin     *handlers.NodeJoinHandler
 	NodePSK      *handlers.NodePSKHandler
 	WGBoot       *handlers.WGBootstrapHandler
@@ -161,6 +162,19 @@ func (s *Server) admin2FARequired() (bool, error) {
 	var v string
 	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE `key` = 'security.require_admin_2fa' LIMIT 1").Scan(&v)
 	return mw.Admin2FAPolicy(v == "1", err)
+}
+
+// sessionRoutes mounts the self-service session list in one of the panels.
+func (s *Server) sessionRoutes(r chi.Router) {
+	if s.deps.SessionList == nil {
+		return
+	}
+	r.Route("/sessions", func(r chi.Router) {
+		r.Use(mw.BlockImpersonatedWrites)
+		r.Get("/", s.deps.SessionList.Page)
+		r.Post("/revoke", s.deps.SessionList.Revoke)
+		r.Post("/revoke-others", s.deps.SessionList.RevokeOthers)
+	})
 }
 
 func (s *Server) routes() {
@@ -659,6 +673,7 @@ func (s *Server) routes() {
 		}
 		r.Get("/account", s.deps.Admin.AdminAccountPage)
 		r.Post("/account", s.deps.Admin.AdminAccountUpdate)
+		s.sessionRoutes(r)
 		if s.deps.OAuthIdentity != nil {
 			r.Route("/oauth-identities", func(r chi.Router) {
 				r.Get("/", s.deps.OAuthIdentity.List)
@@ -761,6 +776,7 @@ func (s *Server) routes() {
 			r.Post("/sso-jump/rotate", s.deps.Admin.SettingsSSOJumpRotate)
 			r.Post("/apidocs", s.deps.Admin.SettingsAPIDocs)
 			r.Post("/require-2fa", s.deps.Admin.SettingsRequire2FA)
+			r.Post("/session", s.deps.Admin.SettingsSession)
 			r.Post("/self-registration", s.deps.Admin.SettingsSelfRegistration)
 			r.Post("/ai", s.deps.Admin.SettingsAI)
 			r.Post("/ai/test", s.deps.Admin.SettingsAITest)
@@ -837,6 +853,7 @@ func (s *Server) routes() {
 		})
 		r.Get("/account", s.deps.Client.AccountPage)
 		r.With(mw.BlockImpersonatedWrites).Post("/account", s.deps.Client.AccountUpdate)
+		s.sessionRoutes(r)
 		r.Post("/account/portal-password", s.deps.Auth.PortalPasswordStart)
 		r.Post("/geo-block", s.deps.Client.GeoBlockUpdate)
 		if s.deps.OAuthIdentity != nil {

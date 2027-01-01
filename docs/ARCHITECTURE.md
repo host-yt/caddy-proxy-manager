@@ -172,9 +172,10 @@ Route groups:
 ### `internal/auth/`
 - `argon2.go` - Argon2id password hashing (PHC format, 64 MiB / 3 passes /
   2 threads). TOTP secrets and API key hashes use the same verify path.
-- `session.go` - Redis-backed sessions keyed `hpg:sess:<id>`. Random 24-byte
+- `session.go` - Redis-backed sessions keyed `hpg:sess2:<id>`. Random 32-byte
   ID, 12-hour TTL, rotated on login. Carries `ImpersonatorUserID` during
-  admin impersonation.
+  admin impersonation, which ends after 60 minutes. Users list and end their
+  own sessions under Account (`session_list.go`, `session_idle.go`).
 - `apikey.go` - API key issue (Argon2id hash) + fast HMAC pre-screen derived
   from `APP_SECRET`.
 - `totp.go`, `emailotp.go`, `smsotp.go` - TOTP (HOTP/TOTP RFC 6238),

@@ -49,7 +49,7 @@
 <div class="hpg-frame">
   {{if .Data.ImpersonatorEmail}}
   <div class="hpg-impersonation">
-    <span>{{T $lang "shell.viewing_as"}} <strong>{{.Data.Email}}</strong>. {{T $lang "shell.impersonated"}} {{.Data.ImpersonatorEmail}}</span>
+    <span>{{T $lang "shell.viewing_as"}} <strong>{{.Data.Email}}</strong>. {{T $lang "shell.impersonated"}} {{.Data.ImpersonatorEmail}}.{{if not .Data.ImpersonationEnds.IsZero}} {{T $lang "sessions.impersonation_ends"}} {{localTime .Data.ImpersonationEnds "15:04 MST"}}.{{end}}</span>
     <form method="POST" action="/auth/end-impersonation">
       <input type="hidden" name="csrf_token" value="{{.Data.CSRF}}">
       <button class="font-medium underline cursor-pointer">{{T $lang "shell.back_to_admin"}}</button>
@@ -98,6 +98,7 @@
     {{if eq .Page "route_new"}}{{template "route_new" .Data}}{{end}}
     {{if eq .Page "route_edit"}}{{template "route_edit" .Data}}{{end}}
     {{if eq .Page "twofa"}}{{template "twofa" .Data}}{{end}}
+    {{if eq .Page "sessions"}}{{template "sessions" .Data}}{{end}}
     {{if eq .Page "api_keys"}}{{template "api_keys" .Data}}{{end}}
     {{if eq .Page "tunnels"}}{{template "client_tunnels" .Data}}{{end}}
     {{if eq .Page "account"}}{{template "account" .Data}}{{end}}

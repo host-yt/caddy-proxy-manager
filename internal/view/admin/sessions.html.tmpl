@@ -1,0 +1,60 @@
+{{define "sessions"}}
+<div class="space-y-4">
+{{template "admin_account_tabs" (dict "Lang" $.Lang "Tab" "sessions" "Keys" (.Can "/admin/api-keys"))}}
+<div class="r-page-head">
+  <div>
+    <h1 class="t-h1">{{T $.Lang "sessions.title"}}</h1>
+    <p>{{T $.Lang "sessions.intro"}}</p>
+  </div>
+</div>
+<div class="r-stack">
+  {{if .Unavailable}}
+  <div class="r-callout r-callout-danger" role="alert">{{icon "alert-circle"}}<span>{{T $.Lang "sessions.unavailable"}}</span></div>
+  {{else}}
+  {{if .ReadOnly}}<div class="r-callout r-callout-info">{{icon "info"}}<span>{{T $.Lang "sessions.read_only"}}</span></div>{{end}}
+  {{if .Truncated}}<div class="r-callout r-callout-warning">{{icon "alert"}}<span>{{T $.Lang "sessions.truncated"}}</span></div>{{end}}
+  <section class="r-table-card">
+    <div class="overflow-x-auto"><table class="r-table r-table-stack">
+      <thead>
+        <tr><th>{{T $.Lang "sessions.col_where"}}</th><th>{{T $.Lang "sessions.col_browser"}}</th><th>{{T $.Lang "sessions.col_ip"}}</th><th>{{T $.Lang "sessions.col_created"}}</th><th>{{T $.Lang "sessions.col_seen"}}</th><th>{{T $.Lang "sessions.col_expires"}}</th><th><span class="sr-only">{{T $.Lang "clientui.common.actions"}}</span></th></tr>
+      </thead>
+      <tbody>
+      {{range .Sessions}}
+        <tr>
+          <td class="r-cell-main">
+            <span class="font-medium">{{if .Portal}}{{T $.Lang "sessions.portal"}}{{else if .SupportAccess}}{{T $.Lang "sessions.support"}}{{else if .ImpersonatedEmail}}{{T $.Lang "sessions.impersonating"}}{{else}}{{T $.Lang "sessions.panel"}}{{end}}</span>
+            {{if .Current}}<span class="r-pill r-pill-dot r-pill-success">{{T $.Lang "sessions.this"}}</span>{{end}}
+            {{if .Host}}<span class="block t-caption break-all">{{.Host}}</span>{{end}}
+            {{if .ImpersonatedEmail}}<span class="block t-caption break-all">{{.ImpersonatedEmail}}</span>{{end}}
+          </td>
+          <td class="t-caption" data-label="{{T $.Lang "sessions.col_browser"}}"><span class="break-all">{{if .SupportAccess}}{{T $.Lang "sessions.support_hidden"}}{{else if .UserAgent}}{{.UserAgent}}{{else}}{{T $.Lang "sessions.unknown"}}{{end}}</span></td>
+          <td class="t-caption font-mono" data-label="{{T $.Lang "sessions.col_ip"}}">{{if .SupportAccess}}{{T $.Lang "sessions.support_hidden"}}{{else if .IP}}{{.IP}}{{else}}{{T $.Lang "sessions.unknown"}}{{end}}</td>
+          <td class="t-caption whitespace-nowrap" data-label="{{T $.Lang "sessions.col_created"}}">{{localTime .CreatedAt "2006-01-02 15:04"}}</td>
+          <td class="t-caption whitespace-nowrap" data-label="{{T $.Lang "sessions.col_seen"}}">{{if .LastSeen.IsZero}}{{T $.Lang "sessions.unknown"}}{{else}}{{localTime .LastSeen "2006-01-02 15:04"}}{{end}}</td>
+          <td class="t-caption whitespace-nowrap" data-label="{{T $.Lang "sessions.col_expires"}}">{{localTime .ExpiresAt "2006-01-02 15:04"}}</td>
+          <td class="r-cell-end">
+            {{if not (or $.ReadOnly .Current)}}
+            <form method="POST" action="/admin/sessions/revoke" data-confirm="{{T $.Lang "sessions.end_confirm"}}">
+              <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+              <input type="hidden" name="session" value="{{.Hash}}">
+              <button class="r-btn-danger r-btn-sm">{{T $.Lang "sessions.end"}}</button>
+            </form>
+            {{end}}
+          </td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table></div>
+  </section>
+  {{if not .ReadOnly}}<p class="t-caption">{{T $.Lang "sessions.logout_hint"}}</p>{{end}}
+  {{if and .HasOthers (not .ReadOnly)}}
+  <form method="POST" action="/admin/sessions/revoke-others" class="flex flex-wrap items-center gap-3" data-confirm="{{T $.Lang "sessions.end_others_confirm"}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="r-btn-danger">{{T $.Lang "sessions.end_others"}}</button>
+    <span class="t-caption">{{T $.Lang "sessions.end_others_help"}}</span>
+  </form>
+  {{end}}
+  {{end}}
+</div>
+</div>
+{{end}}

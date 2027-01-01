@@ -29,9 +29,12 @@ type fakeRedis struct {
 	setErr  error
 	scanErr error
 	dels    int
+	ttls    map[string]time.Duration
 }
 
-func newFakeRedis() *fakeRedis { return &fakeRedis{vals: map[string]string{}} }
+func newFakeRedis() *fakeRedis {
+	return &fakeRedis{vals: map[string]string{}, ttls: map[string]time.Duration{}}
+}
 
 func (f *fakeRedis) Get(_ context.Context, key string) *redis.StringCmd {
 	if f.getErr != nil {
@@ -44,10 +47,24 @@ func (f *fakeRedis) Get(_ context.Context, key string) *redis.StringCmd {
 	return redis.NewStringResult(v, nil)
 }
 
-func (f *fakeRedis) Set(_ context.Context, key string, value any, _ time.Duration) *redis.StatusCmd {
+func (f *fakeRedis) MGet(_ context.Context, keys ...string) *redis.SliceCmd {
+	if f.getErr != nil {
+		return redis.NewSliceResult(nil, f.getErr)
+	}
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		if v, ok := f.vals[k]; ok {
+			out[i] = v
+		}
+	}
+	return redis.NewSliceResult(out, nil)
+}
+
+func (f *fakeRedis) Set(_ context.Context, key string, value any, ttl time.Duration) *redis.StatusCmd {
 	if f.setErr != nil {
 		return redis.NewStatusResult("", f.setErr)
 	}
+	f.ttls[key] = ttl
 	switch v := value.(type) {
 	case string:
 		f.vals[key] = v
