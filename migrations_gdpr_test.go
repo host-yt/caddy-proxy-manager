@@ -36,7 +36,9 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 			// people, and 8 has changed the address since; 9 is known only from its
 			// erasure entry; 10 uses an address that 11 had before and has an accent
 			// twin; 12 got the id of a deleted account; 14 was created by FOSSBilling,
-			// which logs only the client id, and client 140 had another owner before.
+			// which logs only the client id, and client 140 had another owner before;
+			// 15 is gone and had another owner in between; 16 got its id in the second
+			// the previous owner was created.
 			for _, q := range []string{
 				`INSERT INTO users (id, email, password_hash, role, created_at) VALUES
 					(5, 'deleted-user-5@hpg.invalid', 'x', 'client', '2026-01-01 00:00:00'),
@@ -46,7 +48,8 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 					(10, 'deleted-user-10@hpg.invalid', 'x', 'client', '2026-01-01 00:00:00'),
 					(11, 'moved@example.test', 'x', 'client', '2026-01-01 00:00:00'),
 					(12, 'deleted-user-12@hpg.invalid', 'x', 'client', '2026-04-03 12:00:00'),
-					(14, 'deleted-user-14@hpg.invalid', 'x', 'client', '2026-04-05 00:00:00')`,
+					(14, 'deleted-user-14@hpg.invalid', 'x', 'client', '2026-04-05 00:00:00'),
+					(16, 'deleted-user-16@hpg.invalid', 'x', 'client', '2026-04-10 00:00:00')`,
 				`INSERT INTO clients (id, user_id, created_at) VALUES (50, 5, '2026-01-01 00:00:00'), (60, 6, '2026-01-01 00:00:00'),
 					(140, 14, '2026-04-05 00:00:00')`,
 				`INSERT INTO data_deletions (user_id, email, requested_at, completed_at) VALUES
@@ -54,7 +57,9 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 					(7, 'again@example.test', '2026-03-01 00:00:00', NULL),
 					(10, 'JÓSE@example.test', '2026-04-03 00:00:00', '2026-04-03 00:00:00'),
 					(12, 'twelve@example.test', '2026-04-04 00:00:00', '2026-04-04 00:00:00'),
-					(14, 'billing@example.test', '2026-04-07 00:00:00', '2026-04-07 00:00:00')`,
+					(14, 'billing@example.test', '2026-04-07 00:00:00', '2026-04-07 00:00:00'),
+					(15, 'shared@example.test', '2026-04-09 00:00:00', '2026-04-09 00:00:00'),
+					(16, 'sixteen@example.test', '2026-04-12 00:00:00', '2026-04-12 00:00:00')`,
 				`INSERT INTO audit_log (id, user_id, actor_type, action, entity, entity_id, ip, user_agent, meta, created_at) VALUES
 					(1, 5, 'user', 'login.success', 'auth', 'gone@example.test', '192.0.2.1', 'ua', NULL, '2026-02-01 00:00:00'),
 					(2, NULL, 'user', 'oidc.login.denied', 'auth', 'gone@example.test', '192.0.2.1', 'ua', NULL, '2026-02-01 00:00:00'),
@@ -84,7 +89,13 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 					(26, 1, 'user', 'gdpr.delete', 'user', '13', NULL, NULL, '{"note":"no address"}', '2026-04-04 00:00:00'),
 					(27, 1, 'user', 'client.update', 'client', '140', NULL, NULL, '{"email":"owner@example.test"}', '2026-04-05 00:00:00'),
 					(28, 1, 'api', 'fossbilling.client.create', 'client', '140', NULL, NULL, '{"email":"billing@example.test"}', '2026-04-05 00:00:00'),
-					(29, NULL, 'user', 'oidc.login.denied', 'auth', 'billing@example.test', '192.0.2.14', NULL, NULL, '2026-04-06 00:00:00')`,
+					(29, NULL, 'user', 'oidc.login.denied', 'auth', 'billing@example.test', '192.0.2.14', NULL, NULL, '2026-04-06 00:00:00'),
+					(30, 15, 'user', 'login.success', 'auth', 'shared@example.test', '192.0.2.15', NULL, NULL, '2026-04-08 00:00:00'),
+					(31, 15, 'user', 'login.success', 'auth', 'between@example.test', '192.0.2.16', NULL, NULL, '2026-04-08 01:00:00'),
+					(32, 15, 'user', 'login.success', 'auth', 'shared@example.test', '192.0.2.17', NULL, NULL, '2026-04-08 02:00:00'),
+					(33, 1, 'user', 'client.create', 'client', '16', NULL, NULL, '{"email":"holder@example.test"}', '2026-04-10 00:00:00'),
+					(34, 16, 'user', 'login.success', 'auth', 'holder@example.test', '192.0.2.18', NULL, NULL, '2026-04-10 00:00:00'),
+					(35, 16, 'user', 'login.success', 'auth', 'sixteen@example.test', '192.0.2.19', NULL, NULL, '2026-04-11 00:00:00')`,
 			} {
 				if _, err := db.ExecContext(ctx, q); err != nil {
 					t.Fatal(err)
@@ -105,7 +116,7 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 				"id = 8 AND entity_id = '5' AND meta IS NULL",
 				"id = 9 AND entity_id = 'newcomer@example.test' AND ip = '192.0.2.7' AND meta LIKE '%192.0.2.7%'",
 				"id = 10 AND entity_id = 'again@example.test' AND ip = '192.0.2.8' AND meta LIKE '%again@example.test%'",
-				"id = 11 AND entity_id = '" + mask5 + "' AND ip IS NULL",
+				"id = 11 AND entity_id = 'gone@example.test' AND ip = '192.0.2.1'",
 				"id = 12 AND meta LIKE '%here@example.test%'",
 				"id = 13 AND entity_id = 'deleted-user-9@hpg.invalid' AND ip IS NULL",
 				"id = 14 AND entity_id = '9' AND meta IS NULL",
@@ -124,6 +135,12 @@ func TestUpgradeScrubsErasedEmails(t *testing.T) {
 				"id = 27 AND meta LIKE '%owner@example.test%'",
 				"id = 28 AND meta LIKE '%deleted-user-14@hpg.invalid%'",
 				"id = 29 AND entity_id = 'deleted-user-14@hpg.invalid' AND ip IS NULL",
+				"id = 30 AND entity_id = 'shared@example.test' AND ip = '192.0.2.15'",
+				"id = 31 AND entity_id = 'between@example.test' AND ip = '192.0.2.16'",
+				"id = 32 AND entity_id = 'deleted-user-15@hpg.invalid' AND ip IS NULL",
+				"id = 33 AND meta LIKE '%holder@example.test%'",
+				"id = 34 AND entity_id = 'holder@example.test' AND ip = '192.0.2.18'",
+				"id = 35 AND entity_id = 'deleted-user-16@hpg.invalid' AND ip IS NULL",
 			} {
 				var n int
 				if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_log WHERE "+cond).Scan(&n); err != nil || n != 1 {

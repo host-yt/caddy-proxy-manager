@@ -152,9 +152,13 @@ func boundPastErasure(ctx context.Context, tx *sql.Tx, e *AuditErasure, earlier 
 		if r.creates(false, e.UserID) || (r.action == "user.delete" && subject == e.UserID) {
 			e.From = 0 // what came before was another account
 		}
-		if e.From == 0 && r.action != "user.delete" && slices.ContainsFunc(r.holders(), func(h auditHolder) bool {
-			return h.id == e.UserID && !h.client && strings.ToLower(h.addr) == email
+		// Nor is every change of owner logged by user id. Another address may mean one.
+		if slices.ContainsFunc(r.holders(), func(h auditHolder) bool {
+			return h.id == e.UserID && !h.client && strings.ToLower(h.addr) != email
 		}) {
+			e.From = 0
+		}
+		if e.From == 0 && r.action != "user.delete" && r.names(false, e.UserID, e.Email) {
 			e.From = r.id
 		}
 	}

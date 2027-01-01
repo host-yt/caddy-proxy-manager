@@ -50,16 +50,18 @@ type auditQuerier interface {
 // BoundByAccount sets From and ClientFrom from the creation times of the
 // account and its client record.
 func (e *AuditErasure) BoundByAccount(ctx context.Context, q auditQuerier) (err error) {
-	if e.From, err = firstAuditRow(ctx, q, "users", e.UserID); err == nil && e.ClientID != 0 {
-		e.ClientFrom, err = firstAuditRow(ctx, q, "clients", e.ClientID)
+	if e.From, err = firstAuditRow(ctx, q, "users", e.UserID, e.Email); err == nil && e.ClientID != 0 {
+		e.ClientFrom, err = firstAuditRow(ctx, q, "clients", e.ClientID, e.Email)
 	}
 	return err
 }
 
 // firstAuditRow returns the first row after the second the record was created
 // in. Rows of that second can belong to a previous owner of the id, so they
-// count only from the entry that records the creation.
-func firstAuditRow(ctx context.Context, q auditQuerier, table string, id int64) (int64, error) {
+// count only from the entry that records the creation, and only when it names
+// the account's address and nothing was deleted after it: not every way to
+// create an account logs the user id.
+func firstAuditRow(ctx context.Context, q auditQuerier, table string, id int64, email string) (int64, error) {
 	var first int64
 	created := "(SELECT created_at FROM " + table + " WHERE id = ?)"
 	//nolint:gosec // table is a constant of the caller
@@ -68,8 +70,14 @@ func firstAuditRow(ctx context.Context, q auditQuerier, table string, id int64) 
 	}
 	rows, err := auditRows(ctx, q, "created_at = "+created+" ORDER BY id DESC", id)
 	for _, r := range rows {
+		if r.action == "user.delete" || r.action == "client.delete" {
+			break
+		}
 		if r.creates(table == "clients", id) {
-			return min(first, r.id), err
+			if r.names(table == "clients", id, email) {
+				first = min(first, r.id)
+			}
+			break
 		}
 	}
 	return first, err
@@ -186,6 +194,14 @@ func (r *auditRow) holders() []auditHolder {
 	}
 	add(id, client, "impersonated_email")
 	return out
+}
+
+// names reports whether the row ties the record to this address.
+func (r *auditRow) names(client bool, id int64, email string) bool {
+	email = strings.ToLower(email)
+	return slices.ContainsFunc(r.holders(), func(h auditHolder) bool {
+		return h.id == id && h.client == client && strings.ToLower(h.addr) == email
+	})
 }
 
 func auditRows(ctx context.Context, q auditQuerier, where string, args ...any) ([]*auditRow, error) {
@@ -330,8 +346,9 @@ func (er *auditEraser) noteCurrent(ctx context.Context, q auditQuerier) error {
 }
 
 // resolve decides which rows an address may be masked in without an id to go
-// by. That is the time the person demonstrably used it, and the time before and
-// after as long as nobody else did. In doubt the rows stay as they are.
+// by. That is the time the person demonstrably used it, and the time around it
+// as long as nobody else did, but never past the erasure: the next owner of a
+// free address need not show in the log. In doubt the rows stay as they are.
 func (er *auditEraser) resolve() {
 	er.spans = map[string][]auditSpan{}
 	for addr, owners := range er.held {
@@ -339,7 +356,7 @@ func (er *auditEraser) resolve() {
 			if by.erasure == 0 {
 				continue
 			}
-			span, clear := auditSpan{auditRange{0, AllAuditRows}, by.erasure - 1}, true
+			span, clear := auditSpan{auditRange{0, er.list[by.erasure-1].Through}, by.erasure - 1}, true
 			for other, seen := range owners {
 				switch {
 				case other == by:
